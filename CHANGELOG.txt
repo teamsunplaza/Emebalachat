@@ -156,6 +156,31 @@ Unit tests: 17,278 checks, 0 failures (measured from the repo root on the
 final tree; REQ-055 revision pin still tracks .r20, and the version pins track
 the 0.10.10 -> 0.10.11 project() bump).
 
+Same-version replacement (2026-11-29)
+-------------------------------------
+The v0.10.11 installer was replaced in place on 2026-11-29, keeping the
+same version number and the same download link. The replacement fixes the
+two defects below; everything above describes the release as a whole.
+
+* GGUF model manager: the action-row button that read "로드 방식 전환"
+  ("Load mode") only flipped a registry residency hint and never loaded a
+  model. It is now "모델 설정" ("Set model"): pressing it activates the
+  selected model exactly like double-clicking its row (both entry points
+  run one shared code path, so selection persistence, engine binding,
+  validation and error behavior cannot drift), it is disabled when no
+  model is selected, and it no longer writes the registry eviction
+  policy - per-model residency is display-only now.
+* Readable native controls in dark dialogs: the settings hub and the
+  adjacent native dialogs no longer show dark-on-dark text. Disabled edit
+  fields, radio buttons, check boxes and the closed combo box now take a
+  readable classic system color pair on all three themes (contrast is
+  measured by the test suite). The controls stay fully native - IME
+  composition and screen-reader (UIA) behavior are unchanged.
+
+Unit tests: 17,492 checks, 0 failures (final blind-QA run of the
+replacement build; the count is environment-conditional and may vary by a
+few, failures must always be 0).
+
 v0.10.10 - 2026-11-24 (rebuild 7)
 ====================
 

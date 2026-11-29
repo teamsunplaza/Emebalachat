@@ -62,7 +62,7 @@ src/                    # chat-side production C++20 sources; one module per .hp
     user_language_dialog.cpp  # "add my language" dialog (typed names -> resolved code + inferred script)
     user_language_manager_dialog.cpp  # "My languages" manager (probe badge, evidence, retest, override)
     layered_renderer.cpp  asset_loader.cpp  dpi.cpp  (Per-Monitor V2 DPI)
-tests/run_tests.cpp     # single-file unit test suite (17,278 checks), links
+tests/run_tests.cpp     # single-file unit test suite (17,492 checks), links
                         # Emebalachat_core + the engine-repo libs (+ m6_engine_host_*.inc,
                         # m7_*, req0xx_*.inc suites); ResolveRepoFile() falls back to the
                         # engine repo (EMEBALA_ENGINE_REPO_DIR) for engine-source pins
@@ -128,7 +128,7 @@ cmake --build build --config Release
 
 # Unit tests (or: ctest --test-dir build)
 .\build\run_tests.exe
-# Expect "Total Checks: 17278 / Failures: 0 / >>> ALL CORE TESTS PASSED SUCCESSFULLY! <<<"
+# Expect "Total Checks: 17492 / Failures: 0 / >>> ALL CORE TESTS PASSED SUCCESSFULLY! <<<"
 # (the count varies by a few with environment-conditional checks, e.g. console
 # attachment; failures must always be 0)
 ```
@@ -160,7 +160,7 @@ Useful variants:
 
 ## Testing Strategy
 
-1. **Unit tests** — `tests/run_tests.cpp`, one self-contained file linking `Emebalachat_core` (+ `Emebala_engine_core` for llama-guarded suites), 17,278 checks covering every core module (config/languages, unicode/normalization, bidi, smart bypass, engine routing, engine-host protocol/scheduler/worker/registry/manifest/components/bootstrap, UI-audit fixes, clipboard, hooks, worker, UI helpers, vulkan guard). Run after every build; CTest name is `CoreTests`. Add checks there for logic changes.
+1. **Unit tests** — `tests/run_tests.cpp`, one self-contained file linking `Emebalachat_core` (+ `Emebala_engine_core` for llama-guarded suites), 17,492 checks covering every core module (config/languages, unicode/normalization, bidi, smart bypass, engine routing, engine-host protocol/scheduler/worker/registry/manifest/components/bootstrap, UI-audit fixes, clipboard, hooks, worker, UI helpers, vulkan guard). Run after every build; CTest name is `CoreTests`. Add checks there for logic changes.
 2. **E2E harness** — `tools/e2e/req027_e2e.py` drives the real app against a real Notepad window (12 scenarios: capture correctness, multi-language blocks, paste-window suppression, caret-mid-line, backspace clamp, per-hwnd offset isolation, tray UI-language enumeration). Verdicts are judged from the diagnostic log; INCONCLUSIVE is auto-retried once. Interactive desktop only.
 3. **Gates** — the three installer gates above (encoding, display text, uninstall contract) plus benchmark/verification scripts under `tools/` (e.g. `run_fidelity_experiment.py`, `fidelity_probe`) used during translation-quality tuning sessions.
 4. **Manual QA gate** — `docs/RELEASE-CHECKLIST.md` lists user-verified release items (IME composition behavior, hotkeys, privacy-notice flow) that cannot be automated. Note this file and the whole `docs/` tree are gitignored (local-only).

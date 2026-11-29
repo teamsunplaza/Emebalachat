@@ -747,8 +747,7 @@ LRESULT CALLBACK PaletteWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             // 261128_0001: the shared dark brush set (surface_card face,
             // surface_elevated fields, theme text colors) layered on
             // DarkMode_Explorer — zero owner draw, the controls stay native.
-            HBRUSH brush =
-                PaletteDarkBrushes().HandleCtlColor(msg, reinterpret_cast<HDC>(wParam));
+            HBRUSH brush = PaletteDarkBrushes().HandleCtlColor(msg, reinterpret_cast<HDC>(wParam), reinterpret_cast<HWND>(lParam));
             if (brush == nullptr) {
                 break; // unhandled: DefWindowProc default processing
             }

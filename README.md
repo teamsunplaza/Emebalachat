@@ -324,7 +324,7 @@ The canonical config file is `%LOCALAPPDATA%\Emebalachat\config.json`. On first 
   - `spawn` (default `true`): start the engine on demand when it is not running (fixed path `%LOCALAPPDATA%\Emebala\Common\engine\Emebala.Engine.exe`).
   - `idle_exit_ms` (default `600000` = 10 minutes): persisted for observability only — the engine applies its own 10-minute idle-exit default and this value does not change it. When the engine exits, the next translation request respawns it automatically.
   - `worker_idle_ms` (0.10.3+, default `90000` = 90 seconds): how long a translation worker may sit unused before the engine host exits it to free its memory. The host reads this value once at startup from `config.json`; values below 5000 clamp to 5000, above 86400000 (24 h) clamp to 86400000, and 0 or negative restores the default. The next translation after an eviction respawns the worker automatically.
-  - `warmup` (0.10.3+, default `false`): translation-model load mode, editable from the tray engine menu ("Translation model load settings…"). When `false` ("Load when used (recommended)"), the worker and the model stay unloaded until your first translation, keeping memory free at the cost of a slower first translation. When `true` ("Preload"), the app holds a standing engine-host connection so the worker is pre-spawned and the pinned model is loaded in the background — the first translation starts immediately, but the model stays resident in memory until the app exits. You can also toggle a single model between "keep resident" and "load on use" in the Model Management window; that per-model policy is picked up when the engine host next restarts (a running host keeps the policy it resolved at startup).
+  - `warmup` (0.10.3+, default `false`): translation-model load mode, editable from the tray engine menu ("Translation model load settings…"). When `false` ("Load when used (recommended)"), the worker and the model stay unloaded until your first translation, keeping memory free at the cost of a slower first translation. When `true` ("Preload"), the app holds a standing engine-host connection so the worker is pre-spawned and the pinned model is loaded in the background — the first translation starts immediately, but the model stays resident in memory until the app exits. You can also see each model's residency policy there, and [Set model] (or double-clicking the row: the same action) activates the selected model; since the 0.10.11 replacement build (2026-11-29) the residency flag itself is no longer editable from this app - the old "Load mode" button that flipped it is gone.
   Whenever the engine cannot be used (missing binaries, connection failure, version/token mismatch, busy, timeout), translation does not fail silently: the app offers a one-click repair, falls back to the cloud engine under the normal consent rules, or shows a clear notice that local translation is unavailable.
 - `openai` (0.10.1+): Settings for the OpenAI Compatible engine — `base_url`, `model`, and the API key, stored Windows-user-encrypted as `api_key_dpapi` plus an `api_key_sha256` integrity digest (never in cleartext). Normally written for you by the settings dialog; `http_consent_given` records your explicit consent before a plaintext `http://` endpoint is used. Since 0.10.11 the block also carries an opt-in temperature pair: `send_temperature` (default `false`) and `temperature` (default `0.2`, clamped into `[0, 2]` at load and at write). While the switch is `false` — the shipped default — the request body is byte-for-byte what older builds sent: no `temperature` key at all, so the server applies its own default ("Auto (server default)" in the dialog). Setting it to `true` ("Custom") adds `"temperature": <value>` to every chat request; the value is a finite JSON number, never `nan`/`inf`, and exactly `true` (case-sensitive) enables the send — anything else reads as `false`. The pair travels with the named profile: each `openai_profiles` entry keeps its own copy, and profile activation refills the dialog. The switch is deliberately opt-in and `top_p` / `top_k` / `repetition_penalty` are **never** sent to an OpenAI-compatible endpoint. Reasoning models (o1, o3, gpt-5, DeepSeek-R1, QwQ, …) reject a temperature request: the dialog warns you when Custom is on, the client additionally omits the key for a known reasoning model name, and if a server still answers HTTP 400 the app retries once without the temperature key (the extra retry attempt exists only while the switch is on, so default request volume is unchanged).
 - `user_model_id` (0.10.1+): Registry id of the `.gguf` model you registered in the user model manager; this is what `engine_type: "user_gguf"` serves.
@@ -562,7 +562,7 @@ The output binaries will be placed in `build\`:
 
 ### Running Unit Tests
 
-Emebala Chat includes a self-contained unit test suite (17,278 checks as of v0.10.11) verifying every core module:
+Emebala Chat includes a self-contained unit test suite (17,492 checks as of v0.10.11, the final blind-QA run; the count is environment-conditional and may vary slightly, failures must always be 0) verifying every core module:
 
 ```powershell
 .\build\run_tests.exe
@@ -581,7 +581,7 @@ Expected output (excerpt):
 [RUN] Testing Smart Bypass...
 [PASS] Smart Bypass tests completed.
 ...
-Total Checks: 17278
+Total Checks: 17492
 Failures:     0
 ========================================
 >>> ALL CORE TESTS PASSED SUCCESSFULLY! <<<
@@ -651,7 +651,7 @@ C:\path\to\Emebalachat\
 │       └── tray.hpp/.cpp       # Shell_NotifyIconW system tray integration
 └── tests\                      # Native unit test suite (run_tests.cpp + the
                                 # per-feature *.inc suites it includes)
-    └── run_tests.cpp           # 17,278 unit checks covering all core modules
+    └── run_tests.cpp           # 17,492 unit checks covering all core modules
 ```
 
 ### Architecture

@@ -343,7 +343,7 @@ INT_PTR CALLBACK ModelDownloadProc(HWND dlg, UINT msg, WPARAM wParam, LPARAM lPa
             // layered on DarkMode_Explorer — zero owner draw, the controls
             // stay native (v6 IME/UIA preserved).
             const HDC hdc = reinterpret_cast<HDC>(wParam);
-            HBRUSH brush = MdDarkBrushes().HandleCtlColor(msg, hdc);
+            HBRUSH brush = MdDarkBrushes().HandleCtlColor(msg, hdc, reinterpret_cast<HWND>(lParam));
             if (msg == WM_CTLCOLORSTATIC) {
                 // The ONLY red state survives untouched (V10F hash-mismatch
                 // inline notice): the body static keeps its pinned #B91C1C

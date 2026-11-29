@@ -471,8 +471,7 @@ INT_PTR CALLBACK EditorDialogProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
         // background under the Explorer theme; the face between them comes
         // from WM_CTLCOLORDLG. Zero owner draw, zero EM_SETBKGNDCOLOR: the
         // panes keep their native editing/IME behavior untouched.
-        HBRUSH brush =
-            EditorDarkBrushes().HandleCtlColor(msg, reinterpret_cast<HDC>(wp));
+        HBRUSH brush = EditorDarkBrushes().HandleCtlColor(msg, reinterpret_cast<HDC>(wp), reinterpret_cast<HWND>(lp));
         if (brush == nullptr) {
             return FALSE;
         }

@@ -21161,6 +21161,24 @@ void TestS261029UaOutputGate() {
 #include "261128_remaining_dialog_chrome_tests.inc"
 
 // ---------------------------------------------------------------------------
+// 261129_0001 (urgent v0.10.11, native-color fix): the shared dark-dialog
+// native-color unit. Child-aware HandleCtlColor answers per control class
+// (disabled EDIT light face, classic combo pair, explicit push label text),
+// the classic BUTTON/COMBOBOX carve-out in ApplyDarkExplorerThemeTree, the
+// non-vacuous pre-fix contrast baselines, and the real hidden-hub render
+// regression over all 3 themes (radio/check/static dark-ink floor, disabled
+// edit face pin, closed-combo readable-ink floor).
+#include "261129_native_color_fix_tests.inc"
+
+// ---------------------------------------------------------------------------
+// 261129_0001 (urgent v0.10.11 same-version replacement): the GGUF manager's
+// [모델 설정] activation button. One-body equivalence with the list
+// double-click, the retirement of the residency (eviction) toggle from this
+// dialog, the selection enable gate, the template slot + caption wiring, and
+// the activation's config-persistence round trip through a unique temp dir.
+#include "261129_gguf_activation_tests.inc"
+
+// ---------------------------------------------------------------------------
 // R1-3 + R1-23 (session 261029_0001, v0.10.4 sweep, unit U-B): served-model
 // truth and probe parity.
 //   R1-3  the served-model echo must name the model that SERVED. The pinned
@@ -26113,6 +26131,11 @@ int main() {
     // wiring pins, right after the core-dialog chrome call so the window_chrome
     // helpers its .inc reuses are already declared.
     TestRemainingDialogChrome();
+    // 261129_0001 (native-color fix): right after the chrome cluster — the
+    // child-aware HandleCtlColor + classic BUTTON/COMBOBOX carve-out
+    // behavior, negative contrast baselines and the real hidden-hub render
+    // regression (3 themes).
+    TestNativeColorFix();
     // B3 fix (session 260928_0001): the per-family single-instance mutex pins —
     // registered at the end of main() (the suite lives in an end-of-file .inc
     // after ResolveRepoFile), per the end-of-file pattern.
@@ -26364,6 +26387,12 @@ int main() {
     // consumer source pins. Self-contained (locale save/restore, read-only
     // source scans), so it rides after the ctx-pilot block.
     Test261124ModelLoadFailed();
+
+    // 261129_0001 (urgent v0.10.11 replacement): the [모델 설정] activation
+    // button equivalence + residency-toggle retirement pins. Self-contained
+    // (locale save/restore, read-only source scans, its own temp dir), so it
+    // rides last with the other source-pin blocks.
+    urgent_261129_tests::RegisterTests();
 
     std::cout << "========================================" << std::endl;
     std::cout << "Total Checks: " << g_test_count << std::endl;

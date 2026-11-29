@@ -22,18 +22,19 @@
 //     pointed at the deleted id it is reset to "" and engine_type falls back
 //     to "auto" (runtime routing re-pointed).
 //
-// REQ-060 (session 261009_0001): the manager gained two model-lifecycle
-// tools on top of REQ-048 R2-D / REQ-050:
-//   * Resident-policy display + toggle — every user row's label carries the
-//     entry's eviction-policy suffix ("(상주 유지)" sticky / "(사용 시 로드)"
-//     otherwise; an empty/unknown policy normalizes to the on-use leg, the
-//     registry parser's evict default). The [로드 방식 전환] button flips the
-//     selected user entry's resource.eviction sticky <-> evict and persists
-//     through the SAME atomic registry write as rename/delete. Bundled
-//     entries are never listed, so the button is inherently inert for them
-//     (the enable gate is the user-row selection, like Rename/Delete). The
-//     toggle deliberately does NOT touch config.user_model_id.
-//   * Duplicate-file detection + cleanup — at dialog open the registered
+// REQ-060 (session 261009_0001): every user row's label carries the entry's
+// eviction-policy suffix ("(상주 유지)" sticky / "(사용 시 로드)" otherwise;
+// an empty/unknown policy normalizes to the on-use leg, the registry parser's
+// evict default). Session 261129_0001 replaced the misleading policy toggle
+// with [모델 설정], which activates the selected model through exactly the
+// same path as list double-click. Per-entry residency (registry
+// resource.eviction) is DISPLAY-ONLY now: no chat UI writes it any more (the
+// removed toggle was the last writer), and this dialog must never reintroduce
+// a registry write to "restore" residency. The tray's "번역 모델 로드 설정…"
+// dialog is a DIFFERENT knob — it edits the FAMILY load mode
+// (engine_host.warmup, load-when-used vs preload), never this per-entry
+// eviction flag.
+// The manager also retains REQ-060's duplicate-file detection + cleanup:
 //     user-model files are compared (normalized stem = the ".gguf" tail plus
 //     any trailing "_N" copy suffix stripped; equal normalized stem AND
 //     equal byte size) against each other AND against unregistered .gguf
@@ -226,7 +227,7 @@ bool SplitHfRedirectLocation(std::string_view url, std::string* out_host,
 
 // ---- Template emission (unit-suite byte-walk, same split precedent as
 // BuildOpenAiTemplate: Begin() must already have been called with the matching
-// item count — 8 for the manager (REQ-060 added the policy-toggle button),
+// item count — 8 for the manager (including the model-activation button),
 // 4 for the rename prompt, 5 for the HF add dialog) ----
 void BuildGgufManagerTemplate(TemplateBuilder& tb);
 

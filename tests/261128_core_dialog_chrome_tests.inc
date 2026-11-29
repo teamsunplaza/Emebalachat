@@ -122,7 +122,7 @@ void TestCoreDialogChrome() {
     TEST_CHECK(CdcAllCtlColorMessages(palette),
                "261128 cdc: the palette handles all five WM_CTLCOLOR* messages");
     TEST_CHECK(palette.find(
-                   "PaletteDarkBrushes().HandleCtlColor(msg, reinterpret_cast<HDC>(wParam))") !=
+                   "PaletteDarkBrushes().HandleCtlColor(msg, reinterpret_cast<HDC>(wParam), reinterpret_cast<HWND>(lParam))") !=
                    std::string::npos,
                "261128 cdc: palette CTLCOLOR messages route through "
                "DarkDialogBrushes::HandleCtlColor");
@@ -169,7 +169,7 @@ void TestCoreDialogChrome() {
                "261128 cdc: the OpenAI dialog handles all five WM_CTLCOLOR* "
                "messages");
     TEST_CHECK(openai.find(
-                   "OpenAiDarkBrushes().HandleCtlColor(msg, reinterpret_cast<HDC>(wp))") !=
+                   "OpenAiDarkBrushes().HandleCtlColor(msg, reinterpret_cast<HDC>(wp), reinterpret_cast<HWND>(lp))") !=
                    std::string::npos,
                "261128 cdc: OpenAI CTLCOLOR messages route through "
                "DarkDialogBrushes::HandleCtlColor");
@@ -244,7 +244,7 @@ void TestCoreDialogChrome() {
                    std::string("261128 cdc: ") + pin.region_begin +
                        " handles all five WM_CTLCOLOR* messages");
         TEST_CHECK(region.find(std::string(pin.holder) +
-                               ".HandleCtlColor(msg, reinterpret_cast<HDC>(wp))") !=
+                               ".HandleCtlColor(msg, reinterpret_cast<HDC>(wp), reinterpret_cast<HWND>(lp))") !=
                        std::string::npos,
                    std::string("261128 cdc: ") + pin.region_begin +
                        " routes CTLCOLOR through its OWN HandleCtlColor holder");

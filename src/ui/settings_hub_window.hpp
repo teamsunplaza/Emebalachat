@@ -901,6 +901,14 @@ struct HubActions {
 // The hub deep-copies the set, so a caller may let its local copy die.
 void SetHubActions(HubActions actions);
 
+// 261129_0001 R1-13 (test-only seam): read-back of the injected action set so
+// a test suite can capture/restore the process-global around a hub creation
+// (the hub deep-copies the set at open time, so a suite that installs a
+// no-op seam would otherwise leave the global swapped for later tests).
+// Production code never calls this; the returned reference aliases the live
+// global and must not outlive the next SetHubActions.
+const HubActions& GetHubActions();
+
 // ---- SECTION B: the window ----------------------------------------------
 
 // Production item-set emission, split out of OpenSettingsHub so the unit suite

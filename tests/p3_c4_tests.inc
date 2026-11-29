@@ -5,8 +5,10 @@
 //
 // Covered:
 //   (a) G1  RefreshManagerView — the add-file / add-HF / delete mutations run
-//       the duplicate-warning pass too, while the policy / rename / activate
-//       paths stay rebuild-only (no duplicate-scan disk stats).
+//       the duplicate-warning pass too, while the rename / activate paths stay
+//       rebuild-only (no duplicate-scan disk stats). 261129_0001: G1 also pins
+//       the [모델 설정] button branch as write-free (the residency toggle that
+//       used to own the slot mutated the registry; it is removed).
 //   (b) G2  IDC_HF_PROGRESS — the first determinate percent clears the
 //       PBS_MARQUEE style once (Get/SetWindowLongPtrW), tracked by the dialog
 //       state's marquee_active flag.
@@ -16,8 +18,12 @@
 //   (d) G3-2 IDC_MGR_DELETE — the engine reset is gated on the live user_gguf
 //       route (config.engine_type), so deleting a stale registration cannot
 //       re-route a running google/openai engine to "auto".
-//   (e) G3-3 IDC_MGR_POLICY — the toggled row is re-selected through the shared
-//       SelectManagerRowById helper (also used by rename and double-click).
+//   (e) G3-3 — the activated row is re-selected through the shared
+//       SelectManagerRowById helper (also used by rename). 261129_0001: the
+//       activation body lives in the ONE ActivateSelectedUserModel helper both
+//       the LBN_DBLCLK arm and the IDC_MGR_ACTIVATE button call, so the
+//       re-select/order pins moved from the per-arm slices into the helper,
+//       and a new pin proves neither arm carries its own binding copy.
 //   (f) G3-4 the HF download worker percent-encodes the request target
 //       (HfPercentEncodeRequestPath) at the WinHttpOpenRequestW site only, so
 //       NormalizeHfUrl / IsHfResolveUrl keep their decoded form.
@@ -135,7 +141,7 @@ void TestP3C4RefreshManagerView() {
          "LoadManagerRegistry(dlg, st)", "add-file"},
         {"case IDC_MGR_ADD_HF: {", "case IDC_MGR_LIST:",
          "LoadManagerRegistry(dlg, st)", "add-HF"},
-        {"case IDC_MGR_DELETE: {", "case IDC_MGR_POLICY: {",
+        {"case IDC_MGR_DELETE: {", "case IDC_MGR_ACTIVATE: {",
          "st->registry = std::move(candidate);", "delete"},
     };
     for (const HandlerCase& h : handlers) {
@@ -149,15 +155,22 @@ void TestP3C4RefreshManagerView() {
                        "the view");
     }
 
-    // Policy-only paths stay disk-stat-free: rebuild only, no duplicate scan.
-    const std::string policy = P3C4Slice(mgr, "case IDC_MGR_POLICY: {",
-                                        "case IDC_MGR_DEDUPE: {");
-    TEST_CHECK(!policy.empty() &&
-                   policy.find("RebuildManagerList(dlg, st);") != std::string::npos &&
-                   policy.find("ApplyDuplicateWarning(") == std::string::npos &&
-                   policy.find("RefreshManagerView(") == std::string::npos,
-               "P3-C4 G1: the policy toggle rebuilds without the duplicate scan "
-               "(disk-stat-free)");
+    // 261129_0001: the fourth action-button slot no longer mutates the
+    // registry (the residency toggle is gone) — it delegates to the shared
+    // activate helper, so the branch itself stays disk-stat-free AND
+    // write-free: no duplicate scan, no RefreshManagerView, no atomic
+    // registry write, no eviction mutation.
+    const std::string activate_btn = P3C4Slice(mgr, "case IDC_MGR_ACTIVATE: {",
+                                               "case IDC_MGR_DEDUPE: {");
+    TEST_CHECK(!activate_btn.empty() &&
+                   activate_btn.find("ActivateSelectedUserModel(dlg, st);") !=
+                       std::string::npos &&
+                   activate_btn.find("WriteRegistryLoud(") == std::string::npos &&
+                   activate_btn.find("ApplyDuplicateWarning(") == std::string::npos &&
+                   activate_btn.find("RefreshManagerView(") == std::string::npos &&
+                   activate_btn.find("resource.eviction") == std::string::npos,
+               "261129 G1: the [모델 설정] branch runs the shared activate helper "
+               "with no registry write and no duplicate scan");
     const std::string rename_body = P3C4Slice(mgr, "case IDC_MGR_RENAME: {",
                                               "case IDC_MGR_DELETE: {");
     TEST_CHECK(!rename_body.empty() &&
@@ -336,7 +349,7 @@ void TestP3C4DeleteEngineGuard() {
     }
 
     const std::string del = P3C4Slice(mgr, "case IDC_MGR_DELETE: {",
-                                      "case IDC_MGR_POLICY: {");
+                                      "case IDC_MGR_ACTIVATE: {");
     TEST_CHECK(!del.empty(), "P3-C4 G3-2: the delete handler is locatable");
     if (!del.empty()) {
         const size_t id_gate = del.find("if (st->config->user_model_id == old_id &&");
@@ -381,9 +394,12 @@ void TestP3C4DeleteEngineGuard() {
 }
 
 // ---- (e) G3-3: the shared row re-select ----------------------------------
+// 261129_0001: the toggled-row arm became the activated-row arm — the residency
+// toggle is gone and the activate helper owns the re-select instead.
 
-void TestP3C4PolicyReselect() {
-    std::cout << "[RUN] Testing P3-C4 G3-3 toggled-row re-select (V10F)..." << std::endl;
+void TestP3C4ActivateReselect() {
+    std::cout << "[RUN] Testing P3-C4 G3-3 activated-row re-select (V10F + "
+                 "261129)..." << std::endl;
     const int failures_before = g_failed_count;
 
     std::string mgr;
@@ -411,17 +427,31 @@ void TestP3C4PolicyReselect() {
                    "P3-C4 G3-3: the helper carries no sync call (the REQ-053 "
                    "four-site count stays intact)");
     }
-    TEST_CHECK(P3C4Count(mgr, "SelectManagerRowById(dlg, st,") == 3,
-               "P3-C4 G3-3: three call sites (policy toggle + rename + activate)");
+    // 261129_0001: the residency toggle's re-select arm is gone and the
+    // activation body is now a single shared helper, so the helper has two
+    // call sites (activate + rename) instead of three.
+    TEST_CHECK(P3C4Count(mgr, "SelectManagerRowById(dlg, st,") == 2,
+               "261129 G3-3: two call sites (activate helper + rename); the "
+               "residency toggle's arm is gone");
 
-    const std::string policy = P3C4Slice(mgr, "case IDC_MGR_POLICY: {",
-                                        "case IDC_MGR_DEDUPE: {");
-    const size_t rebuild = policy.find("RebuildManagerList(dlg, st);");
-    const size_t reselect = policy.find("SelectManagerRowById(dlg, st, sel_id);");
+    // The activate body is the ONE implementation both entry points call, so
+    // the re-select ordering is pinned inside it (previously pinned per arm).
+    const std::string activate = P3C4Slice(
+        mgr, "void ActivateSelectedUserModel(HWND dlg, ManagerDialogState* st) {",
+        "void SelectManagerRowById(HWND dlg, ManagerDialogState* st, const std::string& id) {");
+    TEST_CHECK(!activate.empty(),
+               "261129 G3-3: the shared activate helper is locatable");
+    const size_t rebuild = activate.find("RebuildManagerList(dlg, st);");
+    const size_t reselect = activate.find("SelectManagerRowById(dlg, st, id);");
+    const size_t act_sync = activate.find("SyncManagerActionButtons(dlg, st);");
     TEST_CHECK(rebuild != std::string::npos && reselect != std::string::npos &&
                    rebuild < reselect,
-               "P3-C4 G3-3: the policy toggle re-selects the toggled row after the "
+               "P3-C4 G3-3: the activate path re-selects the activated row after the "
                "rebuild (the pre-fix selection jumped to row 0)");
+    TEST_CHECK(reselect != std::string::npos && act_sync != std::string::npos &&
+                   reselect < act_sync,
+               "P3-C4 G3-3: the activate path keeps its explicit sync AFTER the "
+               "helper (the 4-sync-site pin)");
 
     const std::string rename_body = P3C4Slice(mgr, "case IDC_MGR_RENAME: {",
                                               "case IDC_MGR_DELETE: {");
@@ -430,19 +460,28 @@ void TestP3C4PolicyReselect() {
                "P3-C4 G3-3: the rename path re-selects the renamed row through the "
                "shared helper");
 
-    const std::string activate = P3C4Slice(mgr, "if (HIWORD(wp) == LBN_DBLCLK) {",
-                                           "case IDC_MGR_RENAME: {");
-    const size_t act_reselect = activate.find("SelectManagerRowById(dlg, st, id);");
-    const size_t act_sync = activate.find("SyncManagerActionButtons(dlg, st);");
-    TEST_CHECK(act_reselect != std::string::npos && act_sync != std::string::npos &&
-                   act_reselect < act_sync,
-               "P3-C4 G3-3: the activate handler keeps its explicit sync AFTER the "
-               "helper (the 4-sync-site pin)");
+    // 261129_0001 equivalence contract: BOTH entry points (list double-click
+    // and the [모델 설정] button) run the shared helper and NOTHING ELSE — no
+    // parallel activation body, no per-entry-point copy of the binding.
+    const std::string dblclk = P3C4Slice(mgr, "if (HIWORD(wp) == LBN_DBLCLK) {",
+                                         "case IDC_MGR_RENAME: {");
+    const std::string btn = P3C4Slice(mgr, "case IDC_MGR_ACTIVATE: {",
+                                      "case IDC_MGR_DEDUPE: {");
+    TEST_CHECK(P3C4Count(mgr, "ActivateSelectedUserModel(dlg, st);") == 2 &&
+                   dblclk.find("ActivateSelectedUserModel(dlg, st);") != std::string::npos &&
+                   dblclk.find("SetUserModelId(") == std::string::npos &&
+                   dblclk.find("SetEngineTypeName(") == std::string::npos &&
+                   btn.find("ActivateSelectedUserModel(dlg, st);") != std::string::npos &&
+                   btn.find("SetUserModelId(") == std::string::npos &&
+                   btn.find("SetEngineTypeName(") == std::string::npos,
+               "261129 G3-3: double-click and the button both delegate to the single "
+               "shared activate helper (exactly the two call sites; the helper's "
+               "definition is not counted); neither arm carries its own binding copy");
 
     if (g_failed_count == failures_before) {
-        std::cout << "[PASS] P3-C4 G3-3 toggled-row re-select passed." << std::endl;
+        std::cout << "[PASS] P3-C4 G3-3 activated-row re-select passed." << std::endl;
     } else {
-        std::cout << "[FAIL] P3-C4 G3-3 toggled-row re-select: "
+        std::cout << "[FAIL] P3-C4 G3-3 activated-row re-select: "
                   << (g_failed_count - failures_before) << " check(s) failed."
                   << std::endl;
     }
@@ -789,9 +828,19 @@ void TestP3C4PinSurvival() {
                    "P3-C4 survival: REQ-052's every-registration-path pins hold");
         TEST_CHECK(mgr.find("WriteRegistryAtomically(registry, models_dir)") !=
                            std::string::npos &&
-                       mgr.find("policy toggled id_len=%zu") != std::string::npos,
-                   "P3-C4 survival: the M7 A-2 atomic write + REQ-060 L-4 shape-only "
-                   "log pins hold");
+                       mgr.find("UI/GgufManager/022: activated registered model ") !=
+                           std::string::npos,
+                   "P3-C4 survival: the M7 A-2 atomic write + the shape-only "
+                   "activation log pins hold (261129_0001: the GgufManager/020 "
+                   "policy-toggle line retired with the toggle itself)");
+        // 261129_0001: the residency toggle's registry mutation is gone from
+        // the manager TU entirely — the eviction string is only READ (the row
+        // label suffix), never assigned, and the toggle's diag code no longer
+        // exists.
+        TEST_CHECK(mgr.find("resource.eviction = ") == std::string::npos &&
+                       mgr.find("UI/GgufManager/020") == std::string::npos,
+                   "261129 survival: no eviction-policy assignment and no "
+                   "GgufManager/020 diag remain in the manager TU");
     }
 
     if (!eng.empty()) {
@@ -854,7 +903,7 @@ void P3C4RegisterTests() {
     TestP3C4MarqueeStyleToggle();
     TestP3C4FileNameReuseCompare();
     TestP3C4DeleteEngineGuard();
-    TestP3C4PolicyReselect();
+    TestP3C4ActivateReselect();
     TestP3C4HfRequestPathEncoding();
     TestP3C4StrictLocalFailureStatus();
     TestP3C4ArabicScriptRanges();

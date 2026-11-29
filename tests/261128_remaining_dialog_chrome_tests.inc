@@ -135,7 +135,7 @@ void TestRemainingDialogChrome() {
         TEST_CHECK(RdcAllCtlColorMessages(region),
                    "261128 rdc: the engine-host dialog handles all five "
                    "WM_CTLCOLOR* messages");
-        TEST_CHECK(region.find("EhsDarkBrushes().HandleCtlColor(msg, reinterpret_cast<HDC>(wp))") !=
+        TEST_CHECK(region.find("EhsDarkBrushes().HandleCtlColor(msg, reinterpret_cast<HDC>(wp), reinterpret_cast<HWND>(lp))") !=
                        std::string::npos,
                    "261128 rdc: engine-host CTLCOLOR routes through its own "
                    "HandleCtlColor holder");
@@ -172,7 +172,7 @@ void TestRemainingDialogChrome() {
         TEST_CHECK(RdcAllCtlColorMessages(region),
                    "261128 rdc: the add-language dialog handles all five "
                    "WM_CTLCOLOR* messages");
-        TEST_CHECK(region.find("UldDarkBrushes().HandleCtlColor(msg, reinterpret_cast<HDC>(wp))") !=
+        TEST_CHECK(region.find("UldDarkBrushes().HandleCtlColor(msg, reinterpret_cast<HDC>(wp), reinterpret_cast<HWND>(lp))") !=
                        std::string::npos,
                    "261128 rdc: add-language CTLCOLOR routes through its own "
                    "HandleCtlColor holder");
@@ -201,7 +201,7 @@ void TestRemainingDialogChrome() {
         TEST_CHECK(RdcAllCtlColorMessages(region),
                    "261128 rdc: the manager dialog handles all five "
                    "WM_CTLCOLOR* messages");
-        TEST_CHECK(region.find("UlmDarkBrushes().HandleCtlColor(msg, reinterpret_cast<HDC>(wp))") !=
+        TEST_CHECK(region.find("UlmDarkBrushes().HandleCtlColor(msg, reinterpret_cast<HDC>(wp), reinterpret_cast<HWND>(lp))") !=
                        std::string::npos,
                    "261128 rdc: manager CTLCOLOR routes through its own "
                    "HandleCtlColor holder");
@@ -236,7 +236,7 @@ void TestRemainingDialogChrome() {
         TEST_CHECK(RdcAllCtlColorMessages(region),
                    "261128 rdc: the download dialog handles all five "
                    "WM_CTLCOLOR* messages");
-        TEST_CHECK(region.find("MdDarkBrushes().HandleCtlColor(msg, hdc)") !=
+        TEST_CHECK(region.find("MdDarkBrushes().HandleCtlColor(msg, hdc, reinterpret_cast<HWND>(lParam))") !=
                        std::string::npos,
                    "261128 rdc: download CTLCOLOR routes through its own "
                    "HandleCtlColor holder");
@@ -274,7 +274,7 @@ void TestRemainingDialogChrome() {
         TEST_CHECK(RdcAllCtlColorMessages(region),
                    "261128 rdc: the editor handles all five WM_CTLCOLOR* "
                    "messages");
-        TEST_CHECK(region.find("EditorDarkBrushes().HandleCtlColor(msg, reinterpret_cast<HDC>(wp))") !=
+        TEST_CHECK(region.find("EditorDarkBrushes().HandleCtlColor(msg, reinterpret_cast<HDC>(wp), reinterpret_cast<HWND>(lp))") !=
                        std::string::npos,
                    "261128 rdc: editor CTLCOLOR routes through its own "
                    "HandleCtlColor holder");

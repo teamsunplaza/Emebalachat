@@ -278,7 +278,7 @@ INT_PTR CALLBACK UserLanguageDialogProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp
         // layered on DarkMode_Explorer — zero owner draw, the controls stay
         // native (v6 IME/UIA preserved).
         HBRUSH brush =
-            UldDarkBrushes().HandleCtlColor(msg, reinterpret_cast<HDC>(wp));
+            UldDarkBrushes().HandleCtlColor(msg, reinterpret_cast<HDC>(wp), reinterpret_cast<HWND>(lp));
         if (brush == nullptr) {
             return FALSE;
         }

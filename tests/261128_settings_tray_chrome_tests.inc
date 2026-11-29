@@ -138,7 +138,7 @@ void TestSettingsTrayChrome() {
         TEST_CHECK(hub.find(msg) != std::string::npos,
                    std::string("261128 stc: hub handles ") + msg);
     }
-    TEST_CHECK(hub.find("HandleCtlColor(msg, reinterpret_cast<HDC>(wp))") !=
+    TEST_CHECK(hub.find("HandleCtlColor(msg, reinterpret_cast<HDC>(wp), reinterpret_cast<HWND>(lp))") !=
                    std::string::npos,
                "261128 stc: CTLCOLOR messages route through "
                "DarkDialogBrushes::HandleCtlColor");

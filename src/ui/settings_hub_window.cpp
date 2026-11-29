@@ -1870,8 +1870,7 @@ INT_PTR CALLBACK SettingsHubDialogProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         // 261128_0001: the shared dark brush set (surface_card face,
         // surface_elevated fields, theme text colors) layered on
         // DarkMode_Explorer — zero owner draw, the controls stay native.
-        HBRUSH brush =
-            HubDarkBrushes().HandleCtlColor(msg, reinterpret_cast<HDC>(wp));
+        HBRUSH brush = HubDarkBrushes().HandleCtlColor(msg, reinterpret_cast<HDC>(wp), reinterpret_cast<HWND>(lp));
         if (brush == nullptr) {
             return FALSE;
         }
@@ -2111,6 +2110,10 @@ void BuildSettingsHubTemplate(TemplateBuilder& tb) {
 
 void SetHubActions(HubActions actions) {
     settings_hub::g_actions = std::move(actions);
+}
+
+const HubActions& GetHubActions() {
+    return settings_hub::g_actions;
 }
 
 HWND CreateSettingsHubForTest(AppConfig& config, const HubRuntimeState& runtime,

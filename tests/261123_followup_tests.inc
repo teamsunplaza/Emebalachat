@@ -2,7 +2,8 @@
 // 261123_0001 (v0.10.10 rebuild-2 follow-ups): the user_gguf model-missing
 // route decision table (Bug A), the fresh-create OS-language seeding (Bug B),
 // and the i18n wiring pins for the +1 StringId UserModelLoadFailedHint plus
-// the GgufManagerTogglePolicy caption rename (Bug C). Staged as an .inc next
+// the manager action-button caption slot (Bug C; 261129_0001 renamed the slot's
+// id to GgufManagerActivateModel with caption "모델 설정"). Staged as an .inc next
 // to this runner; registered at the end of main() after
 // r4_fix_tests::R4RegisterTests(), per the end-of-file pattern.
 //
@@ -24,8 +25,9 @@
 //   (c) Test261123I18nWiringPins. StringId::UserModelLoadFailedHint resolves
 //       non-empty in every selectable locale (the R6 P5 selector-vector loop,
 //       self-scaling with the authenticity gate), and the Korean table
-//       carries the authored KO hint literal plus the renamed policy caption
-//       "로드 방식 전환". (EnumCount == 249 is already pinned at ten sites by
+//       carries the authored KO hint literal plus the renamed action-button
+//       caption (now "모델 설정" since 261129_0001). (EnumCount == 249 is
+//       already pinned at ten sites by
 //       the 261123 i18n micro-pass + Unit-C; not duplicated here.)
 //   (d) Test261123BugATwoLatchSourcePins. the Bug A two-latch WIRING pinned
 //       on src/main.cpp source text (one arm site, file-present arm,
@@ -229,9 +231,14 @@ void Test261123I18nWiringPins() {
                    L"사용자 모델을 불러오지 못했습니다. 모델 관리에서 파일과 호환성을 확인하세요.",
                "261123 C: the Korean table carries the authored KO user-model load-failure hint");
 
-    // ---- 3) The Bug C caption rename: Korean alone carries "로드 방식 전환".
-    TEST_CHECK(I18n::Get(StringId::GgufManagerTogglePolicy) == L"로드 방식 전환",
-               "261123 C: the Korean policy caption is renamed to '로드 방식 전환'");
+    // ---- 3) The Bug C caption slot. 261123_0001 renamed it to "로드 방식
+    //         전환" (residency toggle); 261129_0001 removed that toggle and the
+    //         SAME in-place slot now carries the [모델 설정] activation button
+    //         caption (id GgufManagerActivateModel — the ordinal never moved,
+    //         so every EnumCount/tail-adjacency pin below stays green).
+    TEST_CHECK(I18n::Get(StringId::GgufManagerActivateModel) == L"모델 설정",
+               "261129 C: the Korean action-button caption is '모델 설정' (the "
+               "renamed-in-place former policy-toggle slot)");
 
     I18n::SetLocale(before); // restore the shared locale state for later suites
 

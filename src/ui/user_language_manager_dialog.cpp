@@ -697,7 +697,7 @@ INT_PTR CALLBACK UserLanguageManagerDialogProc(HWND dlg, UINT msg, WPARAM wp,
         // native (v6 IME/UIA preserved; the in-flight badge stays a plain
         // static the SyncSelection text writes repaint).
         HBRUSH brush =
-            UlmDarkBrushes().HandleCtlColor(msg, reinterpret_cast<HDC>(wp));
+            UlmDarkBrushes().HandleCtlColor(msg, reinterpret_cast<HDC>(wp), reinterpret_cast<HWND>(lp));
         if (brush == nullptr) {
             return FALSE;
         }

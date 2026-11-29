@@ -401,10 +401,16 @@ enum class StringId {
     // tray entry row (wired by the integration agent), the dialog title, the
     // two fixed combo options and their per-selection description lines. The
     // remaining seven extend the gguf-model manager (resident-policy label
-    // suffixes, the policy-toggle button, and the duplicate-file warning /
+    // suffixes, the model-activation button, and the duplicate-file warning /
     // cleanup pair — {n}/{s}/{c} placeholders are the normalized stem, the
     // human size and the copy count). Appended at the tail so the EnumCount
     // completeness loop covers them automatically (157x37).
+    // 261129_0001 (urgent v0.10.11 replacement): this block's ninth slot was
+    // the [로드 방식 전환] residency-toggle button, which read as "load this
+    // model now" while it only flipped the registry eviction hint. The slot is
+    // REUSED in place (same ordinal, so every EnumCount/tail-adjacency pin and
+    // every table's positional aggregate stays aligned) for the
+    // [모델 설정] activation button, which does what the label says.
     EngineLoadSettingsMenuRow, // "번역 모델 로드 설정…" / "Translation model load settings…"
     EngineLoadSettingsTitle,   // "번역 모델 로드" / "Translation model loading"
     LoadModeOnUse,             // "사용할 때 로드 (권장)" / "Load when used (recommended)"
@@ -413,7 +419,7 @@ enum class StringId {
     LoadModeWarmupDesc,        // "번역이 바로 시작돼요. 모델이 메모리에 계속 올라가 있어요." / "Translation starts right away. The model stays in memory."
     GgufPolicySticky,          // "(상주 유지)" / "(Keep resident)"
     GgufPolicyEvict,           // "(사용 시 로드)" / "(Load on use)"
-    GgufManagerTogglePolicy,   // "로드 방식 전환" / "Load mode"
+    GgufManagerActivateModel,  // "모델 설정" / "Set model"
     GgufDuplicateWarning,      // "중복 파일: {n} {s} × {c}" / "Duplicate files: {n} {s} × {c}"
     GgufManagerDedupe,         // "중복 정리" / "Clean up duplicates"
     GgufManagerDedupeDone,     // "중복 파일을 휴지통으로 옮겼습니다." / "The duplicate files were moved to the Recycle Bin."

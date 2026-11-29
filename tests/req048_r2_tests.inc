@@ -354,7 +354,7 @@ void TestReq048R2GgufManager() {
             const WORD cdit = ReadWord(base, 8);
             TEST_CHECK(cdit == 8,
                        "REQ-060 (c): manager template emits 8 items (add-file + add-HF "
-                       "+ list + empty + rename + delete + policy + close)");
+                       "+ list + empty + rename + delete + activate + close)");
             // Expected items in emission order: id, x, y, cx, cy, title.
             const WORD kMgrStaticCls = 0x0082;
             const WORD kMgrBtnCls = 0x0080;
@@ -370,8 +370,11 @@ void TestReq048R2GgufManager() {
                  I18n::Get(StringId::GgufManagerRename)},
                 {4103, kMgrBtnCls,    76,  86, 60, 13,
                  I18n::Get(StringId::GgufManagerDelete)},
+                // 261129_0001: the slot holds [모델 설정] (id GgufManagerActivate
+                // Model), formerly the [로드 방식 전환] residency toggle — same
+                // id value 4106, same rect, new caption.
                 {4106, kMgrBtnCls,    144, 86, 62, 13,
-                 I18n::Get(StringId::GgufManagerTogglePolicy)},
+                 I18n::Get(StringId::GgufManagerActivateModel)},
                 {IDCANCEL, kMgrBtnCls, 212, 86, 62, 13,
                  I18n::Get(StringId::GgufManagerClose)},
             };
@@ -1041,11 +1044,21 @@ void TestReq060RegisteredFileGuard() {
                        "REQ-060 L-3: the cleanup reloads the live registry BEFORE "
                        "building the target set");
         }
-        // L-4: neither new diag line logs the raw model id anymore.
+        // L-4 (updated 261129_0001): the shape-only logging contract holds, and
+        // the policy-toggle line GgufManager/020 retired WITH the toggle — the
+        // manager TU now logs the activation (GgufManager/022) shape-only
+        // (id length, never content) and carries no eviction mutation at all.
         TEST_CHECK(mgr_src.find("policy toggled id=%s") == std::string::npos,
-                   "REQ-060 L-4: GgufManager/020 no longer logs the raw id");
-        TEST_CHECK(mgr_src.find("policy toggled id_len=%zu") != std::string::npos,
-                   "REQ-060 L-4: GgufManager/020 logs the id length (host/004 shape-only)");
+                   "REQ-060 L-4: the manager never logged the raw id");
+        TEST_CHECK(mgr_src.find("policy toggled id_len=%zu") == std::string::npos,
+                   "261129 L-4: GgufManager/020 retired with the residency toggle");
+        TEST_CHECK(mgr_src.find("UI/GgufManager/020") == std::string::npos,
+                   "261129 L-4: no GgufManager/020 diag code remains in the manager TU");
+        TEST_CHECK(mgr_src.find("UI/GgufManager/022: activated registered model ") !=
+                           std::string::npos &&
+                       mgr_src.find("(id_len=%zu)") != std::string::npos,
+                   "261129 L-4: the activation log stays shape-only (id length, "
+                   "host/004 contract)");
         TEST_CHECK(worker_src.find("preload kept model resident (id='%s')") ==
                        std::string::npos,
                    "REQ-060 L-4: worker/028 no longer logs the raw id");

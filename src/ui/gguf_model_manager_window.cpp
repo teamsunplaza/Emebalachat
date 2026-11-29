@@ -44,9 +44,12 @@ enum : WORD {
     // REQ-050: the top-row add methods.
     IDC_MGR_ADD_FILE,
     IDC_MGR_ADD_HF,
-    // REQ-060: the resident-policy toggle joins the action row (a template
-    // item, itemCount 7 -> 8).
-    IDC_MGR_POLICY,
+    // REQ-060: a fourth action-row button joined the template (itemCount
+    // 7 -> 8). 261129_0001 (urgent v0.10.11 replacement): the slot that
+    // [로드 방식 전환] (the residency-policy toggle) occupied is now
+    // [모델 설정], which activates the selected model exactly like the list
+    // double-click. Same id VALUE (4106), same rect, same enable gate.
+    IDC_MGR_ACTIVATE,
     // IDCANCEL doubles as the Close button (Esc == Close, Win32 default).
 };
 
@@ -196,10 +199,10 @@ void RebuildManagerList(HWND dlg, ManagerDialogState* st) {
         label += L" " + I18n::Get(ManagerPolicySuffixId(m->resource.eviction));
         // 261111_0001 U6 (v0.10.7, R1 P1-1): the ACTIVE binding is marked
         // distinctly (same "(...)" suffix grammar as the policy marker).
-        // Same predicate as the dblclk activate handler: the binding id
-        // matches AND the user_gguf route is live, so a stale id left over
-        // under another engine type never wears the marker. The REQ-060
-        // policy toggle semantics are untouched by activation.
+        // Same predicate as the activate helper (dblclk + [모델 설정]): the
+        // binding id matches AND the user_gguf route is live, so a stale id
+        // left over under another engine type never wears the marker.
+        // Activation never mutates the residency hint it sits next to.
         if (st->config && st->config->user_model_id == m->id &&
             st->config->engine_type == "user_gguf") {
             label += L" " + I18n::Get(StringId::GgufManagerActiveSuffix);
@@ -253,11 +256,12 @@ void SyncManagerActionButtons(HWND dlg, ManagerDialogState* st) {
     if (HWND b = ::GetDlgItem(dlg, IDC_MGR_DELETE)) {
         ::EnableWindow(b, enabled ? TRUE : FALSE);
     }
-    // REQ-060: the policy toggle follows the same selection gate. Deliberate
-    // distinct source text (own variable/expression): the REQ-053 pin counts
-    // the pair's exact EnableWindow call line and that count must stay two,
-    // so this button cannot share the pair's line verbatim.
-    if (HWND pb = ::GetDlgItem(dlg, IDC_MGR_POLICY)) {
+    // REQ-060 / 261129_0001: the activate button follows the same selection
+    // gate — no selection is the clear disabled state. Deliberate distinct
+    // source text (own variable/expression): the REQ-053 pin counts the pair's
+    // exact EnableWindow call line and that count must stay two, so this
+    // button cannot share the pair's line verbatim.
+    if (HWND pb = ::GetDlgItem(dlg, IDC_MGR_ACTIVATE)) {
         ::EnableWindow(pb, SelectedUserIndex(dlg, st) >= 0 ? TRUE : FALSE);
     }
 }
@@ -581,6 +585,70 @@ void ApplyDuplicateWarning(HWND dlg, ManagerDialogState* st) {
     }
 }
 
+// 261129_0001: forward declaration — the activation helper below re-selects
+// through the shared helper defined further down (same pattern as the
+// SyncManagerActionButtons forward declaration above RebuildManagerList).
+void SelectManagerRowById(HWND dlg, ManagerDialogState* st, const std::string& id);
+
+// 261129_0001 (urgent v0.10.11 replacement): the manager's ONE activation
+// path, extracted VERBATIM from the 261111_0001 U6 LBN_DBLCLK arm so the new
+// [모델 설정] action button and the list double-click cannot drift — the
+// button is the same action at the same template slot the residency toggle
+// used to occupy (that toggle mutated registry resource.eviction while
+// reading like a load action; it is removed, see IDC_MGR_ACTIVATE).
+//
+// 261111_0001 U6 (v0.10.7, R1 P1-1): LBN_DBLCLK ACTIVATES the selected
+// registered model — the missing switch among multiple user models. The
+// binding rides the EXISTING config path (user_model_id +
+// engine_type="user_gguf" + the runtime re-point); both the app (engine.cpp
+// LocalSeamRequestModelId, REQ-060) and the host (host_main.cpp
+// ResolveTranslatePin, REQ-055) read the pin LIVE per request, so the switch
+// takes effect on the next translation — no restart, NO new IPC. The binding
+// body is intentionally the same statement set as the add-pipeline reuse
+// paths (HfPreFlight / HfRegisterDownloaded / RegisterUserGgufModel §5) so
+// every route switches config identically. An already-active row re-selects
+// without re-binding. This path NEVER writes the registry and NEVER touches
+// resource.eviction — activation is a config binding, not a residency
+// mutation. (Field map for the comments above and below: the per-entry
+// residency flag is registry resource.eviction — display-only since
+// 261129_0001, with no chat-UI writer left — while the tray's "번역 모델 로드
+// 설정…" dialog edits the FAMILY load mode (engine_host.warmup,
+// load-when-used vs preload) and never that per-entry flag.)
+void ActivateSelectedUserModel(HWND dlg, ManagerDialogState* st) {
+    const int idx = SelectedUserIndex(dlg, st);
+    if (idx < 0) return;
+    const std::string id = st->user_ids[static_cast<size_t>(idx)];
+    const bool already_active =
+        st->config->user_model_id == id &&
+        st->config->engine_type == "user_gguf";
+    if (!already_active) {
+        std::string stem = id; // registry miss: the raw id never lies
+        if (const auto* m = st->registry.FindModel(id)) {
+            if (!m->files.empty()) {
+                stem = ManagerModelStem(m->files[0]);
+            }
+        }
+        st->config->SetUserModelId(id);
+        st->config->SetEngineTypeName("user_gguf");
+        st->engine->SetEngineType(EngineType::LocalLlama);
+        // REQ-051 U-2: the display stem rides the switch.
+        st->engine->SetUserModelDisplayStem(stem);
+        st->config->SaveToFile();
+        ::MessageBoxW(dlg, I18n::Get(StringId::GgufManagerActivated).c_str(),
+                      I18n::Get(StringId::GgufManagerTitle).c_str(),
+                      MB_OK | MB_ICONINFORMATION);
+        DIAG_F("UI/GgufManager/022: activated registered model "
+               "(id_len=%zu)\n", id.size());
+    }
+    RebuildManagerList(dlg, st);
+    // Re-select the activated row so the next action is obvious
+    // (V10F G3-3: the shared re-select helper, same as the rename path).
+    SelectManagerRowById(dlg, st, id);
+    // LB_SETCURSEL posts no LBN_SELCHANGE, so the explicit sync is the only
+    // re-enable here (the REQ-053 four-site pin counts this one).
+    SyncManagerActionButtons(dlg, st);
+}
+
 // V10F (261122_0002 P3-C4, G1 + G3-3): the two manager-view refresh helpers.
 //
 // RefreshManagerView is the ONE post-mutation view update: rebuild the ListBox
@@ -589,9 +657,10 @@ void ApplyDuplicateWarning(HWND dlg, ManagerDialogState* st) {
 // [Hugging Face에서 추가…] / [삭제] but left the duplicate warning showing the
 // state from dialog open, so a newly added duplicate was invisible (and a
 // dissolved group's warning stayed up with a dead [중복 정리] button). The
-// policy toggle, rename and double-click-activate paths deliberately keep the
-// rebuild-only call: they never change the registry's FILE set, so paying for
-// the duplicate scan's disk stats there would be pure I/O.
+// rename and activate paths (double-click + [모델 설정], 261129_0001)
+// deliberately keep the rebuild-only call: they never change the registry's
+// FILE set, so paying for the duplicate scan's disk stats there would be
+// pure I/O.
 //
 // SelectManagerRowById re-selects the row whose registry id is `id` after a
 // rebuild. LB_SETCURSEL posts no LBN_SELCHANGE, and every caller runs this
@@ -742,7 +811,7 @@ INT_PTR CALLBACK RenameModelProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
         // layered on DarkMode_Explorer — zero owner draw, the controls stay
         // native (v6 IME/UIA preserved).
         HBRUSH brush =
-            RenameDarkBrushes().HandleCtlColor(msg, reinterpret_cast<HDC>(wp));
+            RenameDarkBrushes().HandleCtlColor(msg, reinterpret_cast<HDC>(wp), reinterpret_cast<HWND>(lp));
         if (brush == nullptr) {
             return FALSE;
         }
@@ -1807,7 +1876,7 @@ INT_PTR CALLBACK HfAddProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
         // layered on DarkMode_Explorer — zero owner draw, the controls stay
         // native (v6 IME/UIA preserved).
         HBRUSH brush =
-            HfAddDarkBrushes().HandleCtlColor(msg, reinterpret_cast<HDC>(wp));
+            HfAddDarkBrushes().HandleCtlColor(msg, reinterpret_cast<HDC>(wp), reinterpret_cast<HWND>(lp));
         if (brush == nullptr) {
             return FALSE;
         }
@@ -1909,50 +1978,14 @@ INT_PTR CALLBACK GgufManagerProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
                 return TRUE;
             }
             // 261111_0001 U6 (v0.10.7, R1 P1-1): LBN_DBLCLK ACTIVATES the
-            // selected registered model — the missing switch among multiple
-            // user models. The binding rides the EXISTING config path
-            // (user_model_id + engine_type="user_gguf" + the runtime
-            // re-point); both the app (engine.cpp LocalSeamRequestModelId,
-            // REQ-060) and the host (host_main.cpp ResolveTranslatePin,
-            // REQ-055) read the pin LIVE per request, so the switch takes
-            // effect on the next translation — no restart, NO new IPC. The
-            // binding body is intentionally the same statement set as the
-            // add-pipeline reuse paths (HfPreFlight / HfRegisterDownloaded
-            // / RegisterUserGgufModel §5) so every route switches config
-            // identically. The REQ-060 resident-policy toggle is NOT
-            // touched. An already-active row re-selects without re-binding.
+            // selected registered model. 261129_0001: the body moved into the
+            // shared ActivateSelectedUserModel helper verbatim, because the
+            // [모델 설정] button must perform EXACTLY this action (same
+            // selection persistence, engine binding, validation, error
+            // behavior) — one implementation, two entry points, no parallel
+            // reimplementation that could drift.
             if (HIWORD(wp) == LBN_DBLCLK) {
-                const int idx = SelectedUserIndex(dlg, st);
-                if (idx < 0) return TRUE;
-                const std::string id = st->user_ids[static_cast<size_t>(idx)];
-                const bool already_active =
-                    st->config->user_model_id == id &&
-                    st->config->engine_type == "user_gguf";
-                if (!already_active) {
-                    std::string stem = id; // registry miss: the raw id never lies
-                    if (const auto* m = st->registry.FindModel(id)) {
-                        if (!m->files.empty()) {
-                            stem = ManagerModelStem(m->files[0]);
-                        }
-                    }
-                    st->config->SetUserModelId(id);
-                    st->config->SetEngineTypeName("user_gguf");
-                    st->engine->SetEngineType(EngineType::LocalLlama);
-                    // REQ-051 U-2: the display stem rides the switch.
-                    st->engine->SetUserModelDisplayStem(stem);
-                    st->config->SaveToFile();
-                    ::MessageBoxW(dlg, I18n::Get(StringId::GgufManagerActivated).c_str(),
-                                  I18n::Get(StringId::GgufManagerTitle).c_str(),
-                                  MB_OK | MB_ICONINFORMATION);
-                    DIAG_F("UI/GgufManager/022: activated registered model "
-                           "(id_len=%zu)\n", id.size());
-                }
-                RebuildManagerList(dlg, st);
-                // Re-select the activated row so the next action is obvious
-                // (V10F G3-3: the shared re-select helper, same as the policy
-                // toggle and the rename path).
-                SelectManagerRowById(dlg, st, id);
-                SyncManagerActionButtons(dlg, st);
+                ActivateSelectedUserModel(dlg, st);
                 return TRUE;
             }
             return FALSE;
@@ -2030,55 +2063,25 @@ INT_PTR CALLBACK GgufManagerProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
                    old_id.c_str());
             return TRUE;
         }
-        case IDC_MGR_POLICY: {
-            const int idx = SelectedUserIndex(dlg, st);
-            // REQ-060: defensive guard — the button is grayed unless a user
-            // row is selected, so this path is unreachable by click (bundled
-            // entries are never listed, hence never toggled).
-            if (idx < 0) return TRUE;
-            const std::string sel_id = st->user_ids[static_cast<size_t>(idx)];
-            // Mutate a COPY and persist through the same atomic write as
-            // rename/delete; adopt only on success (the state==disk
-            // invariant).
-            engine_host_registry::Registry candidate = st->registry;
-            bool found = false;
-            for (auto& m : candidate.models) {
-                if (m.id != sel_id) {
-                    continue;
-                }
-                if (m.origin == "bundled") {
-                    return TRUE; // never (defensive; the list excludes bundled)
-                }
-                m.resource.eviction =
-                    (m.resource.eviction == "sticky") ? "evict" : "sticky";
-                found = true;
-                break;
-            }
-            if (!found) {
-                return TRUE;
-            }
-            if (!WriteRegistryLoud(dlg, candidate)) {
-                return TRUE;
-            }
-            st->registry = std::move(candidate);
-            st->registry_changed = true;
-            // REQ-060: the toggle deliberately does NOT touch
-            // config.user_model_id — the engine binding stays exactly as it
-            // was; only the residency hint in the registry flips.
-            // V10F (261122_0002 P3-C4, G3-3): the rebuild re-selects row 0, so
-            // the pre-fix toggle moved the selection away from the toggled
-            // model (and the next [로드 방식 전환] click hit the wrong entry). The
-            // shared helper restores the toggled row. Deliberately rebuild-only:
-            // a policy flip never changes the store's file set, so the
-            // duplicate scan's disk stats stay off this path.
-            RebuildManagerList(dlg, st);
-            SelectManagerRowById(dlg, st, sel_id);
-            if (const auto* entry = st->registry.FindModel(sel_id)) {
-                // Shape-only (host/004 contract): the id's length, never its
-                // content, goes to the diag log.
-                DIAG_F("UI/GgufManager/020: policy toggled id_len=%zu eviction=%s\n",
-                       sel_id.size(), entry->resource.eviction.c_str());
-            }
+        case IDC_MGR_ACTIVATE: {
+            // 261129_0001 (urgent v0.10.11 replacement): [모델 설정] activates
+            // the selected model through the SAME helper the list double-click
+            // runs. The slot previously held the [로드 방식 전환] residency
+            // toggle, which flipped the registry's eviction policy between the
+            // sticky and evict legs while looking like a model-load action;
+            // that mutation is gone from this dialog entirely. Per-entry
+            // residency (the registry per-entry eviction flag) is display-only
+            // now — the row labels still show it, but no chat UI writes it.
+            // The tray's "번역 모델 로드 설정…" dialog is a DIFFERENT knob: it
+            // edits the FAMILY load mode (engine_host.warmup, load-when-used
+            // vs preload), never this per-entry eviction flag. No registry
+            // write of any kind may ever return to this branch — in particular
+            // never one that "restores" residency.
+            //
+            // Defensive guard: the button is grayed unless a user row is
+            // selected (SyncManagerActionButtons), so the click path cannot
+            // reach an unselected state; the helper re-checks it anyway.
+            ActivateSelectedUserModel(dlg, st);
             return TRUE;
         }
         case IDC_MGR_DEDUPE: {
@@ -2102,7 +2105,7 @@ INT_PTR CALLBACK GgufManagerProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
         // layered on DarkMode_Explorer — zero owner draw, the controls stay
         // native (v6 IME/UIA preserved).
         HBRUSH brush =
-            ManagerDarkBrushes().HandleCtlColor(msg, reinterpret_cast<HDC>(wp));
+            ManagerDarkBrushes().HandleCtlColor(msg, reinterpret_cast<HDC>(wp), reinterpret_cast<HWND>(lp));
         if (brush == nullptr) {
             return FALSE;
         }
@@ -2628,10 +2631,12 @@ bool HfResolveFilename(std::string_view url, std::string* out_filename) {
 // precedent). itemCount must match the AddItem calls below. REQ-050 added the
 // top-row add-method buttons ([파일에서 추가…] / [Hugging Face에서 추가…]) and
 // shifted the list + action row down by 16 DLU; REQ-060 widened the shell
-// 242 -> 284 DLU (room for the fourth action button) and added the
-// [로드 방식 전환] button to the action row:
+// 242 -> 284 DLU (room for the fourth action button) and added a fourth button
+// to the action row. 261129_0001 repurposed that fourth slot (id 4106, rect
+// 144,86,62,13) from the [로드 방식 전환] residency toggle to [모델 설정],
+// which activates the selected model exactly like the list double-click:
 //   add-file + add-HF + list + empty placeholder + Rename + Delete +
-//   Policy(REQ-060) + Close(IDCANCEL) = 8.
+//   Activate(261129_0001) + Close(IDCANCEL) = 8.
 void BuildGgufManagerTemplate(TemplateBuilder& tb) {
     const DWORD LBX = WS_CHILD | WS_VISIBLE | WS_BORDER | WS_TABSTOP |
                       WS_VSCROLL | LBS_NOTIFY;
@@ -2653,14 +2658,15 @@ void BuildGgufManagerTemplate(TemplateBuilder& tb) {
     tb.AddItem(LBL, 8, 22, 226, 58, IDC_MGR_EMPTY, STATIC_CLS,
                I18n::Get(StringId::GgufManagerEmpty));
     // REQ-060: the action row now carries four buttons (shell widened to
-    // 284 DLU): Rename / Delete keep their widths, the policy toggle joins
-    // at x=144, and Close slides right to x=212.
+    // 284 DLU): Rename / Delete keep their widths, the activate button owns
+    // x=144 (the slot the residency toggle used), and Close slides right to
+    // x=212.
     tb.AddItem(BTN, 8, 86, 60, 13, IDC_MGR_RENAME, BTN_CLS,
                I18n::Get(StringId::GgufManagerRename));
     tb.AddItem(BTN, 76, 86, 60, 13, IDC_MGR_DELETE, BTN_CLS,
                I18n::Get(StringId::GgufManagerDelete));
-    tb.AddItem(BTN, 144, 86, 62, 13, IDC_MGR_POLICY, BTN_CLS,
-               I18n::Get(StringId::GgufManagerTogglePolicy));
+    tb.AddItem(BTN, 144, 86, 62, 13, IDC_MGR_ACTIVATE, BTN_CLS,
+               I18n::Get(StringId::GgufManagerActivateModel));
     // Close doubles as IDCANCEL so Esc dismisses the dialog (Win32 default).
     tb.AddItem(BTN, 212, 86, 62, 13, IDCANCEL, BTN_CLS,
                I18n::Get(StringId::GgufManagerClose));
@@ -2676,9 +2682,10 @@ bool ShowGgufModelManagerDialog(HWND parent, AppConfig& config,
 
     const std::wstring title = I18n::Get(StringId::GgufManagerTitle);
     TemplateBuilder tb;
-    // REQ-060: 284x112 shell, 8 items — the IDC_MGR_POLICY button joined the
+    // REQ-060: 284x112 shell, 8 items — the fourth action button joined the
     // 7-item REQ-050 template (widened so the action row carries four
-    // buttons without label clipping).
+    // buttons without label clipping). 261129_0001: that slot is now the
+    // IDC_MGR_ACTIVATE button, still 8 items.
     tb.Begin(title, 284, 112, /*itemCount=*/8);
     BuildGgufManagerTemplate(tb);
 

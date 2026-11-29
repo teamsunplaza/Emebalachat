@@ -145,8 +145,7 @@ INT_PTR CALLBACK EngineHostSettingsProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp
         // (surface_card face, surface_elevated fields, theme text colors)
         // layered on DarkMode_Explorer — zero owner draw, the controls stay
         // native (v6 IME/UIA preserved).
-        HBRUSH brush =
-            EhsDarkBrushes().HandleCtlColor(msg, reinterpret_cast<HDC>(wp));
+        HBRUSH brush = EhsDarkBrushes().HandleCtlColor(msg, reinterpret_cast<HDC>(wp), reinterpret_cast<HWND>(lp));
         if (brush == nullptr) {
             return FALSE;
         }

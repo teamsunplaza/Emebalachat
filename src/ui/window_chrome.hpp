@@ -274,7 +274,90 @@ struct DarkDialogBrushes {
     // for an unhandled message, so the caller keeps default processing).
     // A null dc is tolerated (headless smoke): the brush is still returned,
     // only the text/bk color calls are skipped.
+    //
+    // 261129_0001 (native-color fix): the two-argument form is kept for
+    // source compatibility; every wired dialog proc passes the CONTROL hwnd
+    // (the WM_CTLCOLOR* lParam) so the child-aware answers below can run.
+    // Measured 261129 (hidden real-hub + synthetic captures, Win11 26200).
+    // The WCAG figures below come from designer-report-visual-final.md, whose
+    // SHOWN private-desktop captures are the authority. An earlier never-shown
+    // memory-DC route reported a much weaker pairing for the same combos; that
+    // route carries no closed-text pixels at all (its memory-DC capture is a
+    // flat unpainted-sentinel + arrow stub, and its in-dialog capture is a dark
+    // interior + white frame), so its figure measured capture stubs rather than
+    // rendered text. The shown captures supersede it: the combo defect is a
+    // system-palette mismatch, not a measured low ratio.
+    //   * disabled EDIT text is COLOR_GRAYTEXT-hardwired (SetTextColor is
+    //     ignored) — flipping the FACE to the classic button face keeps the
+    //     native graytext pair readable: verified 4.54:1 for #6D6D6D on
+    //     #F0F0F0 (designer F8). The pre-fix dark-on-dark blend is ~1.2:1,
+    //     measured 1.19-1.32 on the three theme cards and pinned <1.6:1 by the
+    //     suite baseline;
+    //   * the classic ComboBox closed display paints the CTLCOLOR answer's
+    //     brush+text, so it gets the system window-face/window-text pair
+    //     (COLOR_WINDOWTEXT, so a High Contrast palette is honoured): 21:1 on
+    //     the default palette (designer §6), replacing the pre-fix mismatched
+    //     palette pair measured 6.19:1 (#5E6064 on #FDFDFD, designer F3);
+    //   * classic push/check/radio labels are painted by the CLASSIC theme
+    //     itself (UsesClassicDialogTheme put them on the standard theme);
+    //     WM_CTLCOLORBTN is honoured only for owner-drawn buttons, a class the
+    //     push-only branch-(c) test excludes, so branch (c) never moves a
+    //     native push pixel.
+    // Statics, enabled edits, read-only edits and listboxes keep the
+    // original token answers below (measured readable before and after).
     HBRUSH HandleCtlColor(UINT msg, HDC dc) const {
+        return HandleCtlColor(msg, dc, nullptr);
+    }
+
+    HBRUSH HandleCtlColor(UINT msg, HDC dc, HWND ctl) const {
+        if (ctl != nullptr) {
+            wchar_t cls[32] = {};
+            ::GetClassNameW(ctl, cls, 31);
+            const LONG style = ::GetWindowLongW(ctl, GWL_STYLE);
+            const bool is_edit = ::lstrcmpiW(cls, L"Edit") == 0;
+            const bool is_combo = ::lstrcmpiW(cls, L"ComboBox") == 0;
+            const bool is_button = ::lstrcmpiW(cls, L"Button") == 0;
+            const LONG btype = style & 0x0F;
+            const bool is_push = is_button &&
+                                 (btype == BS_PUSHBUTTON ||
+                                  btype == BS_DEFPUSHBUTTON);
+            // (a) disabled EDIT: graytext-hardwired text => light face.
+            if (is_edit && (style & WS_DISABLED) != 0) {
+                if (dc != nullptr) {
+                    ::SetTextColor(dc, ::GetSysColor(COLOR_GRAYTEXT));
+                    ::SetBkColor(dc, ::GetSysColor(COLOR_BTNFACE));
+                }
+                return ::GetSysColorBrush(COLOR_BTNFACE);
+            }
+            // (b) classic ComboBox closed display: window face + system
+            // window text (the pair the classic combo paints from this
+            // answer; COLOR_WINDOWTEXT keeps a High Contrast palette
+            // honoured instead of hard-coding near-black).
+            if (is_combo &&
+                (msg == WM_CTLCOLOREDIT || msg == WM_CTLCOLORSTATIC)) {
+                if (dc != nullptr) {
+                    ::SetTextColor(dc, ::GetSysColor(COLOR_WINDOWTEXT));
+                    ::SetBkColor(dc, ::GetSysColor(COLOR_WINDOW));
+                }
+                return ::GetSysColorBrush(COLOR_WINDOW);
+            }
+            // (c) classic push label: an INERT DC-color set for native push
+            // buttons. WM_CTLCOLORBTN is honoured ONLY for owner-drawn
+            // buttons, so on a BS_PUSHBUTTON/BS_DEFPUSHBUTTON these calls set
+            // the DC but do NOT move a pixel, and the branch is kept purely
+            // because it is harmless DC hygiene. It is NOT an owner-draw
+            // defense: BS_OWNERDRAW (0x0B) fails the push-only is_push test,
+            // so a real owner-draw button never reaches branch (c) and takes
+            // the switch's dlg-brush answer instead. The push/check/radio
+            // legibility comes from the classic theme's own label paint (the
+            // UsesClassicDialogTheme carve-out). Do not "fix" contrast here.
+            if (is_push && msg == WM_CTLCOLORBTN && dc != nullptr) {
+                ::SetTextColor(dc, (style & WS_DISABLED) != 0
+                                       ? ::GetSysColor(COLOR_GRAYTEXT)
+                                       : ::GetSysColor(COLOR_BTNTEXT));
+                ::SetBkColor(dc, ::GetSysColor(COLOR_BTNFACE));
+            }
+        }
         switch (msg) {
         case WM_CTLCOLORDLG:
             return dlg;
@@ -285,8 +368,14 @@ struct DarkDialogBrushes {
             }
             return dlg;
         case WM_CTLCOLORBTN:
-            // Push buttons/check boxes/radios keep v6 DarkMode_Explorer text;
-            // only the parent-face brush is supplied (transparency seam).
+            // BUTTON-family children are on the classic theme (see
+            // UsesClassicDialogTheme); WM_CTLCOLORBTN is honoured only for
+            // owner-drawn buttons, so this answer does NOT own push/check/
+            // radio label pixels. It supplies the parent-face brush for the
+            // transparency seam. Branch (c) above is inert push-button DC
+            // hygiene, not an owner-draw defense: BS_OWNERDRAW fails its
+            // push-only class test, so an owner-drawn button arrives here and
+            // takes this dlg answer with no DC text colors set.
             return dlg;
         case WM_CTLCOLOREDIT:
         case WM_CTLCOLORLISTBOX:
@@ -323,6 +412,37 @@ inline bool ApplyDialogDarkChrome(HWND hwnd, COLORREF caption_color,
 // children including dark Explorer edit/list themes"): the dialog root plus
 // each child (edits, listboxes, combos, the runtime tab strip). EnumChild-
 // Windows is fail-soft per window — one failure never aborts the walk.
+//
+// 261129_0001 (native-color fix, measured on Win11 26200): BUTTON-family
+// (push/defpush/checkbox/radio) and COMBOBOX children are put on the STANDARD
+// (classic) theme instead — DarkMode_Explorer left AUTORADIO/AUTOCHECK labels
+// black-on-dark, and on the closed dropdown-list combo it paired a light
+// face-group with a dark-variant ink group that the shown private-desktop
+// capture measured at 6.19:1 (#5E6064 on #FDFDFD, designer-report-visual-
+// final.md F3). An earlier never-shown memory-DC route reported that same
+// combo as a near-invisible pairing; the shown captures supersede it (that
+// route carries no closed-text pixels), so the defect is described as a
+// system-palette MISMATCH, not as a measured low ratio.
+// Classic rendering + the child-aware DarkDialogBrushes answers own those
+// colors end-to-end (measured: radio labels light, checkbox glyph visible,
+// combo pair 21:1 on the default system palette). Everything else (dialog
+// root, edits, listboxes, the tab strip) is unchanged.
+inline bool UsesClassicDialogTheme(HWND hwnd) {
+    wchar_t cls[32] = {};
+    if (::GetClassNameW(hwnd, cls, 31) <= 0) {
+        return false;
+    }
+    if (::lstrcmpiW(cls, L"ComboBox") == 0) {
+        return true;
+    }
+    if (::lstrcmpiW(cls, L"Button") == 0) {
+        const LONG type = ::GetWindowLongW(hwnd, GWL_STYLE) & 0x0F;
+        return type == BS_PUSHBUTTON || type == BS_DEFPUSHBUTTON ||
+               type == BS_AUTOCHECKBOX || type == BS_AUTORADIOBUTTON;
+    }
+    return false;
+}
+
 inline void ApplyDarkExplorerThemeTree(HWND root) {
     if (root == nullptr) {
         return;
@@ -336,7 +456,11 @@ inline void ApplyDarkExplorerThemeTree(HWND root) {
         root,
         [](HWND hwnd, LPARAM lp) -> BOOL {
             (void)lp;
-            ApplyDarkExplorerTheme(hwnd);
+            if (UsesClassicDialogTheme(hwnd)) {
+                ::SetWindowTheme(hwnd, L"", L"");
+            } else {
+                ApplyDarkExplorerTheme(hwnd);
+            }
             return TRUE;
         },
         reinterpret_cast<LPARAM>(&ctx));
