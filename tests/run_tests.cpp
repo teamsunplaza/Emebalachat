@@ -5162,8 +5162,13 @@ void TestDpiMixedScaling() {
     RECT rc = {};
     ::GetWindowRect(icon.GetHwnd(), &rc);
     const int w = rc.right - rc.left;
-    const int expected = ScaleDipsToPixels(32, dpi_primary);
-    TEST_CHECK(w == expected, "R15: shown icon window is 32-DIP scaled to the monitor's physical px");
+    // 261128_0001: the window edge is the pill + the reserved 2*kShadowPadDip
+    // shadow halo (designer-report.md §3, badge-drag unit) — the product
+    // geometry is intentional, so the pin measures the PADDED extent.
+    const int expected =
+        ScaleDipsToPixels(DragIconWindow::kSize + 2 * DragIconWindow::kShadowPadDip,
+                          dpi_primary);
+    TEST_CHECK(w == expected, "R15: shown icon window is (kSize + 2*kShadowPadDip) DIP scaled to the monitor's physical px");
     icon.Destroy();
 
     FloatingBadge badge;
@@ -5171,7 +5176,12 @@ void TestDpiMixedScaling() {
     RECT brc = {};
     ::GetWindowRect(badge.GetHwnd(), &brc);
     const int bh = brc.bottom - brc.top;
-    TEST_CHECK(bh == ScaleDipsToPixels(38, dpi_primary), "R15: badge height 38-DIP scaled to physical px");
+    // 261128_0001: same padded-extent contract as the drag icon above — the
+    // window is (kHeight + 2*kShadowPadDip) = 38 + 16 = 54 DIP tall (shadow
+    // halo, designer-report.md §3; the badge constants are private, so the
+    // summed value is spelled out).
+    TEST_CHECK(bh == ScaleDipsToPixels(54, dpi_primary),
+               "R15: badge height is (kHeight + 2*kShadowPadDip = 54) DIP scaled to physical px");
     badge.Destroy();
 
     if (g_failed_count == failures_before) {
@@ -5180,6 +5190,162 @@ void TestDpiMixedScaling() {
         std::cout << "[FAIL] REQ-R15 Mixed-DPI scaling tests: " << (g_failed_count - failures_before) << " check(s) failed." << std::endl;
     }
 }
+
+// 261128_0001 fix round 1 (rows R1-04 / R1-05): NON-VACUOUS geometry pins on
+// the badge's committed layout. The shadow-halo defect was a WIDTH-only double
+// count (needed_width AND PhysW each added 2*kShadowPadDip), which no existing
+// pin could see: the R15 suite measures the HEIGHT axis and the P3-C2 live leg
+// only asserts monotonicity. These checks read the geometry snapshot Render()
+// actually publishes (GetGeometry) plus the real window rect, so:
+//   * the halo is counted EXACTLY ONCE per axis (window DIP width == pill
+//     width + 2*pad and the physical width == Scale(window DIP width));
+//   * both horizontal halo rings measure exactly the pad (a dead-center pill),
+//     which is precisely what the pre-fix 8-vs-24 asymmetry violated;
+//   * the mini-tag chip sits inside the pill and its label shares the chip's
+//     vertical center (R1-05: the label band was kHeight at Y = 0, putting the
+//     ink center 8 DIP above the chip center);
+//   * a badge whose Render() produced nothing CANNOT pass: the snapshot's
+//     window_dip_width is asserted non-zero before any geometric comparison,
+//     so the default-constructed zeros can never satisfy the suite vacuously.
+static void TestBadgeHaloGeometryPins() {
+    std::cout << "[RUN] Testing R1-04/R1-05 badge halo geometry pins..." << std::endl;
+    const int failures_before = g_failed_count;
+
+    // The published DIP constants are the reference the snapshot is compared
+    // against (FloatingBadge's kShadowPadDip/kHeight are private), so the pin
+    // re-reads badge.hpp as text: a constant change without a test change
+    // trips here instead of silently moving the window.
+    std::string badge_h;
+    {
+        const auto path = ResolveRepoFile(L"src\\ui\\badge.hpp");
+        std::ifstream f(path, std::ios::binary);
+        badge_h.assign((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    }
+    TEST_CHECK(badge_h.find("static constexpr int kShadowPadDip = 8;") != std::string::npos,
+               "R1-04 pin: the halo pad is the 8 DIP the designer table specifies");
+    TEST_CHECK(badge_h.find("static constexpr int kHeight = 38;") != std::string::npos,
+               "R1-05 pin: the pill band height is 38 DIP");
+
+    std::string badge_c;
+    {
+        const auto path = ResolveRepoFile(L"src\\ui\\badge.cpp");
+        std::ifstream f(path, std::ios::binary);
+        badge_c.assign((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    }
+    if (!badge_c.empty()) {
+        const std::string padded = "(sidePadding * 2.0f))) +";
+        const size_t at = badge_c.find(padded);
+        TEST_CHECK(at != std::string::npos, "R1-04 pin: the needed_width expression is locatable");
+        if (at != std::string::npos) {
+            const std::string tail = badge_c.substr(at, 120);
+            TEST_CHECK(tail.find("2 * kShadowPadDip") != std::string::npos,
+                       "R1-04 pin: needed_width reserves the halo exactly once");
+            TEST_CHECK(tail.find("2 * kShadowPadDip + 2 * kShadowPadDip") == std::string::npos,
+                       "R1-04 pin: needed_width does not add the halo twice itself");
+        }
+        TEST_CHECK(badge_c.find("ScaleDipsToPixels(current_width_, dpi_)") != std::string::npos,
+                   "R1-04 pin: PhysW() scales the window DIP width WITHOUT re-padding");
+        TEST_CHECK(badge_c.find("current_width_ + 2 * kShadowPadDip, dpi_") == std::string::npos,
+                   "R1-04 pin: the double-count form is gone from the width axis");
+        // The height axis is unchanged: kHeight is the UNPADDED pill height and
+        // PhysH adds the pad once (the mirror the width axis now follows).
+        TEST_CHECK(badge_c.find("kHeight + 2 * kShadowPadDip, dpi_") != std::string::npos,
+                   "R1-04 pin: the height axis keeps its single halo count");
+    }
+
+    // --- live: render a real badge and read the committed geometry ---------
+    HINSTANCE hInst = ::GetModuleHandleW(nullptr);
+    FloatingBadge badge;
+    if (!badge.Create(hInst, L"KO", L"EN", 120, 120)) {
+        std::cout << "[SKIP] R1-04/R1-05: the layered badge could not be created in this "
+                     "session; the live geometry leg was skipped." << std::endl;
+        if (g_failed_count == failures_before) {
+            std::cout << "[PASS] R1-04/R1-05 badge halo geometry pins completed." << std::endl;
+        } else {
+            std::cout << "[FAIL] R1-04/R1-05 badge halo geometry pins: "
+                      << (g_failed_count - failures_before) << " check(s) failed." << std::endl;
+        }
+        return;
+    }
+
+    const BadgeGeometry g0 = badge.GetGeometry();
+    TEST_CHECK(g0.window_dip_width > 0,
+               "R1-04 pin: the geometry snapshot is NON-VACUOUS (Render() ran)");
+    TEST_CHECK(g0.shadow_pad_dip == 8 && g0.window_dip_height == 54,
+               "R1-04 pin: the snapshot carries the 8 DIP pad and the 54 DIP window height");
+
+    // (1) the halo is counted once on the width axis: both rings are the pad
+    //     plus the 0.5 DIP hairline inset the card rect carries.
+    const float left_ring = g0.pill_left;
+    const float right_ring = static_cast<float>(g0.window_dip_width) - g0.pill_right;
+    // The pill card is drawn 0.5 DIP inside its padded band (the hairline
+    // stroke stays on a half-pixel), so each ring measures pad + 0.5.
+    TEST_CHECK(std::abs(left_ring - 8.5f) < 0.01f && std::abs(right_ring - 8.5f) < 0.01f,
+               "R1-04 pin: BOTH horizontal halo rings measure the pad + hairline inset");
+    TEST_CHECK(std::abs(left_ring - right_ring) < 0.01f,
+               "R1-04 pin: the halo is EXACTLY symmetric (the 8.5-vs-24.5 asymmetry is gone)");
+    TEST_CHECK(badge.GetCurrentWidth() == g0.window_dip_width,
+               "R1-04 pin: current_width_ IS the window DIP width (single count)");
+    TEST_CHECK(g0.pill_left >= 8.0f &&
+                   g0.pill_right <= static_cast<float>(g0.window_dip_width) - 7.9f,
+               "R1-04 pin: the pill card is inset from the DIB edge on both sides (no clip)");
+
+    // (2) the window's PHYSICAL width equals Scale(window DIP width); the old
+    //     second count showed up here as a 16-DIP excess.
+    {
+        RECT rc = {};
+        ::GetWindowRect(badge.GetHwnd(), &rc);
+        const int phys_w = rc.right - rc.left;
+        const int phys_h = rc.bottom - rc.top;
+        const UINT dpi = emebalachat::ui::WindowDpi(badge.GetHwnd());
+        TEST_CHECK(phys_w == emebalachat::ui::ScaleDipsToPixels(g0.window_dip_width, dpi),
+                   "R1-04 pin: the layered window width is (pill + 2*pad) DIP at the monitor DPI");
+        TEST_CHECK(phys_h == emebalachat::ui::ScaleDipsToPixels(g0.window_dip_height, dpi),
+                   "R1-04 pin: the window height keeps its single-count contract (54 DIP)");
+        TEST_CHECK(phys_w > 0 && phys_h > 0, "R1-04 pin: the window extents are real");
+    }
+
+    // (3) the label stays dead-center in the pill (the pre-existing contract,
+    //     now pinned numerically instead of by comment).
+    {
+        const float label_center = g0.label_text_top + 19.0f; // kHeight/2, CENTER align
+        const float pill_center = (g0.pill_top + g0.pill_bottom) / 2.0f;
+        TEST_CHECK(std::abs(label_center - pill_center) < 0.01f,
+                   "R1-05 pin: the label text shares the pill's vertical center");
+    }
+
+    // (4) R1-05 with a chip: force the mini-tag and re-read.
+    badge.SetEngineTag(L"G");
+    const BadgeGeometry g = badge.GetGeometry();
+    TEST_CHECK(g.has_tag, "R1-05 pin: the engine tag publishes chip geometry");
+    TEST_CHECK(g.tag_band_height > 0.0f && g.tag_band_height < (g.pill_bottom - g.pill_top),
+               "R1-05 pin: the chip label is measured in the CHIP band, not the pill band");
+    {
+        const float chip_center = (g.tag_top + g.tag_bottom) / 2.0f;
+        const float chip_text_center = g.tag_text_top + g.tag_band_height / 2.0f;
+        TEST_CHECK(std::abs(chip_center - chip_text_center) < 0.01f,
+                   "R1-05 pin: the chip label is vertically centered IN the chip");
+        // The fixed defect was exactly the 8 DIP pad; a 2 DIP tolerance keeps
+        // band rounding out while rejecting that regression.
+        TEST_CHECK(std::abs(chip_center - (g.label_text_top + 19.0f)) < 2.0f,
+                   "R1-05 pin: the chip center sits on the pill center, not 8 DIP off it");
+    }
+    TEST_CHECK(g.tag_left >= g.pill_left && g.tag_right <= g.pill_right,
+               "R1-05 pin: the chip is inside the pill card (halo-inset) on x");
+    TEST_CHECK(std::abs(g.pill_left - (static_cast<float>(g.window_dip_width) - g.pill_right)) <
+                   0.01f,
+               "R1-04 pin: the halo stays exactly symmetric while the chip is shown");
+
+    badge.Destroy();
+
+    if (g_failed_count == failures_before) {
+        std::cout << "[PASS] R1-04/R1-05 badge halo geometry pins passed." << std::endl;
+    } else {
+        std::cout << "[FAIL] R1-04/R1-05 badge halo geometry pins: "
+                  << (g_failed_count - failures_before) << " check(s) failed." << std::endl;
+    }
+}
+
 
 // 261029_0001 U-I (R1-21, env research F4): a monitor unplug / dock undock must
 // not strand the floating badge off-screen until the app restarts. The pure
@@ -6161,9 +6327,10 @@ void TestBatch2VersionScrollAbout() {
 
     // ---- 1. REQ-006: version plumbing exposes exactly PROJECT_VERSION ----
     // v0.10.10 release (261122): pins track the CMake project() bump
-    // 0.10.9 -> 0.10.10 (the single source of truth per REQ-006).
-    TEST_CHECK(kAppVersionW == L"0.10.10", "REQ-006: kAppVersionW is 0.10.10 (CMake definition or fallback)");
-    TEST_CHECK(kAppVersionA == "0.10.10", "REQ-006: ASCII version is 0.10.10");
+    // 0.10.9 -> 0.10.10; v0.10.11 (261128_0001): 0.10.10 -> 0.10.11 (the
+    // single source of truth per REQ-006).
+    TEST_CHECK(kAppVersionW == L"0.10.11", "REQ-006: kAppVersionW is 0.10.11 (CMake definition or fallback)");
+    TEST_CHECK(kAppVersionA == "0.10.11", "REQ-006: ASCII version is 0.10.11");
     TEST_CHECK(kAppNameW == L"Emebala Chat", "REQ-004: display-name constant is rebranded");
 
     // ---- 2. REQ-002: pure scroll math, all DIP (plan §2.1 edge cases) ----
@@ -6283,8 +6450,11 @@ void TestBatch2VersionScrollAbout() {
     ::GetWindowRect(about.GetHwnd(), &ar);
     const int aw = ar.right - ar.left;
     const UINT adpi = emebalachat::ui::WindowDpi(about.GetHwnd());
-    TEST_CHECK(aw == emebalachat::ui::ScaleDipsToPixels(440, adpi),
-               "REQ-005/R15: About width 440 DIP scales to the monitor DPI");
+    // 261128_0001: the window is the logical 440 DIP card PLUS the 2x8 DIP
+    // transparent shadow halo (kShadowPadDip in about_window.cpp), so the
+    // physical width tracks 456 DIP; the card layout stays 440x625.
+    TEST_CHECK(aw == emebalachat::ui::ScaleDipsToPixels(440 + 2 * 8, adpi),
+               "REQ-005/R15: About width 440+16 DIP (card + shadow halo) scales to the monitor DPI");
 
     // D1 (debug report T3): WM_DPICHANGED handler smoke. No real DPI change
     // is injectable here, so the message is sent directly to the GUI-thread
@@ -6296,7 +6466,9 @@ void TestBatch2VersionScrollAbout() {
     // tooltip carries the identical handler; one smoke pins the pattern.
     // NOTE (REQ-UC + CEO regression fix 260930_0004): the card hosts the
     // REQ-UC brand chrome, the restored intro, and the footer; the height
-    // expectation tracks the 625 DIP constant (width stays 440).
+    // expectation tracks the 625 DIP constant (width stays 440). 261128_0001:
+    // both extents now include the 2x8 DIP shadow halo (the window is the
+    // card plus the transparent ring), i.e. 456x641 DIP.
     {
         RECT cur = {};
         ::GetWindowRect(about.GetHwnd(), &cur);
@@ -6312,10 +6484,10 @@ void TestBatch2VersionScrollAbout() {
         TEST_CHECK(after.left == suggested.left && after.top == suggested.top,
                    "D1: About repositions to the suggested rect origin");
         TEST_CHECK(after.right - after.left ==
-                       emebalachat::ui::ScaleDipsToPixels(440, cur_dpi) &&
+                       emebalachat::ui::ScaleDipsToPixels(440 + 2 * 8, cur_dpi) &&
                        after.bottom - after.top ==
-                       emebalachat::ui::ScaleDipsToPixels(625, cur_dpi),
-                   "D1: About keeps DIP-scaled physical extents after the change");
+                       emebalachat::ui::ScaleDipsToPixels(625 + 2 * 8, cur_dpi),
+                   "D1: About keeps DIP-scaled physical extents (card + halo) after the change");
         TEST_CHECK(about.IsVisible(), "D1: About stays visible across the DPI change");
     }
 
@@ -18325,7 +18497,12 @@ struct Req044LstrMirror {
     // model_load_failed_body) take the struct slots right AFTER
     // settings_local_context and right BEFORE language_search_auto_chip
     // (249 -> 251), same Get() switch mapping rule.
-    const wchar_t* f[251];
+    // 261128_0001 fix-r1-remaining: 270 -> 274 (the 2 destructive confirm
+    // bodies + the 2 hotkey re-apply failure strings, inserted ahead of the
+    // AUTO chip).
+    // 261128_0001 final-completion: 274 -> 275 (the 1 config save-failure
+    // caption, inserted ahead of the AUTO chip).
+    const wchar_t* f[275];
 };
 
 } // namespace
@@ -18338,21 +18515,21 @@ void TestReq044I18nFieldOrder() {
     static_assert(sizeof(Req044LstrMirror) % sizeof(const wchar_t*) == 0,
                   "REQ-044: Req044LstrMirror must be an array of uniform pointers");
     constexpr std::size_t kExpectedFieldCount =
-        sizeof(Req044LstrMirror) / sizeof(const wchar_t*);   // == 251
-    static_assert(kExpectedFieldCount == 251,
-                   "REQ-044/045/047/048/050/051/UC/MD/REQ-060/v0.10.5-theme/261108_0002-WS3/261116_0003-P5/P6a/P7/P9b-1/P9b3U5/P9c1b/261121_0001-U-C/261121_0002/261122_0001-BU2/261122_0002-P2/261122_0002-P3/261122_0002-P3MP/261123_0001/261123_0001-Ctx/261124_0001: LocalizedStrings field count changed - "
-                   "update the i18n.cpp X-macro list, the 37 language tables, AND this mirror");
+        sizeof(Req044LstrMirror) / sizeof(const wchar_t*);   // == 275
+    static_assert(kExpectedFieldCount == 275,
+                   "REQ-044/045/047/048/050/051/UC/MD/REQ-060/v0.10.5-theme/261108_0002-WS3/261116_0003-P5/P6a/P7/P9b-1/P9b3U5/P9c1b/261121_0001-U-C/261121_0002/261122_0001-BU2/261122_0002-P2/261122_0002-P3/261122_0002-P3MP/261123_0001/261123_0001-Ctx/261124_0001/261128_0001-sampling-i18n/261128_0001-fix-r1-remaining: LocalizedStrings field count changed - "
+                   "update the i18n.cpp X-macro list, the 89 locale tables, AND this mirror");
     // Read through a volatile so the runtime TEST_CHECK is a genuine runtime
     // comparison (avoids C4127 "conditional expression is constant" under /W4).
     // The static_assert above remains the compile-time guard; these two are the
     // runtime record that the count held.
     volatile std::size_t observed_field_count = kExpectedFieldCount;
     volatile int observed_enum_count = static_cast<int>(StringId::EnumCount);
-    TEST_CHECK(observed_field_count == 251,
-                "REQ-044/045/047/048/050/051/UC/MD/REQ-060/v0.10.5-theme/261108_0002-WS3/261111_0001-U6/261116_0003-P5/261116_0003-P6a/261116_0003-P7/261116_0003-P9b-1/261116_0003-P9b3U5/261116_0003-P9c1b/261121_0001-U-C/261121_0002/261122_0001-BU2/261122_0002-P2/261122_0002-P3/261122_0002-P3MP/261123_0001/261123_0001-Ctx/261124_0001: LocalizedStrings field count is 251 "
+    TEST_CHECK(observed_field_count == 275,
+                "REQ-044/045/047/048/050/051/UC/MD/REQ-060/v0.10.5-theme/261108_0002-WS3/261111_0001-U6/261116_0003-P5/261116_0003-P6a/261116_0003-P7/261116_0003-P9b-1/261116_0003-P9b3U5/261116_0003-P9c1b/261121_0001-U-C/261121_0002/261122_0001-BU2/261122_0002-P2/261122_0002-P3/261122_0002-P3MP/261123_0001/261123_0001-Ctx/261124_0001/261128_0001-sampling-i18n/261128_0001-fix-r1-remaining/261128_0001-final-completion: LocalizedStrings field count is 275 "
                 "(the real sizeof-vs-EnumCount assert lives in i18n.cpp; this is the mirror record)");
-    TEST_CHECK(observed_enum_count == 251,
-                "REQ-044/045/047/048/050/051/UC/MD/REQ-060/v0.10.5-theme/261108_0002-WS3/261111_0001-U6/261116_0003-P5/261116_0003-P6a/261116_0003-P7/261116_0003-P9b-1/261116_0003-P9b3U5/261116_0003-P9c1b/261121_0001-U-C/261121_0002/261122_0001-BU2/261122_0002-P2/261122_0002-P3/261122_0002-P3MP/261123_0001/261123_0001-Ctx/261124_0001: StringId::EnumCount is 251 (struct fields == switch cases; 156 X-macro + 4 theme + 5 WS3 back-translation ids + 3 user-model ids + 2 language-picker ids + 1 P6a flat-menu search-row id + 1 P7 picker engine-chip count id + 23 P9b-1 user-language surface ids + 2 P9c-1b OpenAI declaration checklist ids + 1 P9b-3 U5 picker AUTO chip id + the 4 261121_0001 U-C ids - the 1 dead 261121_0002 SEC-M1 translate_truncated_notice id + the 5 261121_0002 progress/cancel ids + the 6 261122_0001 B-U2 OpenAI profile ids + the 8 261122_0002 Phase-2 translation-card editor ids + the 7 261122_0002 Phase-3 settings-window redesign ids + the 19 261122_0002 Phase-3 micro-pass strings + the 1 261123_0001 user-model load-failure hint id + the 1 261123_0001 Unit-C local-context checkbox id + the 2 261124_0001 model-load-failed ids)");
+    TEST_CHECK(observed_enum_count == 275,
+                "REQ-044/045/047/048/050/051/UC/MD/REQ-060/v0.10.5-theme/261108_0002-WS3/261111_0001-U6/261116_0003-P5/261116_0003-P6a/261116_0003-P7/261116_0003-P9b-1/261116_0003-P9b3U5/261116_0003-P9c1b/261121_0001-U-C/261121_0002/261122_0001-BU2/261122_0002-P2/261122_0002-P3/261122_0002-P3MP/261123_0001/261123_0001-Ctx/261124_0001/261128_0001-sampling-i18n/261128_0001-fix-r1/261128_0001-fix-r1-remaining/261128_0001-final-completion: StringId::EnumCount is 275 (struct fields == switch cases; 157 pre-removal X-macro ids (156 after the SEC-M1 removal) + 4 theme + 5 WS3 back-translation ids + 3 user-model ids + 2 language-picker ids + 1 P6a flat-menu search-row id + 1 P7 picker engine-chip count id + 23 P9b-1 user-language surface ids + 2 P9c-1b OpenAI declaration checklist ids + 1 P9b-3 U5 picker AUTO chip id + the 4 261121_0001 U-C ids - the 1 dead 261121_0002 SEC-M1 translate_truncated_notice id + the 5 261121_0002 progress/cancel ids + the 6 261122_0001 B-U2 OpenAI profile ids + the 8 261122_0002 Phase-2 translation-card editor ids + the 7 261122_0002 Phase-3 settings-window redesign ids + the 19 261122_0002 Phase-3 micro-pass strings + the 1 261123_0001 user-model load-failure hint id + the 1 261123_0001 Unit-C local-context checkbox id + the 2 261124_0001 model-load-failed ids + the 18 261128_0001 sampling-i18n ids + the 1 261128_0001 fix-r1 hotkey section-header id + the 4 261128_0001 fix-r1-remaining ids + the 1 261128_0001 final-completion save-failure id)");
 
     // ---- (b) Korean designated-initializer smoke check ----
     // The Korean table was converted to C++20 designated initializers; a wrong
@@ -18455,7 +18632,9 @@ void TestReq044I18nFieldOrder() {
                    "+ 3 user-model + 2 language-picker + 1 P6a search-row + 1 P7 count phrase "
                    "+ 23 P9b-1 user-language strings + 1 P9b-3 U5 picker AUTO chip string - "
                    "the 1 dead 261121_0002 SEC-M1 string + the 5 261121_0002 progress/cancel "
-                   "strings)");
+                   "strings; the enumeration stops at the 261121_0002-era tail and the later "
+                   "appends (B-U2 6, Phase-2 8, Phase-3 7 + 19, 261123_0001 2, 261124_0001 2, "
+                   "261128_0001 18 + 1 + 4, final-completion 1) bring the running total to 275)");
 
         // (c2) The four theme slots and the four WS3 slots must hold their own
         // strings. Before the FIX-R1 alignment, MenuUiTheme returned
@@ -20809,6 +20988,178 @@ void TestS261029UaOutputGate() {
 // i18n wiring pins (Bug C).
 #include "261123_followup_tests.inc"
 
+// 261128_0001 (v0.10.11): the merge-only chat sampling writer for the
+// family-shared engine_client_policy.json (src/engine_client_policy_sync.*).
+// Staged as an .inc next to this runner; defines TestPolicySyncWriter;
+// registered in main() after the installer-cluster suites. Every fixture
+// stages in a unique temp dir; merged documents are cross-checked THROUGH the
+// engine resolver (engine_host_client_policy), so "applied" means the engine
+// host would serve the written values.
+#include "policy_sync_writer_tests.inc"
+
+// 261128_0001 fix round 1 (rows R1-06/15/16/17/18/21, policy seat): the
+// policy-sync HARDENING suite — the cross-process named-mutex gate, the
+// duplicate authority-bearing key fail-closures, the value-equality no-op,
+// the LOCALAPPDATA fail-closure and the temp-file hygiene. Defined in
+// tests/policy_sync_hardening_tests.inc (global TestPolicySyncHardening),
+// registered in main() right after TestPolicySyncWriter(). It landed under a
+// directive that forbade touching this runner during round 1; the
+// final-integration pass closed that deferral. The call site is the
+// documented registration point from coder-report-policy-hardening.md §
+// "Deferred integration" item 1. The module is already linked through
+// Emebalachat_core, so no CMake change is needed.
+#include "policy_sync_hardening_tests.inc"
+// 261128_0001 fix round 2 (rows R2-06/08/09, policy+OpenAI seat) + fix round 3
+// (R2-11/R2-14): the request-scoped OpenAI retry-state suite, the 1 MiB policy
+// document cap (read + merged output), the post-write verification seam and the
+// registration pin (tests/r2_policy_openai_tests.inc). This is the
+// documented registration point from coder-report-r2-policy-openai.md section
+// "Deferred integration" item 1; the module is already linked through
+// Emebalachat_core, so no CMake change is needed.
+#include "r2_policy_openai_tests.inc"
+
+// 261128_0001 (T15, v0.10.11): the per-model SamplingProfile activation for
+// user_gguf inference (engine_host_registry.hpp ResolveProfileSampling +
+// the two host_main.cpp stamp sites). Staged as an .inc next to this runner;
+// defines TestGgufProfileSampling; registered in main() right after
+// TestPolicySyncWriter (same session, the profile tier above the policy
+// writer). Proves profile > chat policy precedence, the bundled Hy-MT2
+// exemption, and the missing/invalid/sibling fallbacks.
+#include "gguf_profile_sampling_tests.inc"
+
+// 261128_0001 (T13, v0.10.11): the config half of the safe-optional OpenAI
+// temperature (src/config.hpp/.cpp: openai_send_temperature / openai_temperature
+// inside the "openai" block + the twin pair on OpenAiProfile). Staged as an
+// .inc next to this runner; defines TestOpenAiTemperatureConfig; registered in
+// main() right after TestGgufProfileSampling (same session). Covers defaults,
+// verb/JSON/file persistence, invalid-value clamping at both chokes, unknownkey tolerance, profile-entry carriage + migration synthesis, and the locked
+// verbs under a concurrent serialising reader.
+#include "openai_temperature_config_tests.inc"
+
+// 261128_0001 (T16, v0.10.11): the client half of the safe-optional OpenAI
+// temperature (src/openai_compatible_client.hpp/.cpp: ClampOpenAiClientTemperature
+// + the additive 8-argument BuildChatBody overload). Staged as an .inc next to
+// this runner; defines TestOpenAiTemperatureClient; registered in main() right
+// after TestOpenAiTemperatureConfig (same session). Covers the clamp mirror,
+// enabled serialization as a finite JSON number, disabled byte-identity with
+// the legacy body, 0/2 boundaries, invalid-value clamping, and the unchanged
+// reasoning_effort / stream / optional-pair positions.
+#include "openai_temperature_client_tests.inc"
+
+// 261128_0001 fix round 1 (rows R1-07 / R1-09 / R1-10 / R1-12): the deferred
+// openai_gguf follow-up suite — the IsReasoningModelName authority matrix,
+// the BuildChatBody emit/omit/mutual-exclusion pins and the balanced
+// user-GGUF profile seed (with the registry-writer unknown-key contract
+// pinned as pre-existing engine behavior). Registration block documented at
+// the bottom of the .inc and in coder-report-openai-gguf-followup.md.
+#include "openai_gguf_followup_tests.inc"
+
+// 261128_0001 fix round 1 REMAINING rows (R1-09 registration authorities /
+// R1-13 hotkey re-apply recovery / R1-22 N2-N3 destructive confirms /
+// R1-23 hub user_gguf no-model routing): the cross-surface wiring suite
+// (pure + source pins; no windows).
+#include "261128_fix_r1_remaining_tests.inc"
+
+// 261128_0001 fix round 1 (row R1-19): the EXACT canonical chat-client
+// identity gate — behavior matrix (exact / case variants / prefix+suffix
+// impostors / Listener / Reader) over engine_host_registry::IsChatClientId
+// plus the policy-reader alignment leg and the host_main delegation pins
+// (the T15 prefix gate let emebala-chat-* ride the chat profiles/pins).
+#include "261128_fix_r1_engine_identity_tests.inc"
+
+// 261128_0001 fix round 1 (row R1-11): the WCAG contrast gate over the theme
+// tokens — an INDEPENDENT sRGB relative-luminance implementation in the test
+// (theme.hpp carries none), self-pinned against W3C's published boundary
+// pairs, with a negative control on the pre-lift text_dim values. Pure; no
+// windows, no files.
+#include "theme_contrast_tests.inc"
+
+// 261128_0001 (sampling-i18n): the 18 settings-hub/OpenAI-temperature
+// StringId suite (enum tail 251 -> 269, P5 sentinel -39 -> -57).
+#include "sampling_i18n_tests.inc"
+
+// 261128_0001 (T14 openai-ui-router): the OpenAI temperature router suite
+// (request semantics + snapshot source pins + profile roundtrip/refill).
+#include "openai_ui_router_tests.inc"
+
+// 261128_0001 (main-runtime): the src/main.cpp wiring suite — the two OpenAI
+// temperature bridges (persisted members -> runtime struct on load; runtime
+// struct -> locked verbs before every openai save), the merge-only engine
+// policy sync on startup and hub apply with non-modal diagnostics, the
+// in-session hotkey re-apply through the existing hook.Reinstall() seam, and
+// the hub reset's MB_YESNO gate (About parity). main.cpp is not linked into
+// run_tests.exe, so the wiring is source-pinned while the values it moves are
+// proven through the linked config / policy-sync authorities.
+#include "261128_main_runtime_tests.inc"
+
+// 261128_0001 (hub-functional): the settings-hub unit's suite — the rep-
+// penalty 1.0 floor, the three shipped preset quads + detect/match honesty,
+// the five live engine tokens with fold validation, the active-engine /
+// preset fold extensions, and the window/template source pins (moved cloud
+// fallback, warmup gap fix, TCS_FOCUSNEVER removal, 67-row template).
+#include "261128_hub_functional_tests.inc"
+
+// 261128_0001 (hub-interaction): the settings-hub UX suite — the key-capture
+// state machine (modifier absorption, main-key replacement, parser-vocabulary
+// chords, modifier-only refusal, silent empty commit), the live theme preview
+// session (apply token / restore seed / settle on commit), and the
+// window/template source pins (no MessageBeep, capture-aware IDOK/IDCANCEL,
+// swatch rail + danger chrome parent-painted, zero owner draw, the label
+// corrections and the cheat-sheet/danger-zone moves).
+#include "261128_hub_interaction_tests.inc"
+
+// 261128_0001 fix-r1 (R1-01/R1-02/R1-08/R1-14/R1-22 N4): the hub pump /
+// capture / sampling-status suite — BEHAVIORAL over a REAL hidden hub (the
+// CreateSettingsHubForTest seam) and the exported TrySettingsHubIsDialogMessage
+// prefilter (real MSG structs + a mirror of main.cpp's pump), plus the honest
+// kIdSamplingStatus proof against a staged policy store and the i18n/layout
+// pins for the short hotkey section header.
+#include "261128_fix_r1_hub_tests.inc"
+
+// 261128_0001 fix round 2 (R2-01 / R2-05): the refusal-visibility + in-session
+// privacy-consent suite — the pure reveal rule / diag gate ladder, the BEHAVIORAL
+// proof over a REAL hidden hub (the Advanced page is actually switched to and the
+// failure row focused; the runtime diag gates are read from inside the apply
+// callbacks to prove the order), and the wiring pins. Follows the fix-r1 hub call
+// so the shared helpers (UniqueTempDir / ReadRepoSrc / OccursAfter /
+// CountOccurrences) its .inc reuses are already declared.
+#include "261128_fix_r2_ui_privacy_tests.inc"
+
+// 261128_0001 (chrome-foundation): the four-file chrome unit's suite — the
+// app.manifest / RT_MANIFEST / dwmapi+uxtheme source pins, the built-exe
+// binary manifest pin, the untouched SetDllDirectoryW + /DELAYLOAD fence,
+// the window_chrome.hpp includer boundary pin (five TUs as of the core-dialog
+// chrome unit), and the pure OS-build gates
+// (18362 / 22000 / 22523) plus ordinal/HWND-guard checks of
+// src/ui/window_chrome.hpp.
+#include "261128_chrome_foundation_tests.inc"
+
+// ---------------------------------------------------------------------------
+// 261128_0001 (settings-tray chrome unit): the hub + tray wiring pins (chrome
+// applied on init/theme preview, all-children DarkMode_Explorer, the five
+// WM_CTLCOLOR* reflections, tray ordinal 135/136 sequencing) plus the
+// headless DarkDialogBrushes behavior checks.
+#include "261128_settings_tray_chrome_tests.inc"
+
+// ---------------------------------------------------------------------------
+// 261128_0001 (core-dialog chrome unit): the palette + OpenAI settings + GGUF
+// manager wiring pins (per-dialog ApplyDialogDarkChrome/ThemeTree, the five
+// WM_CTLCOLOR* reflections through per-proc holders, WM_DESTROY release,
+// runtime-control ordering) + the unchanged-behavior pins (palette focus,
+// OpenAI profile/temperature, GGUF state machines) and the nested-modal
+// holder-isolation check.
+#include "261128_core_dialog_chrome_tests.inc"
+
+// ---------------------------------------------------------------------------
+// 261128_0001 (remaining-dialog chrome unit): the engine-host settings, add-
+// user-language, user-language manager, model-download and translation-editor
+// wiring pins (per-proc ApplyDialogDarkChrome/ThemeTree, the five WM_CTLCOLOR*
+// reflections through independent per-proc holders, WM_DESTROY release,
+// runtime-control ordering, the download dialog's pinned red hash-mismatch
+// slice + COLOR_BTNFACE fallback) + the unchanged-behavior pins and the
+// unset-holder fail-soft check.
+#include "261128_remaining_dialog_chrome_tests.inc"
+
 // ---------------------------------------------------------------------------
 // R1-3 + R1-23 (session 261029_0001, v0.10.4 sweep, unit U-B): served-model
 // truth and probe parity.
@@ -22520,6 +22871,9 @@ void TestP7LanguageSearchCountStrings() {
     // 261124_0001 appended the 2 model-load-failed ids (ModelLoadFailedTitle /
     // ModelLoadFailedBody) right after SettingsLocalContext, so the pin reads
     // sentinel-39 now and the 261124 ids close the tail.
+    // 261128_0001 appended the 18 sampling-i18n ids right after
+    // ModelLoadFailedBody, so the pin reads sentinel-57 now and the
+    // 261128_0001 ids close the tail.
     volatile int menu_search = static_cast<int>(StringId::MenuSearchLangs);
     volatile int count_id = static_cast<int>(StringId::LanguageSearchCount);
     volatile int cue = static_cast<int>(StringId::LanguageSearchCue);
@@ -22545,14 +22899,28 @@ void TestP7LanguageSearchCountStrings() {
     // tail immediately before EnumCount.
     volatile int ml_title = static_cast<int>(StringId::ModelLoadFailedTitle);
     volatile int ml_body = static_cast<int>(StringId::ModelLoadFailedBody);
+    // 261128_0001 sampling-i18n witnesses: the 18 new ids close the tail.
+    volatile int s_first = static_cast<int>(StringId::SettingsSamplingSection);
+    volatile int s_last = static_cast<int>(StringId::SettingsSamplingSyncFailed);
+    // 261128_0001 fix-r1 witness: the hotkey section-header id then closes the
+    // tail (no landed id renumbered).
+    volatile int hdr_id = static_cast<int>(StringId::SettingsHotkeySectionHeader);
+    // 261128_0001 fix-r1-remaining witnesses: the 4 confirm/failure ids
+    // then close the tail (no landed id renumbered).
+    volatile int fix_first = static_cast<int>(StringId::ResetDeclaredConfirmBody);
+    volatile int fix_last = static_cast<int>(StringId::HotkeyReapplyFailedBody);
+    // 261128_0001 final-completion witness: the config save-failure id then
+    // closes the tail (no landed id renumbered).
+    volatile int save_id = static_cast<int>(StringId::SettingsSaveFailed);
     volatile int sentinel = static_cast<int>(StringId::EnumCount);
     TEST_CHECK(count_id == menu_search + 1 && count_id + 1 == cue &&
                    count_id + 2 == no_match && no_match + 1 == phase2_first &&
                    phase2_last + 1 == phase3_first && phase3_last + 1 == mp_first &&
                    mp_last + 1 == u_hint && u_hint + 1 == ctx_id &&
                    ctx_id + 1 == ml_title && ml_title + 1 == ml_body &&
-                   ml_body + 1 == sentinel &&
-                   sentinel - 39 == no_match,
+                   ml_body + 1 == s_first && s_last + 1 == hdr_id &&
+                   hdr_id + 1 == fix_first && fix_last + 1 == save_id &&
+                   save_id + 1 == sentinel && sentinel - 63 == no_match,
                "P7: the count id sits between MenuSearchLangs and the P5 pair, the "
                "261122_0002 Phase-2 block closes into the Phase-3 block "
                "(KeepTranslatedPart + 1 == SettingsTabGeneral), the Phase-3 block "
@@ -22560,11 +22928,15 @@ void TestP7LanguageSearchCountStrings() {
                "MenuSettings), the micro-pass block closes into the 261123 id "
                "(CheatSheetEscCancel + 1 == UserModelLoadFailedHint), the 261123 id "
                "closes into the Unit-C id (UserModelLoadFailedHint + 1 == "
-               "SettingsLocalContext), the Unit-C id closes into the 261124 ids "
+               "SettingsLocalContext), the Unit-C id closes into the 26124 ids "
                "(SettingsLocalContext + 1 == ModelLoadFailedTitle), the 261124 ids "
-               "close the enum tail (ModelLoadFailedBody + 1 == EnumCount), "
-               "and the P5 tail-order pin "
-               "(EnumCount - 39 == LanguageSearchNoMatch) holds");
+               "close the enum tail (ModelLoadFailedBody + 1 == "
+               "SettingsSamplingSection, SettingsSamplingSyncFailed + 1 == "
+               "SettingsHotkeySectionHeader, SettingsHotkeySectionHeader + 1 == "
+               "ResetDeclaredConfirmBody, HotkeyReapplyFailedBody + 1 == "
+               "SettingsSaveFailed, SettingsSaveFailed + 1 == "
+               "EnumCount), and the P5 tail-order pin "
+               "(EnumCount - 63 == LanguageSearchNoMatch) holds");
     if (g_failed_count == failures_before) {
         std::cout << "[PASS] 261116_0003 P7 LanguageSearchCount per-locale pins completed."
                   << std::endl;
@@ -22822,8 +23194,11 @@ void TestP9b1UserLanguageStrings() {
     // block, so the P5 sentinel pin reads EnumCount - 37 now
     // (the Phase-3 micro-pass block of 19 ids + the 261123 hint id + the
     // 261123 Unit-C local-context checkbox id close the tail).
-    // 261124_0001 appended the 2 model-load-failed ids after the Unit-C id,
-    // so the pin reads EnumCount - 39 now.
+    // 261124_0001 appended the 2 model-load-failed ids after the Unit-C id;
+    // 261128_0001 appended the 18 sampling-i18n ids after those, fix-r1
+    // appended the 1 hotkey section-header id at the tail, fix-r1-remaining
+    // the 4 confirm/failure ids, and 261128_0001 final-completion the 1
+    // config save-failure id, so the pin reads EnumCount - 63 now.
     volatile int prev_tail = static_cast<int>(StringId::GgufManagerActivated);
     volatile int first_new = static_cast<int>(StringId::UserLangsGroup);
     volatile int last_new = static_cast<int>(StringId::OpenAiDeclaredHint);
@@ -22834,14 +23209,15 @@ void TestP9b1UserLanguageStrings() {
     volatile int sentinel = static_cast<int>(StringId::EnumCount);
     TEST_CHECK(first_new == prev_tail + 1 && last_new - first_new == 25 &&
                    last_new + 1 == menu_search && count_id == menu_search + 1 &&
-                   cue == count_id + 1 && no_match == cue + 1 && sentinel - 39 == no_match,
+                   cue == count_id + 1 && no_match == cue + 1 && sentinel - 63 == no_match,
                "P9b-1/P9b-3 U5/P9c-1b: the 26 ids are contiguous between the pre-P6a enum tail "
                "(GgufManagerActivated) and MenuSearchLangs, keeping the P6a/P7 adjacency "
-               "and the P5 tail pin (EnumCount - 39 == LanguageSearchNoMatch, the 8 "
+               "and the P5 tail pin (EnumCount - 63 == LanguageSearchNoMatch, the 8 "
                "261122_0002 Phase-2 ids + the 7 Phase-3 ids + the 19 Phase-3 micro-pass "
                "ids + the 1 261123_0001 user-model load-failure hint id + the 1 "
                "261123_0001 Unit-C local-context checkbox id + the 2 261124_0001 "
-               "model-load-failed ids now close the enum tail)");
+               "model-load-failed ids and the 18 261128_0001 sampling-i18n ids and the 1 261128_0001 fix-r1 hotkey section-header id and the 4 261128_0001 fix-r1-remaining ids and the 1 261128_0001 final-completion save-failure id now close "
+               "the enum tail)");
     if (g_failed_count == failures_before) {
         std::cout << "[PASS] 261116_0003 P9b-1 user-language string pins completed." << std::endl;
     } else {
@@ -22959,10 +23335,10 @@ void TestP9b3AutoChipStrings() {
     volatile int sentinel = static_cast<int>(StringId::EnumCount);
     TEST_CHECK(auto_chip == script_none + 1 && auto_chip + 1 == decl_title &&
                    decl_title + 1 == decl_hint && decl_hint + 1 == menu_search &&
-                   sentinel - 39 == no_match,
+                   sentinel - 63 == no_match,
                "P9b-3 U5/P9c-1b: the AUTO chip still follows UserLangScriptNone and the "
                "P9c-1b ids close the pre-MenuSearchLangs block; the P5 tail "
-               "pin (EnumCount - 39 == LanguageSearchNoMatch) still holds");
+               "pin (EnumCount - 63 == LanguageSearchNoMatch) still holds");
 
     // ---- palette wiring (source scan; the window is Win32-only) -------------
     std::string palette_src;
@@ -25141,6 +25517,9 @@ int main() {
     TestMouseHookDebounce();
     TestUIMarshaling();
     TestDpiMixedScaling();
+    // 261128_0001 fix round 1 (R1-04/R1-05): the non-vacuous halo geometry
+    // pins, registered next to the mixed-DPI window-extent suite they extend.
+    TestBadgeHaloGeometryPins();
     // R1-21 (v0.10.4 sweep, 261029_0001): monitor-topology re-clamp for the
     // floating badge (undock/unplug no longer strands it off-screen). Registered
     // right after the REQ-R15 DPI suite whose clamp policy it composes with.
@@ -25638,6 +26017,102 @@ int main() {
     // G3/G4/G6/G9 replacement + verification contracts). Registered right
     // after the B-T8 bundling suite it extends, per the end-of-file pattern.
     TestBt9InstallerUpgradeSafety();
+    // 261128_0001 (v0.10.11): the merge-only policy-sync writer suite — sibling
+    // byte-preservation, unknown-field survival, malformed fail-closure,
+    // absent-create, validation, roundtrip, atomic seam. Registered right
+    // after the installer-cluster suites (the writer is the live-app
+    // complement of the installer's create-if-absent policy seed).
+    TestPolicySyncWriter();
+    // 261128_0001 fix round 1 (R1-06/15/16/17/18/21): the hardening layer on
+    // top of the writer suite — registered right after it, per the deferred
+    // integration note in coder-report-policy-hardening.md.
+    TestPolicySyncHardening();
+    // 261128_0001 fix round 2 (R2-06/08/09) + fix round 3 (R2-11/14): registered
+    // right after the hardening suite it extends (coder-report-r2-policy-openai.md
+    // "Deferred
+    // integration" item 2). The inc declares namespace r2_policy_openai_tests.
+    r2_policy_openai_tests::TestR2OpenAiRetryScope();
+    r2_policy_openai_tests::TestR2PolicyReadCap();
+    r2_policy_openai_tests::TestR2PostWriteVerify();
+    // R2-11 (round 3): the merged-output half of the 1 MiB cap.
+    r2_policy_openai_tests::TestR2MergedOutputCap();
+    // R2-14 (round 3): pins this cluster's own registration above.
+    r2_policy_openai_tests::TestR2SuiteRegistration();
+    // 261128_0001 (T15): the per-model SamplingProfile activation suite —
+    // registered right after the policy-sync writer it sits ABOVE in the
+    // precedence chain (profile > chat client policy > compiled defaults).
+    TestGgufProfileSampling();
+    // 261128_0001 (T13): the OpenAI opt-in temperature config suite —
+    // registered right after the sampling-authority suites it belongs to
+    // (same session; config-only, no client/UI wiring in this unit).
+    TestOpenAiTemperatureConfig();
+    TestOpenAiTemperatureClient();
+    // 261128_0001 fix round 1 (R1-07/09/10/12): the deferred openai_gguf
+    // follow-up legs, registered right after the client suite they extend
+    // (same .inc-cluster ordering rule as the config/client pair above).
+    openai_gguf_followup_tests::TestOpenAiGgufFollowupReasoningNames();
+    openai_gguf_followup_tests::TestOpenAiGgufFollowupBodyEmitOmit();
+    openai_gguf_followup_tests::TestOpenAiGgufFollowupProfileSeed();
+    // 261128_0001 fix round 1 REMAINING rows (R1-09 authorities / R1-13 /
+    // R1-22 N2-N3 / R1-23): the cross-surface wiring suite.
+    fix_r1_remaining_tests::TestFixR1Remaining();
+    // 261128_0001 fix round 1 (R1-19): the exact canonical chat-client
+    // identity gate (engine_host_registry::IsChatClientId + host_main
+    // delegation) — registered with the fix-round-1 cluster.
+    fix_r1_engine_identity_tests::TestFixR1EngineIdentity();
+    // 261128_0001 fix round 1 (R1-11): the theme-token contrast gate.
+    theme_contrast_tests::TestThemeContrastFormulaSelfPin();
+    theme_contrast_tests::TestThemeContrastSurfaceLadder();
+    // 261128_0001 (sampling-i18n): the 18 new StringIds' tables/counts/tokens
+    // + no-missing-locale record — registered with the 261128_0001 cluster.
+    TestSamplingI18n();
+    // 261128_0001 (T14 openai-ui-router): request semantics + router-snapshot
+    // source pins + profile roundtrip/refill — registered with its cluster.
+    TestOpenAiUiRouter();
+    // 261128_0001 (main-runtime): the src/main.cpp wiring suite — bridges A/B,
+    // policy sync, hotkey reapply, reset gate. Registered last in the
+    // 261128_0001 cluster (it source-pins the runtime wiring the cluster's
+    // authorities feed).
+    TestMainRuntimeWiring();
+    // 261128_0001 (hub-functional): the settings-hub suite — preset/engine
+    // fold behavior + window/template pins. Follows the main-runtime call so
+    // the shared helpers its .inc reuses are already declared.
+    TestHubFunctional();
+    // 261128_0001 (hub-interaction): key capture / theme preview / interaction
+    // pins. Follows the hub-functional call so the shared helpers its .inc
+    // reuses are already declared.
+    TestHubInteraction();
+    // 261128_0001 fix-r1 (R1-01/R1-02/R1-08/R1-14/R1-22 N4): the hub pump
+    // prefilter / capture-swallow / sampling-status behavioral suite (REAL
+    // hidden hub + the exported prefilter; LOCALAPPDATA staged for the policy
+    // store). Follows the hub-interaction call so the shared helpers its .inc
+    // reuses are already declared.
+    TestFixR1Hub();
+    // 261128_0001 fix round 2 (R2-01/R2-05): the refusal is now REVEALED on the
+    // page that owns kIdSamplingStatus (tab strip switched + error text focused,
+    // no modal, nothing applied) and the apply path pushes diag::
+    // SetContentLogging/SetEnabled from the saved draft before any write, so a
+    // withdrawn content consent takes effect in-session. Behavioral over the
+    // REAL hidden hub + the pure ladder; registered right after the fix-r1 hub
+    // suite it extends (same .inc-cluster ordering rule).
+    TestFixR2UiPrivacy();
+    // 261128_0001 (chrome-foundation): manifest/RC/link pins + window_chrome
+    // gate helpers. Registered right after the 261128_0001 cluster (self-
+    // contained: repository reads + constexpr gates + process-local uxtheme
+    // ordinal smokes; creates no window).
+    TestChromeFoundation();
+    // 261128_0001 (settings-tray chrome): right after the foundation call so
+    // the window_chrome helpers its .inc reuses are already declared.
+    TestSettingsTrayChrome();
+    // 261128_0001 (core-dialog chrome): palette + OpenAI settings + GGUF
+    // manager wiring pins, right after the settings-tray chrome call so the
+    // window_chrome helpers its .inc reuses are already declared.
+    TestCoreDialogChrome();
+    // 261128_0001 (remaining-dialog chrome): engine-host settings + add-user-
+    // language + user-language manager + model-download + translation editor
+    // wiring pins, right after the core-dialog chrome call so the window_chrome
+    // helpers its .inc reuses are already declared.
+    TestRemainingDialogChrome();
     // B3 fix (session 260928_0001): the per-family single-instance mutex pins —
     // registered at the end of main() (the suite lives in an end-of-file .inc
     // after ResolveRepoFile), per the end-of-file pattern.

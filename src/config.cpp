@@ -713,7 +713,11 @@ bool IsOpenAiSha256DigestWellFormed(std::string_view digest) {
 // the openai block shape plus "name", so the two parsers must agree on the
 // exact field semantics (lenient absent-key posture, the reasoning_effort
 // clamp, the 261122_0001 fix-A1 field caps + digest shape check) and this
-// function is that single source of truth.
+// function is that single source of truth. 261128_0001: the opt-in
+// temperature pair ("send_temperature"/"temperature") is deliberately NOT
+// routed through here — it cannot live on the frozen OpenAiConfig shape, so
+// ParseOpenAiTemperatureControls (active block) and ParseOpenAiProfileEntry
+// (entries) handle it directly with the shared ClampOpenAiTemperature choke.
 void ApplyOpenAiConfigPair(const std::string& k, const std::string& v, OpenAiConfig& out) {
     if (k == "base_url") {
         // 261122_0001 fix-A1 (R1-03): cap at the shared choke point.
@@ -804,6 +808,74 @@ std::string ParseOpenAiHttpConsentOrigin(const std::string& raw) {
         }
     }
     return {};
+}
+
+// ---- 261128_0001 (v0.10.11): the OpenAI opt-in temperature pair ------------
+//
+// The pair lives OUTSIDE ApplyOpenAiConfigPair on purpose: that choke point
+// writes into OpenAiConfig, which src/openai_compatible_client.hpp owns (the
+// http_consent_origin file-boundary rule). The ACTIVE block reads the pair
+// from the raw block text below (ParseOpenAiHttpConsentOrigin's posture);
+// each openai_profiles entry reads the same two key names in
+// ParseOpenAiProfileEntry (the entry body is the block shape plus "name", so
+// both surfaces carry identical keys and semantics).
+
+// Clamp contract, mirrored by SetOpenAiTemperature — the SetSamplingParams
+// "verb clamp == load clamp" rule, so a verb-written value survives save/load
+// unchanged: a FINITE value clamps into [0,2] (negative -> 0.0, above 2 ->
+// 2.0); a NON-FINITE value (std::stof accepts quoted "nan"/"inf") and an
+// unparseable token fall back to the compile-time default 0.2f. 0 stays
+// meaningful (the endpoint's own greedy floor).
+float ClampOpenAiTemperature(float value) {
+    if (!std::isfinite(value)) {
+        return 0.2f;
+    }
+    if (value < 0.0f) {
+        return 0.0f;
+    }
+    if (value > 2.0f) {
+        return 2.0f;
+    }
+    return value;
+}
+
+// Text -> clamped float at the JSON choke point (the SEC-B posture): stof
+// throws on junk -> default; "nan"/"inf" parse but are non-finite -> default.
+float ParseOpenAiTemperatureText(const std::string& v) {
+    try {
+        return ClampOpenAiTemperature(std::stof(v));
+    } catch (...) {
+        return 0.2f;
+    }
+}
+
+// Reads the pair out of the raw nested "openai" block text. Absent keys or a
+// malformed block -> the compile-time defaults (false / 0.2f): a
+// pre-261128_0001 config.json loads with the opt-in OFF, so no request bytes
+// change until the user enables it (unknown block keys are ignored by
+// construction — only the two names are matched).
+struct OpenAiTemperatureControls {
+    bool send_temperature = false;
+    float temperature = 0.2f;
+};
+
+OpenAiTemperatureControls ParseOpenAiTemperatureControls(const std::string& raw) {
+    OpenAiTemperatureControls out;
+    SimpleJsonReader reader(raw);
+    std::vector<std::pair<std::string, std::string>> pairs;
+    if (!reader.ParseObject(pairs)) {
+        return out; // malformed block: keep defaults
+    }
+    for (const auto& [k, v] : pairs) {
+        if (k == "send_temperature") {
+            // Same tolerant-bool posture as http_consent_given: only the
+            // exact string "true" reads as true.
+            out.send_temperature = (v == "true");
+        } else if (k == "temperature") {
+            out.temperature = ParseOpenAiTemperatureText(v);
+        }
+    }
+    return out;
 }
 
 // ---- 261116_0003 P9c-1a: the OpenAI declared-language VIEW FILTER ----------
@@ -2298,17 +2370,30 @@ void ParseUserLanguageProbesBlock(const std::string& raw, std::vector<UserLangua
 }
 
 // 261122_0001 B-U1 (design-pick §1/§2): one "openai_profiles" array entry.
-// The entry body is the openai block shape plus "name": every non-name key is
-// routed through ApplyOpenAiConfigPair verbatim (identical semantics to the
-// active block, key material included — the DPAPI blob and digest round-trip
-// as opaque strings and are never logged). The name is byte-capped on a UTF-8
-// code-point boundary at the parse choke point; control/bidi sanitizing is the
-// dialog's save-time duty (design-pick §7), NOT the load path's.
+// The entry body is the openai block shape plus "name" plus the 261128_0001
+// temperature pair: name and every non-name key of the 6-field shape route
+// through ApplyOpenAiConfigPair verbatim (identical semantics to the active
+// block, key material included — the DPAPI blob and digest round-trip as
+// opaque strings and are never logged), while "send_temperature"/"temperature"
+// are intercepted here and clamped through the shared ParseOpenAiTemperatureText
+// choke. The name is byte-capped on a UTF-8 code-point boundary at the parse
+// choke point; control/bidi sanitizing is the dialog's save-time duty
+// (design-pick §7), NOT the load path's.
 void ParseOpenAiProfileEntry(const std::vector<std::pair<std::string, std::string>>& pairs,
                              OpenAiProfile& out) {
     for (const auto& [k, v] : pairs) {
         if (k == "name") {
             out.name = CapUserLanguageField(v, kMaxOpenAiProfileNameBytes);
+        } else if (k == "send_temperature") {
+            // 261128_0001: the entry's OWN pair — routed here, never through
+            // ApplyOpenAiConfigPair (that choke point writes the frozen
+            // OpenAiConfig shape). Absent key -> the compile-time default on
+            // a fresh entry; only the exact string "true" enables the send.
+            out.send_temperature = (v == "true");
+        } else if (k == "temperature") {
+            // 261128_0001: same ParseOpenAiTemperatureText choke point the
+            // active block uses, so both surfaces clamp byte-identically.
+            out.temperature = ParseOpenAiTemperatureText(v);
         } else {
             ApplyOpenAiConfigPair(k, v, out.cfg);
         }
@@ -2516,10 +2601,10 @@ std::string SerializeUserLanguages(const std::vector<UserLanguage>& languages,
 // NON-EMPTY library; the caller gates on that (an empty-but-touched library is
 // emitted by the caller as an explicit [], 261122_0001 fix-A1 R1-12, never
 // through this function). The entry shape is name + the 6-field openai block
-// in the block's own field order, so an entry differs from the active block
-// only by the extra name line. Key material is emitted as the same opaque
-// dpapi/sha256 pair as the active block, never cleartext and never any other
-// field.
+// in the block's own field order + the 261128_0001 temperature pair, so an
+// entry differs from the active block only by the extra name line. Key
+// material is emitted as the same opaque dpapi/sha256 pair as the active
+// block, never cleartext and never any other field.
 std::string SerializeOpenAiProfiles(const std::vector<OpenAiProfile>& profiles) {
     std::ostringstream ss;
     ss << "[\n";
@@ -2536,7 +2621,15 @@ std::string SerializeOpenAiProfiles(const std::vector<OpenAiProfile>& profiles) 
         ss << "      \"api_key_sha256\": \"" << EscapeJsonString(profile.cfg.api_key_sha256)
            << "\",\n";
         ss << "      \"http_consent_given\": "
-           << (profile.cfg.http_consent_given ? "true" : "false") << "\n";
+           << (profile.cfg.http_consent_given ? "true" : "false") << ",\n";
+        // 261128_0001: the entry's own temperature pair, ALWAYS emitted (the
+        // sticky-key policy of this entry shape), so a stored profile carries
+        // its values across save/load; a pre-261128_0001 reader ignores both
+        // keys (ApplyOpenAiConfigPair has no branch for them) and a
+        // pre-261128_0001 entry reads as the compile-time defaults.
+        ss << "      \"send_temperature\": "
+           << (profile.send_temperature ? "true" : "false") << ",\n";
+        ss << "      \"temperature\": " << profile.temperature << "\n";
         ss << "    }" << (i + 1 < profiles.size() ? "," : "") << "\n";
     }
     ss << "  ]";
@@ -3666,6 +3759,45 @@ bool AppConfig::SaveToFileLocked(const std::filesystem::path& target_path) const
     // Caller MUST hold mutex_ (SaveToFile). The lock serializes INTRA-PROCESS
     // writers; the unique pid+counter temp name (below) covers cross-process
     // writers and stale leftovers from crashed runs.
+    // R2-18 (261128_0001 security close): the temp file is created with a
+    // reparse-safe handle (CREATE_NEW + an explicit REPARSE_POINT rejection)
+    // and every failure path after the create runs the RAII cleanup, so a
+    // planted symlink at the temp path can never redirect the write, and a
+    // failed save leaves no orphan temp file behind (the same class closed in
+    // the policy writer).
+    // R6-01 (261128_0001 last micro): the guard is ARMED only after CreateFileW
+    // succeeds. On a CREATE_NEW collision the object at the temp name (a plant
+    // or a stale orphan) pre-existed this save and is not ours to delete, and
+    // removing it would also be a false CFG/Save/001 cleanup.
+    class SaveTempGuard {
+      public:
+        SaveTempGuard() = default;
+        void Arm(const std::filesystem::path& p) {
+            path_ = p;
+            armed_ = true;
+        }
+        ~SaveTempGuard() {
+            if (armed_ && !released_) {
+                std::error_code ec;
+                std::filesystem::remove(path_, ec); // best effort, no throw
+                if (ec) {
+                    // R5-04 (261128_0001 final close, security-reviewer finding
+                    // 7): a temp the guard could not delete is a residue the user
+                    // never sees, so it gets ONE shape-only line (the Win32 error
+                    // code only - never the config bytes, never a path).
+                    DIAG_F("CFG/Save/001: config temp cleanup failed (err=%d)\n",
+                           static_cast<int>(ec.value()));
+                }
+            }
+        }
+        void Release() { released_ = true; }
+
+      private:
+        std::filesystem::path path_;
+        bool armed_ = false;
+        bool released_ = false;
+    };
+
     try {
         if (target_path.has_parent_path()) {
             std::filesystem::create_directories(target_path.parent_path());
@@ -3680,17 +3812,81 @@ bool AppConfig::SaveToFileLocked(const std::filesystem::path& target_path) const
         static std::atomic<unsigned long long> save_tmp_seq{0};
         tmp_path += L".tmp." + std::to_wstring(::GetCurrentProcessId()) + L"." +
                      std::to_wstring(save_tmp_seq.fetch_add(1, std::memory_order_relaxed));
+        SaveTempGuard temp_guard; // R2-18/R6-01: armed after the create succeeds
 
+        std::string json_data = ToJsonStringLocked();
         {
-            std::ofstream file(tmp_path, std::ios::out | std::ios::trunc | std::ios::binary);
-            if (!file.is_open()) {
+            // CREATE_NEW: fail if anything (a crashed-run leftover or a
+            // planted file) already occupies the unique name. The name is
+            // pid+counter-unique, so this cannot collide with a legitimate
+            // concurrent writer; a collision means tampering or a stale
+            // orphan, and both must lose the write, not truncate the target.
+            const HANDLE h = ::CreateFileW(
+                tmp_path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+                FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+            if (h == INVALID_HANDLE_VALUE) {
+                // R5-01 (261128_0001 final close): which of the two create-stage
+                // refusals fired is the security signal (a collision means the
+                // unique name was occupied - tampering or a stale orphan - and an
+                // ACL/volume error is something else entirely). Shape-only: the
+                // Win32 code, never the path or the bytes.
+                // R6-01: the guard stays UNARMED here - whatever occupies the
+                // temp name pre-existed this save and is left byte-untouched
+                // (no delete, no false CFG/Save/001 cleanup).
+                DIAG_F("CFG/Save/002: config temp create refused (err=%d)\n",
+                       static_cast<int>(::GetLastError()));
                 return false;
             }
-
-            std::string json_data = ToJsonStringLocked();
-            file.write(json_data.data(), json_data.size());
-            file.flush();
-            if (!file.good()) {
+            temp_guard.Arm(tmp_path); // R6-01: from here the temp IS ours
+            // R2-18 reparse-safety: with OPEN_REPARSE_POINT the handle opens
+            // the reparse point itself; refuse to write through anything that
+            // IS one (a symlink/junction planted at the temp path must not
+            // redirect the config bytes elsewhere).
+            BY_HANDLE_FILE_INFORMATION info{};
+            const BOOL info_ok = ::GetFileInformationByHandle(h, &info);
+            // R6-02 (261128_0001 last micro): only a real
+            // GetFileInformationByHandle failure carries a Win32 code; a pure
+            // reparse rejection has none, so it logs err=0 instead of a stale
+            // unrelated GetLastError().
+            const DWORD reparse_err = info_ok ? DWORD{0} : ::GetLastError();
+            if (!info_ok ||
+                (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+                ::CloseHandle(h);
+                // R5-01: a reparse rejection is a TAMPERING signal worth a line of
+                // its own; the attributes are logged as a bitmask only (shape).
+                DIAG_F("CFG/Save/003: config temp reparse rejected (attrs=%lx err=%d)\n",
+                       static_cast<unsigned long>(info.dwFileAttributes),
+                       static_cast<int>(reparse_err));
+                return false;
+            }
+            const auto write_all = [](HANDLE handle, const char* data,
+                                      size_t size) -> bool {
+                size_t written_total = 0;
+                while (written_total < size) {
+                    DWORD written = 0;
+                    if (!::WriteFile(handle, data + written_total,
+                                     static_cast<DWORD>(size - written_total),
+                                     &written, nullptr)) {
+                        return false;
+                    }
+                    // R5-02 (261128_0001 final close, security-reviewer finding 4):
+                    // a TRUE return with a zero byte count would leave
+                    // written_total frozen and spin this loop forever WHILE HOLDING
+                    // mutex_ (the GUI thread, every snapshot reader and every other
+                    // save would block). No progress is a write failure: bail out
+                    // and let the guard remove the partial temp. The bound is the
+                    // progress test itself, so a short write still advances normally.
+                    if (written == 0) {
+                        return false;
+                    }
+                    written_total += written;
+                }
+                return true;
+            };
+            const bool ok = write_all(h, json_data.data(), json_data.size()) &&
+                            ::FlushFileBuffers(h);
+            ::CloseHandle(h);
+            if (!ok) {
                 return false;
             }
         }
@@ -3703,6 +3899,7 @@ bool AppConfig::SaveToFileLocked(const std::filesystem::path& target_path) const
         // growing backoff before the rename fallback.
         for (int move_attempt = 0; move_attempt < 3; ++move_attempt) {
             if (::MoveFileExW(tmp_path.c_str(), target_path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+                temp_guard.Release(); // the temp name IS the target now
                 return true;
             }
             const DWORD move_err = ::GetLastError();
@@ -3716,7 +3913,11 @@ bool AppConfig::SaveToFileLocked(const std::filesystem::path& target_path) const
         // Fallback standard rename
         std::error_code ec;
         std::filesystem::rename(tmp_path, target_path, ec);
-        return !ec;
+        if (!ec) {
+            temp_guard.Release();
+            return true;
+        }
+        return false;
     } catch (...) {
         return false;
     }
@@ -3854,6 +4055,38 @@ std::string AppConfig::GetHttpConsentOrigin() const {
     return openai_http_consent_origin;
 }
 // ---- V10F-R1 F-17 END http consent origin write surface --------------------
+
+// ---- 261128_0001 (v0.10.11) openai temperature write surface ---------------
+// The locked write/read surface for the persisted openai-block "send_
+// temperature" / "temperature" pair (member contract next to the members).
+// Same mutex_ ToJsonStringLocked()/SaveToFile() hold while they serialise the
+// openai block, so a GUI-thread settings write can never interleave with an
+// off-thread save iteration (the fix-E R2-N2 / BUG-08 class). The
+// FromJsonString load path is the one documented writer outside these verbs
+// (under mutex_, through ParseOpenAiTemperatureControls). SetOpenAiTemperature
+// applies ClampOpenAiTemperature — byte-identical to the load choke — so a
+// verb-written value survives save/load unchanged (the SetSamplingParams
+// contract).
+void AppConfig::SetOpenAiSendTemperature(bool enabled) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    openai_send_temperature = enabled;
+}
+
+void AppConfig::SetOpenAiTemperature(float value) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    openai_temperature = ClampOpenAiTemperature(value);
+}
+
+bool AppConfig::GetOpenAiSendTemperature() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return openai_send_temperature;
+}
+
+float AppConfig::GetOpenAiTemperature() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return openai_temperature;
+}
+// ---- 261128_0001 openai temperature write surface END ----------------------
 
 // ---- V10F (BUG-08, 261122_0002 P1-U4) engine_host block write surface -----
 // The locked write surface for the persisted "engine_host" block (member
@@ -4256,7 +4489,14 @@ std::string AppConfig::ToJsonStringLocked() const {
     // so a round trip preserves the consented origin next to the consent
     // itself; "" is the default (no origin ever consented). The value is
     // JSON-escaped on the write side, so it can never break the file.
-    ss << "    \"http_consent_origin\": \"" << EscapeJsonString(openai_http_consent_origin) << "\"\n";
+    ss << "    \"http_consent_origin\": \"" << EscapeJsonString(openai_http_consent_origin)
+       << "\",\n";
+    // 261128_0001 (v0.10.11): the opt-in temperature pair, ALWAYS serialized
+    // (the sticky-key policy of this block), so an untouched round trip writes
+    // back the defaults (false / 0.2) and a pre-261128_0001 reader ignores
+    // both keys (ApplyOpenAiConfigPair has no branch for them).
+    ss << "    \"send_temperature\": " << (openai_send_temperature ? "true" : "false") << ",\n";
+    ss << "    \"temperature\": " << openai_temperature << "\n";
     ss << "  },\n";
     // 261122_0001 B-U1 + fix-A1 (R1-12): the library is emitted while
     // non-empty; an EMPTY library emits an explicit [] once the fold has been
@@ -4397,6 +4637,14 @@ bool AppConfig::FromJsonString(std::string_view json) {
             // V10F-R1 F-17: the consent origin rides the same raw block (the
             // active block only; profile entries carry no scope).
             openai_http_consent_origin = ParseOpenAiHttpConsentOrigin(v);
+            // 261128_0001 (v0.10.11): the opt-in temperature pair rides the
+            // same raw block (the ParseOpenAiHttpConsentOrigin posture —
+            // absent keys -> compile-time defaults false / 0.2f, so every
+            // pre-261128_0001 config loads with the send OFF).
+            const OpenAiTemperatureControls temperature_controls =
+                ParseOpenAiTemperatureControls(v);
+            openai_send_temperature = temperature_controls.send_temperature;
+            openai_temperature = temperature_controls.temperature;
         } else if (k == "openai_declared_languages") {
             // 261116_0003 P9c-1a: an ARRAY value is captured RAW by the reader
             // (the same path engine_host takes for its object), so the text is
@@ -4618,6 +4866,11 @@ bool AppConfig::FromJsonString(std::string_view json) {
             OpenAiHostAbbrev(openai.base_url), openai.model,
             kOpenAiMigrationNameTemplate);
         synthesized.cfg = openai;
+        // 261128_0001: the synthesized mirror inherits the active block's
+        // temperature pair too, so a legacy config's opt-in survives the
+        // one-shot migration exactly like its endpoint identity does.
+        synthesized.send_temperature = openai_send_temperature;
+        synthesized.temperature = openai_temperature;
         openai_profiles.clear();
         openai_profiles.push_back(std::move(synthesized));
     }

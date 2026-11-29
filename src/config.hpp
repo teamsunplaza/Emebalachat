@@ -654,6 +654,17 @@ bool OpenAiLanguageDeclared(std::string_view code);
 struct OpenAiProfile {
     std::string name;  // derived display name, fixed as user data once saved
     OpenAiConfig cfg;  // the full 6-field openai block shape, stored verbatim
+    // 261128_0001 (v0.10.11): the profile's OWN OpenAI temperature controls —
+    // a stored profile must carry them so activating that profile can carry
+    // them too (the active-block twins live on AppConfig, persisted inside the
+    // "openai" block). Same JSON keys as the active block
+    // ("send_temperature"/"temperature"), same defaults (false / 0.2f), same
+    // clamp. Absent on pre-261128_0001 entries -> the compile-time defaults
+    // (the reader's absent-key posture). Kept OUT of OpenAiConfig: that struct
+    // is owned by src/openai_compatible_client.hpp (this unit's file
+    // boundary), the http_consent_origin precedent.
+    bool send_temperature = false;
+    float temperature = 0.2f;
 };
 
 // Bounds for the library (the reader caps the block instead of trusting it).
@@ -1223,6 +1234,32 @@ struct AppConfig {
     // tests) and in the FromJsonString load path (already under mutex_).
     std::string openai_http_consent_origin;
 
+    // 261128_0001 (v0.10.11): the OpenAI OPT-IN request temperature controls —
+    // send_temperature (default false: the request body carries NO temperature
+    // key, byte-identical to v0.10.10) + temperature (default 0.2, the value
+    // sent once the toggle is on; clamped to [0,2]). Stored on AppConfig
+    // rather than in OpenAiConfig (which src/openai_compatible_client.hpp
+    // owns — the openai_http_consent_origin file-boundary rule) and persisted
+    // INSIDE the "openai" block as "send_temperature"/"temperature", so the
+    // active block — the ACTIVE profile's mirror (261122_0001 B-U1 §1) —
+    // carries them, and each openai_profiles entry carries its own twin pair
+    // (the OpenAiProfile fields above) so a named profile carries them too.
+    //
+    // WRITE RULE (same I4 discipline as the openai block): every runtime
+    // write goes through the locked verbs SetOpenAiSendTemperature() /
+    // SetOpenAiTemperature() below — the same mutex_ ToJsonStringLocked() /
+    // SaveToFile() hold while they serialise the block. Direct assignment
+    // stays legal only before any thread exists (startup seeding, unit tests)
+    // and in the FromJsonString load path (already under mutex_). Off-thread
+    // readers use the Get* verbs; GUI-thread reads are direct (like the
+    // openai block). The production readers now exist (261122_0001): the
+    // OpenAI engine request builder (src/openai_compatible_client.hpp) reads
+    // the pair and appends temperature only when the toggle is on, and the
+    // settings hub edits them through the locked verbs above; the shipped
+    // default (false) still changes no request bytes.
+    bool openai_send_temperature = false;
+    float openai_temperature = 0.2f;
+
     // 261116_0003 P9c-1a: the optional "이 모델이 지원하는 언어" declaration for
     // the OpenAI-compatible endpoint - the CANONICAL set (registry codes,
     // registry order) the OpenAI language view filters by. Empty = NOT
@@ -1306,22 +1343,28 @@ struct AppConfig {
     // Init() defers the file open and main.cpp applies this field through
     // diag::SetEnabled() right after LoadFromFile, so an opted-out user never
     // gets a logs\ file created. Set true to re-enable the full file sink for
-    // debugging (all DIAG_LOG/DIAG_F behavior intact when enabled). Takes
-    // effect on restart like the other startup-applied diag flags; no runtime
-    // UI toggle in scope. Never mutated after threads exist => no mutex_ or
-    // Snapshot entry needed.
+    // debugging (all DIAG_LOG/DIAG_F behavior intact when enabled). Two
+    // application points: main.cpp pushes the loaded value at startup (so a
+    // hand-edited key follows a restart) and the settings hub pushes the
+    // applied draft through diag::SetEnabled in-session (261128_0001 fix round
+    // 2 R2-05). Writes go through SetDiagLogEnabled (V10F-R1 F-02) so an
+    // off-thread SaveToFile never interleaves; the RUNNING state lives in
+    // diag_logger's own atomic, which is why no mutex_-guarded Snapshot entry
+    // is needed for readers.
     bool diag_log_enabled = false;
     // REQ-003 (session 260909): opt-in gate for writing USER CONTENT (typed
     // characters, foreground-window titles, captured text bodies, translation
     // output, local prompt bodies) into the diagnostic log. Default FALSE —
     // release posture is shape-only logging (lengths, codes, timings, window
-    // class). Read ONCE at startup in main.cpp right after LoadFromFile and
-    // handed to diag::SetContentLogging(); changing the value in config.json
-    // takes effect on restart (no runtime UI toggle in scope). Like
-    // cloud_fallback_enabled it is never mutated after threads exist, so it
-    // needs no mutex_ or Snapshot entry. Independent of diag_log_enabled:
-    // content=true with enabled=false still writes NOTHING (enabled is the
-    // master switch — design 144800 §2.1 truth table).
+    // class). main.cpp hands the loaded value to diag::SetContentLogging() at
+    // startup (so a hand-edited key follows a restart) and the settings hub
+    // pushes the applied draft through the same call in-session (261128_0001
+    // fix round 2 R2-05), so a WITHDRAWN content consent never outlives the
+    // run. Writes go through SetDiagLogContent (V10F-R1 F-02) against an
+    // off-thread SaveToFile; the running gate is diag_logger's atomic, so no
+    // Snapshot entry is needed. Independent of diag_log_enabled: content=true
+    // with enabled=false still writes NOTHING (enabled is the master switch —
+    // design 144800 §2.1 truth table).
     bool diag_log_content = false;
     // REQ-208/SEC-1 (session 260911_0002 T3): one-shot privacy-notice record.
     // Default FALSE — the key is absent on every pre-260911 config.json, so a
@@ -1480,6 +1523,20 @@ struct AppConfig {
     // can never interleave with an off-thread SaveToFile() iteration).
     void SetHttpConsentOrigin(std::string origin);
     std::string GetHttpConsentOrigin() const;
+
+    // 261128_0001 (v0.10.11): locked write/read of the persisted openai-block
+    // temperature controls (member contract next to the members — the same
+    // mutex_ the serialiser holds while it emits the openai block, the
+    // SetHttpConsentOrigin / fix-E R2-N2 discipline, so a GUI-thread settings
+    // write can never interleave with an off-thread SaveToFile() iteration).
+    // SetOpenAiTemperature applies ClampOpenAiTemperature — byte-identical to
+    // the FromJsonString choke point (finite -> [0,2], non-finite -> the 0.2
+    // default) — so a verb-written value survives save/load unchanged (the
+    // SetSamplingParams contract).
+    void SetOpenAiSendTemperature(bool enabled);
+    void SetOpenAiTemperature(float value);
+    bool GetOpenAiSendTemperature() const;
+    float GetOpenAiTemperature() const;
 
     // V10F-R1 F-02: locked writes of the settings-hub-applied fields (the same
     // mutex_ the whole-config serialiser holds — the BUG-08 / fix-E class: the

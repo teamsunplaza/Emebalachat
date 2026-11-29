@@ -38,6 +38,8 @@
 #include "ui/tray.hpp"
 #include "worker.hpp"
 #include "engine_host_registry.hpp" // REQ-045 P4-5: registry writer for user .gguf registration
+#include "engine_client_policy_sync.hpp" // 261128_0001 (v0.10.11): the merge-only writer for the
+                                         // family-shared engine_client_policy.json chat sampling
 
 #include <windows.h>
 #include <commdlg.h> // REQ-045 P4-5: GetOpenFileNameW (.gguf picker)
@@ -348,12 +350,13 @@ void RegisterUserGgufModel(AppConfig& config, TranslationManager& engine) {
     }
 
     // Append the origin:"user" entry and write the registry back.
-    engine_host_registry::ModelEntry entry;
-    entry.id = model_id;
-    entry.family = "ggml-translate";
-    entry.files = { dest_bare };
-    entry.origin = "user";
-    registry.models.push_back(std::move(entry));
+    // 261128_0001 R1-09 (fix-r1-remaining): the entry is built through the
+    // shared BuildUserGgufModelEntry authority, so this registration path
+    // seeds the balanced default profile exactly like the manager's add
+    // paths (an existing-profile entry can never reach here — this is a
+    // fresh id, and the helper's preservation contract covers the rest).
+    registry.models.push_back(
+        emebalachat::modeldownloader::BuildUserGgufModelEntry(model_id, dest_bare));
     // M7 A-2 (session 260922_0001): persist through the ATOMIC writer —
     // registry.json is a family-shared multi-writer file (every Emebala
     // installer merges bundled entries into it; the manager window rewrites
@@ -2236,22 +2239,26 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
     emebalachat::ui::SetActiveTheme(config.ui_theme);
 
     // REQ-201/202 (session 260911_0002): apply the MASTER log-file opt-in
-    // switch from config exactly once, here after the load and before any
-    // hook/worker thread exists. Default is OFF — a shipped build never
-    // creates a log file unless the user sets diag_log_enabled=true and
-    // restarts. The FIRST SetEnabled(true) transition lazily creates this
-    // run's file and writes the SESSION header lines (diag_logger.cpp);
-    // everything enqueued earlier this run (currently nothing, since the
-    // sink starts disabled) appends after them.
+    // switch from config here after the load and before any hook/worker thread
+    // exists. Default is OFF — a shipped build never creates a log file unless
+    // the user opts in, either in the settings hub (applies in-session since
+    // 261128_0001 fix round 2 R2-05) or by setting diag_log_enabled=true in
+    // config.json and restarting. The FIRST SetEnabled(true) transition lazily
+    // creates this run's file and writes the SESSION header lines
+    // (diag_logger.cpp); everything enqueued earlier this run (currently
+    // nothing, since the sink starts disabled) appends after them.
     diag::SetEnabled(config.diag_log_enabled);
     // REQ-003 (session 260909): apply the opt-in USER-CONTENT logging gate from
     // config exactly once, here after the load and before any hook/worker
     // thread exists (the atomic lives in diag_logger; call sites branch on
     // diag::ContentLoggingEnabled()). Default is OFF — shipped logs stay
-    // shape-only. There is no runtime UI toggle: editing diag_log_content in
-    // config.json takes effect on the next start. content=true with
-    // enabled=false still writes NOTHING — diag_log_enabled is the master
-    // switch (design 144800 §2.1 truth table).
+    // shape-only. This is the STARTUP application point: a hand-edited
+    // diag_log_content in config.json takes effect at the next start, while a
+    // change made in the settings hub reaches the same runtime gate the moment
+    // [확인] applies it (261128_0001 fix round 2 R2-05, settings_hub_window.cpp
+    // ApplyAndClose), so a revoked consent never outlives the session.
+    // content=true with enabled=false still writes NOTHING — diag_log_enabled is
+    // the master switch (design 144800 §2.1 truth table).
     diag::SetContentLogging(config.diag_log_content);
     DIAG_LOG("SESSION", "diag_log_enabled=%d diag_log_content=%d (file sink %s; user-content fields %s)",
              config.diag_log_enabled ? 1 : 0,
@@ -2412,7 +2419,44 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
     engine.SetEngineHostConfig(config.engine_host);
     // REQ-045 P4-3 (design §3b): push the persisted OpenAI Compatible block
     // into the router (same I3 pattern as SetEngineHostConfig above).
+    // 261128_0001 (v0.10.11, main-runtime bridge A): the active block's opt-in
+    // temperature pair is persisted on AppConfig as
+    // openai_send_temperature / openai_temperature (261128_0001 T13: they live
+    // OUTSIDE OpenAiConfig, the frozen client-header shape), while the router
+    // reads the pair from the struct's request-shape fields (T14). Nothing
+    // connected the two, so a persisted (or hand-edited) active-block pair was
+    // inert: SetOpenAiConfig always pushed the struct defaults. This is the
+    // ONE load-time bridge: read the members, write the struct, then push. The
+    // members themselves are never assigned here (the T13 locked verbs are the
+    // only writers), so no second config authority is created.
+    config.openai.send_temperature = config.openai_send_temperature;
+    config.openai.temperature = config.openai_temperature;
     engine.SetOpenAiConfig(config.openai);
+    // 261128_0001 (v0.10.11): the merge-only sampling-policy bridge. The local /
+    // user-GGUF sampling values have ALWAYS been dead at runtime — the engine
+    // host serves per-client sampling from the family-shared
+    // %LOCALAPPDATA%\Emebala\Common\engine_client_policy.json
+    // (engine repo REQ-CP §5), and nothing on the chat side ever wrote the
+    // user's values into it. One startup sync makes the persisted config
+    // authoritative without touching the wire protocol or any sibling client
+    // section. Failure is DIAGNOSED, never modal: a damaged/absent/locked
+    // policy document must not block startup (fix-r1 R1-08: the hub now
+    // surfaces the same failure on its own apply path in kIdSamplingStatus
+    // with SettingsSamplingSyncFailed, and applies NOTHING on failure).
+    {
+        emebalachat::engine_client_policy_sync::SamplingSyncInput sync_in;
+        sync_in.temperature = config.temperature;
+        sync_in.top_p = config.top_p;
+        sync_in.top_k = config.top_k;
+        sync_in.rep_pen = config.repetition_penalty;
+        const emebalachat::engine_client_policy_sync::SyncResult sync_out =
+            emebalachat::engine_client_policy_sync::SyncChatSamplingToDefaultStore(sync_in);
+        if (sync_out.status != emebalachat::engine_client_policy_sync::SyncStatus::Ok &&
+            sync_out.status != emebalachat::engine_client_policy_sync::SyncStatus::Created) {
+            DIAG_LOG("MAIN", "startup engine_client_policy sync status=%d (sampling unchanged in the policy file)",
+                     static_cast<int>(sync_out.status));
+        }
+    }
     // REQ-051 U-2: the user-model (.gguf) route's display name. The config
     // string (not the resolved enum) is the discriminator — "user_gguf" and
     // "local" both map to LocalLlama, but only the former displays the model
@@ -3528,6 +3572,21 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
         // (SetOpenAiConfig), never a direct member write — an off-thread
         // SaveToFile serialises this block under mutex_.
         config.SetOpenAiConfig(edited);
+        // 261128_0001 (v0.10.11, main-runtime bridge B): the dialog's
+        // Auto/Custom temperature pair rides `edited` as request-shape struct
+        // fields (T14), but the PERSISTED spelling is the AppConfig member pair
+        // openai_send_temperature / openai_temperature (T13) — SaveToFile
+        // serialises the members, not the struct. Without this copy the
+        // active-block JSON keys never move, so a Custom choice would silently
+        // revert to Auto on the next start. The two T13 locked verbs are the
+        // ONLY writers (mutex_ = the serialiser's lock), and they clamp through
+        // ClampOpenAiTemperature, so a dialog value is stored verbatim and
+        // survives the save/load round trip. Deliberately NOT folded into
+        // SetOpenAiConfig: T13's pinned contract is that the whole-block verb
+        // leaves the pair untouched (the named-profile library carries its own
+        // copy per entry).
+        config.SetOpenAiSendTemperature(edited.send_temperature);
+        config.SetOpenAiTemperature(edited.temperature);
         // 261122_0001 B-U5 (design-pick item 4): adopt the staged profile
         // library on the LIVE config BEFORE the single save below (nullptr on
         // Cancel and never on kDeleted, so the stored library survives both).
@@ -3589,6 +3648,15 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
         if (emebalachat::EraseOpenAiProfileMatchingKey(kept_profiles, retired) > 0) {
             config.SetOpenAiProfiles(std::move(kept_profiles));
         }
+        // 261128_0001 (v0.10.11, main-runtime bridge B): the delete path also
+        // persists, and SaveToFile serialises the AppConfig member pair. The
+        // cleared `edited` block value-initialises the pair back to the
+        // documented defaults (send=false, temperature 0.2 — the T13
+        // fresh-struct posture), so the persisted active block returns to Auto
+        // together with the credential it belonged to. Written through the
+        // same locked verbs, before the save below.
+        config.SetOpenAiSendTemperature(edited.send_temperature);
+        config.SetOpenAiTemperature(edited.temperature);
         engine.SetOpenAiConfig(config.openai);
         config.SaveToFile();
         refresh_tray();
@@ -6539,7 +6607,37 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
             ::GetCursorPos(&cursor);
             about_window.Show(cursor.x, cursor.y);
         },
-        /*reset_defaults=*/apply_system_defaults,
+        /*reset_defaults=*/
+        [&apply_system_defaults]() {
+            // 261128_0001 (v0.10.11): the hub's [기본값 리셋…] row now carries
+            // the SAME MB_YESNO confirmation the About window's reset pill has
+            // always had (src/ui/about_window.cpp: the confirm_pending_ guard
+            // + MB_YESNO | MB_ICONWARNING | MB_SETFOREGROUND pattern, REQ-052).
+            // The hub used to invoke the destructive coordinator directly, so a
+            // stray Enter on a focused row wiped the language pairs with no
+            // undo — the asymmetry the designer report's D1 "위험영역" note
+            // called out. The coordinator body itself is UNCHANGED (this is a
+            // gate in front of the existing entry point, so the two surfaces
+            // still share one implementation and can never drift).
+            //
+            // The hub is modeless, so the confirm is parented to the controller
+            // window (the file-scope g_hControllerWnd global) rather than the
+            // hub: a modal owned by a modeless dialog would leave the dialog's
+            // own message pump disabled while the modal spins.
+            // MB_SETFOREGROUND matches the About precedent so the question is
+            // not lost behind the hub.
+            const int confirm = ::MessageBoxW(
+                emebalachat::g_hControllerWnd,
+                emebalachat::I18n::Get(emebalachat::StringId::SettingsResetConfirmBody)
+                    .c_str(),
+                emebalachat::I18n::Get(emebalachat::StringId::AppName).c_str(),
+                MB_YESNO | MB_ICONWARNING | MB_SETFOREGROUND);
+            if (confirm != IDYES) {
+                DIAG_F("MAIN/HubReset/000: reset declined by the user; no defaults written\n");
+                return;
+            }
+            apply_system_defaults();
+        },
         // The additive seams (the C3 wiring contract).
         /*open_ui_language_picker=*/
         [&config]() {
@@ -6618,7 +6716,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
             refresh_tray();
         },
         /*apply_extra=*/
-        [&config, &engine](const emebalachat::settings_hub::HubExtraSettings& extra) {
+        [&config, &engine, &hook](const emebalachat::settings_hub::HubExtraSettings& extra) {
             // The fields the hub deliberately does NOT write itself. The
             // hotkey_* strings restart-apply (the hook compiles them at
             // Start()); the sampling values and the cloud-fallback switch take
@@ -6630,6 +6728,33 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
             // with that iteration); drag_to_translate / cloud_fallback_enabled
             // keep their established write discipline (snapshot-pair atomic /
             // startup-gated single writer).
+            //
+            // 261128_0001 (v0.10.11, main-runtime): the hotkey rows ALSO
+            // re-apply in-session. The compiled combos live in the hook's
+            // start-time spec cache, so a changed string used to need a full
+            // restart. Reinstall() is the EXISTING, safest seam: it is the same
+            // Stop()+Start() pair the REQ-R14 watchdog already runs every
+            // 5 minutes on the main (GUI) thread, and this callback runs on
+            // that same thread (the hub is a modeless dialog whose [확인]
+            // handler is the dialog proc). It is a NO-OP unless at least one of
+            // the four strings actually differs from the persisted seed, so an
+            // untouched hub never tears the hook down. The synthetic-event
+            // marker (dwExtraInfo) and the privacy gates are per-process state
+            // owned by main.cpp/hook.cpp's own statics, neither of which the
+            // reinstall touches, and the paused/active flag survives Stop/Start
+            // through the hook's own active-state restore.
+            const bool hotkeys_changed =
+                config.hotkey_toggle != extra.hotkey_toggle ||
+                config.hotkey_lang != extra.hotkey_lang ||
+                config.hotkey_mode != extra.hotkey_mode ||
+                config.hotkey_selection_translate != extra.hotkey_selection_translate;
+            // 261128_0001 R1-13 (fix-r1-remaining): the PRE-change strings are
+            // captured before the locked setters overwrite them, so a failed
+            // reinstall can restore the previously working hook spec.
+            const std::string prev_hotkey_toggle = config.hotkey_toggle;
+            const std::string prev_hotkey_lang = config.hotkey_lang;
+            const std::string prev_hotkey_mode = config.hotkey_mode;
+            const std::string prev_hotkey_selection = config.hotkey_selection_translate;
             config.SetHotkeyToggle(extra.hotkey_toggle);
             config.SetHotkeyLang(extra.hotkey_lang);
             config.SetHotkeyMode(extra.hotkey_mode);
@@ -6641,6 +6766,173 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
             engine.SetSamplingParams(extra.temperature, extra.top_p, extra.top_k,
                                      extra.repetition_penalty);
             engine.SetCloudFallbackEnabled(extra.cloud_fallback_enabled);
+            // 261128_0001 (v0.10.11): the sampling values were dead at runtime
+            // even after SetSamplingParams — the engine host serves per-client
+            // sampling from the family-shared engine_client_policy.json, and
+            // nothing chat-side ever wrote it. fix-r1 (R1-08/R1-22 N4): the
+            // MERGE-ONLY sync of the chat client section now runs inside the
+            // hub's OWN apply path (settings_hub_window.cpp ApplyAndClose,
+            // BEFORE any write) so its status can be surfaced honestly in the
+            // hub's kIdSamplingStatus row (SettingsSamplingSyncFailed, no
+            // modal). This callback no longer writes the policy file.
+            if (hotkeys_changed && hook.IsRunning()) {
+                // Refuses (returns false) when the hook is not running, so a
+                // pre-Start() call can never resurrect a stopped hook.
+                // 261128_0001 R1-13 (fix-r1-remaining): Reinstall() is
+                // Stop()+Start(), so a FAILED rebuild used to leave the
+                // process with NO keyboard hook until restart (a silent
+                // global-hotkey outage). The seam now runs through this one
+                // lambda so the failure path can restore the PREVIOUS spec
+                // through the same Stop+Start pair and surface the outcome.
+                const auto reinstall_hook = [&hook]() { return hook.Reinstall(); };
+                if (!reinstall_hook()) {
+                    // Restore the previously working spec into config, rebuild
+                    // the hook under it, then re-publish the NEW strings so the
+                    // hub's single save still persists the user's edit (they
+                    // compile at the next Start()).
+                    config.SetHotkeyToggle(prev_hotkey_toggle);
+                    config.SetHotkeyLang(prev_hotkey_lang);
+                    config.SetHotkeyMode(prev_hotkey_mode);
+                    config.SetHotkeySelectionTranslate(prev_hotkey_selection);
+                    const bool restored = reinstall_hook();
+                    config.SetHotkeyToggle(extra.hotkey_toggle);
+                    config.SetHotkeyLang(extra.hotkey_lang);
+                    config.SetHotkeyMode(extra.hotkey_mode);
+                    config.SetHotkeySelectionTranslate(extra.hotkey_selection_translate);
+                    if (restored) {
+                        DIAG_LOG("MAIN", "hub apply hotkey reinstall failed; previous spec restored, new combos apply at restart");
+                        // The reset-defaults confirm posture: parented to the
+                        // controller window (the hub is modeless), foreground
+                        // so the question is not lost behind it.
+                        ::MessageBoxW(
+                            emebalachat::g_hControllerWnd,
+                            emebalachat::I18n::Get(emebalachat::StringId::HotkeyReapplyRestartHint)
+                                .c_str(),
+                            emebalachat::I18n::Get(emebalachat::StringId::AppName).c_str(),
+                            MB_OK | MB_ICONWARNING | MB_SETFOREGROUND);
+                    } else {
+                        DIAG_LOG("MAIN", "hub apply hotkey reinstall failed and the previous spec would not reinstall; hotkeys down until restart");
+                        ::MessageBoxW(
+                            emebalachat::g_hControllerWnd,
+                            emebalachat::I18n::Get(emebalachat::StringId::HotkeyReapplyFailedBody)
+                                .c_str(),
+                            emebalachat::I18n::Get(emebalachat::StringId::AppName).c_str(),
+                            MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
+                    }
+                }
+            }
+            // 261128_0001 (v0.10.11, main-engine-followup): the hub's engine
+            // selector. FoldHubDraft already refuses any token outside the five
+            // live ones (auto/local/google/openai/user_gguf — the same set
+            // HubEngineTokenIndex enumerates), so a valid fold guarantees a
+            // routable token here; the defensive arm below only exists for a
+            // hand-built extra.
+            //
+            // This is the tray's on_select_engine body (above, ~3987-4145)
+            // applied to the hub's token, and deliberately NOTHING else: the
+            // runtime re-point (SetEngineType -> RefreshActiveEngine -> warmup
+            // state), the REQ-051 U-2 user-model display-stem discipline
+            // (cleared on every non-user pick, resolved from the live binding
+            // on user_gguf), and the LOCKED persist verb. There is no
+            // SaveToFile() and no refresh_tray() here: the hub's own OK path
+            // performs the ONE SaveToFile (settings_hub_window.cpp ApplyAndClose,
+            // after this callback returns) and after_apply re-pushes the tray
+            // and the badge chip, so the single-writer contract and the SC-02
+            // refresh discipline are both preserved by construction rather than
+            // by duplicating them. cloud_fallback_enabled is untouched above
+            // and below this block — an engine switch must never flip the
+            // cloud-fallback consent.
+            {
+                const std::string& token = extra.active_engine;
+                if (token == "auto") {
+                    // Auto: the router's honest default (host up -> local-first,
+                    // host down -> Google). The pinned Hy-MT2 name stays
+                    // unconditional on this leg, so a lingering user-model stem
+                    // must not leak into it (REQ-051 U-2).
+                    engine.SetEngineType(emebalachat::EngineType::Auto);
+                    engine.SetUserModelDisplayStem({});
+                    config.SetEngineTypeName("auto");
+                } else if (token == "local") {
+                    engine.SetEngineType(emebalachat::EngineType::LocalLlama);
+                    engine.SetUserModelDisplayStem({});
+                    config.SetEngineTypeName("local");
+                } else if (token == "google") {
+                    engine.SetEngineType(emebalachat::EngineType::GoogleTranslate);
+                    engine.SetUserModelDisplayStem({});
+                    config.SetEngineTypeName("google");
+                } else if (token == "openai") {
+                    // Re-point the runtime engine and refresh its openai block
+                    // from the LIVE config first, so an externally edited
+                    // config.json is honored here exactly as it is on the tray
+                    // radio's instant-switch arm.
+                    engine.SetOpenAiConfig(config.openai);
+                    engine.SetEngineType(emebalachat::EngineType::OpenAi);
+                    engine.SetUserModelDisplayStem({});
+                    config.SetEngineTypeName("openai");
+                } else if (token == "user_gguf") {
+                    // 261128_0001 R1-23 (fix-r1-remaining): complete the
+                    // mirror of the tray's on_select_engine user arm — the
+                    // empty-binding bind fallback (REQ-050 Q2) AND the INV-B3
+                    // manager offer. Before this, the hub could land on
+                    // user_gguf with NO registered model: the stem resolved
+                    // empty and the engine name kept the pinned Hy-MT2
+                    // string, i.e. the UI pretended the bundled model was the
+                    // user's pick.
+                    std::string bound_id = config.user_model_id;
+                    if (bound_id.empty()) {
+                        // An EMPTY binding is not "no model" — bind to the
+                        // FIRST origin=="user" entry (the same fallback the
+                        // tray arm and refresh_tray resolve through), through
+                        // the locked verb so the hub's single save persists
+                        // it (this callback never saves).
+                        std::string fallback_id;
+                        auto reg = emebalachat::engine_host_registry::LoadDefaultRegistry();
+                        if (reg.status == emebalachat::engine_host_registry::LoadStatus::Ok) {
+                            for (const auto& m : reg.registry.models) {
+                                if (m.origin == "user" && !m.files.empty()) {
+                                    fallback_id = m.id;
+                                    break;
+                                }
+                            }
+                        }
+                        if (!fallback_id.empty()) {
+                            config.SetUserModelId(fallback_id);
+                            bound_id = fallback_id;
+                        }
+                    }
+                    if (bound_id.empty()) {
+                        // INV-B3 parity: nothing is registered, so the pick
+                        // is UNAVAILABLE — the existing manager offer runs
+                        // (deferred through the kMsgOpenGgufManager wake-up,
+                        // the same channel the tray arm posts) and the engine
+                        // stays exactly as it was: engine_type is never
+                        // written on this path (the check mark only moves when
+                        // a registration inside the manager completes it), so
+                        // no surface ever pretends the bundled model.
+                        DIAG_F("MAIN/HubEngine/001: user_gguf picked with no registered model; "
+                               "manager offer posted, engine unchanged\n");
+                        if (::PostMessageW(emebalachat::g_hControllerWnd,
+                                           emebalachat::kMsgOpenGgufManager, 0, 0) == FALSE) {
+                            DIAG_F("MAIN/HubEngine/002: PostMessage gguf-manager open failed "
+                                   "(GLE %lu)\n",
+                                   ::GetLastError());
+                        }
+                        return;
+                    }
+                    // Same host-mediated LocalLlama route as "local" (REQ-046
+                    // P4-2); only the display stem differs (REQ-051 U-2).
+                    engine.SetEngineType(emebalachat::EngineType::LocalLlama);
+                    engine.SetUserModelDisplayStem(
+                        emebalachat::ResolveUserModelStem(config.user_model_id));
+                    config.SetEngineTypeName("user_gguf");
+                } else {
+                    // Unreachable through the hub fold (HubFieldErrors::
+                    // active_engine gates [확인]); kept so a hand-built extra
+                    // can never persist a token the router would silently
+                    // ignore — the engine stays exactly as it was.
+                    DIAG_LOG("MAIN", "hub apply refused an unknown engine token; active engine unchanged");
+                }
+            }
         },
         /*after_apply=*/
         [&](const emebalachat::settings_hub::HubApplyResult& result) {
@@ -6723,8 +7015,19 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
     emebalachat::PlayToggleOn();
 
     // 11. Main Message Loop
+    //
+    // 261128_0001 fix-r1 (R1-01): the modeless settings hub is prefiltered
+    // through IsDialogMessage BEFORE Translate/Dispatch (the standard
+    // modeless-dialog pump idiom), so Enter/Esc/Tab reach it with dialog
+    // semantics (Enter commits a captured hotkey chord via WM_COMMAND IDOK,
+    // Esc cancels the capture via IDCANCEL, Tab/Shift-Tab navigate natively)
+    // instead of dying in the plain dispatch. Every other message (and every
+    // message when no hub is live) keeps the native path unchanged.
     MSG msg = {};
     while (::GetMessageW(&msg, nullptr, 0, 0) > 0) {
+        if (emebalachat::TrySettingsHubIsDialogMessage(msg)) {
+            continue;
+        }
         ::TranslateMessage(&msg);
         ::DispatchMessageW(&msg);
     }

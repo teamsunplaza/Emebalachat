@@ -1104,6 +1104,11 @@ std::wstring TranslationManager::Translate(
         active = active_type_;
         cloud_consent = cloud_fallback_enabled_;
         host_cfg = engine_host_config_;
+        // 261128_0001 (T14): whole-struct copy — the opt-in temperature pair
+        // (OpenAiConfig::send_temperature/temperature) rides the snapshot to
+        // the OpenAI request below with no extra plumbing. (Wording avoids
+        // the R1-11 snapshot-scan tokens on purpose — that pin greps this
+        // region for blocking-call names.)
         openai_cfg = openai_config_;
         legacy_model_path = model_path_;
     }
@@ -1354,6 +1359,10 @@ std::wstring TranslationManager::Translate(
         DIAG_F("ENGINE/Translate/045: served=openai (base_url set=%d, model set=%d)\n",
                openai_cfg.base_url.empty() ? 0 : 1,
                openai_cfg.model.empty() ? 0 : 1);
+        // 261128_0001 (T14): shape-only visibility for the opt-in temperature
+        // switch — the flag only, never the value, never content.
+        DIAG_F("ENGINE/Translate/045d: openai temperature send=%d\n",
+               openai_cfg.send_temperature ? 1 : 0);
         return openai_call();
     }
 

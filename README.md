@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/teamsunplaza/Emebalachat/releases"><img src="https://img.shields.io/badge/Release-v0.10.10-blue.svg?style=flat-square" alt="Release" /></a>
+  <a href="https://github.com/teamsunplaza/Emebalachat/releases"><img src="https://img.shields.io/badge/Release-v0.10.11-blue.svg?style=flat-square" alt="Release" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-green.svg?style=flat-square" alt="License: MIT" /></a>
   <a href="https://microsoft.com/windows"><img src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20x64-0078D6.svg?style=flat-square&logo=windows" alt="Platform" /></a>
   <a href="https://teamsunplaza.gumroad.com/l/emebala"><img src="https://img.shields.io/badge/Sponsor-Gumroad-FF90A0.svg?style=flat-square&logo=gumroad&logoColor=white" alt="Sponsor" /></a>
@@ -62,7 +62,7 @@ Traditional desktop translation utilities suffer from clunky Electron wrappers, 
 
 ## Download (Windows 10 / 11 x64)
 
-Download **`Emebalachat_Setup_0.10.10.exe`** from [**Releases**](https://github.com/teamsunplaza/Emebalachat/releases) and run it. The installer offers:
+Download **`Emebalachat_Setup_0.10.11.exe`** from [**Releases**](https://github.com/teamsunplaza/Emebalachat/releases) and run it. The installer offers:
 
 - Automatic installation to `%ProgramFiles%\Emebalachat`
 - Optional auto-start with Windows login
@@ -95,6 +95,7 @@ If it enhances your daily workflow: [**Sponsor on Gumroad**](https://teamsunplaz
   - **On-demand model download (0.10.2+)**: if the model was skipped at setup, choosing the built-in engine offers a consent + progress download from Hugging Face — SHA-256 verified against the pinned hash and atomically installed into the shared store, in all 89 interface languages.
   - **Shared Inference Host (0.10.1+)**: local translations are routed through `Emebala.Engine.exe`, an orchestrator process every Emebala app shares. It loads the model **once** into GPU memory, serves all installed Emebala apps over a local named pipe (current-user ACL + per-boot security token), and hands each job to a dedicated `Emebala.Engine.ggml-translate.exe` worker process (unified family name since session 260930_0003 — one worker name across all Emebala products), so two or three Emebala apps no longer duplicate the model in VRAM and a misbehaving app cannot take the model down. If the engine cannot be used — missing binaries, connection failure, version/token mismatch, busy, timeout — the app does not fail silently: it offers a one-click repair, falls back to the cloud engine under the same consent rules as always (see below), or shows a clear notice that local translation is unavailable. The engine never appears in the Start menu, runs only while needed, and exits by itself after 10 minutes idle (the engine's own default; `engine_host.idle_exit_ms` in config.json is persisted for observability and does not control it).
   - Pairs outside the model's reliable set are routed to the cloud engine under `auto`, or kept on-device (with a degradation warning) under a strict `local` pin without cloud consent.
+  - **Sampling controls (0.10.11+)**: the settings hub's Sampling section (presets Accurate / Natural / Balanced / Custom plus the four raw fields) is no longer decorative — on apply the values are merged into the shared engine policy file and take effect on the next local/GGUF translation without a restart. A user-registered `.gguf` model's own registry profile overrides them for that model; Google and OpenAI requests never carry these values. A policy file that cannot be written honestly refuses the apply with an on-screen status line instead of saving settings that do nothing (details under Configuration Reference).
 - **Cloud Engines**:
   - **Google Translate (built-in)**:
     - Native asynchronous HTTP client built on `winhttp.dll`.
@@ -117,6 +118,7 @@ If it enhances your daily workflow: [**Sponsor on Gumroad**](https://teamsunplaz
 - **Tray Icon Gestures**:
   - **Left Click**: Toggle translation between Active and Paused (with the usual chime).
   - **Double Click**: Show or hide the floating badge. A double-click never toggles translation, so an accidental double-click cannot flip your translation state (a small delay is applied to the single-click action so a double-click is always recognized as such).
+- **Native Dark Chrome (0.10.11+)**: the badge, tooltip and About card draw their soft shadows clip-free (the badge pill sits dead-center in its halo), dim helper text clears WCAG AA contrast on all three themes (re-measured by the test suite on every run), and every native window adopts the dark look: dark captions, borders and corner rounding on Windows 11, dark tray/context menus and dialog surfaces on Windows 10 and 11. All of it is gated per OS build and fails soft — on Windows 10 the caption keeps its previous appearance, and no custom title bar replaces the native one (IME and screen-reader support stay intact). The settings hub is now pumped as a real dialog: Tab cycles fields, Enter applies, Esc cancels, and the hotkey fields use a capture box (press the combination, Enter saves, Esc cancels) that swallows typed and IME input while armed.
 
 ### 4. Zero-Leak Clipboard Safety & Privacy
 
@@ -251,7 +253,7 @@ The 89-target registry covers the mainstream set, but it cannot know what a free
 | **Badge Right-Click** | **Context Menu** | Opens the same menu as the tray icon (engine, UI language, typing & drag language pairs, toggles, About, Exit) |
 | **Badge Left-Drag** | **Reposition Window** | Moves badge across monitors; saves position persistently |
 
-**Customizing hotkeys via `config.json`** — edit `hotkey_toggle` (default `"F9"`), `hotkey_lang` (default `"Ctrl+F9"`), and `hotkey_mode` (default `"Ctrl+Shift+Enter"`); values accept `Mod+Key`: Ctrl/Shift/Alt/Win + F1-F24, Enter, Esc, Tab, Space, Insert, Delete, Home, End, PgUp/PgDn, arrows, A-Z, 0-9. Invalid or empty values fall back to the compiled-in defaults. `drag_hotkey` supports only `"double_ctrl_c"`. When combos overlap, one action fires in order: toggle > lang > mode. Restart the app to apply changes.
+**Customizing hotkeys via `config.json`** — edit `hotkey_toggle` (default `"F9"`), `hotkey_lang` (default `"Ctrl+F9"`), and `hotkey_mode` (default `"Ctrl+Shift+Enter"`); values accept `Mod+Key`: Ctrl/Shift/Alt/Win + F1-F24, Enter, Esc, Tab, Space, Insert, Delete, Home, End, PgUp/PgDn, arrows, A-Z, 0-9. Invalid or empty values fall back to the compiled-in defaults. `drag_hotkey` supports only `"double_ctrl_c"`. When combos overlap, one action fires in order: toggle > lang > mode. Editing the file by hand needs a restart; since 0.10.11 the settings hub applies a changed combo **immediately** (it re-installs the keyboard hook in-session, and if the re-install fails it restores your previous keys and tells you the new ones take effect after a restart, so a bad moment never leaves you hotkey-less in silence).
 
 **Multi-line posts (forums, editors).** Only the block you are currently typing is translated; lines above your caret are preserved exactly as they are and are never re-translated automatically. If you edited or inserted a line higher up and want just that line translated, place the caret at the end of that line and press <kbd>Enter</kbd> — lines below it stay untouched. When the app intentionally leaves such text untranslated, it shows a one-time notice instead of staying silent. (Selecting text and pressing double <kbd>Ctrl</kbd>+<kbd>C</kbd> shows a read-only translation card at the cursor — it never replaces your text.)
 
@@ -324,15 +326,16 @@ The canonical config file is `%LOCALAPPDATA%\Emebalachat\config.json`. On first 
   - `worker_idle_ms` (0.10.3+, default `90000` = 90 seconds): how long a translation worker may sit unused before the engine host exits it to free its memory. The host reads this value once at startup from `config.json`; values below 5000 clamp to 5000, above 86400000 (24 h) clamp to 86400000, and 0 or negative restores the default. The next translation after an eviction respawns the worker automatically.
   - `warmup` (0.10.3+, default `false`): translation-model load mode, editable from the tray engine menu ("Translation model load settings…"). When `false` ("Load when used (recommended)"), the worker and the model stay unloaded until your first translation, keeping memory free at the cost of a slower first translation. When `true` ("Preload"), the app holds a standing engine-host connection so the worker is pre-spawned and the pinned model is loaded in the background — the first translation starts immediately, but the model stays resident in memory until the app exits. You can also toggle a single model between "keep resident" and "load on use" in the Model Management window; that per-model policy is picked up when the engine host next restarts (a running host keeps the policy it resolved at startup).
   Whenever the engine cannot be used (missing binaries, connection failure, version/token mismatch, busy, timeout), translation does not fail silently: the app offers a one-click repair, falls back to the cloud engine under the normal consent rules, or shows a clear notice that local translation is unavailable.
-- `openai` (0.10.1+): Settings for the OpenAI Compatible engine — `base_url`, `model`, and the API key, stored Windows-user-encrypted as `api_key_dpapi` plus an `api_key_sha256` integrity digest (never in cleartext). Normally written for you by the settings dialog; `http_consent_given` records your explicit consent before a plaintext `http://` endpoint is used.
+- `openai` (0.10.1+): Settings for the OpenAI Compatible engine — `base_url`, `model`, and the API key, stored Windows-user-encrypted as `api_key_dpapi` plus an `api_key_sha256` integrity digest (never in cleartext). Normally written for you by the settings dialog; `http_consent_given` records your explicit consent before a plaintext `http://` endpoint is used. Since 0.10.11 the block also carries an opt-in temperature pair: `send_temperature` (default `false`) and `temperature` (default `0.2`, clamped into `[0, 2]` at load and at write). While the switch is `false` — the shipped default — the request body is byte-for-byte what older builds sent: no `temperature` key at all, so the server applies its own default ("Auto (server default)" in the dialog). Setting it to `true` ("Custom") adds `"temperature": <value>` to every chat request; the value is a finite JSON number, never `nan`/`inf`, and exactly `true` (case-sensitive) enables the send — anything else reads as `false`. The pair travels with the named profile: each `openai_profiles` entry keeps its own copy, and profile activation refills the dialog. The switch is deliberately opt-in and `top_p` / `top_k` / `repetition_penalty` are **never** sent to an OpenAI-compatible endpoint. Reasoning models (o1, o3, gpt-5, DeepSeek-R1, QwQ, …) reject a temperature request: the dialog warns you when Custom is on, the client additionally omits the key for a known reasoning model name, and if a server still answers HTTP 400 the app retries once without the temperature key (the extra retry attempt exists only while the switch is on, so default request volume is unchanged).
 - `user_model_id` (0.10.1+): Registry id of the `.gguf` model you registered in the user model manager; this is what `engine_type: "user_gguf"` serves.
 - `user_languages_version` / `user_languages` (0.10.8+): Your own registered languages (the **My languages** group) and their cached capability-probe verdicts. App-managed through the tray add/manager dialogs; the block-local version is 1, an absent key reads as 1, and a block from a newer schema version is preserved verbatim and refused for editing. The entry/probe schema and every byte cap are documented in `config.example.json`.
-- `diag_log_enabled`: **Master switch** for the diagnostic log FILE. Default `false` — a shipped build writes no log file at all (the file is opened lazily, only on the first enabled write). Set `true` (and restart) to create per-run logs for troubleshooting. See [Privacy & Data Handling](#privacy--data-handling-technical) §6.
-- `diag_log_content`: Diagnostic-log privacy gate, **subordinate to `diag_log_enabled`**. When `false` (default, and while the master switch is off), logs record **shape only** — key codes, lengths, timings, window class. Set `true` to additionally record user content (typed characters, window titles, captured text, translation output). **Restart required.** `content: true` with `enabled: false` still writes nothing. Only enable while actively troubleshooting: your typed content will be written to disk.
+- `diag_log_enabled`: **Master switch** for the diagnostic log FILE. Default `false` — a shipped build writes no log file at all (the file is opened lazily, only on the first enabled write). Tick **Diagnostic log** in Settings → Advanced and press [확인] to start logging in the current session; hand-editing this key in `config.json` takes effect at the next start instead. See [Privacy & Data Handling](#privacy--data-handling-technical) §6.
+- `diag_log_content`: Diagnostic-log privacy gate, **subordinate to `diag_log_enabled`**. When `false` (default, and while the master switch is off), logs record **shape only** — key codes, lengths, timings, window class. Set `true` to additionally record user content (typed characters, window titles, captured text, translation output). **Applies through the settings hub immediately in both directions** — un-ticking it stops content recording for the rest of the run, no restart needed (hand-edited, the key follows `diag_log_enabled` at the next start). If the settings file itself cannot be written, the in-session gates **keep** the values the checkboxes show (consent fails CLOSED: a withdrawn content consent stays off for the rest of the run and is never silently re-enabled; 261128_0001 fix round 4, R2-16), while the in-memory config pair reverts to the surviving file, so a restart re-applies the last **saved** consent pair exactly as the file holds it (never an unsaved draft) and the next start cannot silently reverse the decision, and a settings hub reopened afterwards ticks the boxes from those live runtime gates instead of the reverted file values, so the dialog never contradicts what is actually being recorded (261128_0001 fix round 5, R5-03). The dialog stays open with the status row naming the save failure in its own dedicated localized message (261128_0001 final-completion, R2-15 caption). `content: true` with `enabled: false` still writes nothing. Only enable while actively troubleshooting: your typed content will be written to disk.
 - `privacy_notice_shown`: One-shot record of the blocking first-run privacy notice. Default `false` — a fresh install shows the notice once; dismissing it sets the flag to `true` so it never re-appears. Do not set this by hand unless you understand what the notice says.
 - `drag_hotkey`: Drag-capture gesture pattern; only `"double_ctrl_c"` is supported.
-- `hotkey_toggle` / `hotkey_lang` / `hotkey_mode`: Trigger combos in `Mod+Key` form (defaults `F9`, `Ctrl+F9`, `Ctrl+Shift+Enter`; invalid values fall back to defaults). Restart required.
-- `temperature` / `top_p` / `top_k` / `repetition_penalty`: Sampling parameters for the local llama.cpp engine.
+- `hotkey_toggle` / `hotkey_lang` / `hotkey_mode`: Trigger combos in `Mod+Key` form (defaults `F9`, `Ctrl+F9`, `Ctrl+Shift+Enter`; invalid values fall back to defaults). Editing the file by hand needs a restart; applying through the settings hub re-installs the keyboard hook in-session (§ "Customizing hotkeys via `config.json`").
+- `temperature` / `top_p` / `top_k` / `repetition_penalty`: Sampling parameters for the local and user-`.gguf` engines. These keys have been in `config.json` for a long time, but **since 0.10.11 they actually take effect**: at every app start, and again whenever the settings hub applies a change, the app merges them into the shared engine policy file (`%LOCALAPPDATA%\Emebala\Common\engine_client_policy.json`, under `clients → emebala-chat → sampling`; `repetition_penalty` maps onto the file's `rep_pen` key). The merge rewrites only those four values — the sections belonging to the other Emebala apps and any unknown keys are preserved — and the engine picks the new values up on its next policy read without a restart. The settings hub offers four presets (0.10.11): **Accurate** (the shipped defaults `0 / 0.6 / 20 / 1.0`, deterministic), **Natural** (`0.7 / 0.6 / 20 / 1.05`, Tencent Hy-MT2's official recommendation), **Balanced** (`0.3 / 0.85 / 40 / 1.05`) and **Custom** (the four edit fields). The hub's status line tells you which engines the values apply to: they do nothing on the Google and OpenAI-compatible engines, and at temperature 0 the engine serves greedy translation so `top_p`/`top_k` are ignored. **If the policy file cannot be written** (unreadable/corrupt document, wrong schema version, another app's section not an object, a document — or a merged rewrite — over the 1 MiB size cap, a reparse point in the path, or an I/O failure) the hub refuses the whole apply, jumps the dialog to the Advanced tab so the line "could not save the sampling settings to the engine policy file" is actually visible and focused, and keeps the dialog open so [취소] still means discard; a failed sync at startup never blocks the app — it is logged shape-only and the engine keeps serving with the last policy it read. A per-model override wins over these values: see `user_model_id` and the model registry profiles below.
+- Per-model sampling profiles (0.10.11, engine side): a user-registered `.gguf` model may carry its own `profiles` block in the shared model registry (`%LOCALAPPDATA%\Emebala\Common\models\registry.json`). When the chat engine translates with such a model, the precedence is **model profile → the `emebala-chat` policy values above → compiled-in defaults**, and every model added through the app since 0.10.11 is seeded with the Balanced profile automatically (existing profiles are never touched, and a profile is only used when all four values are inside the valid ranges). The bundled Hy-MT2 model carries no profile, so it is served by the policy values above.
 - `badge_x` / `badge_y`: Screen coordinates of the floating badge (`-1` places it at the bottom-right of the primary monitor, above the taskbar).
 
 </details>
@@ -464,8 +467,10 @@ exactly two user-triggered flows:
 
 - **Master switch `diag_log_enabled`, default `false`:** a shipped, untouched install
   writes **no log file at all** — zero file I/O. The logger defers the file open
-  lazily; the first write happens only after you set `diag_log_enabled: true` and
-  restart ([`src/diag_logger.cpp`](src/diag_logger.cpp), `SetEnabled`/`OpenLogFileLocked`).
+  lazily; the first write happens only after you turn logging on — through
+  Settings → Advanced → **Diagnostic log** + [확인] (takes effect in the running
+  session) or by setting `diag_log_enabled: true` in `config.json` and restarting
+  ([`src/diag_logger.cpp`](src/diag_logger.cpp), `SetEnabled`/`OpenLogFileLocked`).
 - **Location:** `%LOCALAPPDATA%\Emebalachat\logs\emebalachat_yymmddhhmmss.log`
   (one new file per run), next to `config.json`.
 - **Shape-only by default (`diag_log_content: false`):** with logging enabled but
@@ -491,8 +496,10 @@ exactly two user-triggered flows:
   master switch is on AND this is `true` do typed characters, foreground window
   titles, captured source text, and translation output get written to disk. This is
   the troubleshooting mode that can capture PII — enable it only while actively
-  diagnosing, and turn both switches back to `false` afterwards. (`content: true`
-  alone, with `enabled: false`, still writes nothing.)
+  diagnosing, and turn both switches back to `false` afterwards. **Un-ticking it in
+  Settings → Advanced and pressing [확인] stops content recording immediately, in the
+  running session** — a revoked consent is never left active until a restart.
+  (`content: true` alone, with `enabled: false`, still writes nothing.)
 - **200 MB cap:** the total `logs\` footprint is pruned automatically — oldest
   `emebalachat_*.log` files are deleted until the directory is at or below
   `kLogDirCapBytes` = 200 MiB — at every startup and again at each new-log open
@@ -555,7 +562,7 @@ The output binaries will be placed in `build\`:
 
 ### Running Unit Tests
 
-Emebala Chat includes a self-contained unit test suite (13,666 checks as of v0.10.10) verifying every core module:
+Emebala Chat includes a self-contained unit test suite (17,278 checks as of v0.10.11) verifying every core module:
 
 ```powershell
 .\build\run_tests.exe
@@ -574,7 +581,7 @@ Expected output (excerpt):
 [RUN] Testing Smart Bypass...
 [PASS] Smart Bypass tests completed.
 ...
-Total Checks: 4755
+Total Checks: 17278
 Failures:     0
 ========================================
 >>> ALL CORE TESTS PASSED SUCCESSFULLY! <<<
@@ -595,7 +602,7 @@ To package Emebala Chat into a single, self-extracting Windows installer:
 The compiled installer will be output to:
 
 ```text
-installer\output\Emebalachat_Setup_0.10.10.exe
+installer\output\Emebalachat_Setup_0.10.11.exe
 ```
 
 </details>
@@ -613,7 +620,7 @@ C:\path\to\Emebalachat\
 ├── config.example.json         # Reference configuration template
 ├── installer\                  # Inno Setup 6.x packaging scripts
 │   ├── README.md               # Installer build guide
-│   ├── setup.iss               # Inno Setup installer script (0.10.10)
+│   ├── setup.iss               # Inno Setup installer script (0.10.11)
 │   ├── languages\              # Bundled non-default .isl files (Chinese S/T)
 │   ├── assets\                 # Optional setup icons & wizard graphics
 │   └── output\                 # Compiled installer binaries
@@ -642,8 +649,9 @@ C:\path\to\Emebalachat\
 │       ├── drag_icon.hpp/.cpp  # Draggable floating translation icon
 │       ├── tooltip.hpp/.cpp    # Translation result tooltip card
 │       └── tray.hpp/.cpp       # Shell_NotifyIconW system tray integration
-└── tests\                      # Native unit test suite
-    └── run_tests.cpp           # 4,531 unit checks covering all core modules
+└── tests\                      # Native unit test suite (run_tests.cpp + the
+                                # per-feature *.inc suites it includes)
+    └── run_tests.cpp           # 17,278 unit checks covering all core modules
 ```
 
 ### Architecture

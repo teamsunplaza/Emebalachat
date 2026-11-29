@@ -3,6 +3,8 @@
 #include "../diag_logger.hpp"
 #include "../i18n.hpp"
 #include "../unicode_utils.hpp"
+#include "theme.hpp"         // 261128_0001 (remaining-dialog chrome): active theme tokens
+#include "window_chrome.hpp" // 261128_0001: shared fail-soft dark dialog chrome
 
 #include <string>
 #include <utility>
@@ -195,6 +197,33 @@ void RefreshDerived(HWND dlg, UserLanguageDialogState* st) {
     }
 }
 
+// ---- 261128_0001 (remaining-dialog chrome): shared fail-soft dark dialog
+// chrome (window_chrome.hpp). The single add-language modal owns ONE brush
+// holder released on WM_DESTROY; it nests under the manager dialog as a
+// modal child, so its holder is independent of every other surface's.
+// ThemeTokens carry 0xRRGGBB; GDI wants 0xBBGGRR.
+COLORREF UldGdiColor(UINT32 rgb) {
+    return static_cast<COLORREF>(((rgb & 0xFF0000) >> 16) |
+                                 (rgb & 0x00FF00) |
+                                 ((rgb & 0x0000FF) << 16));
+}
+
+ui::chrome::DarkDialogBrushes& UldDarkBrushes() {
+    static ui::chrome::DarkDialogBrushes brushes;
+    return brushes;
+}
+
+void ApplyUldChrome(HWND dlg) {
+    const ui::ThemeTokens& t = ui::GetActiveTheme();
+    UldDarkBrushes().SetColors(UldGdiColor(t.surface_card),
+                               UldGdiColor(t.surface_elevated),
+                               UldGdiColor(t.text_primary),
+                               UldGdiColor(t.text_secondary));
+    ui::chrome::ApplyDialogDarkChrome(dlg, UldGdiColor(t.surface_canvas),
+                                      UldGdiColor(t.border_outer));
+    ui::chrome::ApplyDarkExplorerThemeTree(dlg);
+}
+
 INT_PTR CALLBACK UserLanguageDialogProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
     auto* st = reinterpret_cast<UserLanguageDialogState*>(
         ::GetWindowLongPtrW(dlg, GWLP_USERDATA));
@@ -232,8 +261,35 @@ INT_PTR CALLBACK UserLanguageDialogProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp
             DIAG_F("UI/UserLanguageDialog/003: forward-compat carrier armed; add disabled\n");
         }
         ::SetFocus(::GetDlgItem(dlg, kIdNativeEdit));
+        // 261128_0001 (remaining-dialog chrome): applied LAST in
+        // WM_INITDIALOG so every control joins the DarkMode_Explorer tree
+        // walk (after the forward-compat disable arms, which only toggle
+        // enabled state).
+        ApplyUldChrome(dlg);
         return FALSE; // focus set explicitly
     }
+    case WM_CTLCOLORDLG:
+    case WM_CTLCOLORSTATIC:
+    case WM_CTLCOLORBTN:
+    case WM_CTLCOLOREDIT:
+    case WM_CTLCOLORLISTBOX: {
+        // 261128_0001 (remaining-dialog chrome): the shared dark brush set
+        // (surface_card face, surface_elevated fields, theme text colors)
+        // layered on DarkMode_Explorer — zero owner draw, the controls stay
+        // native (v6 IME/UIA preserved).
+        HBRUSH brush =
+            UldDarkBrushes().HandleCtlColor(msg, reinterpret_cast<HDC>(wp));
+        if (brush == nullptr) {
+            return FALSE;
+        }
+        return reinterpret_cast<INT_PTR>(brush);
+    }
+    case WM_DESTROY:
+        // 261128_0001 (remaining-dialog chrome): release the dark brush set
+        // with the window (independent holder: this dialog nests under the
+        // manager and its reset must never touch another surface's brushes).
+        UldDarkBrushes().Reset();
+        return FALSE;
     case WM_COMMAND:
         switch (LOWORD(wp)) {
         case kIdNativeEdit:

@@ -1019,8 +1019,8 @@ void TestOpenAiProfileI18nStrings() {
     // after 261123_0001 appended the 1 user-model load-failure hint id;
     // 250 -> 251 after 261124_0001 appended the 2 model-load-failed ids --
     volatile int enum_count = static_cast<int>(StringId::EnumCount);
-    TEST_CHECK(enum_count == 251,
-               "B-U2: StringId::EnumCount is 251 (207 + the six OpenAI profile ids + the 8 261122_0002 Phase-2 translation-card editor ids + the 7 261122_0002 Phase-3 settings-window redesign ids + the 19 261122_0002 Phase-3 micro-pass ids + the 1 261123_0001 user-model load-failure hint id + the 1 261123_0001 Unit-C local-context checkbox id + the 2 261124_0001 model-load-failed ids)");
+    TEST_CHECK(enum_count == 275,
+               "B-U2: StringId::EnumCount is 275 (207 + the six OpenAI profile ids + the 8 261122_0002 Phase-2 translation-card editor ids + the 7 261122_0002 Phase-3 settings-window redesign ids + the 19 261122_0002 Phase-3 micro-pass ids + the 1 261123_0001 user-model load-failure hint id + the 1 261123_0001 Unit-C local-context checkbox id + the 2 261124_0001 model-load-failed ids + the 18 261128_0001 sampling-i18n ids + the 1 261128_0001 fix-r1 hotkey section-header id + the 4 261128_0001 fix-r1-remaining ids + the 1 261128_0001 final-completion save-failure id)");
 
     // ---- (b) insertion order ----------------------------------------------
     // BackTransSectionOriginal + 1 == the first profile id, the six ids are a
@@ -1028,10 +1028,14 @@ void TestOpenAiProfileI18nStrings() {
     // run begins. The P5 sentinel witness is that every LATER id shifted by
     // the same +6 instead of drifting; since 261122_0002 it sat at
     // EnumCount - 35, at EnumCount - 36 since 261123_0001, at EnumCount
-    // - 37 since 261123_0001 Unit-C, and at EnumCount - 39 since 261124_0001
+    // - 37 since 261123_0001 Unit-C, at EnumCount - 57 since 261128_0001, at
+    // EnumCount - 58 since 261128_0001 fix-r1, at EnumCount - 62 since the
+    // 4 fix-r1-remaining ids, and at EnumCount - 63 since the 261128_0001
+    // final-completion save-failure id
     // (the 8 Phase-2 + the 7 Phase-3 + the 19 Phase-3 micro-pass + the 1
     // 261123_0001 hint + the 1 261123_0001 Unit-C + the 2 261124_0001
-    // model-load-failed ids now close the enum tail).
+    // model-load-failed + the 18 261128_0001 sampling-i18n ids + the 1 261128_0001 fix-r1 hotkey section-header id + the 4 261128_0001 fix-r1-remaining ids + the 1 261128_0001 final-completion save-failure id now close the
+    // enum tail).
     volatile int back_original = static_cast<int>(StringId::BackTransSectionOriginal);
     volatile int profile_label = static_cast<int>(StringId::OpenAiProfileLabel);
     volatile int profile_save = static_cast<int>(StringId::OpenAiProfileSave);
@@ -1048,10 +1052,10 @@ void TestOpenAiProfileI18nStrings() {
                    profile_confirm == profile_template + 1 &&
                    profile_limit == profile_confirm + 1 &&
                    progress_after == profile_limit + 1 &&
-                   p5_sentinel == enum_count - 39,
+                   p5_sentinel == enum_count - 63,
                "B-U2: the six profile ids are contiguous right after "
                "BackTransSectionOriginal and right before the 261121_0002 "
-               "progress/cancel run, so the P5 sentinel witness (EnumCount - 39) "
+               "progress/cancel run, so the P5 sentinel witness (EnumCount - 63) "
                "and every relative adjacency pin still hold");
 
     // ---- (c) the designed English and Korean values, verbatim --------------

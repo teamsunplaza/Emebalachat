@@ -1,5 +1,6 @@
 #include "tray.hpp"
 #include "ui/theme.hpp"
+#include "ui/window_chrome.hpp" // 261128_0001: native dark tray menu (ordinal 135/136, gated)
 #include "../diag_logger.hpp"
 #include "asset_loader.hpp"
 #include "../config.hpp"
@@ -889,6 +890,14 @@ bool SystemTray::Create(HWND hOwner, HINSTANCE hInstance, const Callbacks& callb
 
     hCurrentIcon_ = CreateStatusIcon(is_active_);
 
+    // 261128_0001 (chrome wiring): process-wide dark app mode for the NATIVE
+    // tray menu — uxtheme ordinal 135 SetPreferredAppMode(ForceDark), called
+    // ONCE here (Create runs once at startup). Build-gated (>= 18362) and
+    // null-checked inside, so pre-1903 builds keep the current light menu
+    // (designer §4.3). Owner draw is deliberately NOT used: accessibility /
+    // DPI stay with the OS-rendered native menu.
+    ui::chrome::EnableDarkAppMode();
+
     memset(&nid_, 0, sizeof(NOTIFYICONDATAW));
     nid_.cbSize = sizeof(NOTIFYICONDATAW);
     nid_.hWnd = hOwner_;
@@ -1735,6 +1744,10 @@ void SystemTray::ShowContextMenu() {
     ::GetCursorPos(&pt);
     ::SetForegroundWindow(hOwner_);
 
+    // 261128_0001 (chrome wiring): flush the menu theme cache immediately
+    // before the popup so the ForceDark mode set at Create() actually paints
+    // (uxtheme ordinal 136; same gate, no-op where unsupported).
+    ui::chrome::FlushDarkMenuThemes();
     UINT cmd = ::TrackPopupMenuEx(hMenu, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, hOwner_, nullptr);
     ::PostMessageW(hOwner_, WM_NULL, 0, 0);
 

@@ -3,6 +3,8 @@
 #include "../diag_logger.hpp" // REQ-047 D3 §C.4-style control-creation verification logging
 #include "../i18n.hpp"
 #include "../unicode_utils.hpp"
+#include "theme.hpp"         // 261128_0001 (remaining-dialog chrome): active theme tokens
+#include "window_chrome.hpp" // 261128_0001: shared fail-soft dark dialog chrome
 
 #include <string>
 
@@ -44,6 +46,31 @@ void SyncModeDescription(HWND dlg) {
     ::SetWindowTextW(desc, I18n::Get(id).c_str());
 }
 
+// ---- 261128_0001 (remaining-dialog chrome): shared fail-soft dark dialog
+// chrome (window_chrome.hpp). The single REQ-060 modal owns ONE brush holder
+// released on WM_DESTROY. ThemeTokens carry 0xRRGGBB; GDI wants 0xBBGGRR.
+COLORREF EhsGdiColor(UINT32 rgb) {
+    return static_cast<COLORREF>(((rgb & 0xFF0000) >> 16) |
+                                 (rgb & 0x00FF00) |
+                                 ((rgb & 0x0000FF) << 16));
+}
+
+ui::chrome::DarkDialogBrushes& EhsDarkBrushes() {
+    static ui::chrome::DarkDialogBrushes brushes;
+    return brushes;
+}
+
+void ApplyEhsChrome(HWND dlg) {
+    const ui::ThemeTokens& t = ui::GetActiveTheme();
+    EhsDarkBrushes().SetColors(EhsGdiColor(t.surface_card),
+                               EhsGdiColor(t.surface_elevated),
+                               EhsGdiColor(t.text_primary),
+                               EhsGdiColor(t.text_secondary));
+    ui::chrome::ApplyDialogDarkChrome(dlg, EhsGdiColor(t.surface_canvas),
+                                      EhsGdiColor(t.border_outer));
+    ui::chrome::ApplyDarkExplorerThemeTree(dlg);
+}
+
 INT_PTR CALLBACK EngineHostSettingsProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
     auto* st = reinterpret_cast<EngineHostDialogState*>(
         ::GetWindowLongPtrW(dlg, GWLP_USERDATA));
@@ -74,6 +101,10 @@ INT_PTR CALLBACK EngineHostSettingsProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp
                                WarmupToComboIndex(st->current->warmup)), 0);
         }
         SyncModeDescription(dlg);
+        // 261128_0001 (remaining-dialog chrome): applied LAST in
+        // WM_INITDIALOG so every control (template + combo strings) joins
+        // the DarkMode_Explorer tree walk.
+        ApplyEhsChrome(dlg);
         return TRUE;
     }
     case WM_COMMAND:
@@ -104,6 +135,28 @@ INT_PTR CALLBACK EngineHostSettingsProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp
             ::EndDialog(dlg, IDCANCEL);
             return TRUE;
         }
+        return FALSE;
+    case WM_CTLCOLORDLG:
+    case WM_CTLCOLORSTATIC:
+    case WM_CTLCOLORBTN:
+    case WM_CTLCOLOREDIT:
+    case WM_CTLCOLORLISTBOX: {
+        // 261128_0001 (remaining-dialog chrome): the shared dark brush set
+        // (surface_card face, surface_elevated fields, theme text colors)
+        // layered on DarkMode_Explorer — zero owner draw, the controls stay
+        // native (v6 IME/UIA preserved).
+        HBRUSH brush =
+            EhsDarkBrushes().HandleCtlColor(msg, reinterpret_cast<HDC>(wp));
+        if (brush == nullptr) {
+            return FALSE;
+        }
+        return reinterpret_cast<INT_PTR>(brush);
+    }
+    case WM_DESTROY:
+        // 261128_0001 (remaining-dialog chrome): release the dark brush set
+        // with the window (a brush must never outlive the dialog that
+        // reflected it).
+        EhsDarkBrushes().Reset();
         return FALSE;
     }
     return FALSE;

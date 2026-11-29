@@ -31,7 +31,9 @@
 #include "diag_logger.hpp"
 #include "dpi.hpp"
 #include "i18n.hpp"
+#include "theme.hpp"         // 261128_0001 (core-dialog chrome): active theme tokens
 #include "unicode_utils.hpp"
+#include "window_chrome.hpp" // 261128_0001: shared fail-soft dark dialog chrome
 
 // REQ-050 (cue banners): EM_SETCUEBANNER (0x1501, ECM_FIRST + 1) ships in the
 // Windows SDK, but the OpenAI settings dialog already guards the #define the
@@ -136,6 +138,41 @@ constexpr int kCueDips = 38;
 constexpr int kGapDips = 8;
 constexpr int kRowDips = 34;     // fallback row height (see RowHeightPx)
 constexpr int kRowsVisible = 9;  // ~9.5 rows before the list scrolls
+
+// ---- 261128_0001 (core-dialog chrome): shared fail-soft dark dialog chrome
+// (window_chrome.hpp). The picker is a WS_POPUP of standard controls, so the
+// whole dark surface is (a) DarkMode_Explorer over the root + every child and
+// (b) the shared DarkDialogBrushes CTLCOLOR set — zero owner draw, the EDIT
+// and LISTBOX stay native (v6 IME/UIA preserved). ThemeTokens carry 0xRRGGBB;
+// GDI wants 0xBBGGRR.
+COLORREF PaletteGdiColor(UINT32 rgb) {
+    return static_cast<COLORREF>(((rgb & 0xFF0000) >> 16) |
+                                 (rgb & 0x00FF00) |
+                                 ((rgb & 0x0000FF) << 16));
+}
+
+// Function-static holder (the hub's HubDarkBrushes precedent): one picker is
+// open at a time (s_palette_open), GUI thread only. WM_DESTROY resets it.
+ui::chrome::DarkDialogBrushes& PaletteDarkBrushes() {
+    static ui::chrome::DarkDialogBrushes brushes;
+    return brushes;
+}
+
+// The picker's dark chrome in one place. Called once after CreateChildren (the
+// DarkMode_Explorer walk must see the EDIT/LISTBOX/STATIC children — the
+// settings hub's CreateTabStrip precedent). Colors ride the ACTIVE theme, and
+// the popup is created fresh per open, so a theme change lands on the next
+// open (the pre-chrome refresh behavior, unchanged).
+void ApplyPaletteChrome(HWND hwnd) {
+    const ui::ThemeTokens& t = ui::GetActiveTheme();
+    PaletteDarkBrushes().SetColors(PaletteGdiColor(t.surface_card),
+                                   PaletteGdiColor(t.surface_elevated),
+                                   PaletteGdiColor(t.text_primary),
+                                   PaletteGdiColor(t.text_secondary));
+    ui::chrome::ApplyDialogDarkChrome(hwnd, PaletteGdiColor(t.surface_canvas),
+                                      PaletteGdiColor(t.border_outer));
+    ui::chrome::ApplyDarkExplorerThemeTree(hwnd);
+}
 
 // One open popup's whole state. Heap-allocated per invocation, published
 // through GWLP_USERDATA (the about_window/tooltip idiom) and deleted by the
@@ -686,7 +723,42 @@ LRESULT CALLBACK PaletteWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             ClosePalette(*w);
             return 0;
 
+        case WM_ERASEBKGND: {
+            // 261128_0001 (core-dialog chrome): a WS_POPUP is not a dialog
+            // box, so no WM_CTLCOLORDLG ever paints its face — the gaps the
+            // children do not cover (padding, the header/cue/list gaps) are
+            // erased here with the same dialog brush the CTLCOLOR arms
+            // reflect. Pure background fill; the controls stay native.
+            const ui::chrome::DarkDialogBrushes& brushes = PaletteDarkBrushes();
+            if (brushes.dlg == nullptr) {
+                break; // pre-SetColors fallback: the light class brush
+            }
+            RECT rc = {};
+            ::GetClientRect(hwnd, &rc);
+            ::FillRect(reinterpret_cast<HDC>(wParam), &rc, brushes.dlg);
+            return 1;
+        }
+
+        case WM_CTLCOLORDLG:
+        case WM_CTLCOLORSTATIC:
+        case WM_CTLCOLORBTN:
+        case WM_CTLCOLOREDIT:
+        case WM_CTLCOLORLISTBOX: {
+            // 261128_0001: the shared dark brush set (surface_card face,
+            // surface_elevated fields, theme text colors) layered on
+            // DarkMode_Explorer — zero owner draw, the controls stay native.
+            HBRUSH brush =
+                PaletteDarkBrushes().HandleCtlColor(msg, reinterpret_cast<HDC>(wParam));
+            if (brush == nullptr) {
+                break; // unhandled: DefWindowProc default processing
+            }
+            return reinterpret_cast<LRESULT>(brush);
+        }
+
         case WM_DESTROY:
+            // 261128_0001: release the dark brush set with the window (a
+            // brush must never outlive the window that reflected it).
+            PaletteDarkBrushes().Reset();
             w->done = true;
             return 0;
 
@@ -876,6 +948,10 @@ LanguagePickerResult ShowLanguageSearchPalette(HWND owner,
             ::DestroyWindow(w.hwnd);
             return result;
         }
+        // 261128_0001 (core-dialog chrome): AFTER CreateChildren — the
+        // DarkMode_Explorer tree walk must see the EDIT/LISTBOX/STATIC
+        // children (the settings hub's CreateTabStrip precedent).
+        ApplyPaletteChrome(w.hwnd);
         ApplyFont(w);
         UpdateHeader(w);
         SyncList(w);

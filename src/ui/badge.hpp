@@ -70,6 +70,41 @@ struct BadgeZoneLayout {
     int tag_begin = -1;
 };
 
+// R1-04 / R1-05 (261128_0001 fix round 1), doc corrected by R2-12 (fix round
+// 3): the ACTUAL geometry the last Render() committed, in window-buffer DIPs
+// (origin = the layered window's top-left). Published so the unit suite can
+// pin the shadow-halo contract on the real layout instead of restating the
+// formula: current_width_ IS the full padded WINDOW DIP width (pill +
+// 2*kShadowPadDip; the halo is reserved once, in needed_width — the pre-R1-04
+// double-add that made this ambiguous is gone), so window_dip_width carries
+// the same value, and the pill card spans [pad+0.5, width-pad-0.5], i.e. both
+// halo rings measure shadow_pad + the 0.5 antialias inset (8.5 DIP at the
+// shipped pad). The height axis is the counterpart: kHeight stays the
+// UNPADDED pill height and window_dip_height = kHeight + 2*shadow_pad.
+// tag_* stay (0,0,0,0) while no chip is shown; a never-rendered badge keeps
+// window_dip_width == 0 so the pins can detect vacuity.
+struct BadgeGeometry {
+    float pill_left = 0.0f;
+    float pill_top = 0.0f;
+    float pill_right = 0.0f;
+    float pill_bottom = 0.0f;
+    float tag_left = 0.0f;
+    float tag_top = 0.0f;
+    float tag_right = 0.0f;
+    float tag_bottom = 0.0f;
+    // DrawTextLayout origin Y of the two glyph bands (both measured against a
+    // kHeight band with CENTER paragraph alignment, so the ink center is
+    // *_text_top + kHeight/2 — R1-05 is exactly this line for the chip).
+    float label_text_top = 0.0f;
+    float tag_text_top = 0.0f;
+    float tag_band_height = 0.0f; // the layout band the chip label was measured in
+    int window_dip_width = 0;   // the full window DIP width; current_width_ carries
+                                // this SAME padded value (pill + 2*shadow_pad)
+    int window_dip_height = 0;  // kHeight + 2*shadow_pad
+    int shadow_pad_dip = 0;     // the pad the render actually used
+    bool has_tag = false;
+};
+
 // PURE zone planner. Right-to-left precedence turns the four boundaries into a
 // TOTAL partition of the pill, so every in-pill x maps to exactly one zone and
 // no click is ever swallowed by a gap between runs:
@@ -192,6 +227,9 @@ public:
     // caller (main.cpp zone tooltips) cannot drift from the real hit boxes.
     BadgeZoneLayout GetZoneLayout() const;
     BadgeZone HitTestZone(int client_x) const;
+    // R1-04/R1-05 geometry snapshot of the last Render() (window-buffer
+    // DIPs). Test-visible; production consumers use the zone layout above.
+    BadgeGeometry GetGeometry() const;
 
     HWND GetHwnd() const { return hwnd_; }
     int GetCurrentWidth() const { return current_width_; }
@@ -296,7 +334,12 @@ private:
     BadgeZone press_zone_ = BadgeZone::Medallion;       // zone under the press
     BadgeZone hovered_zone_ = BadgeZone::None;          // drives hover wash/cursor
     BadgeZoneLayout zone_layout_;                       // written by Render()
-    int current_width_ = 240; // DIP layout width (recomputed by Render())
+    // R1-04/R1-05: the last Render() pass's committed geometry, published
+    // under data_mutex_ with the zone layout above (same snapshot, same lock).
+    BadgeGeometry geometry_;
+    // R1-04 (fix round 1): the DIP WINDOW width (pill + 2*kShadowPadDip
+    // halo), recomputed by Render(); PhysW() scales it without re-padding.
+    int current_width_ = 240;
     UINT dpi_ = 96;           // REQ-R15: DPI of the monitor hosting the badge
 
     // REF-3.6: GDI DIB + memory DC + DC render-target lifetime moved to the
@@ -341,6 +384,11 @@ private:
 
     static constexpr int kDefaultWidth = 240;
     static constexpr int kHeight = 38;
+    // 261128_0001 (designer-report.md §3): soft-shadow halo reserved around the
+    // pill. The layered window/DIB is 2*kShadowPadDip DIP larger than the pill
+    // in both axes so DrawElevatedCard's expanding shadow layers never clip at
+    // the DIB edge; the pill card itself is inset by this pad in Render().
+    static constexpr int kShadowPadDip = 8;
     static constexpr float kRadius = 19.0f;
     static constexpr UINT_PTR kTimerIdle = 1001;
     static constexpr UINT_PTR kTimerSingleClick = 1002;

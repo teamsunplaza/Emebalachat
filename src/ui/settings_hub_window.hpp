@@ -7,13 +7,18 @@
 // SettingsTabAdvanced) that consolidates the surfaces the tray used to scatter
 // over three submenus and five modal dialogs:
 //
-//   General   - the eight runtime toggles (auto-send, previous-sentence context,
+//   General   - the runtime toggles (auto-send, previous-sentence context,
 //               floating back-translation, sound, floating badge,
-//               start-with-Windows, drag-to-translate, cloud fallback), the
+//               start-with-Windows, drag-to-translate), the
 //               UI-language row ([검색…] opens the shared picker through an
 //               injected callback), the three UI themes, and the four hotkey
 //               combos.
-//   Engines   - the local load policy (engine_host.warmup) ABSORBED into a combo
+//   Engines   - the ACTIVE ENGINE selector (auto / local / google / openai /
+//               user_gguf, the same tokens the tray submenu and engine.cpp
+//               read), the cloud-fallback switch MOVED here from General
+//               (261128_0001 v0.10.11 P3-04 IA correction: the switch is an
+//               engine-routing decision, not a general one), the local load
+//               policy (engine_host.warmup) ABSORBED into a combo
 //               here (the REQ-060 dialog stays as its own entry, unchanged) plus
 //               the four engine-management actions (OpenAI settings / GGUF model
 //               manager / bundled-model download / reset the OpenAI declared-
@@ -22,7 +27,10 @@
 //               [변경…] action, and the user-language CRUD entries ([내 언어
 //               추가…] / [내 언어 관리…]).
 //   Advanced  - the two diagnostic-log switches (with the content-logging
-//               warning), the four sampling parameters, [config.json 폴더 열기]
+//               warning), the SAMPLING section (one of four presets - accurate
+//               / natural / balanced / custom - driving the four sampling
+//               parameters, plus an engine-aware applicability status row), the
+//               [config.json 폴더 열기]
 //               (ShellExecuteW on %LOCALAPPDATA%\Emebalachat), and the
 //               [업데이트 확인…] / [기본값 리셋…] / [단축키 안내…] actions.
 //
@@ -39,7 +47,11 @@
 //   * Page switching is ShowWindow over the flat control set (every page
 //     control is declared in kHubPageControlIds, and HubControlTab is the ONE
 //     id->page mapping, so a control can never end up on two pages or on none).
-//   * [확인] applies; [취소] / Esc / the caption ✕ discard. Edits reach
+//   * [확인] applies; [취소] / Esc / the caption ✕ discard the PENDING DRAFT
+//     (R5-05 narrowing, 261128_0001 final close: side effects an apply already
+//     pushed - theme, policy file, registry Run key, runtime atomics, and the
+//     kept-on-failure diag pair - stay live after a refused save; the
+//     SettingsSaveFailed caption is what tells the user so). Edits reach
 //     AppConfig ONLY through its LOCKED verbs (SetUiTheme / SetEngineHostConfig
 //     / SetOpenAiDeclaredLanguages / SetLocalContextEnabled) or through the
 //     atomic toggles the app has always flipped from the GUI thread (auto_send /
@@ -125,8 +137,13 @@ enum : WORD {
     kIdBadge,
     kIdStartWithWindows,
     kIdDragToTranslate,
-    kIdCloudFallback,
-    kIdUiLanguageLabel,
+    // 261128_0001 (v0.10.11): 4807 stays RETIRED - it was the General-band
+    // kIdCloudFallback, whose checkbox MOVED to the Engines tab
+    // (kIdCloudFallbackEngines below). The explicit anchor keeps every landed
+    // General id at its original numeric value (kIdUiLanguageLabel 4808 ..
+    // kIdLocalContext 4824), so pre-existing numeric pins stay green and the
+    // retired slot can never be re-pointed at a page-0 control by accident.
+    kIdUiLanguageLabel = 4808,
     kIdUiLanguageValue,
     kIdUiLanguageSearch,
     kIdUiThemeLabel,
@@ -147,7 +164,19 @@ enum : WORD {
     // kIdHotkeySelection 4823). It renders on the SECOND row, directly below
     // auto-send, so id order is not template order here. The band ceiling in
     // HubControlTab is kIdLocalContext, not kIdHotkeySelection.
-    kIdLocalContext,
+    kIdLocalContext, // 4824
+
+    // 261128_0001 (v0.10.11): the Engines-page additions occupy the FREE
+    // 4825..4827 gap between the General tail (4824) and the landed warmup
+    // row (4830), so no landed id moves and the Languages band keeps its
+    // 4840 anchor (appending at the Engines tail instead would have collided
+    // kIdCloudFallbackEngines with kIdTypingPairLabel = 4840). The combo
+    // carries the SAME persisted engine_type tokens the tray submenu writes
+    // and engine.cpp reads ("auto" / "local" / "google" / "openai" /
+    // "user_gguf"), so the hub is a second view over one authority.
+    kIdActiveEngineLabel,    // 4825
+    kIdActiveEngineCombo,    // 4826
+    kIdCloudFallbackEngines, // 4827 (the switch MOVED here from General)
 
     // Engines page (4830-4837)
     kIdWarmupLabel = 4830,
@@ -157,7 +186,7 @@ enum : WORD {
     kIdGgufManager,
     kIdModelDownload,
     kIdResetDeclared,
-    kIdDeclaredSummary,
+    kIdDeclaredSummary, // 4837
 
     // Languages page (4840-4849)
     kIdTypingPairLabel = 4840,
@@ -187,6 +216,31 @@ enum : WORD {
     kIdCheckUpdates,
     kIdResetDefaults,
     kIdCheatSheet,
+    // 261128_0001 (v0.10.11): the sampling section appended at the Advanced
+    // band TAIL so every landed id above keeps its numeric value
+    // (kIdDiagLogEnabled 4852 .. kIdCheatSheet 4866; the new ids continue
+    // 4867..4872). A preset radio drives the four sampling edits; the status
+    // row states, honestly, which engines the values reach
+    // (SettingsSamplingAppliesLocalGguf / SettingsSamplingGreedyIgnored /
+    // SettingsSamplingNotApplicableOpenAi / SettingsSamplingNotApplicableGoogle).
+    kIdSamplingSection,
+    kIdPresetAccurate,
+    kIdPresetNatural,
+    kIdPresetBalanced,
+    kIdPresetCustom,
+    kIdSamplingStatus,
+    // 261128_0001 (v0.10.11, hub-interaction): appended at the Advanced band
+    // TAIL so every landed id keeps its numeric value. Four per-row inline
+    // STATICs carry the key-capture verdict (prompt/invalid/success) beside
+    // each hotkey EDIT - the beep + spring-back feedback is replaced by
+    // visible text, so a deaf user and a hearing user get the same answer.
+    // kIdResetScopeLabel states, permanently, what [기본값 리셋…] covers (the
+    // destructive-action honesty row above the danger-zone button).
+    kIdHotkeyToggleMsg,    // 4873
+    kIdHotkeyLangMsg,      // 4874
+    kIdHotkeyModeMsg,      // 4875
+    kIdHotkeySelectionMsg, // 4876
+    kIdResetScopeLabel,    // 4877
 };
 
 // DLU geometry. The strip is a header band only (y 6..30): the page controls
@@ -196,30 +250,49 @@ inline constexpr short kHubWidthDlu = 420;
 inline constexpr short kHubHeightDlu = 312;
 // {left, top, right, bottom} in DLU: x 8..412, y 6..30.
 inline constexpr RECT kHubTabStripDlu{8, 6, 412, 30};
-// 57 page controls (24 General + 8 Engines + 10 Languages + 15 Advanced) +
-// [확인] + [취소].
-inline constexpr WORD kHubItemCount = 59;
+// 70 page controls (28 General + 11 Engines + 10 Languages + 21 Advanced) +
+// [확인] + [취소]. 261128_0001 hub-functional: General lost the cloud-fallback
+// row (-1), Engines gained the active-engine pair + the moved switch (+3),
+// Advanced gained the sampling section (+6): 57 -> 65. 261128_0001
+// hub-interaction: General gained the four hotkey inline-message rows + the
+// cheat-sheet button MOVED up from Advanced (28), Advanced gained the reset
+// scope label (+1): 65 -> 70 page controls, 67 -> 72 template items.
+inline constexpr WORD kHubItemCount = 72;
 
 // Every page control, in creation order. The ShowPage loop walks THIS table, so
 // a control added to the template but forgotten here stays hidden (and the
 // count pin in tests/p3_c3_tests.inc fails loudly).
 inline constexpr WORD kHubPageControlIds[] = {
+    // General (28): cloud fallback moved out to the Engines tab; each hotkey
+    // row gained an inline-message STATIC (4873..4876) and the cheat-sheet
+    // button moved HERE from Advanced (D8: it belongs next to the hotkeys).
     kIdAutoSend, kIdBackTranslation, kIdLocalContext, kIdSound, kIdBadge,
-    kIdStartWithWindows, kIdDragToTranslate, kIdCloudFallback,
+    kIdStartWithWindows, kIdDragToTranslate,
     kIdUiLanguageLabel, kIdUiLanguageValue, kIdUiLanguageSearch, kIdUiThemeLabel,
     kIdThemeFluent, kIdThemeEditorial, kIdThemeMonolith, kIdHotkeyHeader,
-    kIdHotkeyToggleLabel, kIdHotkeyToggle, kIdHotkeyLangLabel, kIdHotkeyLang,
-    kIdHotkeyModeLabel, kIdHotkeyMode, kIdHotkeySelectionLabel,
-    kIdHotkeySelection,
-    kIdWarmupLabel, kIdWarmupCombo, kIdWarmupDesc, kIdOpenAi, kIdGgufManager,
+    kIdHotkeyToggleLabel, kIdHotkeyToggle, kIdHotkeyToggleMsg,
+    kIdHotkeyLangLabel, kIdHotkeyLang, kIdHotkeyLangMsg,
+    kIdHotkeyModeLabel, kIdHotkeyMode, kIdHotkeyModeMsg,
+    kIdHotkeySelectionLabel, kIdHotkeySelection, kIdHotkeySelectionMsg,
+    kIdCheatSheet,
+    // Engines (11): warmup trio, then the active-engine selector and the
+    // moved cloud-fallback switch, then the four actions + declared summary.
+    kIdWarmupLabel, kIdWarmupCombo, kIdWarmupDesc, kIdActiveEngineLabel,
+    kIdActiveEngineCombo, kIdCloudFallbackEngines, kIdOpenAi, kIdGgufManager,
     kIdModelDownload, kIdResetDeclared, kIdDeclaredSummary,
+    // Languages (10).
     kIdTypingPairLabel, kIdTypingPairValue, kIdTypingPairChange, kIdDragPairLabel,
     kIdDragPairValue, kIdDragPairChange, kIdUserLangHeader, kIdUserLangSummary,
     kIdUserLangAdd, kIdUserLangManage,
+    // Advanced (21): diagnostics, the sampling section (header + four preset
+    // radios), the quad + engine-aware status row, then the actions. The
+    // cheat-sheet button LEFT for the General tab (next to the hotkeys); the
+    // reset scope label joined above the danger-zone reset button.
     kIdDiagLogEnabled, kIdDiagLogContent, kIdDiagContentWarning,
-    kIdTemperatureLabel, kIdTemperature, kIdTopPLabel, kIdTopP, kIdTopKLabel,
-    kIdTopK, kIdRepPenaltyLabel, kIdRepPenalty, kIdOpenConfigFolder,
-    kIdCheckUpdates, kIdResetDefaults, kIdCheatSheet,
+    kIdSamplingSection, kIdPresetAccurate, kIdPresetNatural, kIdPresetBalanced,
+    kIdPresetCustom, kIdTemperatureLabel, kIdTemperature, kIdTopPLabel, kIdTopP,
+    kIdTopKLabel, kIdTopK, kIdRepPenaltyLabel, kIdRepPenalty, kIdSamplingStatus,
+    kIdOpenConfigFolder, kIdCheckUpdates, kIdResetScopeLabel, kIdResetDefaults,
 };
 inline constexpr std::size_t kHubPageControlCount =
     sizeof(kHubPageControlIds) / sizeof(kHubPageControlIds[0]);
@@ -227,18 +300,31 @@ inline constexpr std::size_t kHubPageControlCount =
 // Pure (constexpr): control id -> owning tab, or -1 for chrome the page switch
 // never touches (the tab strip itself, [확인], [취소]). The General ceiling is
 // kIdLocalContext (4824, the 261123_0001 ctx-pilot id appended at the band
-// tail), NOT kIdHotkeySelection: 4825-4829 stay unassigned and the Engines
-// band starts at 4830, so the bands remain disjoint.
+// tail), NOT kIdHotkeySelection: 4807 is the retired cloud-fallback slot and
+// 4828-4829 stay unassigned. The 261128_0001 Engines additions live in the
+// free 4825..4827 gap, so page 1 has TWO ranges (4825..4827 and the landed
+// 4830..4837); the Advanced range runs through kIdSamplingStatus (4872).
+// hub-interaction: the four hotkey inline-message ids (4873..4876) ride the
+// GENERAL page next to their edits; kIdCheatSheet (4866, the id did NOT move)
+// is special-cased to General because the BUTTON moved there from Advanced;
+// kIdResetScopeLabel (4877, past the Advanced range ceiling) is special-cased
+// to Advanced.
 constexpr int HubControlTab(WORD id) {
-    return (id >= kIdAutoSend && id <= kIdLocalContext) ? 0
-           : (id >= kIdWarmupLabel && id <= kIdDeclaredSummary) ? 1
+    return (id >= kIdAutoSend && id <= kIdLocalContext)       ? 0
+           : (id >= kIdHotkeyToggleMsg && id <= kIdHotkeySelectionMsg) ? 0
+           : id == kIdCheatSheet                                 ? 0
+           : (id >= kIdActiveEngineLabel && id <= kIdCloudFallbackEngines) ? 1
+           : (id >= kIdWarmupLabel && id <= kIdDeclaredSummary)  ? 1
            : (id >= kIdTypingPairLabel && id <= kIdUserLangManage) ? 2
-           : (id >= kIdDiagLogEnabled && id <= kIdCheatSheet) ? 3
-                                                              : -1;
+           : (id >= kIdDiagLogEnabled && id <= kIdSamplingStatus) ? 3
+           : id == kIdResetScopeLabel                            ? 3
+                                                                 : -1;
 }
 
 // Pure (constexpr): a hotkey EDIT control -> its slot in HubDraft (0 toggle,
 // 1 language cycle, 2 auto-send toggle, 3 selection translate), -1 otherwise.
+// hub-interaction: the slot now also keys the capture session, the inline
+// message row and the last-valid snapshot.
 constexpr int HubHotkeySlot(WORD id) {
     return id == kIdHotkeyToggle ? 0
            : id == kIdHotkeyLang ? 1
@@ -263,8 +349,221 @@ inline constexpr float kHubTopPMin = 0.01f;
 inline constexpr float kHubTopPMax = 1.0f;
 inline constexpr int kHubTopKMin = 0; // 0 = top-k disabled (llama.cpp)
 inline constexpr int kHubTopKMax = 1000;
-inline constexpr float kHubRepPenaltyMin = 0.5f;
+// 261128_0001 (F1): the floor is 1.0, aligned with AppConfig::SetSamplingParams
+// and the JSON loader (both clamp repetition_penalty to [1.0, 2.0]). The old
+// 0.5 floor let 0.5..0.99 through here only for the locked verb to snap them
+// back silently - an invisible rollback the preset/quad UI must not offer.
+inline constexpr float kHubRepPenaltyMin = 1.0f;
 inline constexpr float kHubRepPenaltyMax = 2.0f;
+
+// ---- 261128_0001 (v0.10.11): sampling presets + the active-engine tokens ----
+
+// The four preset radio slots (the enum ids kIdPresetAccurate .. kIdPresetCustom
+// are bound to these values in the dialog). Values are the SHIPPED behavior:
+//   0 accurate - the config defaults (0 / 0.6 / 20 / 1.0), REQ-059 determinism
+//   1 natural  - Tencent Hy-MT2's official README recommendation (0.7 / 0.6 / 20 / 1.05)
+//   2 balanced - the user-GGUF seed quad (0.3 / 0.85 / 40 / 1.05)
+//   3 custom   - whatever the four edits hold (never filled by the table)
+inline constexpr int kHubPresetAccurate = 0;
+inline constexpr int kHubPresetNatural = 1;
+inline constexpr int kHubPresetBalanced = 2;
+inline constexpr int kHubPresetCustom = 3;
+inline constexpr int kHubPresetCount = 4;
+
+struct HubSamplingPresetValues {
+    float temperature;
+    float top_p;
+    int top_k;
+    float repetition_penalty;
+};
+
+// Pure (constexpr): the named preset's quad. Out-of-range indexes answer the
+// custom slot's defaults (the fold validates the range before trusting it).
+constexpr HubSamplingPresetValues HubSamplingPresetAt(int index) {
+    return index == kHubPresetNatural    ? HubSamplingPresetValues{0.7f, 0.6f, 20, 1.05f}
+           : index == kHubPresetBalanced ? HubSamplingPresetValues{0.3f, 0.85f, 40, 1.05f}
+           : index == kHubPresetCustom
+               ? HubSamplingPresetValues{0.0f, 0.6f, 20, 1.0f}
+               : HubSamplingPresetValues{0.0f, 0.6f, 20, 1.0f}; // accurate
+}
+
+// Pure: does this quad equal the named preset? 1e-3 absorbs the float text
+// round trip ("0.85" / "1.05") without ever matching a neighbouring preset.
+constexpr bool HubSamplingValuesMatchPreset(float temperature, float top_p,
+                                            int top_k, float repetition_penalty,
+                                            int preset) {
+    const HubSamplingPresetValues want = HubSamplingPresetAt(preset);
+    // Named CloseEnough, not `near`: windows.h still defines near/far as
+    // macros and the hub header includes <windows.h>.
+    const auto CloseEnough = [](float a, float b) {
+        return (a > b ? a - b : b - a) < 0.001f;
+    };
+    return CloseEnough(temperature, want.temperature) &&
+           CloseEnough(top_p, want.top_p) && top_k == want.top_k &&
+           CloseEnough(repetition_penalty, want.repetition_penalty);
+}
+
+// 261128_0001 fix-r1 (R1-08 / R1-22 N4): the ONE kIdSamplingStatus authority.
+// A failed sampling-policy sync is STICKY (it states that the user's values
+// did not reach the engine policy file, and a later edit must not paper over
+// that); a successful sync restores the engine-applicability wording below.
+// `temperature_zero` is "the temperature edit parsed and is exactly 0".
+// 261128_0001 final-completion (R2-15 caption): `save_failed` is the apply's
+// config SaveToFile verdict - the last stage the apply reached, so it wins the
+// row with the dedicated SettingsSaveFailed caption. The two sticky flags are
+// mutually exclusive by construction (the save arm only runs after a sync
+// success cleared the sync flag, and the sync arm clears the save flag), and
+// the default argument keeps every pre-existing three-argument call site valid.
+constexpr StringId HubSamplingStatusId(bool sync_failed,
+                                       std::string_view engine_token,
+                                       bool temperature_zero,
+                                       bool save_failed = false) {
+    return save_failed      ? StringId::SettingsSaveFailed
+           : sync_failed    ? StringId::SettingsSamplingSyncFailed
+           : engine_token == "openai"
+               ? StringId::SettingsSamplingNotApplicableOpenAi
+           : engine_token == "google"
+               ? StringId::SettingsSamplingNotApplicableGoogle
+           : temperature_zero ? StringId::SettingsSamplingGreedyIgnored
+                              : StringId::SettingsSamplingAppliesLocalGguf;
+}
+
+// 261128_0001 fix round 2 (R2-01): WHERE a refusal is READABLE. Every error
+// surface the apply path uses (the per-field edits the fold focuses, and the
+// kIdSamplingStatus row a failed sampling-policy sync writes) lives on ONE page,
+// so surfacing text alone while the strip shows another page changes an
+// invisible window: the dialog "just sits there with no visible reason". This is
+// the ONE rule that turns an error control into the page to reveal: the owning
+// tab of `id` (HubControlTab is the existing page authority, so menu and router
+// cannot drift from the reveal), or -1 when nothing must switch (the control is
+// already on the showing page, or it is chrome that ShowPage never touches).
+// An unknown `current_tab` (a missing strip answering -1) counts as "not
+// showing that page" and reveals it - a user who cannot see the page cannot see
+// the reason.
+constexpr int HubRevealTabForError(WORD id, int current_tab) {
+    const int owner = HubControlTab(id);
+    return (owner >= 0 && owner != current_tab) ? owner : -1;
+}
+
+// 261128_0001 fix round 2 (R2-05): the diagnostic gates a hub apply pushes
+// into the RUNTIME logger (diag::SetContentLogging / diag::SetEnabled), with
+// the SAME raw values the draft persists. The rule this pins:
+//   * WITHDRAWAL is immediate and unconditional. An unchecked
+//     diag_log_content clears the user-content gate on the spot (the runtime
+//     atomic is exactly what every content-bearing call site branches on), and
+//     an unchecked diag_log_enabled silences the FILE sink on the spot. A
+//     revoked consent must never survive until the next restart.
+//   * ENABLING respects the existing gates rather than bypassing them: the
+//     content gate stays subordinate to the master switch by the logger's own
+//     design (content=true with enabled=false still writes NOTHING - design
+//     144800 §2.1 truth table), and the file only ever opens lazily through
+//     SetEnabled's own transition (200MB cap included). This mirrors the startup
+//     application point (main.cpp pushes both raw config values) so an
+//     in-session apply and a restart agree.
+// Pure so the headless suite pins the ladder; the apply path calls
+// diag::SetContentLogging(content) then diag::SetEnabled(enabled) with these.
+struct HubDiagRuntimeGates {
+    bool file_sink = false;       // -> diag::SetEnabled
+    bool content_logging = false; // -> diag::SetContentLogging
+};
+
+constexpr HubDiagRuntimeGates HubDiagGatesAfterApply(bool draft_enabled,
+                                                    bool draft_content) {
+    return HubDiagRuntimeGates{draft_enabled, draft_content};
+}
+
+// 261128_0001 fix round 3 (R2-15) revised by R2-16 (privacy close): the pair
+// the RUNTIME holds when the apply's single SaveToFile FAILS after the R2-05
+// push. The hazard R2-15 closed: the push makes a draft (typically a REVOKED
+// content-logging consent) live in-session, but a failed persist leaves the
+// on-disk config carrying the OLD pair, and main.cpp re-pushes that stale pair
+// at the next startup. The hazard R2-16 closes on top of it: restoring the
+// pre-push pair into the runtime would flip content logging back ON while the
+// dialog visibly shows the content checkbox UNCHECKED (the draft is kept so a
+// retry cannot fold to any_change == false). Consent must fail CLOSED, never
+// reopen against a visible withdrawal. The rule:
+//   * Only a FAILED save changes anything; a successful one keeps the push
+//     and never rolls back (restore_runtime stays false on a landed save, so
+//     the caller cannot accidentally undo a persisted consent).
+//   * On a FAILED save the runtime is NEVER rolled back: restore_runtime is
+//     unconditionally false. The pushed pair is exactly what the visible
+//     checkboxes show, so keeping it keeps the effective state coherent with
+//     the UI; a withdrawn consent stays CLOSED in-session, and a draft that
+//     ENABLED a gate stays live but unpersisted (the safe direction either
+//     way). restore_to then carries the pushed pair, so even a caller that
+//     unconditionally re-pushes restore_to performs a harmless no-op re-push
+//     and can NEVER re-open a gate the draft switched off.
+//   * The config MEMORY fields (not the runtime) are what the apply path
+//     reverts on failure, through the locked verbs, to the pre-apply pair that
+//     still matches the surviving on-disk document, so a restart re-applies
+//     exactly the file. What [취소] after the refusal discards is the PENDING
+//     DRAFT only (R5-05): the refusal's already-pushed side effects (theme,
+//     policy file, registry Run key, runtime atomics) and the kept diag pair
+//     stay live - which is what the narrowed SettingsSaveFailed caption states.
+//     A hub reopened after such a refusal re-seeds the two checkboxes from the
+//     RUNTIME gates (R5-03, MakeHubDraft), so the dialog never shows a pair the
+//     logger is not actually running.
+// Pure so the headless suite pins the ladder; the apply path may call
+// diag::SetContentLogging / diag::SetEnabled with restore_to when
+// restore_runtime is set (it never is today, and the restore_to guarantee
+// above keeps an accidental re-push from reopening consent).
+struct HubDiagRollback {
+    bool restore_runtime = false;         // re-push restore_to into the logger
+    HubDiagRuntimeGates restore_to{};     // the pair an honored restore would push
+};
+
+constexpr HubDiagRollback HubDiagGatesAfterSaveFailure(
+    const HubDiagRuntimeGates& before, const HubDiagRuntimeGates& pushed,
+    bool save_failed) {
+    // R2-16: on failure keep the pushed (visible-draft) pair; never restore
+    // the runtime. On success restore_to is the before pair for symmetry, but
+    // restore_runtime stays false so nothing is ever un-applied.
+    return HubDiagRollback{false, save_failed ? pushed : before};
+}
+
+
+// Pure: which preset do these values represent? Exact match -> that slot,
+// anything else -> custom (the radio a hand-edited quad must land on).
+constexpr int HubDetectSamplingPreset(float temperature, float top_p, int top_k,
+                                      float repetition_penalty) {
+    return HubSamplingValuesMatchPreset(temperature, top_p, top_k,
+                                        repetition_penalty, kHubPresetAccurate)
+               ? kHubPresetAccurate
+               : HubSamplingValuesMatchPreset(temperature, top_p, top_k,
+                                              repetition_penalty, kHubPresetNatural)
+                     ? kHubPresetNatural
+               : HubSamplingValuesMatchPreset(temperature, top_p, top_k,
+                                              repetition_penalty, kHubPresetBalanced)
+                     ? kHubPresetBalanced
+                     : kHubPresetCustom;
+}
+
+// The five persisted engine_type tokens the tray writes and engine.cpp reads,
+// in combo order (the task's canonical listing). The hub never invents a
+// sixth: an unknown config token keeps its raw value in the draft and the
+// fold REFUSES it, so [확인] cannot persist a token the router would ignore.
+inline constexpr int kHubEngineTokenCount = 5;
+constexpr int HubEngineTokenIndex(std::string_view token) {
+    return token == "auto"      ? 0
+           : token == "local"   ? 1
+           : token == "google"  ? 2
+           : token == "openai"  ? 3
+           : token == "user_gguf" ? 4
+                                : -1;
+}
+constexpr std::string_view HubEngineTokenAt(int index) {
+    switch (index) {
+    case 0: return "auto";
+    case 1: return "local";
+    case 2: return "google";
+    case 3: return "openai";
+    case 4: return "user_gguf";
+    default: return "";
+    }
+}
+constexpr bool IsHubEngineToken(std::string_view token) {
+    return HubEngineTokenIndex(token) >= 0;
+}
 
 // Trimmed decimal ("0.6", "1", " 1.05 ") -> clamped float. false for empty /
 // non-numeric / partially numeric text ("1x", "0.6.1"). The C locale is the
@@ -293,6 +592,88 @@ struct HubHotkeyField {
 // / HotkeySpecToDisplayString in hook.hpp) - no second vocabulary.
 HubHotkeyField MakeHubHotkeyField(std::string_view raw);
 
+// ---- 261128_0001 (hub-interaction): the key-capture state machine ----------
+
+// One hotkey EDIT's capture session, pure data so the suite drives every
+// transition headlessly. The window arms it when the EDIT takes focus
+// (Tab/click/the refused-apply focus move all land here), feeds key-downs
+// with the modifier snapshot from GetKeyState at message time, and swallows
+// exactly what this machine consumed - the native EDIT never inserts text
+// and IME never starts a composition while a session is active.
+struct HubHotkeyCaptureState {
+    bool active = false;       // capture mode (the EDIT shows the prompt)
+    bool saw_key = false;      // any key-down arrived (Enter on empty = no-op)
+    bool has_main_key = false; // a non-modifier key has arrived
+    UINT main_key = 0;
+    bool ctrl = false;
+    bool shift = false;
+    bool alt = false;
+    bool win = false;
+};
+
+// Modifier vks the machine absorbs as modifiers; they can never become the
+// main key (a Ctrl-only "combo" is exactly the invalid case the inline
+// explanation exists for).
+constexpr bool HubHotkeyIsModifierVk(UINT vk) {
+    return vk == VK_CONTROL || vk == VK_LCONTROL || vk == VK_RCONTROL ||
+           vk == VK_SHIFT || vk == VK_LSHIFT || vk == VK_RSHIFT ||
+           vk == VK_MENU || vk == VK_LMENU || vk == VK_RMENU ||
+           vk == VK_LWIN || vk == VK_RWIN;
+}
+
+// Feeds one key-down (called only while a session is active). The modifier
+// snapshot arrives with the event; a modifier key updates its own flag, any
+// other key becomes the main key - a later key REPLACES it, so a mis-press
+// is corrected by simply pressing the intended key. Returns true when the
+// capture consumed the key (the caller swallows it so the EDIT stays clean).
+bool HubHotkeyCaptureKey(HubHotkeyCaptureState& st, UINT vk, bool ctrl,
+                         bool shift, bool alt, bool win);
+
+// The accumulated chord in the PARSER'S OWN vocabulary
+// (HotkeySpecToDisplayString over MakePressSpec), so the display the user
+// watches while capturing is byte-identical to what [확인] would persist.
+// Empty while no main key has arrived (modifiers only).
+std::string HubHotkeyCaptureChord(const HubHotkeyCaptureState& st);
+
+struct HubHotkeyCaptureCommit {
+    bool ok = false;
+    std::string canonical; // the spelling the field persists (parser-normalized)
+};
+
+// Enter: resolves the accumulated chord through the same MakeHubHotkeyField
+// parser authority. ok=false is the modifier-only / not-expressible case -
+// the caller shows the inline explanation STATIC and stays in capture (no
+// beep, no spring-back); the user presses the intended key or Esc.
+HubHotkeyCaptureCommit HubHotkeyCaptureFinish(const HubHotkeyCaptureState& st);
+
+// ---- 261128_0001 (hub-interaction): the live theme preview session ---------
+
+// The preview/cancel bookkeeping behind the General page's three theme
+// radios. Pure data: the window applies the returned token at runtime
+// (ui::SetActiveTheme, the about-window precedent) and NEVER writes config
+// from this path - [확인] persists only through the locked SetUiTheme verb
+// after the fold, so the "no record before OK" contract cannot be violated
+// by a preview.
+struct HubThemePreviewState {
+    std::string seed;    // normalized token the dialog opened with
+    std::string preview; // the live-previewed token ("" = no preview active)
+};
+
+// A theme radio click: arms (or re-arms) the preview. Returns the normalized
+// token to APPLY at runtime right now (always one of the three live themes).
+std::string HubThemePreviewBegin(HubThemePreviewState& st, std::string_view chosen);
+// [취소] / Esc / the caption X with a preview live: returns the token to
+// RESTORE (the seed), or "" when nothing was previewed (nothing to undo).
+std::string HubThemePreviewCancel(HubThemePreviewState& st);
+// [확인] with a preview live: the preview settles into the persisted draft
+// (the locked verb writes it) - nothing to restore. Returns "" always, so
+// the caller has ONE "restore-or-nothing" contract at every exit path.
+std::string HubThemePreviewCommit(HubThemePreviewState& st);
+
+inline bool HubThemePreviewActive(const HubThemePreviewState& st) {
+    return !st.preview.empty();
+}
+
 // The hub's editable state: control values as plain data, seeded from the live
 // AppConfig so [취소] has nothing to undo.
 struct HubDraft {
@@ -316,9 +697,27 @@ struct HubDraft {
     HubHotkeyField hotkey[4];
     // REQ-060 load policy (combo index).
     int warmup_combo_index = 0;
-    // Advanced page.
-    bool diag_log_enabled = false;
-    bool diag_log_content = false;
+    // 261128_0001 (v0.10.11): the ACTIVE ENGINE token (raw config.engine_type;
+    // validated against the five live tokens at fold time, so a hand-corrupted
+    // value refuses [확인] instead of silently normalizing) and the sampling
+    // preset radio (kHubPresetAccurate .. kHubPresetCustom, seeded by matching
+    // the quad against the preset tables).
+    std::string active_engine = "auto";
+    int sampling_preset = 0;
+    // Advanced page. R5-03 (261128_0001 final close): the TWO diag fields are the
+    // EFFECTIVE RUNTIME pair - exactly what the logger is doing right now, which
+    // is what the checkboxes must show. R2-16 keeps that pair live after a failed
+    // persist (consent fails CLOSED: a withdrawn content gate is never re-pushed
+    // ON, an unpersisted grant stays live), so seeding from the config FIELDS
+    // instead would reopen the hub showing OFF over a runtime that records, or
+    // ON over one that does not. The *_persisted mirror carries what the config
+    // document actually holds: the fold diffs the visible pair against THAT
+    // baseline, so an unedited reopen whose checkbox differs from the file still
+    // persists the visible intent instead of silently leaving the two apart.
+    bool diag_log_enabled = false;             // display == runtime master gate
+    bool diag_log_content = false;             // display == runtime content gate
+    bool diag_log_enabled_persisted = false;   // config.json's diag_log_enabled
+    bool diag_log_content_persisted = false;   // config.json's diag_log_content
     std::string temperature = "0";
     std::string top_p = "0.6";
     std::string top_k = "20";
@@ -326,7 +725,10 @@ struct HubDraft {
 };
 
 // Seeds the draft from the live config (GUI thread: direct reads, the same
-// discipline the tray/menus use) plus the injected runtime state.
+// discipline the tray/menus use) plus the injected runtime state. The two
+// diagnostic checkboxes are the exception: they seed from the diag:: runtime
+// gates, not from the config fields (R5-03 above), so the dialog can never
+// contradict what the logger is actually recording.
 HubDraft MakeHubDraft(const AppConfig& config, const HubRuntimeState& runtime);
 
 // The values the hub itself does NOT write: drag_to_translate and
@@ -345,6 +747,14 @@ struct HubExtraSettings {
     float repetition_penalty = 1.0f;
     bool drag_to_translate = true;
     bool cloud_fallback_enabled = false;
+    // 261128_0001 (v0.10.11): the active-engine token (one of the five live
+    // tokens; the CALLER persists it through config.SetEngineTypeName and
+    // re-points the runtime engine - the hub itself never writes engine_type,
+    // the cross-unit contract in coder-report-main-runtime.md) and the
+    // effective preset slot (kHubPreset*; display/round-trip only - the four
+    // values above are what actually persists).
+    std::string active_engine;
+    int sampling_preset = 0;
 };
 
 // Per-field refusal map. `any()` gates [확인].
@@ -357,10 +767,16 @@ struct HubFieldErrors {
     bool top_p = false;
     bool top_k = false;
     bool repetition_penalty = false;
+    // 261128_0001: the engine token outside the five live tokens, or a preset
+    // index outside 0..3 (only reachable from a hand-built draft - the radio
+    // UI cannot emit one - but the fold refuses it all the same).
+    bool active_engine = false;
+    bool sampling_preset = false;
 
     bool any() const {
         return hotkey_toggle || hotkey_lang || hotkey_mode || hotkey_selection ||
-               temperature || top_p || top_k || repetition_penalty;
+               temperature || top_p || top_k || repetition_penalty ||
+               active_engine || sampling_preset;
     }
 };
 
@@ -467,6 +883,17 @@ struct HubActions {
     std::function<void(bool)> set_badge_visible;
     std::function<void(const settings_hub::HubExtraSettings&)> apply_extra;
     std::function<void(const settings_hub::HubApplyResult&)> after_apply;
+    // R5-06 (261128_0001 final close): the persist step itself, injectable. The
+    // recorded residual of coder-report-security-close.md was that the hub's
+    // save-FAILURE arm could only be pinned STRUCTURALLY, because the default
+    // path (AppConfig::SaveToFile()) resolves GetDefaultConfigPath() through the
+    // FOLDERID_LocalAppData known folder, which no test can redirect without
+    // overwriting the live user config.json (measured, decisions.md 2026-11-29).
+    // With this seam set, the headless suite drives the REAL failure and success
+    // arms against a private temp file; unset (production), the apply persists
+    // through st->config->SaveToFile() exactly as before. Same contract: true =
+    // the document landed.
+    std::function<bool(AppConfig&)> save_config;
 };
 
 // Installs the action set. GUI thread, before OpenSettingsHub (the
@@ -490,5 +917,24 @@ void BuildSettingsHubTemplate(TemplateBuilder& tb);
 void OpenSettingsHub(AppConfig& config,
                      const HubRuntimeState& runtime = HubRuntimeState{},
                      HWND parent = nullptr);
+
+// 261128_0001 fix-r1 (R1-01): the modeless pump prefilter. The app's ONE
+// message loop calls this BEFORE TranslateMessage/DispatchMessageW; when the
+// message belongs to the live hub it is processed with dialog semantics
+// (Enter -> WM_COMMAND IDOK, Esc -> IDCANCEL, Tab/Shift-Tab -> native focus
+// navigation) and the call answers true (the message is consumed - do NOT
+// translate/dispatch it again). Every other case answers false and the
+// message keeps its native behavior, so a live hub is no longer a keyboard
+// trap (the P0) and closed/no-hub runs are byte-identical to before.
+bool TrySettingsHubIsDialogMessage(MSG& msg);
+
+// 261128_0001 fix-r1 (R1-01): the headless test seam. Creates (or returns)
+// the single hub window WITHOUT ShowWindow/SetForegroundWindow, so the unit
+// suite can drive a REAL hidden hub through the REAL prefilter and dialog
+// proc without ever touching the visible desktop (AGENTS.md §10). Same
+// single-instance / deep-copy / seeded-draft contract as OpenSettingsHub.
+HWND CreateSettingsHubForTest(AppConfig& config,
+                              const HubRuntimeState& runtime = HubRuntimeState{},
+                              HWND parent = nullptr);
 
 } // namespace emebalachat

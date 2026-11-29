@@ -774,6 +774,75 @@ enum class StringId {
     // carry the English draft verbatim (the 261119 policy).
     ModelLoadFailedTitle,      // "모델을 불러올 수 없습니다" / "This model could not be loaded"
     ModelLoadFailedBody,       // "설치된 모델 파일을 현재 엔진 버전에서 읽을 수 없습니다..." / "Your engine version cannot read this model file. Update Emebala Chat and try again, or choose a different model."
+
+    // 261128_0001 (v0.10.11 sampling-i18n): the settings-hub sampling /
+    // hotkey-capture / active-engine copy + the OpenAI temperature-control
+    // copy for the OpenAI settings dialog (18 ids). Inserted at the ENUM TAIL,
+    // immediately before EnumCount, so every pre-existing id keeps its numeric
+    // value and EnumCount absorbs +18 (251 -> 269); the P5
+    // "EnumCount - 39 == LanguageSearchNoMatch" sentinel became EnumCount - 57
+    // with this block, - 58 with the fix-r1 header id, and reads
+    // EnumCount - 62 since the 4 fix-r1-remaining ids (EnumCount - 63 since the
+    // 261128_0001 final-completion save-failure id; the pin-update pass is
+    // listed in
+    // docs/261128_0001_session_sampling-ui-ux-v01011/coder-report-sampling-i18n.md).
+    // The STRUCT slots take the positions right AFTER model_load_failed_body
+    // and right BEFORE language_search_auto_chip (the AUTO chip stays the
+    // struct-tail closer per the P9b-3 U5 pin), so the enum order and the
+    // struct order differ on purpose; the Get() switch is the mapping.
+    // Per-locale fill: Korean and English authored; the other 87 designated
+    // tables carry the English draft verbatim (the documented 261119 policy).
+    SettingsSamplingSection,           // "샘플링" / "Sampling"
+    SettingsPresetAccurate,            // "정확·일관 (기본값)" / "Accurate (default)"
+    SettingsPresetNatural,             // "자연 (Hy-MT 권장)" / "Natural (Hy-MT)"
+    SettingsPresetCustom,              // "사용자 지정" / "Custom"
+    SettingsPresetBalanced,            // "균형 (사용자 GGUF)" / "Balanced (user GGUF)"
+    SettingsSamplingAppliesLocalGguf,  // "로컬/GGUF 엔진에 즉시 적용됩니다" / "Applies to local/GGUF engines right away"
+    SettingsSamplingNotApplicableOpenAi, // "OpenAI 엔진에는 적용되지 않습니다 (temperature는 OpenAI 설정에서 지정)" / "Not applied on the OpenAI engine (set temperature in OpenAI settings)"
+    SettingsSamplingNotApplicableGoogle, // "Google 엔진에는 적용되지 않습니다 (서버 기본값 사용)" / "Not applied on the Google engine (server default is used)"
+    SettingsSamplingGreedyIgnored,     // "온도 0: top_p/top_k는 무시됩니다" / "Temperature 0: top_p/top_k are ignored"
+    OpenAiSendTemperature,            // "온도 전송" / "Send temperature"
+    OpenAiTemperatureAuto,            // "자동 (서버 기본값)" / "Auto (server default)"
+    OpenAiTemperatureReasoningWarning, // "추론 모델(o1, gpt-5 등)은 온도 요청을 거부할 수 있습니다" / "Reasoning models (o1, gpt-5, …) may reject a temperature request"
+    SettingsHotkeyCapturePrompt,      // "키 조합을 누른뒤 Enter · Esc 취소" / "Press a key combination, then Enter · Esc cancels"
+    SettingsHotkeyCaptureSuccess,     // "단축키가 저장되었습니다" / "Hotkey saved"
+    SettingsHotkeyCaptureInvalid,     // "수식어 뒤에 메인 키가 필요합니다" / "A main key is required after the modifiers"
+    SettingsActiveEngine,             // "현재 엔진" / "Active engine"
+    SettingsResetConfirmBody,         // "UI 언어, 번역 언어쌍, 드래그 고정, 테마가 기본값으로 재설정됩니다. 계속할까요?" / "UI language, translation pairs, drag pins, and theme will reset to defaults. Continue?"
+    SettingsSamplingSyncFailed,       // "샘플링 설정을 엔진 정책 파일에 저장하지 못했습니다" / "Could not save the sampling settings to the engine policy file"
+
+    // 261128_0001 fix-r1 (R1-14): the settings-hub hotkey SECTION header (the
+    // short title kIdHotkeyHeader renders; the long capture prompt is the
+    // hotkey EDIT's focus text, not a header).
+    SettingsHotkeySectionHeader,  // "단축키" / "Hotkeys"
+
+    // 261128_0001 fix-r1-remaining (R1-22 N2/N3 + R1-13): the two destructive
+    // confirm bodies (declared-language reset / user-language delete) and the
+    // hotkey re-apply failure pair (restore-success restart hint /
+    // restore-failed error). MessageBox titles reuse AppName (the
+    // reset-defaults confirm precedent). Appended at the enum tail like every
+    // session's block, so every landed StringId keeps its value.
+    ResetDeclaredConfirmBody,     // "선언한 지원 언어 목록이 초기화되어 전체 언어가 지원 대상으로 표시됩니다. 계속할까요?" / "The declared supported-language list will be reset, and all languages will be shown as supported. Continue?"
+    UserLangDeleteConfirmBody,    // "선택한 언어를 내 언어 목록에서 삭제합니다. …" / "The selected language will be removed from My languages. …"
+    HotkeyReapplyRestartHint,     // "단축키 변경이 즉시 적용되지 않아 이전 단축키가 계속 동작합니다. …" / "The hotkey change could not be applied immediately, so the previous hotkeys stay active. …"
+    HotkeyReapplyFailedBody,      // "단축키를 다시 설치하지 못해 글로벌 단축키가 중단되었습니다. …" / "The global hotkeys could not be reinstalled and are currently unavailable. …"
+
+    // 261128_0001 final-completion (R2-15 caption, the owner decision recorded
+    // in coder-report-r3-residuals.md §6): the settings-hub config save-failure
+    // caption, shown in the kIdSamplingStatus row when the apply's single
+    // SaveToFile fails. It must NOT reuse SettingsSamplingSyncFailed (this
+    // apply's policy sync SUCCEEDED - that would state a FALSE reason).
+    // Appended at the enum tail, immediately before EnumCount, so every landed
+    // StringId keeps its value and EnumCount absorbs +1 (274 -> 275); the P5
+    // sentinel therefore becomes EnumCount - 63 (was - 62). The STRUCT slot
+    // takes the position right AFTER hotkey_reapply_failed_body and right
+    // BEFORE language_search_auto_chip (the AUTO chip stays the struct-tail
+    // closer per the P9b-3 U5 pin), so the enum order and the struct order
+    // differ on purpose; the Get() switch is the mapping. Per-locale fill:
+    // Korean and English authored; the other 87 designated tables carry the
+    // English draft verbatim (the documented 261119 policy).
+    SettingsSaveFailed,           // "일부 설정은 저장되지 않았으며, 일부 변경은 현재 실행에 적용되어 있을 수 있습니다" / "Some settings were not saved, and some changes may already be active in the current run"
+
     // R6 Phase 5: sentinel for the table-completeness unit test
     // (every StringId below it must return a non-empty value in all locales
     // exposed by GetSupportedUiLocales() - 89 since UI-language-89 phase 3,

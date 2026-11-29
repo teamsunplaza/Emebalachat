@@ -49,6 +49,52 @@ void MergeBundledEntry(engine_host_registry::Registry& reg) {
     reg.models.push_back(BuildBundledEntry());
 }
 
+// ---- 261128_0001 R1-09 (sampling-ui-ux v0.10.11, fix-list round 1): the
+// user-GGUF BALANCED PROFILE seed. ----
+//
+// The tier-1 activation (engine_host_registry.hpp ResolveProfileSampling)
+// reads the SELECTED user-origin model's profiles{} block; an entry with no
+// profile falls through to the client-policy stamp. New app-registered user
+// models therefore start on the policy default, which this session's tuning
+// judged too greedy for arbitrary third-party chat models. The BALANCED seed
+// gives a fresh user entry a predictable starting point: temperature 0.3,
+// top_p 0.85, top_k 40, rep_pen 1.05 (every value inside
+// IsUsableProfileSampling's range, so tier 1 engages immediately).
+//
+// PRESERVATION contract: EnsureBalancedDefaultProfile ONLY inserts when the
+// entry carries NO profile at all — an existing "default" (or any other key)
+// is left byte-identical, and every profile's raw_json passthrough (unknown
+// fields) is untouched because the writer re-serializes what the parser kept.
+//
+// Registration-authority wiring (261128_0001 fix-r1-remaining): the three
+// origin:"user" registration units — src/main.cpp RegisterUserGgufModel
+// (file-picker path) and src/ui/gguf_model_manager_window.cpp (its orphan-file
+// and post-download add paths) — all construct their entries through
+// BuildUserGgufModelEntry now (declared in model_downloader.hpp), so every
+// app-added user GGUF carries the balanced seed. The declarations live in the
+// hpp because production TUs outside this file are consumers.
+void EnsureBalancedDefaultProfile(engine_host_registry::ModelEntry& entry) {
+    if (!entry.profiles.empty()) return; // existing profiles win — never reseed
+    engine_host_registry::SamplingProfile balanced;
+    balanced.name = "default";
+    balanced.temperature = 0.3;
+    balanced.top_p = 0.85;
+    balanced.top_k = 40;
+    balanced.rep_pen = 1.05;
+    entry.profiles.emplace("default", std::move(balanced));
+}
+
+engine_host_registry::ModelEntry BuildUserGgufModelEntry(const std::string& model_id,
+                                                         const std::string& dest_bare) {
+    engine_host_registry::ModelEntry e;
+    e.id = model_id;
+    e.family = "ggml-translate";
+    e.files = { dest_bare };
+    e.origin = "user";
+    EnsureBalancedDefaultProfile(e); // R1-09 balanced seed on new entries
+    return e;
+}
+
 bool WriteSha256OkMarker(const std::filesystem::path& model_path) {
     std::error_code ec;
     const auto mtime = std::filesystem::last_write_time(model_path, ec);

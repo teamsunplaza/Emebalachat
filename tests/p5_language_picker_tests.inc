@@ -776,19 +776,27 @@ void TestP5LanguagePicker() {
         // becomes sentinel-35, PinTooltipCard still follows
         // LanguageSearchNoMatch, and the 8 Phase-2 + 7 Phase-3 + 19
         // Phase-3-micro-pass ids + the 1 261123_0001 hint id + the 1
-        // 261123_0001 Unit-C id close the enum tail.
+        // 261123_0001 Unit-C id close the enum tail. 261128_0001 appended
+        // the 18 sampling-i18n ids right after ModelLoadFailedBody, fix-r1 the
+        // 1 hotkey section-header id, fix-r1-remaining the 4 confirm /
+        // failure ids, and 261128_0001 final-completion the 1 config
+        // save-failure id at the tail, so the
+        // pin reads EnumCount - 63 now.
         volatile int theme_tail = static_cast<int>(StringId::ThemeMonolith);
         volatile int first_new = static_cast<int>(StringId::LanguageSearchCue);
         volatile int last_new = static_cast<int>(StringId::LanguageSearchNoMatch);
         volatile int phase2_first = static_cast<int>(StringId::PinTooltipCard);
         volatile int sentinel = static_cast<int>(StringId::EnumCount);
         TEST_CHECK(first_new > theme_tail && last_new > first_new && last_new < sentinel &&
-                       phase2_first == last_new + 1 && sentinel - 39 == last_new,
+                       phase2_first == last_new + 1 && sentinel - 63 == last_new,
                    "P5 (11): the two ids are contiguous; the 8 261122_0002 Phase-2 ids "
                    "and the 7 261122_0002 Phase-3 ids and the 19 261122_0002 Phase-3 "
                    "micro-pass ids and the 1 261123_0001 hint id and the 1 261123_0001 "
-                   "Unit-C id and the 2 261124_0001 model-load-failed ids close the "
-                   "enum tail (EnumCount - 39 == LanguageSearchNoMatch)");
+                   "Unit-C id and the 2 261124_0001 model-load-failed ids and the "
+                   "18 261128_0001 sampling-i18n ids and the 1 fix-r1 hotkey "
+                   "section-header id and the 4 fix-r1-remaining ids and the 1 "
+                   "261128_0001 final-completion save-failure id close the enum "
+                   "tail (EnumCount - 63 == LanguageSearchNoMatch)");
     }
 
     if (g_failed_count == failures_before) {

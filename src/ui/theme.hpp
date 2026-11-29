@@ -23,13 +23,16 @@ struct ThemeTokens {
     const char* key;           // "fluent", "editorial", "monolith"
     const wchar_t* display_en; // L"Fluent Craft", L"Warm Editorial", L"Refined Monolith"
 
-    // Surfaces
+    // Surfaces (261128_0001: card/elevated/hover/pressed retuned per
+    // designer-report.md §2.1-2.3; canvas unchanged. Card/elevated steps over
+    // canvas are >= 6 RGB per channel so cards stay identifiable without a
+    // hairline; the edge is carried by step + shadow + top specular instead.)
     UINT32 surface_canvas;        // A: 0x1C1D21, B: 0x161615, C: 0x0B0F17
     float  surface_canvas_alpha;  // A: 0.96f,    B: 0.98f,    C: 0.97f
-    UINT32 surface_elevated;      // A: 0x25272C, B: 0x222220, C: 0x131924
-    UINT32 surface_card;          // A: 0x202227, B: 0x1C1C1A, C: 0x101620
-    UINT32 surface_hover;         // A: 0x2F3238, B: 0x2D2D2A, C: 0x1C2433
-    UINT32 surface_pressed;       // A: 0x18191C, B: 0x121211, C: 0x080B11
+    UINT32 surface_elevated;      // A: 0x282B32, B: 0x242421, C: 0x1A2436
+    UINT32 surface_card;          // A: 0x22252B, B: 0x1E1E1B, C: 0x131C2B
+    UINT32 surface_hover;         // A: 0x31353D, B: 0x2E2E2A, C: 0x223046
+    UINT32 surface_pressed;       // A: 0x17181C, B: 0x121211, C: 0x080B11
 
     // Borders & Dividers
     UINT32 border_outer;          // A: 0x0A0B0D, B: 0x080807, C: 0x05070B
@@ -41,11 +44,16 @@ struct ThemeTokens {
     UINT32 border_hover;          // A: 0x60CDFF, B: 0xFF5500, C: 0xC5A869
     float  border_hover_alpha;    // A: 0.75f,    B: 0.85f,    C: 0.70f
 
-    // Text Hierarchy
+    // Text Hierarchy — usage ladder (261128_0001 designer-report.md §2.4):
+    //   primary / secondary / dim: WCAG AA >= 4.5:1 on canvas, card AND
+    //     elevated (worst case = elevated; measured per-theme ratios live in
+    //     docs/261128_0001_session_sampling-ui-ux-v01011/coder-report-theme-tokens.md).
+    //   muted: decorative glyphs, large text (>= 18pt or 14pt bold, 3:1) and
+    //     disabled-state icons ONLY. Any new muted use needs a review pass.
     UINT32 text_primary;          // A: 0xF3F4F6, B: 0xF4F1EA, C: 0xECE7DC
     UINT32 text_secondary;        // A: 0xA1A6B0, B: 0xA8A49C, C: 0x9A968E
     UINT32 text_muted;            // A: 0x6E737D, B: 0x6E6B65, C: 0x686A70
-    UINT32 text_dim;              // A: 0x52565E, B: 0x52504B, C: 0x4B505B
+    UINT32 text_dim;              // A: 0x8E96A4, B: 0x938D82, C: 0x8590A3 (261128_0001: AA lift, §2.1-2.3)
 
     // Accents & Semantic States
     UINT32 accent_primary;        // A: 0x60CDFF, B: 0xFF5500, C: 0xC5A869
@@ -111,12 +119,12 @@ inline const ThemeTokens& GetThemeTokens(ThemeId id) noexcept {
         ThemeId::Fluent,
         "fluent",
         L"Fluent Craft",
-        // Surfaces
+        // Surfaces (261128_0001 §2.1)
         0x1C1D21, 0.96f,
-        0x25272C,
-        0x202227,
-        0x2F3238,
-        0x18191C,
+        0x282B32,
+        0x22252B,
+        0x31353D,
+        0x17181C,
         // Borders & Dividers
         0x0A0B0D, 0.65f,
         0xFFFFFF, 0.08f,
@@ -126,7 +134,7 @@ inline const ThemeTokens& GetThemeTokens(ThemeId id) noexcept {
         0xF3F4F6,
         0xA1A6B0,
         0x6E737D,
-        0x52565E,
+        0x8E96A4,
         // Accents & Semantic States
         0x60CDFF,
         0x3898EC,
@@ -149,11 +157,11 @@ inline const ThemeTokens& GetThemeTokens(ThemeId id) noexcept {
         ThemeId::Editorial,
         "editorial",
         L"Warm Editorial",
-        // Surfaces
+        // Surfaces (261128_0001 §2.2)
         0x161615, 0.98f,
-        0x222220,
-        0x1C1C1A,
-        0x2D2D2A,
+        0x242421,
+        0x1E1E1B,
+        0x2E2E2A,
         0x121211,
         // Borders & Dividers
         0x080807, 0.75f,
@@ -164,7 +172,7 @@ inline const ThemeTokens& GetThemeTokens(ThemeId id) noexcept {
         0xF4F1EA,
         0xA8A49C,
         0x6E6B65,
-        0x52504B,
+        0x938D82,
         // Accents & Semantic States
         0xFF5500,
         0xCC4400,
@@ -187,11 +195,11 @@ inline const ThemeTokens& GetThemeTokens(ThemeId id) noexcept {
         ThemeId::Monolith,
         "monolith",
         L"Refined Monolith",
-        // Surfaces
+        // Surfaces (261128_0001 §2.3)
         0x0B0F17, 0.97f,
-        0x131924,
-        0x101620,
-        0x1C2433,
+        0x1A2436,
+        0x131C2B,
+        0x223046,
         0x080B11,
         // Borders & Dividers
         0x05070B, 0.75f,
@@ -202,7 +210,7 @@ inline const ThemeTokens& GetThemeTokens(ThemeId id) noexcept {
         0xECE7DC,
         0x9A968E,
         0x686A70,
-        0x4B505B,
+        0x8590A3,
         // Accents & Semantic States
         0xC5A869,
         0x9E8550,
@@ -303,10 +311,35 @@ inline void DrawElevatedCard(ID2D1RenderTarget* rt,
         }
     }
 
-    // 1. Fill card_rect with surface_canvas.
+    // 1. Fill card_rect with surface_canvas. 261128_0001 (designer-report.md §3):
+    //    subtle vertical micro-gradient, top at +3% luminance -> base at bottom,
+    //    flat-fill fallback when the gradient brush cannot be created.
     const D2D1_ROUNDED_RECT rr = D2D1::RoundedRect(card_rect, r, r);
-    brush->SetColor(ColorFromHex(t.surface_canvas, t.surface_canvas_alpha * master_alpha));
-    rt->FillRoundedRectangle(rr, brush.Get());
+    const D2D1_COLOR_F base_fill = ColorFromHex(t.surface_canvas, t.surface_canvas_alpha * master_alpha);
+    bool filled = false;
+    if (card_rect.bottom > card_rect.top) {
+        const auto lift3 = [](float c) noexcept { return (std::min)(1.0f, c * 1.03f); };
+        const D2D1_COLOR_F top_fill = D2D1::ColorF(lift3(base_fill.r), lift3(base_fill.g), lift3(base_fill.b), base_fill.a);
+        const D2D1_GRADIENT_STOP stops[2] = {
+            { 0.0f, top_fill },
+            { 1.0f, base_fill },
+        };
+        Microsoft::WRL::ComPtr<ID2D1GradientStopCollection> stop_collection;
+        Microsoft::WRL::ComPtr<ID2D1LinearGradientBrush> grad_brush;
+        if (SUCCEEDED(rt->CreateGradientStopCollection(stops, 2, &stop_collection)) && stop_collection &&
+            SUCCEEDED(rt->CreateLinearGradientBrush(
+                D2D1::LinearGradientBrushProperties(
+                    D2D1::Point2F(card_rect.left, card_rect.top),
+                    D2D1::Point2F(card_rect.left, card_rect.bottom)),
+                stop_collection.Get(), &grad_brush)) && grad_brush) {
+            rt->FillRoundedRectangle(rr, grad_brush.Get());
+            filled = true;
+        }
+    }
+    if (!filled) {
+        brush->SetColor(base_fill);
+        rt->FillRoundedRectangle(rr, brush.Get());
+    }
 
     // 2. Inset 1.0f * scale rounded bezel with border_inner (replaces flat DrawLine top rim).
     const float inset = 1.0f * s;
@@ -321,6 +354,17 @@ inline void DrawElevatedCard(ID2D1RenderTarget* rt,
         const float inner_r = (std::max)(0.0f, r - inset);
         brush->SetColor(ColorFromHex(t.border_inner, t.border_inner_alpha * master_alpha));
         rt->DrawRoundedRectangle(D2D1::RoundedRect(inner_rect, inner_r, inner_r), brush.Get(), inset);
+
+        // 2b. 261128_0001 (designer-report.md §3): 1px top specular over the
+        //     bezel top edge — border_inner at border_inner_alpha + 0.02
+        //     (Fluent lands on the specced 0.10, others lift by the same step).
+        const float y_spec = card_rect.top + inset;
+        const float x0 = card_rect.left  + inset + inner_r;
+        const float x1 = card_rect.right - inset - inner_r;
+        if (x1 > x0) {
+            brush->SetColor(ColorFromHex(t.border_inner, (t.border_inner_alpha + 0.02f) * master_alpha));
+            rt->DrawLine(D2D1::Point2F(x0, y_spec), D2D1::Point2F(x1, y_spec), brush.Get(), inset);
+        }
     }
 
     // 3. Stroke card_rect with border_outer.

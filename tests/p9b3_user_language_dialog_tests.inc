@@ -2623,6 +2623,11 @@ void TestP9b3UserLanguageManagerDialog() {
                 "GgufManagerClose",
                 "GgufManagerAddFile",
                 "GgufManagerDelete",
+                // 261128_0001 fix-r1-remaining (R1-22 N3): the delete
+                // confirmation gate reuses the AppName title and adds its
+                // one task-mandated body id (complete locale entries).
+                "AppName",
+                "UserLangDeleteConfirmBody",
             };
             std::size_t foreign_ids = 0;
             const std::string combined = cpp_src + hpp_src;
@@ -2649,7 +2654,8 @@ void TestP9b3UserLanguageManagerDialog() {
                            gt(CountOfStr(combined, "StringId::"),
                               static_cast<std::size_t>(0)),
                        "P9b-3 U4b (e): the module references only landed P9b-1 / generic "
-                       "StringIds (no new copy was invented)");
+                       "StringIds (the R1-22 N3 confirm body is the single "
+                       "task-mandated addition, whitelisted with its AppName title)");
             TEST_CHECK(hpp_src.find("ShowUserLanguageManagerDialogEx(") !=
                                std::string::npos &&
                            hpp_src.find("UserLanguageManagerOutcome") !=

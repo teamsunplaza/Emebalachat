@@ -11,6 +11,16 @@
 
 IDI_ICON1 ICON "..\\assets\\Emebala_Chat_Appicon.ico"
 
+// 261128_0001 (v0.10.11 chrome foundation, P1): embed src/app.manifest as
+// the RT_MANIFEST (type 24) resource id 1. RT_MANIFEST is the canonical way
+// to ship an application manifest from an .rc: the linker detects the
+// existing manifest resource and merges its own default stub into it instead
+// of creating a second manifest. Path resolves relative to THIS .rc file
+// (src/), same rule as the ..\\assets icon path above. Declares ComCtl32 v6
+// (the 9 dialog surfaces render with visual styles), PerMonitorV2 matching
+// src/ui/dpi.cpp, asInvoker, and the Win10/11 supportedOS GUID.
+1 24 "app.manifest"
+
 // REQ-B8: VERSIONINFO resource for Explorer file properties.
 // Exposes version, product name, and company in the Details tab of
 // the executable's Properties dialog (right-click -> Properties).

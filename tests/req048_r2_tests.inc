@@ -186,8 +186,17 @@ struct Req048R2LstrMirror {
     // 261123_0001 Unit-C: 248 -> 249 (the 1 local-context checkbox string,
     // inserted ahead of the AUTO chip);
     // 261124_0001: 249 -> 251 (the 2 model-load-failed strings, inserted
+    // ahead of the AUTO chip);
+    // 261128_0001: 251 -> 269 (the 18 sampling-i18n strings, inserted
     // ahead of the AUTO chip).
-    const wchar_t* f[251];
+    // 261128_0001 fix-r1: 269 -> 270 (the hotkey section-header string,
+    // inserted ahead of the AUTO chip).
+    // 261128_0001 fix-r1-remaining: 270 -> 274 (the 2 destructive confirm
+    // bodies + the 2 hotkey re-apply failure strings, inserted ahead of the
+    // AUTO chip).
+    // 261128_0001 final-completion: 274 -> 275 (the 1 config save-failure
+    // caption, inserted ahead of the AUTO chip).
+    const wchar_t* f[275];
 };
 
 } // namespace req048_r2d_detail
@@ -201,19 +210,19 @@ void TestReq048R2GgufManager() {
     static_assert(sizeof(req048_r2d_detail::Req048R2LstrMirror) % sizeof(const wchar_t*) == 0,
                   "REQ-048 R2-D: Req048R2LstrMirror must be an array of uniform pointers");
     constexpr std::size_t kR2dFieldCount =
-        sizeof(req048_r2d_detail::Req048R2LstrMirror) / sizeof(const wchar_t*); // == 251
-    static_assert(kR2dFieldCount == 251,
-                  "REQ-048 R2-D/REQ-050/REQ-051/UC/MD/REQ-060/v0.10.5-theme/261108_0002-WS3/261111_0001-U6/261116_0003-P5/261116_0003-P6a/261116_0003-P7/261116_0003-P9b-1/261116_0003-P9b3U5/261116_0003-P9c1b/261121_0001-U-C/261121_0002/261122_0001-BU2/261122_0002-P2/261122_0002-P3/261122_0002-P3MP/261123_0001/261123_0001-Ctx/261124_0001: LocalizedStrings field count is 251 "
-                  "(78 + 17 + 2 + 2 + 8 + 2 + 1 + 25 + 9 + 13 + 4 theme + 5 back-translation + 4 v0.10.9 U-C reasoning/back-trans section strings + 3 user-model + 2 language-picker + 1 P6a menu-search row + 1 P7 count phrase + 23 P9b-1 user-language strings + 1 P9b-3 U5 picker AUTO chip string + 2 P9c-1b OpenAI declaration checklist strings - 1 dead 261121_0002 SEC-M1 translate_truncated_notice string + 5 261121_0002 progress/cancel strings + 6 261122_0001-BU2 OpenAI profile strings + 8 261122_0002 Phase-2 translation-card editor strings + 7 261122_0002 Phase-3 settings-window redesign strings + 19 261122_0002 Phase-3 micro-pass strings + 1 261123_0001 user-model load-failure hint string + 1 261123_0001 Unit-C local-context checkbox string + 2 261124_0001 model-load-failed strings) - update the i18n.cpp X-macro, "
+        sizeof(req048_r2d_detail::Req048R2LstrMirror) / sizeof(const wchar_t*); // == 275
+    static_assert(kR2dFieldCount == 275,
+                  "REQ-048 R2-D/REQ-050/REQ-051/UC/MD/REQ-060/v0.10.5-theme/261108_0002-WS3/261111_0001-U6/261116_0003-P5/261116_0003-P6a/261116_0003-P7/261116_0003-P9b-1/261116_0003-P9b3U5/261116_0003-P9c1b/261121_0001-U-C/261121_0002/261122_0001-BU2/261122_0002-P2/261122_0002-P3/261122_0002-P3MP/261123_0001/261123_0001-Ctx/261124_0001/261128_0001-sampling-i18n/261128_0001-fix-r1/261128_0001-fix-r1-remaining: LocalizedStrings field count is 275 "
+                  "(78 + 17 + 2 + 2 + 8 + 2 + 1 + 25 + 9 + 13 + 4 theme + 5 back-translation + 4 v0.10.9 U-C reasoning/back-trans section strings + 3 user-model + 2 language-picker + 1 P6a menu-search row + 1 P7 count phrase + 23 P9b-1 user-language strings + 1 P9b-3 U5 picker AUTO chip string + 2 P9c-1b OpenAI declaration checklist strings - 1 dead 261121_0002 SEC-M1 translate_truncated_notice string + 5 261121_0002 progress/cancel strings + 6 261122_0001-BU2 OpenAI profile strings + 8 261122_0002 Phase-2 translation-card editor strings + 7 261122_0002 Phase-3 settings-window redesign strings + 19 261122_0002 Phase-3 micro-pass strings + 1 261123_0001 user-model load-failure hint string + 1 261123_0001 Unit-C local-context checkbox string + 2 261124_0001 model-load-failed strings + 18 261128_0001 sampling-i18n strings + the 1 261128_0001 fix-r1 hotkey section-header string + the 4 261128_0001 fix-r1-remaining strings + the 1 261128_0001 final-completion save-failure string) - update the i18n.cpp X-macro, "
                   "all 89 locale tables, AND this mirror");
     // Runtime record through a volatile (avoids C4127 under /W4), matching
     // the TestReq044I18nFieldOrder discipline.
     volatile std::size_t observed_field_count = kR2dFieldCount;
     volatile int observed_enum_count = static_cast<int>(StringId::EnumCount);
-    TEST_CHECK(observed_field_count == 251,
-               "REQ-048 R2-D/REQ-050/REQ-051 (a): LocalizedStrings field count is 251");
-    TEST_CHECK(observed_enum_count == 251,
-               "REQ-048 R2-D/REQ-050/REQ-051 (a): StringId::EnumCount is 251 (struct fields == "
+    TEST_CHECK(observed_field_count == 275,
+               "REQ-048 R2-D/REQ-050/REQ-051 (a): LocalizedStrings field count is 275");
+    TEST_CHECK(observed_enum_count == 275,
+               "REQ-048 R2-D/REQ-050/REQ-051 (a): StringId::EnumCount is 275 (struct fields == "
                "switch cases, through the REQ-060 load-mode/policy block, the v0.10.5 theme "
                "strings, the 261108_0002 WS3 back-translation ids, the 4 261121_0001 v0.10.9 "
                "U-C reasoning/back-trans section ids, the 261111_0001 U6 user-model ids, "
@@ -225,7 +234,10 @@ void TestReq048R2GgufManager() {
                "Phase-2 translation-card editor ids, plus the 7 261122_0002 Phase-3 "
                "settings-window redesign ids, plus the 19 261122_0002 Phase-3 micro-pass "
                "ids, plus the 1 261123_0001 user-model load-failure hint id, plus the 1 "
-               "261123_0001 Unit-C local-context checkbox id)");
+               "261123_0001 Unit-C local-context checkbox id, plus the 1 261128_0001 "
+               "fix-r1 hotkey section-header id, the 4 261128_0001 "
+               "fix-r1-remaining ids and the 1 261128_0001 final-completion "
+               "save-failure id)");
 
     // ---- (b) functional: validation + rename/delete round-trips ---------
     // Registry doc: one bundled (never listed/renamed/deleted) + two users.
@@ -625,9 +637,11 @@ void TestReq048R2GgufManager() {
         // REQ-051 U-2 added a THIRD site: the shared ResolveUserModelStem
         // helper (main.cpp anon namespace) performs the same first
         // origin=="user" scan for the ENGINE display stem, so the tooltip/
-        // log engine name and the tray label can never disagree. The pin's
-        // intent — refresh_tray AND the engine-select coordinator both
-        // carry the fallback — still holds at 3 (the helper plus those two).
+        // log engine name and the tray label can never disagree.
+        // 261128_0001 fix-r1-remaining (R1-23) added the FOURTH: the hub
+        // apply's user_gguf arm binds through the same fallback before it
+        // offers the manager. The pin's intent — every user-model consumer
+        // carries the fallback — holds at 4.
         {
             size_t scan_pos = src.find("m.origin == \"user\" && !m.files.empty()");
             int scans = 0;
@@ -635,10 +649,11 @@ void TestReq048R2GgufManager() {
                 ++scans;
                 scan_pos = src.find("m.origin == \"user\" && !m.files.empty()", scan_pos + 1);
             }
-            TEST_CHECK(scans == 3,
+            TEST_CHECK(scans == 4,
                        "REQ-050 (e) Q2: the origin==\"user\" fallback scan exists in BOTH "
                        "refresh_tray and the engine-select coordinator, plus the REQ-051 U-2 "
-                       "ResolveUserModelStem helper (3 sites)");
+                       "ResolveUserModelStem helper and the R1-23 hub apply bind fallback "
+                       "(4 sites)");
         }
         TEST_CHECK(src.find("config.SetUserModelId(fallback_id)") != std::string::npos,
                    "REQ-050 (e) Q2: clicking the checkable entry with an empty binding binds the "

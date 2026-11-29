@@ -1,3 +1,161 @@
+v0.10.11 - 2026-11-28
+====================
+
+Sampling that takes effect, a darker native surface, settings that tell you
+the truth. The four sampling knobs in the settings hub (temperature, top_p,
+top_k, repetition penalty) existed for a long time but never reached the
+engine: this release wires them through. The hub now offers four presets
+(Accurate, Natural for the bundled Hy-MT2 model, Balanced, Custom), and at
+every app start - again whenever the settings hub applies a change - the
+values are merged into the shared engine policy file, where they rewrite
+ONLY Emebala Chat's own section - the sections
+belonging to Emebala Listener and Reader and any keys the chat app does not
+own are preserved byte-for-byte. A cross-process lock, a write-then-move
+atomic replace, and a reparse-point check protect the shared file; when
+anything cannot be written the hub refuses the apply, says so on its status
+line, and keeps the dialog open instead of pretending the setting took.
+
+What's new in this build
+------------------------
+* Live local/GGUF sampling: the settings hub's sampling section applies to
+  the local and user-GGUF engines right away (the engine re-reads its policy
+  per job; no restart). At temperature 0 the engine serves greedy
+  translation and says top_p/top_k are ignored; on the Google and
+  OpenAI-compatible engines the section states it does not apply.
+* Per-model sampling profiles: a user-registered .gguf model can carry its
+  own tuned profile in the shared model registry, and that profile now wins
+  over the chat policy (precedence: model profile, then the values above,
+  then compiled-in defaults). Models added through the app from this release
+  are seeded with the Balanced profile automatically; existing profiles are
+  never rewritten, and the bundled Hy-MT2 model is served by the policy
+  values exactly as before.
+* Opt-in OpenAI temperature: the OpenAI settings dialog gains a Send
+  temperature row. Auto (the default) sends no temperature key at all, byte
+  for byte what older builds sent, so the server keeps its own default.
+  Custom adds the chosen value (clamped 0..2) to every request; the setting
+  travels with each named profile, and a caution line warns that reasoning
+  models (o1, gpt-5 and similar) may reject it. Known reasoning model names
+  skip the key automatically, and a server that still answers HTTP 400 is
+  retried once without it. top_p, top_k and the repetition penalty are
+  never sent to an OpenAI-compatible endpoint.
+* Native dark chrome: the app now ships a manifest declaring Per-Monitor V2
+  DPI, and every native surface adopts the dark look: window captions on
+  Windows 11 (rounded corners, dark border and caption colors, all applied
+  fail-soft so Windows 10 keeps its current appearance untouched), the tray
+  and context menus, the settings hub, the OpenAI and GGUF dialogs, the
+  language picker, and the About window. Dialog boxes no longer flash a
+  white background.
+* Card and badge polish: the floating badge, the translation tooltip and the
+  About window draw soft drop shadows that are never clipped at the window
+  edge (the badge's halo is now equal on both sides, which also fixes the
+  pill sitting off-center), the language tag label sits dead-center in its
+  chip, and elevated cards carry a subtle vertical gradient with a top
+  specular line.
+* Accessible contrast: the dim text token was lifted on all three themes to
+  clear WCAG AA (4.5:1) against every surface, and a new contrast suite
+  re-measures the whole 3-theme x 4-surface matrix on every test run.
+* Settings interaction fixes: the settings window now behaves like a real
+  dialog, so Tab cycles fields and Enter/Esc work wherever the focus is; the
+  hotkey fields gained a capture box (press the key combination, Enter
+  saves it, Esc cancels) that swallows typed and IME input while armed so a
+  Korean composition can never leak into the field.
+
+What's fixed
+------------
+* Changing the translation engine in the settings hub actually routes
+  translations now; previously the choice was stored but only applied after
+  a restart through other paths.
+* Destructive settings actions ask first: clearing all declared OpenAI
+  languages, deleting one of your registered languages, and the full
+  reset-to-defaults each show a confirmation that names exactly what is
+  dropped.
+* A refused settings-hub apply now shows its reason. With an unwritable or
+  corrupt engine policy file, [확인] already kept the dialog open and wrote the
+  failure line into the sampling status row — but that row lives on the
+  Advanced tab, so applying from another tab left the dialog looking idle with
+  no visible explanation. The hub now switches to the tab that owns the error
+  and moves the focus onto the message (the same reveal covers an unparsable
+  sampling field or an unknown engine token). No popup appears, nothing is
+  applied, and [취소] still discards.
+* Turning OFF "Log user content" (or the diagnostic log itself) in the settings
+  hub now takes effect the moment [확인] is pressed, instead of at the next
+  start: a revoked consent no longer keeps recording typed text and window
+  titles for the rest of the session. Enabling works in-session too, through the
+  same gate order (the master switch still decides whether any file exists, and
+  the file is still created lazily on the first enabled write). Editing the two
+  keys directly in `config.json` continues to apply at the next start.
+* A failed hotkey change no longer leaves you without global hotkeys until
+  restart: the previous keys are restored and a dialog tells you the new
+  ones will apply after a restart.
+* With %LOCALAPPDATA% missing or malformed, the policy sync fails closed
+  instead of creating stray folders under the current directory.
+* A shared policy file that sits right at its 1 MiB size limit no longer locks
+  the sampling setting out: the merged rewrite is measured against the same
+  limit BEFORE the file is replaced, so an oversized rewrite is refused with the
+  existing file untouched instead of being written and rejected by every later
+  sync.
+* If the settings file itself cannot be written when [확인] is pressed, the
+  in-session diagnostic-log switches KEEP the values the checkboxes visibly
+  show: a withdrawn content-logging consent stays off for the rest of this run
+  (consent fails closed and is never restored on against a visibly unchecked
+  box), while the in-memory config pair reverts to what the surviving file
+  holds, so a restart re-applies the last SAVED consent pair exactly (the file
+  contents, never an unsaved draft) and the next start cannot silently reverse
+  the decision either. The
+  status row then states the save failure honestly - "some settings were not
+  saved, and some changes may already be active in the current run" (never the
+  sampling-failure wording, which would name the wrong cause) - and keeps the
+  focus for the retry. Reopening Settings after such a refusal now shows the two
+  diagnostic-log checkboxes exactly as the logger is running (the live pair),
+  instead of the reverted file values, and pressing [확인] again with a working
+  disk writes that visible pair - so an unpersisted change can no longer leave
+  the settings screen disagreeing with what is actually recorded. [취소] closes
+  the dialog and discards the pending edits; the changes the refused apply had
+  already pushed to other stores (theme, engine policy, auto-start, hotkeys) stay
+  as the message states.
+* The config writer now creates its unique temp file with a reparse-safe
+  handle (CREATE_NEW, refusing to write through a planted symlink or junction)
+  and removes the temp file on every failure path, so a failed save leaves no
+  orphan temp file behind and a tampered temp path can never redirect the
+  config bytes. A create refusal, a reparse rejection and a temp the cleanup
+  could not delete each leave one shape-only diagnostic line (Win32 error code
+  and attribute flags only - never a path or a config byte), and a write that
+  reports success without advancing the byte count now fails the save instead of
+  looping inside the config lock.
+* The hub's user-GGUF row no longer shows a false model name when no model
+  is registered; it offers the model manager flow instead.
+
+Engine (shared Emebala_engine repo, same release train)
+-------------------------------------------------------
+* The host reads the model registry's per-model sampling profiles at job
+  stamp time (chat client jobs only; sibling clients' policy stamps are
+  byte-unchanged), under the shared-lock discipline of the registry
+  snapshot. The wire protocol, the worker and the bundled model are
+  unchanged; the orchestrator binary itself is rebuilt, and because the
+  app version rises the bundled engine stamp reads 0.10.11.r20 against an
+  installed 0.10.10.r20, so a reinstall or an update to this build offers
+  to replace the older bundled engine binaries (the ENGINE_REVISION stamp
+  itself stays .r20 - the shared protocol and worker did not change).
+
+Known limitations (documented)
+------------------------------
+* Sampling changes reach the engine through the shared policy file. The lock
+  serializes the writers that adopt it (this app); another Emebala app's
+  writer, or one from a different logon session of the same user, is not
+  blocked by it, so a concurrent foreign write is DETECTED rather than
+  prevented - the apply verifies the file after writing and fails the save
+  visibly instead of silently losing either app's values. A lock timeout
+  likewise fails the apply closed with the file untouched.
+* The dark window caption and corner rounding are Windows 11 features; on
+  Windows 10 the app keeps its previous light caption by design (the calls
+  are gated per OS build and fail soft).
+* A model profile is honored only when all four values are inside the valid
+  ranges; an out-of-range profile is ignored and the policy values apply.
+
+Unit tests: 17,278 checks, 0 failures (measured from the repo root on the
+final tree; REQ-055 revision pin still tracks .r20, and the version pins track
+the 0.10.10 -> 0.10.11 project() bump).
+
 v0.10.10 - 2026-11-24 (rebuild 7)
 ====================
 

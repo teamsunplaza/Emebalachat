@@ -956,8 +956,8 @@ void Test261123LocalContextI18nWiring() {
     // run_tests.cpp:18330 precedent; the compile-time guards live at the ten
     // micro-pass pins).
     volatile int observed_enum_count = static_cast<int>(StringId::EnumCount);
-    TEST_CHECK(observed_enum_count == 251,
-               "261123 ctx: StringId::EnumCount is 251 after the Unit-C +1 id and the 261124_0001 +2 ids");
+    TEST_CHECK(observed_enum_count == 275,
+               "261123 ctx: StringId::EnumCount is 275 after the Unit-C +1 id, the 261124_0001 +2 ids, the 261128_0001 +18 ids, the 261128_0001 fix-r1 +1 id, the 261128_0001 fix-r1-remaining +4 ids and the 261128_0001 final-completion +1 save-failure id");
 
     I18n::SetLocale(before); // restore the shared locale state for later suites
 

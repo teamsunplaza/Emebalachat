@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!--
+  261128_0001 (v0.10.11 chrome foundation, research P1): application
+  manifest for Emebala_chat.exe, embedded as RT_MANIFEST (resource type 24,
+  id 1) from src/app_icon.rc.
+
+  Three declarations, each load-bearing:
+
+  1. ComCtl32 v6 (Microsoft.Windows.Common-Controls 6.0.0.0): activates
+     visual styles for every Win32 dialog/control surface (the 9 dialog
+     windows + native EDIT/LISTBOX/BUTTON classes). Before this file the
+     exe carried only the linker's auto-generated assembly stub, so
+     InitCommonControlsEx() initialized the classic v5 classes and the
+     dialogs rendered Windows-95-style chrome (research C-06..C-10).
+
+  2. PerMonitorV2 dpiAwareness: declares the SAME awareness the runtime
+     already sets in src/ui/dpi.cpp EnsurePerMonitorV2ProcessDpiAwareness()
+     (SetProcessDpiAwarenessContext(PMv2)). The manifest is the belt to the
+     runtime's braces: a system-aware (dpiAware=true) declaration here would
+     DOWNGRADE awareness and blur the D2D surfaces at 150-250% zoom, hence
+     dpiAwareness=PerMonitorV2 with a true/pm (per-monitor v1) fallback for
+     pre-1703 systems that only read the 2005 namespace. dpi.cpp already
+     handles ERROR_ACCESS_DENIED ("awareness already set by a manifest").
+
+  3. supportedOS Windows 10/11: the single {8e0f7a12-...} GUID covers both
+     Windows 10 and Windows 11 (they share it; Windows 11 is not a separate
+     GUID), so version helpers report the true OS version on both.
+
+  requestedExecutionLevel stays asInvoker: the app requires no elevation
+  (privacy-first, operates no services; matches the linker default this
+  resource replaces). No longPathAware / activeCodePage additions: out of
+  scope for this unit and untested against the RC/UI pipeline.
+-->
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <assemblyIdentity
+      version="1.0.0.0"
+      processorArchitecture="*"
+      name="Emebalachat"
+      type="win32"/>
+
+  <!-- ComCtl32 v6: visual styles for all dialog surfaces (P1). -->
+  <dependency>
+    <dependentAssembly>
+      <assemblyIdentity
+          type="win32"
+          name="Microsoft.Windows.Common-Controls"
+          version="6.0.0.0"
+          processorArchitecture="*"
+          publicKeyToken="6595b64144ccf1df"
+          language="*"/>
+    </dependentAssembly>
+  </dependency>
+
+  <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
+    <security>
+      <requestedPrivileges>
+        <requestedExecutionLevel level="asInvoker" uiAccess="false"/>
+      </requestedPrivileges>
+    </security>
+  </trustInfo>
+
+  <!-- Windows 10 and Windows 11 share this supportedOS GUID. -->
+  <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
+    <application>
+      <!-- Windows 10 / Windows 11 -->
+      <supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}"/>
+    </application>
+  </compatibility>
+
+  <!-- DPI awareness: must stay identical to the runtime call in src/ui/dpi.cpp. -->
+  <application xmlns="urn:schemas-microsoft-com:asm.v3">
+    <windowsSettings>
+      <dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">PerMonitorV2,PerMonitor</dpiAwareness>
+      <dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true/pm</dpiAware>
+    </windowsSettings>
+  </application>
+</assembly>

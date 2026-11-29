@@ -12,6 +12,8 @@
 #include "../win32_input.hpp"
 #include "dpi.hpp"
 #include "openai_settings_window.hpp" // TemplateBuilder (REQ-046 P4-3)
+#include "theme.hpp"                  // 261128_0001 (remaining-dialog chrome): active theme tokens
+#include "window_chrome.hpp"          // 261128_0001: shared fail-soft dark dialog chrome
 
 #include <atomic>
 #include <mutex>
@@ -67,6 +69,37 @@ struct EditorState {
 EditorState& State() {
     static EditorState s;
     return s;
+}
+
+// ---- 261128_0001 (remaining-dialog chrome): shared fail-soft dark dialog
+// chrome (window_chrome.hpp). The single-instance modeless editor owns ONE
+// brush holder released on WM_DESTROY; a reopen refreshes the panes through
+// the existing single-instance path and never re-creates the window, so the
+// chrome set at WM_INITDIALOG stays valid for the holder's whole life.
+// ThemeTokens carry 0xRRGGBB; GDI wants 0xBBGGRR.
+COLORREF EditorGdiColor(UINT32 rgb) {
+    return static_cast<COLORREF>(((rgb & 0xFF0000) >> 16) |
+                                 (rgb & 0x00FF00) |
+                                 ((rgb & 0x0000FF) << 16));
+}
+
+ui::chrome::DarkDialogBrushes& EditorDarkBrushes() {
+    static ui::chrome::DarkDialogBrushes brushes;
+    return brushes;
+}
+
+// Applied at the END of WM_INITDIALOG, after the three RichEdit50W panes and
+// the three buttons exist, so the DarkMode_Explorer tree walk covers every
+// runtime child (the designer's "all hwnd children" rule).
+void ApplyEditorChrome(HWND dlg) {
+    const ui::ThemeTokens& t = ui::GetActiveTheme();
+    EditorDarkBrushes().SetColors(EditorGdiColor(t.surface_card),
+                                  EditorGdiColor(t.surface_elevated),
+                                  EditorGdiColor(t.text_primary),
+                                  EditorGdiColor(t.text_secondary));
+    ui::chrome::ApplyDialogDarkChrome(dlg, EditorGdiColor(t.surface_canvas),
+                                      EditorGdiColor(t.border_outer));
+    ui::chrome::ApplyDarkExplorerThemeTree(dlg);
 }
 
 std::wstring GetPaneText(HWND pane) {
@@ -421,7 +454,29 @@ INT_PTR CALLBACK EditorDialogProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
         }
 
         FillPanes(*st);
+        // 261128_0001 (remaining-dialog chrome): applied LAST in
+        // WM_INITDIALOG so the three runtime panes and the three buttons
+        // join the DarkMode_Explorer tree walk.
+        ApplyEditorChrome(dlg);
         return TRUE; // default focus is fine
+    }
+    case WM_CTLCOLORDLG:
+    case WM_CTLCOLORSTATIC:
+    case WM_CTLCOLORBTN:
+    case WM_CTLCOLOREDIT:
+    case WM_CTLCOLORLISTBOX: {
+        // 261128_0001 (remaining-dialog chrome): the shared dark brush set
+        // (surface_card face, surface_elevated fields, theme text colors)
+        // layered on DarkMode_Explorer. The RichEdit50W panes draw their own
+        // background under the Explorer theme; the face between them comes
+        // from WM_CTLCOLORDLG. Zero owner draw, zero EM_SETBKGNDCOLOR: the
+        // panes keep their native editing/IME behavior untouched.
+        HBRUSH brush =
+            EditorDarkBrushes().HandleCtlColor(msg, reinterpret_cast<HDC>(wp));
+        if (brush == nullptr) {
+            return FALSE;
+        }
+        return reinterpret_cast<INT_PTR>(brush);
     }
     case WM_COMMAND:
         switch (LOWORD(wp)) {
@@ -441,6 +496,12 @@ INT_PTR CALLBACK EditorDialogProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
         ::DestroyWindow(dlg);
         return TRUE;
     case WM_DESTROY:
+        // 261128_0001 (remaining-dialog chrome): release the dark brush set
+        // with the window. Runs before the state pointers are cleared below,
+        // touches no pane/worker state, and never deletes a brush a
+        // CTLCOLOR reflection could still reference (WM_DESTROY arrives only
+        // after the last paint).
+        EditorDarkBrushes().Reset();
         if (st != nullptr) {
             st->hwnd = nullptr;
             st->source_pane = nullptr;

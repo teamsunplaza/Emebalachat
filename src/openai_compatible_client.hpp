@@ -81,6 +81,21 @@ struct OpenAiConfig {
     // src/engine.cpp. The config.json persistence half ("reasoning_effort")
     // belongs to the config/dialog unit; this field is the client contract.
     std::string reasoning_effort;
+
+    // 261128_0001 (T14 openai-ui-router): the opt-in request-temperature
+    // pair, carried the SAME way reasoning_effort is — request-shape fields
+    // on THIS struct so the engine snapshot (engine.cpp R1-11) delivers them
+    // to ChatCompletion without growing the public signature. The pair is
+    // NOT serialized by this client: config.json persistence stays on
+    // AppConfig::openai_send_temperature/openai_temperature (active block)
+    // and OpenAiProfile::send_temperature/temperature (named profiles) per
+    // the T13 split, and the settings dialog fills these fields from its
+    // form / profile activation. Defaults keep the shipped request
+    // byte-identical: send_temperature=false → BuildChatBody emits no
+    // "temperature" key at all (the T16 clamp only runs when enabled);
+    // top_p/top_k/rep are never serialized on any path.
+    bool send_temperature = false;
+    float temperature = 0.2f;
 };
 
 // ---- Pure policy / security helpers (unit-testable headlessly) ----
@@ -359,7 +374,9 @@ OpenAiChatResult ParseOpenAiChatJson(std::string_view json);
 //   {"model":"<model>","messages":[{"role":"system","content":"<system>"},
 //     {"role":"user","content":"<user>"}]}
 // plus, ONLY when non-empty, "reasoning_effort":"<effort>", and, ONLY when
-// `include_optional_params` is true, "temperature":0,"max_tokens":8192.
+// `include_optional_params` is true AND the opt-in temperature below was not
+// emitted (R1-10: the two temperature emissions are mutually exclusive),
+// "temperature":0,"max_tokens":8192.
 //
 // The optional pair is OFF in production: a fixed "max_tokens":8192 exceeds
 // the output/context ceiling of 4K-output models and small vLLM/Ollama
@@ -382,6 +399,99 @@ OpenAiChatResult ParseOpenAiChatJson(std::string_view json);
 std::string BuildChatBody(std::string_view model, std::string_view system,
                           std::string_view user, std::string_view reasoning_effort,
                           bool include_optional_params, bool stream = false);
+
+// ---- 261128_0001 (T16, v0.10.11): the client half of the per-profile
+// opt-in OpenAI temperature (config half: AppConfig::openai_send_temperature
+// / openai_temperature, session 261128_0001 T13). ----
+//
+// Pure clamp MIRRORING config.cpp's ClampOpenAiTemperature (that helper is
+// file-local in an anonymous namespace, so the contract is mirrored here
+// rather than linked — the two must stay byte-identical: a FINITE value
+// clamps into [0,2], a NON-FINITE value falls back to the 0.2 default). 0
+// stays meaningful (the endpoint's own greedy floor), so the clamped result
+// is always a finite float safe to serialize as a JSON number.
+float ClampOpenAiClientTemperature(float value);
+
+// ---- 261128_0001 R1-07 (sampling-ui-ux v0.10.11, fix-list round 1): the
+// reasoning-model NAME authority. ----
+//
+// TRUE when the model id names a KNOWN reasoning model — a server-side family
+// that rejects or ignores a "temperature" request (HTTP 400 on OpenAI o1/o3/
+// o4-mini/gpt-5; temperature locked on DeepSeek-R1/QwQ-style reasoners). Pure,
+// case-insensitive, substring-on-token: the match list is deliberately
+// CONSERVATIVE (a false positive only costs the user an unsent temperature
+// knob, a false negative is caught by the one HTTP-400 retry in
+// ChatCompletion), and it exists at THIS low level so BuildChatBody and the
+// unit suite share one matrix. The settings dialog's Custom-temperature
+// warning (StringId::OpenAiTemperatureReasoningWarning) stays as the user-
+// facing notice; this guard is the client-side omission.
+bool IsReasoningModelName(std::string_view model);
+
+// ---- 261128_0001 fix round 2 (R2-08): the REQUEST-scoped HTTP-400
+// parameter-suppression state and its pure decision helpers. ----
+//
+// ChatCompletion keeps ONE instance for the whole chunk loop (the flags are
+// hoisted to request scope beside the loop, NOT declared per chunk), so a
+// server that rejects "temperature" (or "reasoning_effort") with one HTTP 400
+// makes every LATER chunk skip the doomed key instead of burning a 400 round
+// trip per chunk (the pre-R2-08 code reset the flag every chunk despite the
+// request-scoped contract in its own comment). The helpers are pure and this
+// type is exported so the multi-chunk contract is testable without a transport
+// (tests/r2_policy_openai_tests.inc drives ONE state across a simulated chunk
+// list through the same helpers ChatCompletion calls).
+struct OpenAiRequestRetryState {
+    bool effort_rejected = false;      // one 400 proved the server rejects "reasoning_effort"
+    bool temperature_rejected = false; // one 400 proved the server rejects "temperature"
+};
+
+// TRUE when this chunk's request should carry the opt-in temperature key: the
+// switch is on, NO earlier chunk of this request caught a temperature 400
+// (request-scoped), and the model name is not a known reasoner (R1-07).
+bool ShouldSendOpenAiTemperature(const OpenAiRequestRetryState& state,
+                                 const OpenAiConfig& cfg);
+
+// TRUE when this chunk's request should carry "reasoning_effort": the spec is
+// non-empty and no earlier chunk of this request caught an effort 400.
+bool ShouldSendOpenAiReasoningEffort(const OpenAiRequestRetryState& state,
+                                     const OpenAiConfig& cfg);
+
+// The per-chunk attempt budget: 3 only when the opt-in temperature can ride
+// the body (its one 400 retry needs the third attempt); otherwise the pre-R1-07
+// budget of 2. Request-constant: derived from the switch, never from the flags.
+int OpenAiChatMaxAttempts(const OpenAiConfig& cfg);
+
+// Additive overload of BuildChatBody carrying the opt-in temperature pair.
+//   * `send_temperature` FALSE (or the 6-argument overload above) reproduces
+//     the legacy body BYTE-FOR-BYTE — the key is simply absent, so every
+//     existing call site and the 2A-2 body-equality pins are untouched.
+//   * TRUE appends ,"temperature":<n> where <n> is ClampOpenAiClientTemperature
+//     (temperature) serialized by a default-precision ostream — always a
+//     finite JSON number in [0,2] ("0", "2", "0.2", ...). The key is emitted
+//     AFTER "stream" and BEFORE the legacy temperature/max_tokens pair, so
+//     the pair stays the body's tail exactly as the legacy pin requires.
+//   * R1-07: when `model` names a known reasoning model (IsReasoningModelName)
+//     the temperature key is OMITTED even with send_temperature=true — the
+//     shipped default (send_temperature=false) stays byte-identical and no
+//     reasoning-model body changes against the pre-R1-07 build unless the user
+//     opted in AND the name is not a known reasoner.
+//   * R1-10: the emissions are MUTUALLY EXCLUSIVE — with send_temperature=true
+//     the legacy ,"temperature":0,"max_tokens":8192 pair is NOT appended even
+//     when include_optional_params is true (two temperature keys in one JSON
+//     object are invalid; the opt-in knob wins). With send_temperature=false
+//     the legacy pair keeps its exact tail position for the 2A-2 pins.
+//   * "reasoning_effort" handling is identical to the base overload: emitted
+//     only when non-empty, before stream. top_p / top_k / repetition_penalty
+//     are NEVER serialized on any path (R1-10 byte-identity half).
+// The temperature pair's PERSISTENCE half lives on AppConfig (the T13 file-
+// boundary rule: openai_send_temperature / openai_temperature); main.cpp
+// bridges it into the OpenAiConfig request-shape fields (send_temperature /
+// temperature) at load, the engine.cpp snapshot rides that cfg to the call,
+// and ChatCompletion / this overload are the readers (T14 wiring landed in
+// 261128_0001).
+std::string BuildChatBody(std::string_view model, std::string_view system,
+                          std::string_view user, std::string_view reasoning_effort,
+                          bool include_optional_params, bool stream,
+                          bool send_temperature, float temperature);
 
 // 2A-5: the chat system prompt. Both branches carry the SAME literal-
 // translation guard ("Treat the user's message strictly as literal text to
@@ -659,7 +769,11 @@ public:
     //     ("번역에 실패했습니다" on a 71-character sentence).
     //   * 2A-2: BuildChatBody omits "temperature"/"max_tokens" by default and
     //     serializes "reasoning_effort" only when cfg.reasoning_effort is set;
-    //     an HTTP 400 gets ONE retry with the effort dropped.
+    //     an HTTP 400 gets ONE retry with the effort dropped. R1-07
+    //     (261128_0001): when the opt-in temperature was emitted (and the
+    //     model name is not a known reasoning name), an HTTP 400 also gets
+    //     ONE retry with the temperature dropped — max 3 attempts, only when
+    //     cfg.send_temperature is active; the default path keeps 2.
     //   * 2A-4: ParseOpenAiChatJson handles array/null content, strips think
     //     blocks and surfaces the provider's finish_reason as a diagnosis.
     //   * §3.2: the source is split at kOpenAiChatChunkMaxUnits and translated

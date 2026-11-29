@@ -110,6 +110,24 @@ void MergeBundledEntry(engine_host_registry::Registry& reg);
 // REGISTRY_BUNDLED_ITEM_*). Exposed for tests.
 engine_host_registry::ModelEntry BuildBundledEntry();
 
+// ---- 261128_0001 R1-09 (fix-list round 1): the user-GGUF BALANCED PROFILE
+// seed, exported here so EVERY app registration authority builds
+// origin:"user" entries through ONE helper (the deferred-integration step of
+// the openai-gguf-followup seat's survey). ----
+// Inserts a "default" profile (temperature 0.3 / top_p 0.85 / top_k 40 /
+// rep_pen 1.05 - every value inside IsUsableProfileSampling's range, so
+// tier-1 ResolveProfileSampling engages for origin=="user" chat jobs) ONLY
+// when the entry carries NO profile at all: an existing "default" (or any
+// other key) and every profile's raw_json passthrough are left untouched.
+void EnsureBalancedDefaultProfile(engine_host_registry::ModelEntry& entry);
+
+// The canonical new user-GGUF entry: family "ggml-translate", origin "user",
+// files {dest_bare}, plus the balanced seed above. The three registration
+// authorities (main.cpp RegisterUserGgufModel's file-picker path and the
+// gguf model manager's two add paths) construct exactly this shape.
+engine_host_registry::ModelEntry BuildUserGgufModelEntry(const std::string& model_id,
+                                                         const std::string& dest_bare);
+
 // Write the engine_core-compatible <model>.sha256ok marker (4 lines: hex, raw
 // file_clock epoch ticks, size, content sample - SHA-256 over three 1 MiB
 // windows, R1-19) so the engine's VerifyModelSha256 marker cache is a HIT on

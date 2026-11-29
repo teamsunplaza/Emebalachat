@@ -4,7 +4,10 @@
 #include "engine_host_json_util.hpp" // REQ-050: IsBareFilename (HF filename gate) — 261111_0001 U7: engine repo header (bare form; resolves via the engine libs' PUBLIC include dirs)
 #include "../gguf_validator.hpp" // 261111_0001 U6: registration-time GGUF header gate (R1 P1-4)
 #include "../i18n.hpp"
+#include "../model_downloader.hpp" // 261128_0001 R1-09: BuildUserGgufModelEntry (balanced profile seed)
 #include "../unicode_utils.hpp"
+#include "theme.hpp"         // 261128_0001 (core-dialog chrome): active theme tokens
+#include "window_chrome.hpp" // 261128_0001: shared fail-soft dark dialog chrome
 
 #include <algorithm>
 #include <atomic>
@@ -110,6 +113,50 @@ struct RenameDialogState {
     std::wstring initial; // pre-fill (current id)
     std::wstring result;  // out: edit content on IDOK
 };
+
+// ---- 261128_0001 (core-dialog chrome): shared fail-soft dark dialog chrome
+// (window_chrome.hpp). Three dialogs live in this TU and nest (the manager
+// opens the rename prompt and the HF add dialog as modal children), so EACH
+// dialog proc owns its own brush holder — a nested dialog's WM_DESTROY resets
+// only its own set, never the manager's. ThemeTokens carry 0xRRGGBB; GDI
+// wants 0xBBGGRR.
+COLORREF GgufGdiColor(UINT32 rgb) {
+    return static_cast<COLORREF>(((rgb & 0xFF0000) >> 16) |
+                                 (rgb & 0x00FF00) |
+                                 ((rgb & 0x0000FF) << 16));
+}
+
+// Function-static holders (the hub's HubDarkBrushes precedent): one live
+// dialog per proc, GUI thread only.
+ui::chrome::DarkDialogBrushes& ManagerDarkBrushes() {
+    static ui::chrome::DarkDialogBrushes brushes;
+    return brushes;
+}
+
+ui::chrome::DarkDialogBrushes& RenameDarkBrushes() {
+    static ui::chrome::DarkDialogBrushes brushes;
+    return brushes;
+}
+
+ui::chrome::DarkDialogBrushes& HfAddDarkBrushes() {
+    static ui::chrome::DarkDialogBrushes brushes;
+    return brushes;
+}
+
+// The dark chrome in one place, applied at the END of each WM_INITDIALOG so
+// every control (template and runtime-created: the HF progress bar, the
+// duplicate-warning pair) joins the DarkMode_Explorer tree walk. Colors ride
+// the ACTIVE theme; each dialog is modal and created fresh per open.
+void ApplyGgufDarkChrome(HWND dlg, ui::chrome::DarkDialogBrushes& brushes) {
+    const ui::ThemeTokens& t = ui::GetActiveTheme();
+    brushes.SetColors(GgufGdiColor(t.surface_card),
+                      GgufGdiColor(t.surface_elevated),
+                      GgufGdiColor(t.text_primary),
+                      GgufGdiColor(t.text_secondary));
+    ui::chrome::ApplyDialogDarkChrome(dlg, GgufGdiColor(t.surface_canvas),
+                                      GgufGdiColor(t.border_outer));
+    ui::chrome::ApplyDarkExplorerThemeTree(dlg);
+}
 
 std::wstring GetCtrlText(HWND dlg, int id) {
     HWND c = ::GetDlgItem(dlg, id);
@@ -666,6 +713,9 @@ INT_PTR CALLBACK RenameModelProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
         } else {
             DIAG_F("UI/GgufManager/005: IDC_RENAME_EDIT control missing after dialog init\n");
         }
+        // 261128_0001 (core-dialog chrome): applied LAST in WM_INITDIALOG so
+        // every control is inside the DarkMode_Explorer tree walk.
+        ApplyGgufDarkChrome(dlg, RenameDarkBrushes());
         return TRUE;
     }
     case WM_COMMAND:
@@ -681,6 +731,27 @@ INT_PTR CALLBACK RenameModelProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
             ::EndDialog(dlg, IDCANCEL);
             return TRUE;
         }
+        return FALSE;
+    case WM_CTLCOLORDLG:
+    case WM_CTLCOLORSTATIC:
+    case WM_CTLCOLORBTN:
+    case WM_CTLCOLOREDIT:
+    case WM_CTLCOLORLISTBOX: {
+        // 261128_0001 (core-dialog chrome): the shared dark brush set
+        // (surface_card face, surface_elevated fields, theme text colors)
+        // layered on DarkMode_Explorer — zero owner draw, the controls stay
+        // native (v6 IME/UIA preserved).
+        HBRUSH brush =
+            RenameDarkBrushes().HandleCtlColor(msg, reinterpret_cast<HDC>(wp));
+        if (brush == nullptr) {
+            return FALSE;
+        }
+        return reinterpret_cast<INT_PTR>(brush);
+    }
+    case WM_DESTROY:
+        // 261128_0001 (core-dialog chrome): release the dark brush set with
+        // the window (each nested dialog owns its own holder).
+        RenameDarkBrushes().Reset();
         return FALSE;
     }
     return FALSE;
@@ -1350,12 +1421,11 @@ HfPreFlightResult HfPreFlight(HWND dlg, HfAddDialogState* st,
             return HfPreFlightResult::Refused;
         }
         const HfFreshIdentity ident = HfDeriveFreshIdentity(res.registry, filename);
-        engine_host_registry::ModelEntry entry;
-        entry.id = ident.model_id;
-        entry.family = "ggml-translate";
-        entry.files = { filename };
-        entry.origin = "user";
-        res.registry.models.push_back(std::move(entry));
+        // 261128_0001 R1-09 (fix-r1-remaining): shared entry authority —
+        // the balanced default profile seed rides every app-added user GGUF.
+        res.registry.models.push_back(
+            emebalachat::modeldownloader::BuildUserGgufModelEntry(ident.model_id,
+                                                                 filename));
         if (!WriteRegistryLoud(dlg, res.registry)) {
             return HfPreFlightResult::Refused; // the guard already surfaced why
         }
@@ -1473,12 +1543,11 @@ bool HfRegisterDownloaded(HWND dlg, HfAddDialogState* st) {
     // shared helper: user-<stem>, "_2"/"_3"… suffixes on id collision (the
     // filename itself is fixed).
     const HfFreshIdentity ident = HfDeriveFreshIdentity(res.registry, st->worker_filename);
-    engine_host_registry::ModelEntry entry;
-    entry.id = ident.model_id;
-    entry.family = "ggml-translate";
-    entry.files = { st->worker_filename };
-    entry.origin = "user";
-    res.registry.models.push_back(std::move(entry));
+    // 261128_0001 R1-09 (fix-r1-remaining): shared entry authority — the
+    // balanced default profile seed rides every app-added user GGUF.
+    res.registry.models.push_back(
+        emebalachat::modeldownloader::BuildUserGgufModelEntry(ident.model_id,
+                                                             st->worker_filename));
     if (!WriteRegistryLoud(dlg, res.registry)) {
         // The file landed but the registry did not; it stays on disk exactly
         // like the file-picker pipeline's copy-then-write-failure case.
@@ -1555,6 +1624,10 @@ INT_PTR CALLBACK HfAddProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
             // first determinate tick clears that style exactly once.
             st->marquee_active = true;
         }
+        // 261128_0001 (core-dialog chrome): applied LAST in WM_INITDIALOG —
+        // AFTER the runtime msctls_progress32 exists, so it joins the
+        // DarkMode_Explorer tree walk.
+        ApplyGgufDarkChrome(dlg, HfAddDarkBrushes());
         return TRUE;
     }
     case kHfMsgProgress: {
@@ -1724,6 +1797,27 @@ INT_PTR CALLBACK HfAddProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
             return TRUE;
         }
         return FALSE;
+    case WM_CTLCOLORDLG:
+    case WM_CTLCOLORSTATIC:
+    case WM_CTLCOLORBTN:
+    case WM_CTLCOLOREDIT:
+    case WM_CTLCOLORLISTBOX: {
+        // 261128_0001 (core-dialog chrome): the shared dark brush set
+        // (surface_card face, surface_elevated fields, theme text colors)
+        // layered on DarkMode_Explorer — zero owner draw, the controls stay
+        // native (v6 IME/UIA preserved).
+        HBRUSH brush =
+            HfAddDarkBrushes().HandleCtlColor(msg, reinterpret_cast<HDC>(wp));
+        if (brush == nullptr) {
+            return FALSE;
+        }
+        return reinterpret_cast<INT_PTR>(brush);
+    }
+    case WM_DESTROY:
+        // 261128_0001 (core-dialog chrome): release the dark brush set with
+        // the window (each nested dialog owns its own holder).
+        HfAddDarkBrushes().Reset();
+        return FALSE;
     }
     return FALSE;
 }
@@ -1764,6 +1858,10 @@ INT_PTR CALLBACK GgufManagerProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
         // REQ-060: duplicate scan + top-row warning swap (a no-op leaving the
         // dialog in its REQ-050 shape when the store is clean).
         ApplyDuplicateWarning(dlg, st);
+        // 261128_0001 (core-dialog chrome): applied LAST in WM_INITDIALOG —
+        // AFTER ApplyDuplicateWarning's runtime warning pair exists, so it
+        // joins the DarkMode_Explorer tree walk.
+        ApplyGgufDarkChrome(dlg, ManagerDarkBrushes());
         return TRUE;
     }
     case WM_COMMAND:
@@ -1993,6 +2091,27 @@ INT_PTR CALLBACK GgufManagerProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
             ::EndDialog(dlg, IDCANCEL);
             return TRUE;
         }
+        return FALSE;
+    case WM_CTLCOLORDLG:
+    case WM_CTLCOLORSTATIC:
+    case WM_CTLCOLORBTN:
+    case WM_CTLCOLOREDIT:
+    case WM_CTLCOLORLISTBOX: {
+        // 261128_0001 (core-dialog chrome): the shared dark brush set
+        // (surface_card face, surface_elevated fields, theme text colors)
+        // layered on DarkMode_Explorer — zero owner draw, the controls stay
+        // native (v6 IME/UIA preserved).
+        HBRUSH brush =
+            ManagerDarkBrushes().HandleCtlColor(msg, reinterpret_cast<HDC>(wp));
+        if (brush == nullptr) {
+            return FALSE;
+        }
+        return reinterpret_cast<INT_PTR>(brush);
+    }
+    case WM_DESTROY:
+        // 261128_0001 (core-dialog chrome): release the dark brush set with
+        // the window (each nested dialog owns its own holder).
+        ManagerDarkBrushes().Reset();
         return FALSE;
     }
     return FALSE;

@@ -9,12 +9,15 @@
 // RELEASE POSTURE (REQ-003, session 260909): user-CONTENT logging (typed
 // chars, foreground-window titles, captured bodies, translation output) is
 // OFF by default and strictly opt-in via the AppConfig field
-// "diag_log_content" (config.json, applied once at startup through
-// SetContentLogging below). With the flag off, the PII call sites record
-// shape-only metadata (key codes, modifier flags, window class, lengths,
-// timings) and omit every content field. Enabling it is a deliberate,
-// user-initiated troubleshooting action that re-exposes content in the log
-// file; restart is required after changing the field.
+// "diag_log_content" (config.json, applied at startup and re-applied by every
+// settings-hub apply through SetContentLogging below). With the flag off, the
+// PII call sites record shape-only metadata (key codes, modifier flags, window
+// class, lengths, timings) and omit every content field. Enabling it is a
+// deliberate, user-initiated troubleshooting action that re-exposes content in
+// the log file. Changing the KEY by hand needs a restart; changing it in the
+// settings hub takes effect the moment [확인] applies — and an un-check
+// (revocation) always lands in the running session, never only at the next
+// start (261128_0001 fix round 2 R2-05).
 // REQ-201/202 (session 260911_0002): the FILE sink itself is now OFF by
 // default and strictly opt-in via the AppConfig field "diag_log_enabled"
 // (config.json, applied once at startup through SetEnabled below). Init() no
@@ -95,14 +98,15 @@ bool Init(const std::filesystem::path& dir_override = {});
 void Shutdown();
 
 // Runtime toggle for the FILE sink. Default FALSE (REQ-201): main.cpp applies
-// AppConfig::diag_log_enabled exactly once here, right after the config load
-// and before any hook/worker thread exists — the same startup-only pattern
-// as SetContentLogging below; a config change takes effect on restart.
-// The FIRST SetEnabled(true) transition opens the log file lazily (pruning
-// the directory to kLogDirCapBytes first, then writing the SESSION header
-// lines). An open failure degrades to "sink enabled, file never created":
-// lines stay cheaply queued and the next SetEnabled(true) transition retries.
-// Does not affect DIAG_F's stderr output (unconditional debug channel).
+// AppConfig::diag_log_enabled here right after the config load and before any
+// hook/worker thread exists, and the settings hub re-applies the draft through
+// this same call whenever an apply lands (261128_0001 fix round 2 R2-05), so a
+// hand-edited config.json follows a restart while a hub change is live in the
+// session. The FIRST SetEnabled(true) transition opens the log file lazily
+// (pruning the directory to kLogDirCapBytes first, then writing the SESSION
+// header lines). An open failure degrades to "sink enabled, file never
+// created": lines stay cheaply queued and the next SetEnabled(true) transition
+// retries. Does not affect DIAG_F's stderr output (unconditional debug channel).
 void SetEnabled(bool enabled);
 bool IsEnabled();
 
@@ -140,13 +144,15 @@ std::filesystem::path DefaultLogDir();
 // REQ-003 (session 260909): opt-in gate for USER-CONTENT fields in diagnostic
 // lines (typed characters, foreground-window titles, captured text bodies,
 // translation output, local prompt bodies). Default FALSE. main.cpp applies
-// AppConfig::diag_log_content exactly once here: after the config load and
-// before any hook/worker thread exists (runtime UI toggling is out of scope;
-// a config change takes effect on restart). Call sites branch on
-// ContentLoggingEnabled() and MUST keep every non-PII field (shape-only
-// rule): vk/scan/modifiers/ime/composing/class/fg handle, len=, out_len=,
-// duration_ms=, status= etc. Lock-free std::atomic<bool>, safe on the
-// WH_KEYBOARD_LL thread. Independent of Init()/Shutdown() lifecycles.
+// AppConfig::diag_log_content after the config load and before any hook/worker
+// thread exists (so a hand-edited config.json follows a restart), and the
+// settings hub re-applies the draft through this same call on every apply
+// (261128_0001 fix round 2 R2-05): REVOKING the consent takes effect in the
+// running session, because every content-bearing call site reads
+// ContentLoggingEnabled() line by line. Call sites MUST keep every non-PII
+// field (shape-only rule): vk/scan/modifiers/ime/composing/class/fg handle,
+// len=, out_len=, duration_ms=, status= etc. Lock-free std::atomic<bool>, safe
+// on the WH_KEYBOARD_LL thread. Independent of Init()/Shutdown() lifecycles.
 void SetContentLogging(bool enabled);
 bool ContentLoggingEnabled();
 

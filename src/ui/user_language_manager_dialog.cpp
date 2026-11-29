@@ -9,6 +9,8 @@
 #include "../unicode_utils.hpp"
 #include "settings_hub_window.hpp"   // V10F UX-4: PlanUserLanguageRemoval (shared guard)
 #include "user_language_dialog.hpp"  // V10F UX-4: the [추가…] entry point main.cpp uses
+#include "theme.hpp"                 // 261128_0001 (remaining-dialog chrome): active theme tokens
+#include "window_chrome.hpp"         // 261128_0001: shared fail-soft dark dialog chrome
 
 #include <string>
 #include <utility>
@@ -285,6 +287,36 @@ void CreateCrudButtons(HWND dlg) {
     }
 }
 
+// ---- 261128_0001 (remaining-dialog chrome): shared fail-soft dark dialog
+// chrome (window_chrome.hpp). The manager modal owns ONE brush holder
+// released on WM_DESTROY; the add dialog it nests (user_language_dialog) has
+// its own holder in its own TU, so a nested destroy never resets this set.
+// ThemeTokens carry 0xRRGGBB; GDI wants 0xBBGGRR.
+COLORREF UlmGdiColor(UINT32 rgb) {
+    return static_cast<COLORREF>(((rgb & 0xFF0000) >> 16) |
+                                 (rgb & 0x00FF00) |
+                                 ((rgb & 0x0000FF) << 16));
+}
+
+ui::chrome::DarkDialogBrushes& UlmDarkBrushes() {
+    static ui::chrome::DarkDialogBrushes brushes;
+    return brushes;
+}
+
+// Applied at the END of WM_INITDIALOG, after CreateCrudButtons: the two
+// runtime buttons (V10F UX-4) must exist before the DarkMode_Explorer tree
+// walk so they join it.
+void ApplyUlmChrome(HWND dlg) {
+    const ui::ThemeTokens& t = ui::GetActiveTheme();
+    UlmDarkBrushes().SetColors(UlmGdiColor(t.surface_card),
+                               UlmGdiColor(t.surface_elevated),
+                               UlmGdiColor(t.text_primary),
+                               UlmGdiColor(t.text_secondary));
+    ui::chrome::ApplyDialogDarkChrome(dlg, UlmGdiColor(t.surface_canvas),
+                                      UlmGdiColor(t.border_outer));
+    ui::chrome::ApplyDarkExplorerThemeTree(dlg);
+}
+
 // The selected row (index through LB_SETITEMDATA, so a sort/refresh can never
 // desynchronise the list from the vector - the gguf manager's SelectedUserIndex
 // idiom). nullptr when nothing is selected.
@@ -497,6 +529,10 @@ INT_PTR CALLBACK UserLanguageManagerDialogProc(HWND dlg, UINT msg, WPARAM wp,
                 }
             }
         }
+        // 261128_0001 (remaining-dialog chrome): applied LAST in
+        // WM_INITDIALOG so every control (template + the runtime CRUD row)
+        // joins the DarkMode_Explorer tree walk.
+        ApplyUlmChrome(dlg);
         return FALSE; // no control needs the initial focus beyond the default
     }
     case WM_COMMAND: {
@@ -605,6 +641,22 @@ INT_PTR CALLBACK UserLanguageManagerDialogProc(HWND dlg, UINT msg, WPARAM wp,
                 SyncSelection(dlg, st);
                 return TRUE;
             }
+            // 261128_0001 R1-22 N3 (fix-r1-remaining): explicit confirmation
+            // before the locked removal verb — the GGUF manager's delete-
+            // confirm pattern. The ellipsis-labeled [삭제…] finally delivers
+            // its promised follow-up step, so a mis-click can no longer drop
+            // the row together with its probe cache (re-adding never restores
+            // the verdicts). Title reuses AppName (the reset-defaults confirm
+            // precedent). Asked ONLY when the removal would really proceed —
+            // a refused plan above never raises a dialog.
+            if (::MessageBoxW(dlg,
+                              I18n::Get(StringId::UserLangDeleteConfirmBody).c_str(),
+                              I18n::Get(StringId::AppName).c_str(),
+                              MB_YESNO | MB_ICONWARNING) != IDYES) {
+                DIAG_F("UI/UserLanguageManager/016: delete declined by the user\n");
+                SyncSelection(dlg, st);
+                return TRUE;
+            }
             const UserLanguageWriteResult result =
                 st->config->RemoveUserLanguage(plan.index);
             const UserLanguageManagerActionResult action =
@@ -633,6 +685,29 @@ INT_PTR CALLBACK UserLanguageManagerDialogProc(HWND dlg, UINT msg, WPARAM wp,
             PollInFlight(dlg, st);
             return TRUE;
         }
+        return FALSE;
+    case WM_CTLCOLORDLG:
+    case WM_CTLCOLORSTATIC:
+    case WM_CTLCOLORBTN:
+    case WM_CTLCOLOREDIT:
+    case WM_CTLCOLORLISTBOX: {
+        // 261128_0001 (remaining-dialog chrome): the shared dark brush set
+        // (surface_card face, surface_elevated fields, theme text colors)
+        // layered on DarkMode_Explorer — zero owner draw, the controls stay
+        // native (v6 IME/UIA preserved; the in-flight badge stays a plain
+        // static the SyncSelection text writes repaint).
+        HBRUSH brush =
+            UlmDarkBrushes().HandleCtlColor(msg, reinterpret_cast<HDC>(wp));
+        if (brush == nullptr) {
+            return FALSE;
+        }
+        return reinterpret_cast<INT_PTR>(brush);
+    }
+    case WM_DESTROY:
+        // 261128_0001 (remaining-dialog chrome): release the dark brush set
+        // with the window (independent holder; the timer is already stopped
+        // by the IDCANCEL/WM_CLOSE arms above).
+        UlmDarkBrushes().Reset();
         return FALSE;
     case WM_CLOSE:
         if (st != nullptr) {

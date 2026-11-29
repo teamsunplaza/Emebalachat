@@ -83,6 +83,15 @@ std::deque<TooltipWindow::ChunkPreviewPayload> g_tt_preview_queue;
 namespace {
 const wchar_t kTooltipClassName[] = L"Emebalachat_TooltipClass";
 
+// 261128_0001 (designer-report.md §3): the soft-shadow halo. DrawElevatedCard's
+// 3-pass shadow EXPANDS outside the card rect (worst case 0.90*6 + 0.4 = 5.8
+// DIP below it), so a card that fills the layered window clips the shadow at
+// the DIB edge. The badge/drag_icon windows reserve the same halo this session
+// (badge.cpp kShadowPadDip = 8); here the window/DIB grows by 2*pad and Render
+// translates the whole card coordinate space by pad, so every layout rect,
+// hit-test rect and cached member rect keeps its existing card-space values.
+constexpr int kShadowPadDip = 6;
+
 // ---- 261116_0003 P6b: the two language dropdowns' dedicated row ids --------
 // The language rows keep their UNCHANGED i + 1 ids (1..N over the engine
 // view; N = 90 registry rows today) — the frozen dispatch scheme. The search
@@ -1010,11 +1019,15 @@ bool TooltipWindow::SelectVoiceForLanguage(std::string_view target_lang_name_or_
 }
 
 int TooltipWindow::PhysW() const {
-    return emebalachat::ui::ScaleDipsToPixels(current_width_, dpi_);
+    // 261128_0001: the window/DIB edge is the card PLUS the shadow halo on both
+    // sides (see kShadowPadDip); every consumer (Create, SetWindowPos,
+    // ReallocateBuffer, Present, WM_DPICHANGED) flows through here.
+    return emebalachat::ui::ScaleDipsToPixels(current_width_ + 2 * kShadowPadDip, dpi_);
 }
 
 int TooltipWindow::PhysH() const {
-    return emebalachat::ui::ScaleDipsToPixels(current_height_, dpi_);
+    // 261128_0001: same halo growth as PhysW (card height + 2*pad).
+    return emebalachat::ui::ScaleDipsToPixels(current_height_ + 2 * kShadowPadDip, dpi_);
 }
 
 void TooltipWindow::RebindRenderTarget() {
@@ -2974,7 +2987,8 @@ void TooltipWindow::ScrollByDipWheel(int wheel_delta) {
         POINT cursor = {};
         if (::GetCursorPos(&cursor)) {
             ::ScreenToClient(hwnd_, &cursor);
-            y_dip = static_cast<float>(emebalachat::ui::ScalePixelsToDips(cursor.y, dpi_));
+            y_dip = static_cast<float>(emebalachat::ui::ScalePixelsToDips(cursor.y, dpi_) -
+                                      kShadowPadDip);
         }
         backtrans_scroll_pane_ = TargetBackTransPaneForPoint(y_dip);
     }
@@ -3454,15 +3468,29 @@ void TooltipWindow::Render() {
 
     dc_render_target_->BeginDraw();
     dc_render_target_->Clear(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f));
+    // 261128_0001: the halo pad is reserved OUTSIDE the card, so the whole card
+    // coordinate space (authored 0..current_width_/current_height_ DIP) is
+    // translated by the pad instead of shifting every draw site. Render is the
+    // only BeginDraw in this TU (grep: one BeginDraw), so re-establishing the
+    // translation here each frame is sufficient and nothing else draws on the
+    // target between frames. Clear() above ignores the transform and wipes the
+    // full buffer, halo included.
+    dc_render_target_->SetTransform(
+        D2D1::Matrix3x2F::Translation(static_cast<float>(kShadowPadDip),
+                                      static_cast<float>(kShadowPadDip)));
 
     const auto& theme = ui::GetActiveTheme();
 
     // Outer elevated card container with theme surface + outer/inner borders
+    // 261128_0001 (designer-report.md §3): soft shadow at the designer's
+    // tooltip value shadow_pad_dip = 6; the halo (kShadowPadDip) holds the
+    // worst-case 5.8 DIP expansion, so it never clips at the DIB edge.
     const D2D1_RECT_F card_rect = D2D1::RectF(
         0.5f, 0.5f,
         static_cast<float>(current_width_) - 0.5f,
         static_cast<float>(current_height_) - 0.5f);
-    ui::DrawElevatedCard(dc_render_target_, card_rect, theme.card_radius, 1.0f, theme);
+    ui::DrawElevatedCard(dc_render_target_, card_rect, theme.card_radius, 1.0f, theme,
+                         1.0f, static_cast<float>(kShadowPadDip));
 
     // --- 261108_0002 (WS3, v0.10.6): floating back-translation card ---
     // Dispatched here (after the shared elevated-card chrome) so the card
@@ -4238,8 +4266,11 @@ LRESULT CALLBACK TooltipWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
             // are DIP layout. Convert before hit-testing, or on 150%/200%
             // monitors the hover/click zones sit left/above the painted
             // buttons (the audited "coordinate offset" symptom).
-            pt.x = emebalachat::ui::ScalePixelsToDips(pt.x, pThis->dpi_);
-            pt.y = emebalachat::ui::ScalePixelsToDips(pt.y, pThis->dpi_);
+            // 261128_0001: every client-px -> DIP hit-test conversion ALSO
+            // subtracts kShadowPadDip, mapping window DIP to the card-space
+            // rects (the halo is reserved outside the card).
+            pt.x = emebalachat::ui::ScalePixelsToDips(pt.x, pThis->dpi_) - kShadowPadDip;
+            pt.y = emebalachat::ui::ScalePixelsToDips(pt.y, pThis->dpi_) - kShadowPadDip;
             float x = static_cast<float>(pt.x);
             float y = static_cast<float>(pt.y);
 
@@ -4291,9 +4322,9 @@ LRESULT CALLBACK TooltipWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
             // REQ-R15: lParam client coords are physical px -> DIP for the
             // hit-test (same conversion + rationale as WM_SETCURSOR).
             float x = static_cast<float>(emebalachat::ui::ScalePixelsToDips(
-                static_cast<int>(static_cast<short>(LOWORD(lParam))), pThis->dpi_));
+                static_cast<int>(static_cast<short>(LOWORD(lParam))), pThis->dpi_) - kShadowPadDip);
             float y = static_cast<float>(emebalachat::ui::ScalePixelsToDips(
-                static_cast<int>(static_cast<short>(HIWORD(lParam))), pThis->dpi_));
+                static_cast<int>(static_cast<short>(HIWORD(lParam))), pThis->dpi_) - kShadowPadDip);
 
             bool repaint = false;
 
@@ -4469,9 +4500,9 @@ LRESULT CALLBACK TooltipWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
             // other press is still swallowed.
             if (pThis->is_backtrans_mode_) {
                 const float bx = static_cast<float>(emebalachat::ui::ScalePixelsToDips(
-                    static_cast<int>(static_cast<short>(LOWORD(lParam))), pThis->dpi_));
+                    static_cast<int>(static_cast<short>(LOWORD(lParam))), pThis->dpi_) - kShadowPadDip);
                 const float by = static_cast<float>(emebalachat::ui::ScalePixelsToDips(
-                    static_cast<int>(static_cast<short>(HIWORD(lParam))), pThis->dpi_));
+                    static_cast<int>(static_cast<short>(HIWORD(lParam))), pThis->dpi_) - kShadowPadDip);
                 pThis->BeginScrollThumbDrag(bx, by);
                 return 0;
             }
@@ -4505,9 +4536,9 @@ LRESULT CALLBACK TooltipWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
             if (!pThis->is_message_mode_ &&
                 pThis->BeginScrollThumbDrag(
                     static_cast<float>(emebalachat::ui::ScalePixelsToDips(
-                        static_cast<int>(static_cast<short>(LOWORD(lParam))), pThis->dpi_)),
+                        static_cast<int>(static_cast<short>(LOWORD(lParam))), pThis->dpi_) - kShadowPadDip),
                     static_cast<float>(emebalachat::ui::ScalePixelsToDips(
-                        static_cast<int>(static_cast<short>(HIWORD(lParam))), pThis->dpi_)))) {
+                        static_cast<int>(static_cast<short>(HIWORD(lParam))), pThis->dpi_) - kShadowPadDip))) {
                 return 0;
             }
             break;
@@ -4527,9 +4558,9 @@ LRESULT CALLBACK TooltipWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
                     return 0;
                 }
                 float bx = static_cast<float>(emebalachat::ui::ScalePixelsToDips(
-                    static_cast<int>(static_cast<short>(LOWORD(lParam))), pThis->dpi_));
+                    static_cast<int>(static_cast<short>(LOWORD(lParam))), pThis->dpi_) - kShadowPadDip);
                 float by = static_cast<float>(emebalachat::ui::ScalePixelsToDips(
-                    static_cast<int>(static_cast<short>(HIWORD(lParam))), pThis->dpi_));
+                    static_cast<int>(static_cast<short>(HIWORD(lParam))), pThis->dpi_) - kShadowPadDip);
                 // V10F L1-B: the pin toggle (card-level: outside-click and
                 // autohide are ignored while it is set).
                 if (IsPointInRect(pThis->backtrans_pin_rect_, bx, by)) {
@@ -4579,9 +4610,9 @@ LRESULT CALLBACK TooltipWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
 
             // REQ-R15: physical client px -> DIP (see WM_MOUSEMOVE note).
             float x = static_cast<float>(emebalachat::ui::ScalePixelsToDips(
-                static_cast<int>(static_cast<short>(LOWORD(lParam))), pThis->dpi_));
+                static_cast<int>(static_cast<short>(LOWORD(lParam))), pThis->dpi_) - kShadowPadDip);
             float y = static_cast<float>(emebalachat::ui::ScalePixelsToDips(
-                static_cast<int>(static_cast<short>(HIWORD(lParam))), pThis->dpi_));
+                static_cast<int>(static_cast<short>(HIWORD(lParam))), pThis->dpi_) - kShadowPadDip);
 
             if (IsPointInRect(pThis->copy_btn_rect_, x, y)) {
                 pThis->CopyToClipboard();

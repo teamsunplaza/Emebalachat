@@ -48,7 +48,7 @@ bool DragIconWindow::Create(HINSTANCE hInstance) {
         kDragIconClassName,
         L"Emebala Chat Drag Icon",
         WS_POPUP,
-        -100, -100, kSize, kSize,
+        -100, -100, kSize + 2 * kShadowPadDip, kSize + 2 * kShadowPadDip,
         nullptr, nullptr, hInstance_, this
     );
 
@@ -58,7 +58,9 @@ bool DragIconWindow::Create(HINSTANCE hInstance) {
 
     // REQ-R15: initial DIB + render-target binding at the default (96 dpi)
     // geometry; ShowAt() re-scales to the monitor the icon actually lands on.
-    EnsureBuffer(dpi_, phys_size_);
+    // 261128_0001: the window carries the pill plus the 8 DIP shadow halo.
+    EnsureBuffer(dpi_, emebalachat::ui::ScaleDipsToPixels(
+        kSize + 2 * kShadowPadDip, dpi_));
 
     // Initialize Direct2D
     if (FAILED(::D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, &d2d_factory_))) {
@@ -181,7 +183,9 @@ void DragIconWindow::ShowAt(int x, int y) {
     // monitors and renders it blurry (DWM stretch) on unaware processes.
     const POINT pt_cursor = { x, y };
     const UINT dpi = emebalachat::ui::MonitorDpiAtPoint(pt_cursor);
-    const int phys = emebalachat::ui::ScaleDipsToPixels(kSize, dpi);
+    // 261128_0001: physical edge of the pill PLUS the shadow halo; the pill
+    // itself stays kSize DIB, centered in this larger window.
+    const int phys = emebalachat::ui::ScaleDipsToPixels(kSize + 2 * kShadowPadDip, dpi);
     EnsureBuffer(dpi, phys);
 
     // Multi-monitor aware bounds clamping (physical px vs physical work area)
@@ -295,13 +299,25 @@ void DragIconWindow::Render() {
     dc_render_target_->Clear(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f));
 
     const auto& theme = ui::GetActiveTheme();
+    const float p = static_cast<float>(kShadowPadDip);
     const float pill_radius = theme.badge_radius + 1.0f;
 
-    // Outer rounded pill container (32x32 rounded icon pill)
+    // Outer rounded pill container (32x32 rounded icon pill), offset by the
+    // shadow halo pad so the pill stays centered inside the larger window.
     D2D1_ROUNDED_RECT pill = D2D1::RoundedRect(
-        D2D1::RectF(1.0f, 1.0f, static_cast<float>(kSize) - 1.0f, static_cast<float>(kSize) - 1.0f),
+        D2D1::RectF(p + 1.0f, p + 1.0f,
+                    p + static_cast<float>(kSize) - 1.0f,
+                    p + static_cast<float>(kSize) - 1.0f),
         pill_radius, pill_radius
     );
+
+    // 261128_0001 (designer-report.md §3): soft outer shadow from the shared
+    // 3-pass DrawElevatedCard shadow layers. The helper also paints the base
+    // card chrome; the pill fill below overpaints it with this surface's own
+    // idle/hover treatment, so only the halo (plus the bezel/specular family
+    // look) is new.
+    ui::DrawElevatedCard(dc_render_target_, pill.rect, pill_radius, 1.0f, theme,
+                         1.0f, p);
 
     ID2D1SolidColorBrush* bgBrush = nullptr;
     ID2D1SolidColorBrush* borderBrush = nullptr;
@@ -334,7 +350,9 @@ void DragIconWindow::Render() {
     if (bgBrush) {
         const float inner_r = (std::max)(1.0f, pill_radius - 1.0f);
         const D2D1_ROUNDED_RECT inner_pill = D2D1::RoundedRect(
-            D2D1::RectF(2.0f, 2.0f, static_cast<float>(kSize) - 2.0f, static_cast<float>(kSize) - 2.0f),
+            D2D1::RectF(p + 2.0f, p + 2.0f,
+                        p + static_cast<float>(kSize) - 2.0f,
+                        p + static_cast<float>(kSize) - 2.0f),
             inner_r, inner_r
         );
         bgBrush->SetColor(ui::ColorFromHex(theme.border_inner, theme.border_inner_alpha));
@@ -346,7 +364,7 @@ void DragIconWindow::Render() {
     }
 
     // Centered 1:1 squircle appicon (24x24 DIP centered in 32x32 container)
-    D2D1_RECT_F logoRect = D2D1::RectF(4.0f, 4.0f, 28.0f, 28.0f);
+    D2D1_RECT_F logoRect = D2D1::RectF(p + 4.0f, p + 4.0f, p + 28.0f, p + 28.0f);
 
     if (logo_bitmap_) {
         dc_render_target_->DrawBitmap(

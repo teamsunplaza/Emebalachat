@@ -1,0 +1,310 @@
+// ---------------------------------------------------------------------------
+// 261128_0001 (v0.10.11) — the HUB-INTERACTION unit's suite.
+//
+// The settings-hub interaction rework, proven BEHAVIORALLY at the pure layer
+// and SOURCE-PINNED at the window layer (linked into run_tests.exe, so no
+// window ever opens here):
+//
+//   * Key-capture state machine (HubHotkeyCaptureState) — focus arms the
+//     session, modifier keys are absorbed, any other key becomes the main
+//     key (a later key replaces a mis-press), the live chord renders in the
+//     PARSER'S OWN vocabulary (HotkeySpecToDisplayString over MakePressSpec,
+//     so the display can never drift from the persisted spelling), Enter
+//     resolves through the same MakeHubHotkeyField parser authority, and the
+//     modifier-only case is the inline-explanation verdict (no beep). Enter
+//     with no key pressed at all is a silent no-op, so focus alone never
+//     raises an error.
+//   * Live theme preview session (HubThemePreviewState) — a radio click
+//     returns the runtime token to APPLY (never persisted from this path),
+//     every discard path returns the seed to RESTORE (or "" when nothing was
+//     previewed), and [확인] settles with nothing to restore. The "no record
+//     before OK" contract holds because only the pure state is tested here
+//     and the window persists solely through the locked SetUiTheme verb.
+//   * Window/template source pins — the MessageBeep + NormalizeHotkeyEdit
+//     feedback is GONE (replaced by the inline STATIC), the capture subclass
+//     arms only on the four hotkey EDITs, the hotkey header carries the short
+//     section title (fix-r1 R1-14; the capture prompt is the EDIT's focus
+//     text), the pair-change buttons carry LanguageSearchCue, the
+//     reset button sits in its own danger-zone row with the scope label, and
+//     NO owner-draw style appears anywhere in the template.
+//
+// Fixtures are in-memory values only: no window, no disk, no %LOCALAPPDATA%
+// touch, no theme mutation (the preview functions return TOKENS; the caller
+// applies them, so this suite never touches ui::ActiveThemeIdStorage()).
+// ---------------------------------------------------------------------------
+
+#include "../src/ui/settings_hub_window.hpp"
+
+void TestHubInteraction() {
+    std::cout << "[RUN] Testing 261128_0001 hub interaction (key capture / "
+                 "theme preview / pins)..." << std::endl;
+    const int failures_before = g_failed_count;
+
+    namespace sh = emebalachat::settings_hub;
+
+    // ---- 1. The modifier-vk predicate -------------------------------------
+    TEST_CHECK(sh::HubHotkeyIsModifierVk(VK_CONTROL) &&
+                   sh::HubHotkeyIsModifierVk(VK_LCONTROL) &&
+                   sh::HubHotkeyIsModifierVk(VK_RCONTROL) &&
+                   sh::HubHotkeyIsModifierVk(VK_SHIFT) &&
+                   sh::HubHotkeyIsModifierVk(VK_LSHIFT) &&
+                   sh::HubHotkeyIsModifierVk(VK_RSHIFT) &&
+                   sh::HubHotkeyIsModifierVk(VK_MENU) &&
+                   sh::HubHotkeyIsModifierVk(VK_LMENU) &&
+                   sh::HubHotkeyIsModifierVk(VK_RMENU) &&
+                   sh::HubHotkeyIsModifierVk(VK_LWIN) &&
+                   sh::HubHotkeyIsModifierVk(VK_RWIN),
+               "261128 hub-i: every left/right modifier vk is absorbed");
+    TEST_CHECK(!sh::HubHotkeyIsModifierVk(VK_F9) &&
+                   !sh::HubHotkeyIsModifierVk('A') &&
+                   !sh::HubHotkeyIsModifierVk(VK_RETURN) &&
+                   !sh::HubHotkeyIsModifierVk(VK_TAB) &&
+                   !sh::HubHotkeyIsModifierVk(VK_ESCAPE),
+               "261128 hub-i: real keys are never treated as modifiers");
+
+    // ---- 2. Inactive session consumes nothing ------------------------------
+    {
+        sh::HubHotkeyCaptureState st; // active == false
+        TEST_CHECK(!sh::HubHotkeyCaptureKey(st, VK_F9, false, false, false, false),
+                   "261128 hub-i: an inactive session lets the key through");
+        TEST_CHECK(!st.saw_key && !st.has_main_key,
+                   "261128 hub-i: an inactive session records nothing");
+    }
+
+    // ---- 3. Modifier-only accumulation is the invalid case -----------------
+    {
+        sh::HubHotkeyCaptureState st;
+        st.active = true;
+        TEST_CHECK(sh::HubHotkeyCaptureKey(st, VK_CONTROL, true, false, false, false),
+                   "261128 hub-i: the Ctrl key-down is consumed");
+        TEST_CHECK(!st.has_main_key && sh::HubHotkeyCaptureChord(st).empty(),
+                   "261128 hub-i: modifiers alone build no chord");
+        TEST_CHECK(sh::HubHotkeyCaptureKey(st, VK_SHIFT, true, true, false, false),
+                   "261128 hub-i: a second modifier extends the set");
+        const sh::HubHotkeyCaptureCommit commit = sh::HubHotkeyCaptureFinish(st);
+        TEST_CHECK(!commit.ok && commit.canonical.empty(),
+                   "261128 hub-i: a modifier-only chord refuses (the inline "
+                   "explanation case, no beep)");
+    }
+
+    // ---- 4. Full chords render in the parser's own vocabulary --------------
+    {
+        sh::HubHotkeyCaptureState st;
+        st.active = true;
+        sh::HubHotkeyCaptureKey(st, VK_CONTROL, true, false, false, false);
+        sh::HubHotkeyCaptureKey(st, VK_F9, true, false, false, false);
+        TEST_CHECK(sh::HubHotkeyCaptureChord(st) == "Ctrl+F9",
+                   "261128 hub-i: Ctrl+F9 renders exactly as the parser spells it");
+        const sh::HubHotkeyCaptureCommit commit = sh::HubHotkeyCaptureFinish(st);
+        TEST_CHECK(commit.ok && commit.canonical == "Ctrl+F9",
+                   "261128 hub-i: the commit is the parser-normalized spelling");
+        // The chord re-parses through the ONE authority (no second vocabulary).
+        const sh::HubHotkeyField round_trip =
+            sh::MakeHubHotkeyField(sh::HubHotkeyCaptureChord(st));
+        TEST_CHECK(round_trip.valid && round_trip.canonical == "Ctrl+F9",
+                   "261128 hub-i: the captured chord round-trips MakeHubHotkeyField");
+    }
+
+    // ---- 5. A mis-press is corrected by simply pressing the right key ------
+    {
+        sh::HubHotkeyCaptureState st;
+        st.active = true;
+        sh::HubHotkeyCaptureKey(st, VK_F9, false, false, false, false);
+        sh::HubHotkeyCaptureKey(st, VK_F8, false, false, false, false);
+        TEST_CHECK(sh::HubHotkeyCaptureChord(st) == "F8",
+                   "261128 hub-i: the later main key replaces the mis-press");
+        sh::HubHotkeyCaptureKey(st, VK_RETURN, false, true, false, false);
+        TEST_CHECK(sh::HubHotkeyCaptureChord(st) == "Shift+Enter",
+                   "261128 hub-i: the modifier snapshot arrives with the event");
+    }
+
+    // ---- 6. Win / bare / empty-commit semantics ----------------------------
+    {
+        sh::HubHotkeyCaptureState win_st;
+        win_st.active = true;
+        sh::HubHotkeyCaptureKey(win_st, VK_LWIN, false, false, false, true);
+        sh::HubHotkeyCaptureKey(win_st, 'M', false, false, false, true);
+        TEST_CHECK(sh::HubHotkeyCaptureChord(win_st) == "Win+M",
+                   "261128 hub-i: the Win key is a modifier, not the main key");
+
+        sh::HubHotkeyCaptureState bare_st;
+        bare_st.active = true;
+        sh::HubHotkeyCaptureKey(bare_st, VK_F9, false, false, false, false);
+        TEST_CHECK(sh::HubHotkeyCaptureFinish(bare_st).canonical == "F9",
+                   "261128 hub-i: a bare function key is a valid hotkey");
+
+        sh::HubHotkeyCaptureState empty_st;
+        empty_st.active = true; // focused, Enter pressed with NO key at all
+        TEST_CHECK(!sh::HubHotkeyCaptureFinish(empty_st).ok,
+                   "261128 hub-i: an untouched session refuses a commit "
+                   "(the window turns this into a silent no-op)");
+    }
+
+    // ---- 7. The live theme preview session ---------------------------------
+    {
+        sh::HubThemePreviewState st;
+        st.seed = "fluent";
+        TEST_CHECK(!sh::HubThemePreviewActive(st),
+                   "261128 hub-i: no preview is active at open");
+
+        const std::string apply = sh::HubThemePreviewBegin(st, "EDITORIAL");
+        TEST_CHECK(apply == "editorial" && sh::HubThemePreviewActive(st),
+                   "261128 hub-i: begin normalizes and applies the chosen token");
+        TEST_CHECK(st.seed == "fluent",
+                   "261128 hub-i: the seed never moves");
+
+        // A second click re-arms the preview (cancel still restores the seed).
+        TEST_CHECK(sh::HubThemePreviewBegin(st, "monolith") == "monolith" &&
+                       sh::HubThemePreviewActive(st),
+                   "261128 hub-i: a second radio click re-arms the preview");
+
+        const std::string restore = sh::HubThemePreviewCancel(st);
+        TEST_CHECK(restore == "fluent" && !sh::HubThemePreviewActive(st),
+                   "261128 hub-i: cancel returns the seed token to restore");
+        TEST_CHECK(sh::HubThemePreviewCancel(st).empty(),
+                   "261128 hub-i: a second cancel has nothing to restore");
+    }
+    {
+        sh::HubThemePreviewState st;
+        st.seed = "monolith";
+        TEST_CHECK(sh::HubThemePreviewCancel(st).empty(),
+                   "261128 hub-i: cancel without a preview is a no-op");
+        sh::HubThemePreviewBegin(st, "fluent");
+        TEST_CHECK(sh::HubThemePreviewCommit(st).empty() &&
+                       !sh::HubThemePreviewActive(st),
+                   "261128 hub-i: commit settles the preview (nothing to restore)");
+        TEST_CHECK(sh::HubThemePreviewCancel(st).empty(),
+                   "261128 hub-i: a settled session restores nothing later");
+    }
+
+    // ---- 8. The fold contract is untouched by the preview/capture work -----
+    {
+        AppConfig cfg;
+        HubRuntimeState runtime;
+        sh::HubDraft seed = sh::MakeHubDraft(cfg, runtime);
+        // R5-03: align the display half onto the persisted mirror so the
+        // "untouched draft folds to no change" leg means what it says even when
+        // the live diag runtime gates differ from the file.
+        seed.diag_log_enabled = seed.diag_log_enabled_persisted;
+        seed.diag_log_content = seed.diag_log_content_persisted;
+        sh::HubDraft edited = seed;
+        edited.ui_theme = "editorial";
+        const sh::HubApplyPlan plan = sh::FoldHubDraft(edited, seed);
+        TEST_CHECK(plan.ok && plan.any_change && plan.ui_theme == "editorial",
+                   "261128 hub-i: a theme move still folds to a persisted change");
+        const sh::HubApplyPlan untouched = sh::FoldHubDraft(seed, seed);
+        TEST_CHECK(untouched.ok && !untouched.any_change,
+                   "261128 hub-i: an untouched draft still folds to no change");
+    }
+
+    // ---- 9. Window/template source pins ------------------------------------
+    {
+        std::string hub_cpp;
+        ReadRepoSrc(L"src\\ui\\settings_hub_window.cpp", hub_cpp);
+        TEST_CHECK(!hub_cpp.empty(),
+                   "261128 hub-i: settings_hub_window.cpp resolves for the pins");
+        if (!hub_cpp.empty()) {
+            // The capture feedback is fully visual: no beep anywhere in the
+            // capture helpers. The ONE MessageBeep that survives is the
+            // pre-existing fold-refusal signal inside ApplyAndClose (the
+            // sampling/engine parse errors) - out of this unit's scope and
+            // pinned to exactly that one site so the count can never grow.
+            TEST_CHECK(CountOccurrences(hub_cpp, "::MessageBeep") == 1 &&
+                           OccursAfter(hub_cpp, "::MessageBeep(MB_ICONWARNING);",
+                                       "void ApplyAndClose"),
+                       "261128 hub-i: the only remaining beep is the fold-"
+                       "refusal one inside ApplyAndClose; the capture path is "
+                       "silent");
+            TEST_CHECK(hub_cpp.find("NormalizeHotkeyEdit") == std::string::npos,
+                       "261128 hub-i: the beep+spring-back normalizer is gone");
+            TEST_CHECK(hub_cpp.find("SettingsHotkeyCaptureInvalid") !=
+                           std::string::npos &&
+                       hub_cpp.find("SettingsHotkeyCaptureSuccess") !=
+                           std::string::npos &&
+                       hub_cpp.find("SettingsHotkeyCapturePrompt") !=
+                           std::string::npos,
+                       "261128 hub-i: the inline prompt/success/invalid strings "
+                       "drive the capture feedback");
+            // The capture subclass arms ONLY on the four hotkey EDITs and is
+            // removed at destroy.
+            TEST_CHECK(hub_cpp.find("SetWindowSubclass(edit, "
+                                    "HubHotkeyEditSubclass") != std::string::npos,
+                       "261128 hub-i: the capture subclass arms the four edits");
+            TEST_CHECK(hub_cpp.find("RemoveWindowSubclass(edit, "
+                                    "HubHotkeyEditSubclass") != std::string::npos,
+                       "261128 hub-i: the capture subclass is removed at destroy");
+            // Enter/Esc route through IsDialogMessage to IDOK/IDCANCEL, so the
+            // handlers are capture-aware (commit / cancel, not apply / close).
+            TEST_CHECK(hub_cpp.find("case IDOK:") != std::string::npos &&
+                       hub_cpp.find("CommitHotkeyCapture(dlg, st);") !=
+                           std::string::npos &&
+                       hub_cpp.find("CancelHotkeyCaptureIfAny(dlg, st);") !=
+                           std::string::npos,
+                       "261128 hub-i: IDOK/IDCANCEL are capture-aware");
+            // The theme radio click previews at runtime only; the discard
+            // paths restore the seed.
+            TEST_CHECK(hub_cpp.find("PreviewHubTheme") != std::string::npos &&
+                       hub_cpp.find("RestoreHubThemePreview") !=
+                           std::string::npos &&
+                       hub_cpp.find("HubThemePreviewCommit") !=
+                           std::string::npos,
+                       "261128 hub-i: theme preview/restore/commit are wired");
+            TEST_CHECK(hub_cpp.find("ui::SetActiveTheme") != std::string::npos,
+                       "261128 hub-i: the preview applies ui::SetActiveTheme "
+                       "(the about-window runtime precedent)");
+            // WM_PAINT paints the swatch rail + chrome; no owner draw anywhere.
+            TEST_CHECK(hub_cpp.find("DrawThemeSwatchRail") != std::string::npos &&
+                       hub_cpp.find("DrawCaptureAndDangerChrome") !=
+                           std::string::npos,
+                       "261128 hub-i: the swatch rail + chrome are parent-painted");
+            TEST_CHECK(hub_cpp.find("BS_OWNERDRAW") == std::string::npos &&
+                       hub_cpp.find("TCS_OWNERDRAWFIXED") == std::string::npos,
+                       "261128 hub-i: zero owner-draw styles in the hub");
+            // Labels: the header carries the SHORT section title (fix-r1
+            // R1-14; the long capture prompt is the EDIT's focus text), and
+            // MenuCheatSheet lives only on the cheat-sheet button (now on the
+            // General page).
+            TEST_CHECK(hub_cpp.find("kIdHotkeyHeader, STATIC_CLS,\n"
+                                    "               I18n::Get(StringId::"
+                                    "SettingsHotkeySectionHeader)") !=
+                           std::string::npos,
+                       "261128 hub-i: the hotkey header carries the short section header");
+            TEST_CHECK(hub_cpp.find("tb.AddItem(BTN, 132, 208, 120, 14, "
+                                    "kIdCheatSheet, BTN_CLS") != std::string::npos,
+                       "261128 hub-i: the cheat-sheet button sits on the General "
+                       "page under the hotkey rows (dead General row absorbed)");
+            TEST_CHECK(hub_cpp.find("kIdTypingPairChange, BTN_CLS,\n"
+                                    "               I18n::Get(StringId::"
+                                    "LanguageSearchCue)") != std::string::npos,
+                       "261128 hub-i: the pair-change buttons carry the palette "
+                       "cue string");
+            // The danger zone: the scope sentence above, the reset alone below.
+            TEST_CHECK(hub_cpp.find("kIdResetScopeLabel") != std::string::npos &&
+                       hub_cpp.find("StringId::SettingsResetConfirmBody") !=
+                           std::string::npos &&
+                       hub_cpp.find("kIdResetDefaults, BTN_CLS") !=
+                           std::string::npos,
+                       "261128 hub-i: the reset sits in its own danger-zone row "
+                       "with the scope label");
+        }
+        // Counts: the mechanical sweep the hub-functional suite runs pins the
+        // AddItem count to kHubItemCount; here pin the new ids' page ownership
+        // and the item/page-control relationship.
+        TEST_CHECK(sh::HubControlTab(sh::kIdHotkeyToggleMsg) == 0 &&
+                       sh::HubControlTab(sh::kIdHotkeySelectionMsg) == 0 &&
+                       sh::HubControlTab(sh::kIdResetScopeLabel) == 3,
+                   "261128 hub-i: the message rows are General, the reset scope "
+                   "label is Advanced");
+        TEST_CHECK(sh::kHubItemCount == sh::kHubPageControlCount + 2 &&
+                       sh::kHubItemCount == 72,
+                   "261128 hub-i: 72 items = 70 page controls + OK + Cancel");
+    }
+
+    if (g_failed_count == failures_before) {
+        std::cout << "[PASS] 261128_0001 hub interaction passed." << std::endl;
+    } else {
+        std::cout << "[FAIL] 261128_0001 hub interaction: "
+                  << (g_failed_count - failures_before) << " check(s) failed."
+                  << std::endl;
+    }
+}

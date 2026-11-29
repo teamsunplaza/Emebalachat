@@ -133,6 +133,11 @@ public:
     // render target DPI is set to dpi_ so all DIP-authored geometry below
     // (rounded pill, logo rect) rasterizes crisply at 1:1 physical scale.
     static constexpr int kSize = 32;
+    // 261128_0001 (designer-report.md §3): soft-shadow halo reserved around
+    // the 32 DIP pill. The window/DIB edge is kSize + 2*kShadowPadDip DIP so
+    // the expanding shadow layers never clip at the DIB border; the pill
+    // geometry itself stays authored in [0, kSize] and is offset by the pad.
+    static constexpr int kShadowPadDip = 8;
 
     // ---- REQ-R10 (audit §3.4): D2D thread marshal for ShowAt ----
     //

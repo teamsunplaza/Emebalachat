@@ -132,12 +132,25 @@ AboutWindow::~AboutWindow() {
     Destroy();
 }
 
+// 261128_0001 (designer-report.md §3): the about main card's 3-pass shadow
+// expands up to 0.90*8 + 0.4 = 7.6 DIP outside the card rect, so a card that
+// fills the layered window clips the shadow at the DIB edge. Same halo
+// reservation as tooltip.cpp (kShadowPadDip = 6) and badge.cpp (= 8): the
+// window/DIB grows by 2*pad and Render translates the whole card coordinate
+// space by pad, so every layout rect, hit-test rect and cached member rect
+// keeps its existing card-space values (the logical card stays 440x625 DIP).
+constexpr int kShadowPadDip = 8;
+
 int AboutWindow::PhysW() const {
-    return emebalachat::ui::ScaleDipsToPixels(current_width_, dpi_);
+    // 261128_0001: the window/DIB edge is the card PLUS the shadow halo on both
+    // sides (see kShadowPadDip); every consumer (Create, SetWindowPos,
+    // ReallocateBuffer, Present, WM_DPICHANGED) flows through here.
+    return emebalachat::ui::ScaleDipsToPixels(current_width_ + 2 * kShadowPadDip, dpi_);
 }
 
 int AboutWindow::PhysH() const {
-    return emebalachat::ui::ScaleDipsToPixels(current_height_, dpi_);
+    // 261128_0001: same halo growth as PhysW (card height + 2*pad).
+    return emebalachat::ui::ScaleDipsToPixels(current_height_ + 2 * kShadowPadDip, dpi_);
 }
 
 bool AboutWindow::Create(HINSTANCE hInstance) {
@@ -905,6 +918,14 @@ void AboutWindow::Render() {
     dc_render_target_->BeginDraw();
     dc_render_target_->Clear(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f));
 
+    // 261128_0001: re-base the whole card coordinate space (0..w, 0..h DIP)
+    // into the halo-padded buffer (see kShadowPadDip); every draw site keeps
+    // its authored card-space coordinates. Clear() above ignores the
+    // transform and wipes the full buffer (halo included).
+    dc_render_target_->SetTransform(
+        D2D1::Matrix3x2F::Translation(static_cast<float>(kShadowPadDip),
+                                      static_cast<float>(kShadowPadDip)));
+
     const float w = static_cast<float>(current_width_);
     const float h = static_cast<float>(current_height_);
     const bool ui_rtl = DirectionForLocale(I18n::GetCurrentLocale()) == TextDirection::RTL;
@@ -916,9 +937,18 @@ void AboutWindow::Render() {
 
     // ------------------------------------------------------------------
     // (1) Card fill + outer border + inset inner border via DrawElevatedCard.
+    // 261128_0001 (designer-report.md §3): shadow_pad_dip = 8 on the main
+    // card, held clip-free by the window's transparent halo (kShadowPadDip):
+    // the layered window/DIB is the card PLUS 2*8 DIP, Render translates the
+    // card coordinate space by +8, so the worst-case 0.90*8 + 0.4 = 7.6 DIP
+    // shadow expansion fades inside the buffer on every side. The REQ-005/D1
+    // behavioral pins (tests/run_tests.cpp GetWindowRect checks) now expect
+    // the padded 456x641 DIP geometry. The consent-dialog call below draws in
+    // the same translated space (its interior margins hold its own shadow).
     // ------------------------------------------------------------------
     const D2D1_RECT_F card_rect = D2D1::RectF(0.5f, 0.5f, w - 0.5f, h - 0.5f);
-    ui::DrawElevatedCard(dc_render_target_, card_rect, theme.card_radius, 1.0f, theme);
+    ui::DrawElevatedCard(dc_render_target_, card_rect, theme.card_radius, 1.0f, theme,
+                         1.0f, static_cast<float>(kShadowPadDip));
 
     // ------------------------------------------------------------------
     // (2) Brand chrome: logo tile (80 DIP), 16 pt name, 11 pt version,
@@ -949,7 +979,9 @@ void AboutWindow::Render() {
     }
     const std::wstring versionText = L"v" + std::wstring(kAppVersionW);
     if (version_format_) {
-        scratch_brush_->SetColor(ui::ColorFromHex(theme.text_muted, 1.0f));
+        // 261128_0001: text_dim (AA >= 4.5:1 on every surface) replaces the
+        // ladder-restricted text_muted for the version line (designer §2.4).
+        scratch_brush_->SetColor(ui::ColorFromHex(theme.text_dim, 1.0f));
         dc_render_target_->DrawText(versionText.c_str(), static_cast<UINT32>(versionText.size()),
                                     version_format_, D2D1::RectF(24.0f, 135.0f, w - 24.0f, 150.0f),
                                     scratch_brush_);
@@ -1146,7 +1178,9 @@ void AboutWindow::Render() {
                                     D2D1::RectF(text_x, top, text_x + head_w, top + 36.0f),
                                     scratch_brush_, D2D1_DRAW_TEXT_OPTIONS_CLIP);
         if (!sub_line.empty() && uz_sub_format_) {
-            scratch_brush_->SetColor(ui::ColorFromHex(theme.text_muted, 1.0f));
+            // 261128_0001: text_dim (AA) — the engine/update status sub-line
+            // (version subline + check/download status text) must stay legible.
+            scratch_brush_->SetColor(ui::ColorFromHex(theme.text_dim, 1.0f));
             dc_render_target_->DrawText(sub_line.c_str(), static_cast<UINT32>(sub_line.size()),
                                         uz_sub_format_,
                                         D2D1::RectF(text_x, top + 19.0f,
@@ -1279,8 +1313,10 @@ void AboutWindow::Render() {
         }
 
         // 7. Contact block (small 10.5, subtext, centered).
+        // 261128_0001: text_dim (AA) replaces the ladder-restricted text_muted
+        // for these ordinary readable lines (designer §2.4).
         if (small_format_) {
-            scratch_brush_->SetColor(ui::ColorFromHex(theme.text_muted, 1.0f));
+            scratch_brush_->SetColor(ui::ColorFromHex(theme.text_dim, 1.0f));
             for (int i = 0; i < 3; ++i) {
                 const float top = base + 118.0f + static_cast<float>(i) * 22.0f;
                 dc_render_target_->DrawText(content.contacts[i].c_str(),
@@ -1319,7 +1355,12 @@ void AboutWindow::Render() {
                     D2D1::Matrix3x2F::Translation(spin_c.x, spin_c.y));
                 scratch_brush_->SetColor(ui::ColorFromHex(theme.accent_primary, 1.0f));
                 dc_render_target_->DrawGeometry(spinner_arc_, scratch_brush_, 2.0f);
-                dc_render_target_->SetTransform(D2D1::Matrix3x2F::Identity());
+                // 261128_0001: restore the frame-start halo translation (NOT
+                // Identity — the card coordinate space lives at (+pad, +pad)
+                // in the padded buffer; see kShadowPadDip).
+                dc_render_target_->SetTransform(
+                    D2D1::Matrix3x2F::Translation(static_cast<float>(kShadowPadDip),
+                                                  static_cast<float>(kShadowPadDip)));
             }
             scratch_brush_->SetColor(ui::ColorFromHex(theme.text_primary, 1.0f));
             dc_render_target_->DrawText(head.c_str(), static_cast<UINT32>(head.size()),
@@ -1413,7 +1454,8 @@ void AboutWindow::Render() {
             // row is a single clean line in both directions.
             const std::wstring meta = updatelogic::FormatProgressMb(received, total);
             const float meta_left_x = ui_rtl ? x0 + 116.0f : x0;
-            scratch_brush_->SetColor(ui::ColorFromHex(theme.text_muted, 1.0f));
+            // 261128_0001: text_dim (AA) for the download status meta line.
+            scratch_brush_->SetColor(ui::ColorFromHex(theme.text_dim, 1.0f));
             dc_render_target_->DrawText(meta.c_str(), static_cast<UINT32>(meta.size()),
                                         uz_label_format_,
                                         D2D1::RectF(meta_left_x, top + 42.0f,
@@ -1463,7 +1505,8 @@ void AboutWindow::Render() {
                                         scratch_brush_);
             const std::wstring warn = I18n::Get(StringId::UpdateReadyWarn);
             if (uz_sub_format_) {
-                scratch_brush_->SetColor(ui::ColorFromHex(theme.text_muted, 1.0f));
+                // 261128_0001: text_dim (AA) for the install-ready warn status.
+                scratch_brush_->SetColor(ui::ColorFromHex(theme.text_dim, 1.0f));
                 dc_render_target_->DrawText(warn.c_str(), static_cast<UINT32>(warn.size()),
                                             uz_sub_format_,
                                             D2D1::RectF(24.0f, top + 73.0f, w - 24.0f,
@@ -1690,7 +1733,13 @@ void AboutWindow::Render() {
         const float dlg_y = (h - dlg_h) / 2.0f;
 
         const D2D1_RECT_F dlg_rect = D2D1::RectF(dlg_x, dlg_y, dlg_x + dlg_w, dlg_y + dlg_h);
-        ui::DrawElevatedCard(dc_render_target_, dlg_rect, theme.card_radius, 1.0f, theme);
+        // 261128_0001 (designer-report.md §3): shadow_pad_dip = 8 on the
+        // raised consent panel. Worst-case shadow extent is 0.90*8 + 0.4 =
+        // 7.6 DIP beyond dlg_rect; the centered dialog keeps >= 34 DIP
+        // horizontal (372 DIP wide in a 440 DIP card) and >= ~180 DIP vertical
+        // margins, so the shadow fades inside the buffer and never clips.
+        ui::DrawElevatedCard(dc_render_target_, dlg_rect, theme.card_radius, 1.0f, theme,
+                             1.0f, 8.0f);
 
         const std::wstring dlg_title = I18n::Get(StringId::UpdateDlgTitle);
         scratch_brush_->SetColor(ui::ColorFromHex(theme.text_primary, 1.0f));
@@ -1713,7 +1762,9 @@ void AboutWindow::Render() {
 
         auto draw_row = [&](float row_y, const std::wstring& label, const std::wstring& main,
                             const std::wstring& paren) {
-            scratch_brush_->SetColor(ui::ColorFromHex(theme.text_muted, 1.0f));
+            // 261128_0001: text_dim (AA) replaces text_muted for the consent
+            // dialog's ordinary label/paren lines (designer §2.4).
+            scratch_brush_->SetColor(ui::ColorFromHex(theme.text_dim, 1.0f));
             dc_render_target_->DrawText(label.c_str(), static_cast<UINT32>(label.size()),
                                         uz_label_format_,
                                         D2D1::RectF(label_x, row_y, label_x + label_w,
@@ -1730,7 +1781,8 @@ void AboutWindow::Render() {
                                                     row_y + 36.0f),
                                         scratch_brush_);
             if (!paren.empty()) {
-                scratch_brush_->SetColor(ui::ColorFromHex(theme.text_muted, 1.0f));
+                // 261128_0001: text_dim (AA) replaces text_muted (designer §2.4).
+                scratch_brush_->SetColor(ui::ColorFromHex(theme.text_dim, 1.0f));
                 dc_render_target_->DrawText(
                     paren.c_str(), static_cast<UINT32>(paren.size()), uz_label_format_,
                     D2D1::RectF(value_x, row_y + (paren_below ? 18.0f : 1.0f),
@@ -1903,8 +1955,13 @@ LRESULT CALLBACK AboutWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             POINT pt = {};
             ::GetCursorPos(&pt);
             ::ScreenToClient(hwnd, &pt);
-            const float x = static_cast<float>(emebalachat::ui::ScalePixelsToDips(pt.x, pThis->dpi_));
-            const float y = static_cast<float>(emebalachat::ui::ScalePixelsToDips(pt.y, pThis->dpi_));
+            // 261128_0001: window DIP -> card-space DIP (the halo is reserved
+            // outside the card); every client-px -> DIP hit-test conversion
+            // subtracts kShadowPadDip, mapping onto the card-space rects.
+            const float x = static_cast<float>(emebalachat::ui::ScalePixelsToDips(pt.x, pThis->dpi_) -
+                                               kShadowPadDip);
+            const float y = static_cast<float>(emebalachat::ui::ScalePixelsToDips(pt.y, pThis->dpi_) -
+                                               kShadowPadDip);
             // V10F/ABT-U2(1): the reset pill is gated exactly like theme_rects_
             // below — the Available scrim owns the card, so neither the hand
             // cursor nor a click may reach the intro chrome behind it.
@@ -1955,10 +2012,11 @@ LRESULT CALLBACK AboutWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         }
 
         case WM_MOUSEMOVE: {
+            // 261128_0001: client-px -> DIP, minus the halo pad (card space).
             const float x = static_cast<float>(emebalachat::ui::ScalePixelsToDips(
-                static_cast<int>(static_cast<short>(LOWORD(lParam))), pThis->dpi_));
+                static_cast<int>(static_cast<short>(LOWORD(lParam))), pThis->dpi_) - kShadowPadDip);
             const float y = static_cast<float>(emebalachat::ui::ScalePixelsToDips(
-                static_cast<int>(static_cast<short>(HIWORD(lParam))), pThis->dpi_));
+                static_cast<int>(static_cast<short>(HIWORD(lParam))), pThis->dpi_) - kShadowPadDip);
 
             int hover = -1;
             if (IsPointInRect(pThis->close_btn_rect_, x, y)) {
@@ -2032,10 +2090,11 @@ LRESULT CALLBACK AboutWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         }
 
         case WM_LBUTTONUP: {
+            // 261128_0001: client-px -> DIP, minus the halo pad (card space).
             const float x = static_cast<float>(emebalachat::ui::ScalePixelsToDips(
-                static_cast<int>(static_cast<short>(LOWORD(lParam))), pThis->dpi_));
+                static_cast<int>(static_cast<short>(LOWORD(lParam))), pThis->dpi_) - kShadowPadDip);
             const float y = static_cast<float>(emebalachat::ui::ScalePixelsToDips(
-                static_cast<int>(static_cast<short>(HIWORD(lParam))), pThis->dpi_));
+                static_cast<int>(static_cast<short>(HIWORD(lParam))), pThis->dpi_) - kShadowPadDip);
 
             if (IsPointInRect(pThis->close_btn_rect_, x, y)) {
                 pThis->Dismiss();

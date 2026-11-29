@@ -93,28 +93,47 @@ void TestP3C3TabStripAndPageMapping() {
                    settings_hub::HubTabCaptionId(99) == StringId::SettingsTabGeneral,
                "P3-C3 UX-2: out-of-range tab indexes degrade to the first caption");
 
-    // Page band boundaries (the enum is contiguous per band).
+    // Page band boundaries (the enum is contiguous per band; 261128_0001
+    // added the Engines gap range 4825..4827 and the Advanced tail 4867..4872;
+    // hub-interaction added the General-page message rows 4873..4876, moved
+    // the cheat-sheet button to General (the id 4866 stayed put) and the
+    // Advanced reset scope label 4877).
     TEST_CHECK(settings_hub::HubControlTab(settings_hub::kIdAutoSend) == 0 &&
-                   settings_hub::HubControlTab(settings_hub::kIdHotkeySelection) == 0,
-               "P3-C3 UX-2: the General band (4801..4824) maps to page 0");
+                   settings_hub::HubControlTab(settings_hub::kIdHotkeySelection) == 0 &&
+                   settings_hub::HubControlTab(settings_hub::kIdHotkeyToggleMsg) == 0 &&
+                   settings_hub::HubControlTab(settings_hub::kIdHotkeySelectionMsg) == 0 &&
+                   settings_hub::HubControlTab(settings_hub::kIdCheatSheet) == 0,
+               "P3-C3 UX-2: the General band (4801..4824 + msg rows + cheat sheet) "
+               "maps to page 0");
     TEST_CHECK(settings_hub::HubControlTab(settings_hub::kIdWarmupLabel) == 1 &&
-                   settings_hub::HubControlTab(settings_hub::kIdDeclaredSummary) == 1,
-               "P3-C3 UX-2: the Engines band (4830..4837) maps to page 1");
+                   settings_hub::HubControlTab(settings_hub::kIdDeclaredSummary) == 1 &&
+                   settings_hub::HubControlTab(settings_hub::kIdActiveEngineLabel) == 1 &&
+                   settings_hub::HubControlTab(settings_hub::kIdActiveEngineCombo) == 1 &&
+                   settings_hub::HubControlTab(settings_hub::kIdCloudFallbackEngines) == 1,
+               "P3-C3 UX-2: the Engines bands (4825..4827 + 4830..4837) map to page 1");
     TEST_CHECK(settings_hub::HubControlTab(settings_hub::kIdTypingPairLabel) == 2 &&
                    settings_hub::HubControlTab(settings_hub::kIdUserLangManage) == 2,
                "P3-C3 UX-2: the Languages band (4840..4849) maps to page 2");
     TEST_CHECK(settings_hub::HubControlTab(settings_hub::kIdDiagLogEnabled) == 3 &&
-                   settings_hub::HubControlTab(settings_hub::kIdCheatSheet) == 3,
-               "P3-C3 UX-2: the Advanced band (4852..4866) maps to page 3");
+                   settings_hub::HubControlTab(settings_hub::kIdResetScopeLabel) == 3 &&
+                   settings_hub::HubControlTab(settings_hub::kIdSamplingSection) == 3 &&
+                   settings_hub::HubControlTab(settings_hub::kIdSamplingStatus) == 3,
+               "P3-C3 UX-2: the Advanced band (4852..4872 + reset scope label) "
+               "maps to page 3");
     // Chrome the page switch never touches.
     TEST_CHECK(settings_hub::HubControlTab(settings_hub::kIdTab) == -1 &&
                    settings_hub::HubControlTab(IDOK) == -1 &&
                    settings_hub::HubControlTab(IDCANCEL) == -1,
                "P3-C3 UX-2: the tab strip and the footer buttons map to -1");
 
-    // The table the ShowPage loop walks: 57 page controls, every one owned.
-    TEST_CHECK(settings_hub::kHubPageControlCount == 57,
-               "P3-C3 UX-2: kHubPageControlIds carries exactly 57 page controls");
+    // The table the ShowPage loop walks: 70 page controls, every one owned.
+    // 261128_0001 hub-functional: 57 -> 65 (General -1 cloud fallback, Engines
+    // +3 active engine pair + moved switch, Advanced +6 sampling section).
+    // 261128_0001 hub-interaction: 65 -> 70 (General +4 hotkey inline-message
+    // rows + the cheat-sheet button moved up from Advanced, Advanced +1 reset
+    // scope label).
+    TEST_CHECK(settings_hub::kHubPageControlCount == 70,
+               "P3-C3 UX-2: kHubPageControlIds carries exactly 70 page controls");
     bool all_mapped = true;
     for (std::size_t i = 0; i < settings_hub::kHubPageControlCount; ++i) {
         if (settings_hub::HubControlTab(settings_hub::kHubPageControlIds[i]) < 0) {
@@ -125,7 +144,7 @@ void TestP3C3TabStripAndPageMapping() {
     TEST_CHECK(all_mapped,
                "P3-C3 UX-2: every kHubPageControlIds entry belongs to a page");
 
-    // Hotkey edit slot mapping (the EN_KILLFOCUS normalizer's only lookup).
+    // Hotkey edit slot mapping (the capture session's only lookup).
     TEST_CHECK(settings_hub::HubHotkeySlot(settings_hub::kIdHotkeyToggle) == 0 &&
                    settings_hub::HubHotkeySlot(settings_hub::kIdHotkeyLang) == 1 &&
                    settings_hub::HubHotkeySlot(settings_hub::kIdHotkeyMode) == 2 &&
@@ -275,7 +294,35 @@ void TestP3C3DraftAndSavePlan() {
     AppConfig cfg;
     HubRuntimeState runtime;
     runtime.badge_visible = false; // the one value AppConfig does not carry
-    const settings_hub::HubDraft seed = settings_hub::MakeHubDraft(cfg, runtime);
+    const settings_hub::HubDraft raw_seed = settings_hub::MakeHubDraft(cfg, runtime);
+    // R5-03 (261128_0001 final close): the two diag checkbox fields seed from the
+    // diag:: runtime gates (the dialog must never contradict what the logger is
+    // actually recording), and the *_persisted mirror carries the config
+    // document's pair. At this point in the runner both runtime gates are OFF
+    // (the diag suites Shutdown, which resets enabled; nothing here leaves a
+    // staged grant), so the mirror and the defaults agree.
+    TEST_CHECK(raw_seed.diag_log_enabled_persisted == cfg.diag_log_enabled &&
+                   raw_seed.diag_log_content_persisted == cfg.diag_log_content,
+               "P3-C3 UX-2: the persisted diag mirror seeds from the config fields");
+    // Differential leg: stage a runtime/file DIVERGENCE (an unpersisted content
+    // grant is exactly the R2-16 failed-save shape) and prove which half each
+    // field follows. The gate is set to a KNOWN value rather than flipped, so the
+    // pin does not depend on what an earlier suite left behind; it is restored
+    // immediately - no other suite may see a staged grant.
+    const bool prior_content = diag::ContentLoggingEnabled();
+    diag::SetContentLogging(true); // AppConfig's default pair is OFF/OFF
+    const settings_hub::HubDraft diverged = settings_hub::MakeHubDraft(cfg, runtime);
+    diag::SetContentLogging(prior_content);
+    TEST_CHECK(diverged.diag_log_content && !cfg.diag_log_content &&
+                   !diverged.diag_log_content_persisted,
+               "P3-C3 UX-2: the checkbox field follows the runtime gate while the "
+               "persisted mirror keeps the file's value (R5-03 seeding split)");
+    settings_hub::HubDraft seed = raw_seed;
+    // This block's contract is "an untouched draft writes nothing": align the
+    // display half onto the persisted mirror (the undiverged-session state) so
+    // the fold cannot see a divergence this suite did not create.
+    seed.diag_log_enabled = seed.diag_log_enabled_persisted;
+    seed.diag_log_content = seed.diag_log_content_persisted;
     TEST_CHECK(!seed.auto_send && seed.sound && !seed.back_translation,
                "P3-C3 UX-2: the draft seeds the three atomic toggles from config");
     TEST_CHECK(!seed.badge_visible,
@@ -488,9 +535,11 @@ void TestP3C3TemplateShapes() {
                    "P3-C3 UX-2: the hub dialog style carries WS_VISIBLE");
         const unsigned int cdit = static_cast<unsigned int>(hub_bytes[8]) |
                                   (static_cast<unsigned int>(hub_bytes[9]) << 8);
-        TEST_CHECK(cdit == settings_hub::kHubItemCount && cdit == 59,
-                   "P3-C3 UX-2: the hub template emits exactly 59 items "
-                   "(57 page controls + OK + Cancel)");
+        TEST_CHECK(cdit == settings_hub::kHubItemCount && cdit == 72,
+                   "P3-C3 UX-2: the hub template emits exactly 72 items "
+                   "(70 page controls + OK + Cancel; 261128_0001 hub-functional "
+                   "was 67, hub-interaction added 4 hotkey message rows + the "
+                   "reset scope label, net 0 for the cheat-sheet move)");
     }
 
     // The manager dialog: the UX-4 CRUD pair is a RUNTIME row, so the template

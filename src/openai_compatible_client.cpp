@@ -7,6 +7,7 @@
 
 #include <atomic>
 #include <cctype>
+#include <cmath>   // 261128_0001 T16: std::isfinite in ClampOpenAiClientTemperature
 #include <cstdio>
 #include <functional>
 #include <memory>
@@ -1126,6 +1127,82 @@ std::vector<std::string> ParseOpenAiModelsJson(std::string_view json) {
 std::string BuildChatBody(std::string_view model, std::string_view system,
                           std::string_view user, std::string_view reasoning_effort,
                           bool include_optional_params, bool stream) {
+    // 261128_0001 (T16): the legacy 6-argument entry point delegates with the
+    // opt-in temperature switch OFF, so its output stays byte-for-byte the
+    // pre-261128_0001 shape (pinned by the 2A-2 body-equality checks).
+    return BuildChatBody(model, system, user, reasoning_effort, include_optional_params,
+                         stream, /*send_temperature=*/false, /*temperature=*/0.0f);
+}
+
+// 261128_0001 (T16): byte-identical mirror of config.cpp's
+// ClampOpenAiTemperature (kept there in an anonymous namespace — see the
+// header contract). The two must clamp the same way so a value that survives
+// the config load/verb chokes unchanged also serializes unchanged here.
+float ClampOpenAiClientTemperature(float value) {
+    if (!std::isfinite(value)) {
+        return 0.2f;
+    }
+    if (value < 0.0f) {
+        return 0.0f;
+    }
+    if (value > 2.0f) {
+        return 2.0f;
+    }
+    return value;
+}
+
+// R1-07: the reasoning-model name authority (see the header contract). A
+// lowercase copy of the id is scanned for the known reasoning tokens; the
+// list is conservative on purpose (see the header). The match is a plain
+// lowercase substring: a harmless id that CONTAINS a token (e.g. "mo17" vs
+// "o1") is deliberately accepted as a false positive, because the omission
+// side is always safe (the user loses an opt-in knob on a misclassified
+// name), while a false negative is caught by the one HTTP-400 retry in
+// ChatCompletion.
+bool IsReasoningModelName(std::string_view model) {
+    std::string lowered(model);
+    for (char& c : lowered) {
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    }
+    static constexpr std::string_view kTokens[] = {
+        "o1",        // OpenAI o1 family
+        "o3",        // OpenAI o3 family
+        "o4-mini",   // OpenAI o4-mini
+        "gpt-5",     // OpenAI GPT-5 family
+        "deepseek-r1",     // DeepSeek R1 reasoner
+        "deepseek-reasoner",
+        "qwq",             // Alibaba QwQ reasoner
+        "qwen3-thinking",  // Qwen3 thinking variants
+    };
+    for (const std::string_view token : kTokens) {
+        if (lowered.find(token) != std::string::npos) return true;
+    }
+    return false;
+}
+
+// R2-08 (261128_0001 fix round 2): the pure request-scoped 400-suppression
+// decisions (see the header contract). One OpenAiRequestRetryState instance
+// serves the WHOLE ChatCompletion request; a flag set by any chunk's 400
+// retry suppresses the doomed key for every later chunk.
+bool ShouldSendOpenAiTemperature(const OpenAiRequestRetryState& state,
+                                 const OpenAiConfig& cfg) {
+    return cfg.send_temperature && !state.temperature_rejected &&
+           !IsReasoningModelName(cfg.model);
+}
+
+bool ShouldSendOpenAiReasoningEffort(const OpenAiRequestRetryState& state,
+                                     const OpenAiConfig& cfg) {
+    return !state.effort_rejected && !cfg.reasoning_effort.empty();
+}
+
+int OpenAiChatMaxAttempts(const OpenAiConfig& cfg) {
+    return cfg.send_temperature ? 3 : 2;
+}
+
+std::string BuildChatBody(std::string_view model, std::string_view system,
+                          std::string_view user, std::string_view reasoning_effort,
+                          bool include_optional_params, bool stream,
+                          bool send_temperature, float temperature) {
     // 2A-2 (report §3.1-A item 2): the legacy "temperature":0 + "max_tokens":
     // 8192 pair is now an OPT-IN (tests / a future knob). Production omits
     // both: the fixed token cap rejects 4K-output and small-context servers,
@@ -1146,7 +1223,24 @@ std::string BuildChatBody(std::string_view model, std::string_view system,
     if (stream) {
         b << ",\"stream\":true";
     }
-    if (include_optional_params) {
+    // 261128_0001 (T16): the per-profile opt-in temperature. ONLY an enabled
+    // switch emits the key; the clamped value is finite by contract, and the
+    // default-precision ostream yields a plain JSON number ("0", "2", "0.2").
+    // R1-07: a known reasoning-model name omits the key even when enabled —
+    // those servers answer 400 to a temperature request, and the shipped
+    // default (disabled) is byte-identical regardless.
+    // R1-10: this emission and the legacy temperature/max_tokens pair below
+    // are MUTUALLY EXCLUSIVE (two temperature keys would be invalid JSON
+    // semantics); when this key fires, the legacy pair is skipped entirely.
+    // No top_p/top_k/repetition_penalty is ever serialized here.
+    const bool emit_opt_in_temperature =
+        send_temperature && !IsReasoningModelName(model);
+    if (emit_opt_in_temperature) {
+        std::ostringstream t;
+        t << ClampOpenAiClientTemperature(temperature);
+        b << ",\"temperature\":" << t.str();
+    }
+    if (include_optional_params && !emit_opt_in_temperature) {
         b << ",\"temperature\":0,\"max_tokens\":8192";
     }
     b << "}";
@@ -2028,9 +2122,10 @@ std::wstring OpenAiCompatibleClient::ChatCompletion(const OpenAiConfig& cfg,
     // 2A-2 safety net (report §2.3 option 2 / §3.1-A item 2): a server that
     // does not accept "reasoning_effort" answers HTTP 400. ONE retry without
     // it, then the request keeps running on the accepted body — and because
-    // `effort_rejected` is request-scoped, the remaining chunks skip the
+    // the rejection flags are REQUEST-scoped (R2-08: one retry_state for the
+    // whole chunk loop, hoisted here beside it), the remaining chunks skip the
     // doomed parameter instead of burning a 400 each.
-    bool effort_rejected = false;
+    OpenAiRequestRetryState retry_state;
     std::vector<std::string> translations;
     translations.reserve(chunks.size());
     // R2-P-era hygiene, extended to the chunk list: the assembled translations
@@ -2219,13 +2314,31 @@ std::wstring OpenAiCompatibleClient::ChatCompletion(const OpenAiConfig& cfg,
         std::string response;
         std::string error_body;
         DWORD status = 0;
-        for (int attempt = 0; attempt < 2; ++attempt) {
-            const bool with_effort = !effort_rejected && !cfg.reasoning_effort.empty();
+        // R1-07: ONE safe HTTP-400 retry without the opt-in temperature, for
+        // reasoning-family servers the name guard does not know. Only reached
+        // when this request actually emitted the key (an omitted key needs no
+        // retry), so the default (send_temperature=false) keeps the exact
+        // pre-R1-07 attempt count of 2. R2-08: the suppression state is
+        // request-scoped (retry_state, declared above the chunk loop) and the
+        // budget is the pure OpenAiChatMaxAttempts seam.
+        const int max_attempts = OpenAiChatMaxAttempts(cfg);
+        for (int attempt = 0; attempt < max_attempts; ++attempt) {
+            const bool with_effort = ShouldSendOpenAiReasoningEffort(retry_state, cfg);
             const std::string_view effort =
                 with_effort ? std::string_view(cfg.reasoning_effort) : std::string_view();
+            // 261128_0001 (T14): the opt-in temperature pair rides the cfg
+            // (OpenAiConfig request-shape fields) into the additive 8-arg
+            // BuildChatBody; send_temperature=false keeps the shipped body
+            // byte-identical and top_p/top_k are never serialized.
+            // R1-07: once a 400 proved the server rejects the key, the retry
+            // suppresses it here regardless of the name guard's verdict (the
+            // request-scoped flag lives in retry_state beside effort_rejected,
+            // R2-08).
+            const bool send_temp = ShouldSendOpenAiTemperature(retry_state, cfg);
             const std::string body = BuildChatBody(cfg.model, system, chunks[i].text, effort,
                                                   /*include_optional_params=*/false,
-                                                  /*stream=*/streaming);
+                                                  /*stream=*/streaming,
+                                                  send_temp, cfg.temperature);
             response.clear();
             error_body.clear();
             sse_frame.clear();
@@ -2239,8 +2352,18 @@ std::wstring OpenAiCompatibleClient::ChatCompletion(const OpenAiConfig& cfg,
                                  kChatProfile, response, &error_body,
                                  streaming ? &sse_sink : nullptr, ctx.abort);
             if (status == 400 && with_effort) {
-                effort_rejected = true;
+                retry_state.effort_rejected = true;
                 DIAG_F("OPENAI/ChatCompletion/003: server rejected reasoning_effort (HTTP 400); "
+                       "retrying once without it (chunk=%zu of %zu)\n", i, chunks.size());
+                continue;
+            }
+            // R1-07: the 400 named the opt-in temperature (effort already
+            // dropped or absent). ONE retry without it; R2-08: the rejection
+            // is request-scoped (retry_state), so every later chunk skips the
+            // doomed key too instead of re-burning a 400 per chunk.
+            if (status == 400 && send_temp) {
+                retry_state.temperature_rejected = true;
+                DIAG_F("OPENAI/ChatCompletion/012: server rejected temperature (HTTP 400); "
                        "retrying once without it (chunk=%zu of %zu)\n", i, chunks.size());
                 continue;
             }

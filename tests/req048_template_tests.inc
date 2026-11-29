@@ -63,7 +63,10 @@ constexpr WORD kListboxCls = 0x0083;
 // content right edge (484): the edit column grew 258 -> 354, the full-width
 // items 380 -> 476, the fetch/OK/Cancel buttons moved right.
 constexpr short kOpenAiShellW = 492;
-constexpr short kOpenAiShellH = 208;
+// 261128_0001: grew 208 -> 236 for the OpenAI temperature row (label +
+// Auto/Custom mode combo + value edit + reasoning warning) above the
+// declaration section; every y below the temperature row shifted +28.
+constexpr short kOpenAiShellH = 236;
 constexpr short kOpenAiLabelX = 8;
 constexpr short kOpenAiLabelW = 114;
 constexpr short kOpenAiEditX  = 130;
@@ -100,6 +103,7 @@ constexpr WORD kB1Order[] = {
     107,                                   // B1 row 4: masked 라벨
     104, 105, 106,                         // B1 row 5: 모델 + [모델 목록 가져오기]
     112, 113,                              // B1 row 6: 추론강도 (label + closed combo)
+    118, 119, 120, 121,                    // B1 row 6b: 온도 전송 (label + mode + value + warning)
     109, 110, 111,                         // B1 row 7: 언어 선언 섹션 (타이틀/리스트/힌트)
     108, IDOK, IDCANCEL,                   // B1 row 8: 액션 행
 };
@@ -124,12 +128,19 @@ const ItemExpectation kExpected[] = {
     {106, kBtnCls,    false, L"",   358, 69, 126, 12}, // IDC_FETCH_BTN (i18n title)
     {112, kStaticCls, false, L"",   8,   86, 114, 9},  // U-H IDC_REASONING_LABEL (i18n title)
     {113, kComboCls,  true,  L"",   130, 85, kOpenAiEditW, 64}, // U-H IDC_REASONING_COMBO
-    {109, kStaticCls, false, L"",   8,   98, kOpenAiFullW, 9},  // P9c-1b IDC_DECLARE_TITLE (i18n title)
-    {110, kListboxCls,true,  L"",   8,   109, kOpenAiFullW, 52},// P9c-1b IDC_DECLARE_LIST
-    {111, kStaticCls, false, L"",   8,   164, kOpenAiFullW, 18},// P9c-1b IDC_DECLARE_HINT (i18n title)
-    {108, kBtnCls,    false, L"",   8,   186, 142, 13},// REQ-051 IDC_DELETE_BTN (i18n title)
-    {IDOK,     kBtnCls, true, L"OK",     346, 186, 64, 13},
-    {IDCANCEL, kBtnCls, true, L"Cancel", 414, 186, 70, 13},
+    // 261128_0001: the OpenAI temperature row (label + Auto/Custom mode combo
+    // + value edit + reasoning-model warning). The declaration section and the
+    // action row shifted down 28 DLU; shell 208 -> 236.
+    {118, kStaticCls, false, L"",   8,   101, kOpenAiLabelW, 9},  // IDC_TEMP_LABEL (i18n)
+    {119, kComboCls,  true,  L"",   130, 99, 160, 64}, // IDC_TEMP_MODE (Auto/Custom)
+    {120, kEditCls,   true,  L"",   296, 98, 60, 12},  // IDC_TEMP_VALUE
+    {121, kStaticCls, false, L"",   8,   113, kOpenAiFullW, 9},  // IDC_TEMP_WARN (i18n)
+    {109, kStaticCls, false, L"",   8,   126, kOpenAiFullW, 9},  // P9c-1b IDC_DECLARE_TITLE (i18n title)
+    {110, kListboxCls,true,  L"",   8,   137, kOpenAiFullW, 52},// P9c-1b IDC_DECLARE_LIST
+    {111, kStaticCls, false, L"",   8,   192, kOpenAiFullW, 18},// P9c-1b IDC_DECLARE_HINT (i18n title)
+    {108, kBtnCls,    false, L"",   8,   214, 142, 13},// REQ-051 IDC_DELETE_BTN (i18n title)
+    {IDOK,     kBtnCls, true, L"OK",     346, 214, 64, 13},
+    {IDCANCEL, kBtnCls, true, L"Cancel", 414, 214, 70, 13},
 };
 
 // Little-endian WORD/DWORD readers over the raw template buffer.
@@ -206,7 +217,7 @@ void TestReq048OpenAiTemplateSerialization() {
             TEST_CHECK(req048_detail::ReadWord(base, 14) == req048_detail::kOpenAiShellW,
                        "REQ-048 P2 (a): byte offset 14 == cx (492, B-U6fix shell width)");
             TEST_CHECK(req048_detail::ReadWord(base, 16) == req048_detail::kOpenAiShellH,
-                       "REQ-048 P2 (a): byte offset 16 == cy (208, B-U3 shell height)");
+                       "REQ-048 P2 (a): byte offset 16 == cy (236, shell height after the 261128_0001 temperature row)");
         }
     }
 
@@ -238,7 +249,7 @@ void TestReq048OpenAiTemplateSerialization() {
         // rebuilt the template in the B1 row order with the 4-control profile
         // row on top: 16 -> 20 items, shell 262x190 -> 396x208 DLU (the
         // OFFLINE-measured 89-locale geometry, design-pick.md items 5 + 8a).
-        tb.Begin(L"production", kOpenAiShellW, kOpenAiShellH, /*itemCount=*/20);
+        tb.Begin(L"production", kOpenAiShellW, kOpenAiShellH, /*itemCount=*/24);
         BuildOpenAiTemplate(tb);
         const BYTE* base = reinterpret_cast<const BYTE*>(tb.Get());
         const size_t tpl_base = 0; // buffer origin == template origin for a fresh builder
@@ -267,10 +278,10 @@ void TestReq048OpenAiTemplateSerialization() {
         // Header: style, exstyle, cdit, x, y, cx, cy (18 bytes).
         size_t off = 18;
         const WORD cdit = ReadWord(base, 8);
-        TEST_CHECK(cdit == 20,
-                   "REQ-048 P2 (b): header cdit == 20 (4 profile-row controls + "
-                   "9 app controls + 2 reasoning controls + 3 declaration "
-                   "checklist controls + OK + Cancel)");
+        TEST_CHECK(cdit == 24,
+                   "REQ-048 P2 (b): header cdit == 24 (4 profile-row controls + "
+                   "9 app controls + 2 reasoning controls + 4 temperature "
+                   "controls + 3 declaration checklist controls + OK + Cancel)");
         // menu (WORD 0), windowClass (WORD 0), title string, pointsize, font.
         TEST_CHECK(ReadWord(base, off) == 0, "REQ-048 P2 (b): menu == 0 (none)");
         off += 2;
@@ -299,15 +310,15 @@ void TestReq048OpenAiTemplateSerialization() {
                        "REQ-048 P2 (b): item start is 4-byte aligned");
             // Fixed part: style(4) exstyle(4) x(2) y(2) cx(2) cy(2) id(2) = 18.
             const WORD id = ReadWord(base, off + 16);
-            TEST_CHECK(i < 20, "REQ-048 P2 (b): item index within expectation table");
-            if (i >= 20) break;
+            TEST_CHECK(i < 24, "REQ-048 P2 (b): item index within expectation table");
+            if (i >= 24) break;
             const ItemExpectation& exp = kExpected[i];
             TEST_CHECK(id == exp.id, "REQ-048 P2 (b): item id matches production constant");
             // REQ-050-era geometry pin (coordinates refreshed by 261122_0001
             // B-U3 + B-U6fix): x/y/cx/cy must match the production AddItem
             // coordinates exactly — label column x=8 w=114, edits x=130 w=354,
             // fetch right-aligned w=126, profile save/del right-aligned w=74/68,
-            // REQ-051 delete x=8 y=186 w=142, checklist spans x=8 w=476,
+            // REQ-051 delete x=8 y=214 w=142, checklist spans x=8 w=476,
             // OK x=346 w=64, Cancel x=414 w=70 (the 492-DLU shell).
             // Fixed part: style(4) exstyle(4) x(2) y(2) cx(2) cy(2) id(2) = 18,
             // so x/y/cx/cy live at off+8..off+15 (id is off+16).
@@ -322,11 +333,14 @@ void TestReq048OpenAiTemplateSerialization() {
             // HF add dialog's URL edit, same latent hazard here). Styles:
             // WS_CHILD|WS_VISIBLE|WS_BORDER|WS_TABSTOP = 0x50810000, +0x0080 =
             // 0x50810080, +ES_PASSWORD (0x0020) = 0x508100A0.
-            if (exp.id == 101 || exp.id == 103) {
+            if (exp.id == 101 || exp.id == 103 || exp.id == 120) {
                 TEST_CHECK(ReadDword(base, off) ==
-                               (exp.id == 101 ? 0x50810080u : 0x508100A0u),
-                           "REQ-050: single-line edits carry ES_AUTOHSCROLL "
-                           "(IDC_BASE_URL/IDC_API_KEY)");
+                               (exp.id == 103 ? 0x508100A0u : 0x50810080u),
+                           exp.id == 120
+                               ? "T14: the temperature value edit carries "
+                                 "ES_AUTOHSCROLL (single-line idiom)"
+                               : "REQ-050: single-line edits carry ES_AUTOHSCROLL "
+                                 "(IDC_BASE_URL/IDC_API_KEY)");
             }
             // 261116_0003 P9c-1b: the declaration LISTBOX (110) must be the
             // multi-select idiom and must NOT sort: the listbox index IS the
@@ -345,13 +359,16 @@ void TestReq048OpenAiTemplateSerialization() {
             // (HTTP 400). Styles:
             // WS_CHILD|WS_VISIBLE|WS_BORDER|WS_TABSTOP = 0x50810000,
             // +CBS_DROPDOWNLIST (0x0003) = 0x50810003 (CBS_DROPDOWN absent).
-            if (exp.id == 113 || exp.id == 115) {
+            if (exp.id == 113 || exp.id == 115 || exp.id == 119) {
                 TEST_CHECK(ReadDword(base, off) == 0x50810003u,
                            exp.id == 113
                                ? "U-H: the reasoning combo carries CBS_DROPDOWNLIST "
                                  "(closed pick list, no free-text leg)"
-                               : "B-U3: the profile combo carries CBS_DROPDOWNLIST "
-                                 "(a profile is picked from the library, never typed)");
+                               : exp.id == 119
+                                     ? "T14: the temperature mode combo carries "
+                                       "CBS_DROPDOWNLIST (Auto/Custom pick, never typed)"
+                                     : "B-U3: the profile combo carries CBS_DROPDOWNLIST "
+                                       "(a profile is picked from the library, never typed)");
             }
             off += 18;
             // Class array: 0xFFFF prefix WORD + ordinal WORD.
@@ -676,6 +693,44 @@ void TestReq048OpenAiTemplateSerialization() {
                                "    // this table's LAST initializer per the P9b-3 U5 tail pin).\n"
                                "    L\"This model could not be loaded\",\n"
                                "    L\"Your engine version cannot read this model file. Update Emebala Chat and try again, or choose a different model.\",\n"
+                               "    // 261128_0001 fix-r1 (R1-14): the hotkey section header (same slot as the\n"
+                               "    // struct field above; the AUTO chip stays this table's LAST initializer).\n"
+                               "    L\"Hotkeys\",\n"
+                               "    // 261128_0001 (v0.10.11 sampling-i18n): slots 251-268 - the settings-hub\n"
+                               "    // sampling / hotkey-capture / active-engine copy + the OpenAI\n"
+                               "    // temperature-control copy (positional, same MSVC C7556 rule; the AUTO\n"
+                               "    // chip stays this table's LAST initializer per the P9b-3 U5 tail pin).\n"
+                               "    L\"Sampling\",\n"
+                               "    L\"Accurate (default)\",\n"
+                               "    L\"Natural (Hy-MT)\",\n"
+                               "    L\"Custom\",\n"
+                               "    L\"Balanced (user GGUF)\",\n"
+                               "    L\"Applies to local/GGUF engines right away\",\n"
+                               "    L\"Not applied on the OpenAI engine (set temperature in OpenAI settings)\",\n"
+                               "    L\"Not applied on the Google engine (server default is used)\",\n"
+                               "    L\"Temperature 0: top_p/top_k are ignored\",\n"
+                               "    L\"Send temperature\",\n"
+                               "    L\"Auto (server default)\",\n"
+                               "    L\"Reasoning models (o1, gpt-5, …) may reject a temperature request\",\n"
+                               "    L\"Press a key combination, then Enter · Esc cancels\",\n"
+                               "    L\"Hotkey saved\",\n"
+                               "    L\"A main key is required after the modifiers\",\n"
+                               "    L\"Active engine\",\n"
+                               "    L\"UI language, translation pairs, drag pins, and theme will reset to defaults. Continue?\",\n"
+                               "    L\"Could not save the sampling settings to the engine policy file\",\n"
+                               "    // 261128_0001 fix-r1-remaining (R1-22 N2/N3 + R1-13): slots 269-272 -\n"
+                               "    // the two destructive confirm bodies + the hotkey re-apply failure pair\n"
+                               "    // (positional, same MSVC C7556 rule as every other tail block; the AUTO\n"
+                               "    // chip stays this table's LAST initializer per the P9b-3 U5 tail pin).\n"
+                               "    L\"The declared supported-language list will be reset, and all languages will be shown as supported. Continue?\",\n"
+                               "    L\"The selected language will be removed from My languages. Its support-check result is deleted with it and cannot be undone. Continue?\",\n"
+                               "    L\"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).\",\n"
+                               "    L\"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).\",\n"
+                               "    // 261128_0001 final-completion (R2-15 caption; R2-17 narrowed\n"
+                               "    // the wording, same slot): the config save-failure\n"
+                               "    // caption (positional, same MSVC C7556 rule as every other tail block; the\n"
+                               "    // AUTO chip stays this table's LAST initializer per the P9b-3 U5 tail pin).\n"
+                               "    L\"Some settings were not saved, and some changes may already be active in the current run\",\n"
                                "    L\"Auto - local for supported languages, cloud for the "
                                "rest\",\n"
                                "};") != std::string::npos,
@@ -683,7 +738,9 @@ void TestReq048OpenAiTemplateSerialization() {
                        "immediately before the 261122_0002 Phase-2 block, the 7 Phase-3 "
                        "literals and the 19 Phase-3 micro-pass literals and the 1 "
                        "261123_0001 literal and the 1 261123_0001 Unit-C literal and the 2 "
-                       "261124_0001 model-load-failed literals between "
+                       "261124_0001 model-load-failed literals and the 18 261128_0001 sampling-i18n literals and the 4 "
+                       "261128_0001 fix-r1-remaining literals and the 1 261128_0001 final-completion "
+                       "save-failure literal between "
                        "the Phase-2 tail and the AUTO chip "
                        "line, and the AUTO chip line (which "
                        "stays its last initializer per the P9b-3 U5 tail pin)");
@@ -691,8 +748,10 @@ void TestReq048OpenAiTemplateSerialization() {
         // Enum placement: the two ids close the pre-MenuSearchLangs block
         // (the 261122_0002 Phase-2 + Phase-3 + micro-pass blocks + the
         // 261123_0001 hint id + the 261123_0001 Unit-C id + the 2 261124_0001
-        // model-load-failed ids now own the enum tail, so the P5 sentinel pin
-        // reads EnumCount - 39), same rule
+        // model-load-failed ids, the 18 261128_0001 sampling-i18n ids, the 1
+        // fix-r1 hotkey section-header id, the 4 fix-r1-remaining ids and the 1
+        // 261128_0001 final-completion save-failure id now
+        // own the enum tail, so the P5 sentinel pin reads EnumCount - 63), same rule
         // as P9b-1/U5.
         {
             volatile int auto_chip = static_cast<int>(StringId::LanguageSearchAutoChip);
@@ -1352,7 +1411,7 @@ void TestReq048OpenAiTemplateSerialization() {
 // buttons: width - 8 DLU), the reasoning combo's widest ITEM (the localized
 // server-default label) must fit the combo, the declaration hint must
 // greedily wrap to at most the two lines cy=18 holds, and every control
-// rect must lie inside the 492x208 shell (B-U6fix). Headless: a memory DC +
+// rect must lie inside the 492x236 shell (261128_0001 temperature row). Headless: a memory DC +
 // font are created and released; no window ever exists (AGENTS.md §10).
 //
 // This is the RUNTIME side of the offline measurement that fixed the
@@ -1463,6 +1522,14 @@ void TestOpenAiLabelFits() {
          "OpenAiDeclaredTitle"},
         {StringId::OpenAiReasoningServerDefault, req048_detail::kOpenAiEditW, 4,
          "OpenAiReasoningServerDefault (combo item)"},
+        {StringId::OpenAiSendTemperature, req048_detail::kOpenAiLabelW, 4,
+         "OpenAiSendTemperature"},
+        {StringId::OpenAiTemperatureAuto, 160, 4,
+         "OpenAiTemperatureAuto (combo item)"},
+        {StringId::SettingsPresetCustom, 160, 4,
+         "SettingsPresetCustom (combo item)"},
+        {StringId::OpenAiTemperatureReasoningWarning, req048_detail::kOpenAiFullW, 4,
+         "OpenAiTemperatureReasoningWarning"},
         {StringId::OpenAiProfileSave, 74, 8, "OpenAiProfileSave (button)"},
         {StringId::OpenAiProfileDelete, 68, 8, "OpenAiProfileDelete (button)"},
         {StringId::OpenAiFetchModels, 126, 8, "OpenAiFetchModels (button)"},

@@ -4,10 +4,15 @@
 #include "../diag_logger.hpp" // REQ-047 D3 §C.4: control-creation verification logging
 #include "../i18n.hpp"
 #include "../unicode_utils.hpp"
+#include "theme.hpp"          // 261128_0001 (core-dialog chrome): active theme tokens
+#include "window_chrome.hpp"  // 261128_0001: shared fail-soft dark dialog chrome
 
 #include <algorithm>
 #include <atomic>
 #include <cctype>  // V10F BUG-05: ASCII lowercase/digit tests in the consent scope parser
+#include <cmath>   // 261128_0001: std::isfinite in ParseOpenAiTemperatureField
+#include <cwchar>  // 261128_0001: std::wcstod in ParseOpenAiTemperatureField
+#include <sstream> // 261128_0001: std::wostringstream in FormatOpenAiTemperatureField
 #include <deque>   // R1-9: by-value fetch-result queue (SEC-B5 house transport)
 #include <functional> // 261122_0001 B-U6fix: the dropped-width plan's measurer
 #include <memory>
@@ -401,6 +406,55 @@ int PlanOpenAiProfileDroppedWidth(
 // Out-parameter form (no plan struct) for the same cross-TU reason as
 // PlanOpenAiReasoningReseed above. `out_index` is the saved entry's index in
 // `out_library` and is meaningful only when the call returns true.
+// 261128_0001 (T14 openai-ui-router): the temperature control's pure form
+// model + the profile/config bridges. Auto (server default) is send=false
+// (the request omits "temperature" entirely); Custom is send=true with the
+// value clamped into [0,2] by ClampOpenAiClientTemperature on every apply —
+// the same choke BuildChatBody uses on the emit side, so a dialog-written
+// value serializes exactly like a verb-written one. Headless-testable: the
+// dialog proc only reads/writes controls around these helpers.
+OpenAiTemperatureForm TemperatureFormFromProfile(const OpenAiProfile& profile) {
+    OpenAiTemperatureForm form;
+    form.send = profile.send_temperature;
+    form.value = ClampOpenAiClientTemperature(profile.temperature);
+    return form;
+}
+
+void ApplyTemperatureFormToProfile(OpenAiProfile& profile,
+                                   const OpenAiTemperatureForm& form) {
+    profile.send_temperature = form.send;
+    profile.temperature = ClampOpenAiClientTemperature(form.value);
+}
+
+OpenAiTemperatureForm TemperatureFormFromConfig(const OpenAiConfig& cfg) {
+    OpenAiTemperatureForm form;
+    form.send = cfg.send_temperature;
+    form.value = ClampOpenAiClientTemperature(cfg.temperature);
+    return form;
+}
+
+void ApplyTemperatureFormToConfig(OpenAiConfig& cfg,
+                                  const OpenAiTemperatureForm& form) {
+    cfg.send_temperature = form.send;
+    cfg.temperature = ClampOpenAiClientTemperature(form.value);
+}
+
+// Parses the value edit: empty / unparseable / non-finite falls back to the
+// 0.2 default (the T13 load-choke posture), otherwise clamps into [0,2].
+float ParseOpenAiTemperatureField(std::wstring_view text) {
+    const std::wstring buf(text);
+    wchar_t* end = nullptr;
+    const double parsed = std::wcstod(buf.c_str(), &end);
+    if (end == buf.c_str() || !std::isfinite(parsed)) return 0.2f;
+    return ClampOpenAiClientTemperature(static_cast<float>(parsed));
+}
+
+std::wstring FormatOpenAiTemperatureField(float value) {
+    std::wostringstream os;
+    os << ClampOpenAiClientTemperature(value);
+    return os.str();
+}
+
 bool PlanOpenAiProfileSave(const std::vector<OpenAiProfile>& library,
                            const OpenAiConfig& candidate, std::string_view name_template,
                            std::vector<OpenAiProfile>& out_library,
@@ -625,6 +679,14 @@ enum : WORD {
     IDC_PROFILE_COMBO,     // CBS_DROPDOWNLIST (a profile is picked, not typed)
     IDC_PROFILE_SAVE_BTN,
     IDC_PROFILE_DEL_BTN,
+    // 261128_0001 (T14 openai-ui-router): the OpenAI temperature row — a
+    // label, the Auto/Custom mode combo, the value edit (Custom only), and
+    // the reasoning-model warning line. Appended AFTER the existing ids so
+    // every pinned numeric id (REQ-048 byte pin) stays untouched.
+    IDC_TEMP_LABEL,
+    IDC_TEMP_MODE,
+    IDC_TEMP_VALUE,
+    IDC_TEMP_WARN,
 };
 
 // 261121_0001 U-H (contract C4): the by-value payload of the model fetch — the
@@ -778,9 +840,40 @@ void SetCtrlText(HWND dlg, int id, std::wstring_view text) {
     }
 }
 
+// 261128_0001 (T14): the temperature row's control state. `form.send`
+// selects the mode combo item (0 = Auto / 1 = Custom), seeds the value edit,
+// enables it only on Custom, and shows the reasoning-model warning only on
+// Custom. Used at WM_INITDIALOG, on every mode change, and by the
+// profile-activation refill — one writer, three readers.
+void SyncTemperatureControls(HWND dlg, const OpenAiTemperatureForm& form) {
+    if (HWND mode = ::GetDlgItem(dlg, IDC_TEMP_MODE)) {
+        ::SendMessageW(mode, CB_SETCURSEL, form.send ? 1 : 0, 0);
+    }
+    SetCtrlText(dlg, IDC_TEMP_VALUE, FormatOpenAiTemperatureField(form.value));
+    if (HWND value = ::GetDlgItem(dlg, IDC_TEMP_VALUE)) {
+        ::EnableWindow(value, form.send ? TRUE : FALSE);
+    }
+    if (HWND warn = ::GetDlgItem(dlg, IDC_TEMP_WARN)) {
+        SetCtrlText(dlg, IDC_TEMP_WARN,
+                    I18n::Get(StringId::OpenAiTemperatureReasoningWarning));
+        ::ShowWindow(warn, form.send ? SW_SHOW : SW_HIDE);
+    }
+}
+
+// Reads the row back: the combo selection IS the mode (a closed list can
+// never hold a stale text); the edit text is parsed + clamped.
+OpenAiTemperatureForm ReadTemperatureForm(HWND dlg) {
+    OpenAiTemperatureForm form;
+    if (HWND mode = ::GetDlgItem(dlg, IDC_TEMP_MODE)) {
+        form.send = ::SendMessageW(mode, CB_GETCURSEL, 0, 0) == 1;
+    }
+    form.value = ParseOpenAiTemperatureField(GetCtrlText(dlg, IDC_TEMP_VALUE));
+    return form;
+}
+
 // REQ-050 (auto-fetch): debounce timer for the model-list auto-fetch. The
 // timer id lives in the Win32 timer namespace (no clash with the control IDs
-// 100..117 above). Re-arming an existing id via SetTimer is a silent
+// 100..121 above). Re-arming an existing id via SetTimer is a silent
 // kill+restart, which is exactly the debounce semantics the EN_CHANGE
 // handler wants.
 constexpr UINT_PTR kFetchTimerId = 101;
@@ -1204,6 +1297,9 @@ void ApplyOpenAiProfileSelection(HWND dlg, OpenAiDialogState* st) {
     PlanOpenAiReasoningReseed(profile.cfg.reasoning_effort, st->reasoning_effort,
                               st->reasoning_effort_pending);
     RefreshReasoningCombo(dlg, st);
+    // 261128_0001 (T14): activation refill carries the profile's persisted
+    // temperature pair into the form (the per-profile store T13 built).
+    SyncTemperatureControls(dlg, TemperatureFormFromProfile(profile));
 }
 
 // V10F BUG-05 (261122_0002 P1-U3): the ONE consent gate every path that sends
@@ -1337,10 +1433,58 @@ bool DoFetchModels(HWND dlg, OpenAiDialogState* st) {
     return true;
 }
 
+// ---- 261128_0001 (core-dialog chrome): shared fail-soft dark dialog chrome
+// (window_chrome.hpp). ThemeTokens carry 0xRRGGBB; GDI wants 0xBBGGRR.
+COLORREF OpenAiGdiColor(UINT32 rgb) {
+    return static_cast<COLORREF>(((rgb & 0xFF0000) >> 16) |
+                                 (rgb & 0x00FF00) |
+                                 ((rgb & 0x0000FF) << 16));
+}
+
+// Function-static holder (the hub's HubDarkBrushes precedent): one settings
+// dialog at a time, GUI thread only. WM_DESTROY resets it.
+ui::chrome::DarkDialogBrushes& OpenAiDarkBrushes() {
+    static ui::chrome::DarkDialogBrushes brushes;
+    return brushes;
+}
+
+// The dialog's dark chrome in one place, applied at the END of WM_INITDIALOG
+// so every control (template and any runtime-created) joins the
+// DarkMode_Explorer tree walk. Colors ride the ACTIVE theme; the dialog is
+// modal and created fresh per open.
+void ApplyOpenAiChrome(HWND dlg) {
+    const ui::ThemeTokens& t = ui::GetActiveTheme();
+    OpenAiDarkBrushes().SetColors(OpenAiGdiColor(t.surface_card),
+                                  OpenAiGdiColor(t.surface_elevated),
+                                  OpenAiGdiColor(t.text_primary),
+                                  OpenAiGdiColor(t.text_secondary));
+    ui::chrome::ApplyDialogDarkChrome(dlg, OpenAiGdiColor(t.surface_canvas),
+                                      OpenAiGdiColor(t.border_outer));
+    ui::chrome::ApplyDarkExplorerThemeTree(dlg);
+}
+
 INT_PTR CALLBACK OpenAiSettingsProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
     auto* st = reinterpret_cast<OpenAiDialogState*>(
         ::GetWindowLongPtrW(dlg, GWLP_USERDATA));
     switch (msg) {
+    // 261128_0001 (core-dialog chrome): the shared dark brush set
+    // (surface_card face, surface_elevated fields, theme text colors) layered
+    // on DarkMode_Explorer — zero owner draw, the controls stay native (v6
+    // IME/UIA preserved). Placed FIRST in the switch so the R1-9
+    // kOpenAiMsgFetchDone..WM_DESTROY security slice (req051 pins) stays
+    // free of casts.
+    case WM_CTLCOLORDLG:
+    case WM_CTLCOLORSTATIC:
+    case WM_CTLCOLORBTN:
+    case WM_CTLCOLOREDIT:
+    case WM_CTLCOLORLISTBOX: {
+        HBRUSH brush =
+            OpenAiDarkBrushes().HandleCtlColor(msg, reinterpret_cast<HDC>(wp));
+        if (brush == nullptr) {
+            return FALSE;
+        }
+        return reinterpret_cast<INT_PTR>(brush);
+    }
     case WM_INITDIALOG: {
         st = reinterpret_cast<OpenAiDialogState*>(lp);
         ::SetWindowLongPtrW(dlg, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(st));
@@ -1352,7 +1496,7 @@ INT_PTR CALLBACK OpenAiSettingsProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
         // guarantee).
         DrainOpenAiFetchQueue();
         // REQ-047 D3 (architect §C.4 "API입력칸 미노출" verification): the
-        // template itself is proven-good (20 controls incl. the 261122_0001
+        // template itself is proven-good (24 controls incl. the 261122_0001
         // B-U3 profile row, OK/Cancel, the REQ-051 delete button, the
         // 261116_0003 P9c-1b declaration checklist section, and the
         // 261121_0001 U-H reasoning-effort row), but
@@ -1401,6 +1545,19 @@ INT_PTR CALLBACK OpenAiSettingsProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
         st->reasoning_effort = st->cfg->reasoning_effort;
         st->reasoning_effort_pending = !st->reasoning_effort.empty();
         RefreshReasoningCombo(dlg, st);
+        // 261128_0001 (T14): populate the Auto/Custom mode list and seed the
+        // temperature row from the active block's request-shape pair (the
+        // shipped default is Auto = send_temperature false).
+        if (HWND mode = ::GetDlgItem(dlg, IDC_TEMP_MODE)) {
+            ::SendMessageW(mode, CB_RESETCONTENT, 0, 0);
+            const std::wstring auto_text = I18n::Get(StringId::OpenAiTemperatureAuto);
+            const std::wstring custom_text = I18n::Get(StringId::SettingsPresetCustom);
+            ::SendMessageW(mode, CB_ADDSTRING, 0,
+                           reinterpret_cast<LPARAM>(auto_text.c_str()));
+            ::SendMessageW(mode, CB_ADDSTRING, 0,
+                           reinterpret_cast<LPARAM>(custom_text.c_str()));
+        }
+        SyncTemperatureControls(dlg, TemperatureFormFromConfig(*st->cfg));
         // REQ-050 (corrupt-pair recovery): upgraders from the pre-REQ-050
         // build carry api_key_sha256 = SHA-256 of a ZEROED buffer (the old
         // dialog hashed after ProtectOpenAiApiKey scrubbed the cleartext), so
@@ -1488,6 +1645,9 @@ INT_PTR CALLBACK OpenAiSettingsProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
         // always opens on the active block above, never on a stored profile, so
         // an accidental [삭제] cannot claim a profile the user never picked.
         RefillOpenAiProfileCombo(dlg, st, st->profiles.size());
+        // 261128_0001 (core-dialog chrome): applied LAST in WM_INITDIALOG so
+        // every control is inside the DarkMode_Explorer tree walk.
+        ApplyOpenAiChrome(dlg);
         return TRUE;
     }
     case WM_TIMER:
@@ -1560,6 +1720,14 @@ INT_PTR CALLBACK OpenAiSettingsProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
             st->reasoning_effort_pending = false;
             return TRUE;
         }
+        // 261128_0001 (T14): the temperature mode combo — Auto disables the
+        // value edit and hides the reasoning warning; Custom does the reverse.
+        // The stored value survives mode flips (the edit keeps its text), so
+        // toggling back shows the number the user typed.
+        if (st && LOWORD(wp) == IDC_TEMP_MODE && HIWORD(wp) == CBN_SELCHANGE) {
+            SyncTemperatureControls(dlg, ReadTemperatureForm(dlg));
+            return TRUE;
+        }
         // 261122_0001 B-U4 (design item 9.3): a pick in the profile picker
         // refills the form from that profile's cfg (key pair / base URL /
         // model / reasoning effort / consent — see ApplyOpenAiProfileSelection).
@@ -1628,6 +1796,12 @@ INT_PTR CALLBACK OpenAiSettingsProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
                 // value the user never touched.
                 out.reasoning_effort = st->reasoning_effort;
             }
+            // 261128_0001 (T14): the temperature pair rides the returned cfg
+            // (request-shape fields) -> config.openai -> engine.SetOpenAiConfig
+            // -> the R1-11 snapshot -> ChatCompletion's additive BuildChatBody.
+            // Auto stores the edit's value too, so a later mode flip never
+            // loses the user's number.
+            ApplyTemperatureFormToConfig(out, ReadTemperatureForm(dlg));
             // 261122_0001 fix-C (R1-04 / SR5 F1): same named-pair scrub as
             // DoFetchModels — the wide control copy is wiped right after the
             // conversion, and the guard wipes the UTF-8 copy on EVERY return
@@ -1891,6 +2065,11 @@ INT_PTR CALLBACK OpenAiSettingsProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
                               MB_OK | MB_ICONINFORMATION);
                 return TRUE;
             }
+            // 261128_0001 (T14): the named profile carries the pair (the
+            // T13 profile-entry fields) — the form is the source of truth on
+            // [저장], exactly like base_url/model.
+            ApplyTemperatureFormToProfile(updated_library[saved_index],
+                                          ReadTemperatureForm(dlg));
             st->profiles = std::move(updated_library);
             st->profiles_edited = true;
             // Keep the just-saved entry SELECTED: saved_index is the upsert match
@@ -1999,6 +2178,9 @@ INT_PTR CALLBACK OpenAiSettingsProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
         return TRUE;
     }
     case WM_DESTROY:
+        // 261128_0001 (core-dialog chrome): release the dark brush set with
+        // the window (a brush must never outlive the dialog that reflected it).
+        OpenAiDarkBrushes().Reset();
         // REQ-052: a detached fetch worker may still be inside its bounded
         // network call when the dialog closes. The worker never touches
         // this state — it owns only its own result value and the hwnd value —
@@ -2318,16 +2500,26 @@ void BuildOpenAiTemplate(TemplateBuilder& tb) {
                I18n::Get(StringId::OpenAiReasoningLabel));
     tb.AddItem(COMBO_LIST, 130, 85, 354, 64, IDC_REASONING_COMBO, COMBO_CLS, L"");
 
+    // 261128_0001 (T14): the OpenAI temperature row — Auto (server default)
+    // vs Custom. The mode combo picks the state; the value edit is enabled
+    // only on Custom; the warning line (reasoning-model caution) shows only
+    // on Custom. Everything below shifted +28 DLU; shell 208 -> 236.
+    tb.AddItem(LBL, 8, 101, 114, 9, IDC_TEMP_LABEL, STATIC_CLS,
+               I18n::Get(StringId::OpenAiSendTemperature));
+    tb.AddItem(COMBO_LIST, 130, 99, 160, 64, IDC_TEMP_MODE, COMBO_CLS, L"");
+    tb.AddItem(EDT | ES_AUTOHSCROLL, 296, 98, 60, 12, IDC_TEMP_VALUE, EDIT_CLS, L"");
+    tb.AddItem(LBL, 8, 113, 476, 9, IDC_TEMP_WARN, STATIC_CLS, L"");
+
     // B1 row 7: the 언어 선언 섹션 (261116_0003 P9c-1b) — the title, ONE
     // multi-select LISTBOX of every OpenAI-capable language (display name),
     // and the fail-open hint line. The hint wraps to at most two lines in
     // every locale (offline-measured; worst ta fills 616 DLU, so the grown
     // 476-DLU static holds it in two lines with room to spare) and two lines
     // fit cy=18.
-    tb.AddItem(LBL, 8, 98, 476, 9, IDC_DECLARE_TITLE, STATIC_CLS,
+    tb.AddItem(LBL, 8, 126, 476, 9, IDC_DECLARE_TITLE, STATIC_CLS,
                I18n::Get(StringId::OpenAiDeclaredTitle));
-    tb.AddItem(LIST, 8, 109, 476, 52, IDC_DECLARE_LIST, LISTBOX_CLS, L"");
-    tb.AddItem(LBL, 8, 164, 476, 18, IDC_DECLARE_HINT, STATIC_CLS,
+    tb.AddItem(LIST, 8, 137, 476, 52, IDC_DECLARE_LIST, LISTBOX_CLS, L"");
+    tb.AddItem(LBL, 8, 192, 476, 18, IDC_DECLARE_HINT, STATIC_CLS,
                I18n::Get(StringId::OpenAiDeclaredHint));
 
     // B1 row 8: the 액션 행. REQ-051 (Symptom D): the [설정 삭제] button owns
@@ -2335,14 +2527,14 @@ void BuildOpenAiTemplate(TemplateBuilder& tb) {
     // its own corner so it cannot be hit by muscle memory aiming at OK.
     // w=142 = the widest locale (ml 134) + 8; OK/Cancel are right-aligned
     // (Cancel w=70 = si 61 + 8; OK keeps 64).
-    tb.AddItem(BTN, 8, 186, 142, 13, IDC_DELETE_BTN, BTN_CLS,
+    tb.AddItem(BTN, 8, 214, 142, 13, IDC_DELETE_BTN, BTN_CLS,
                I18n::Get(StringId::OpenAiDeleteSettings));
     // REQ-050: OK/Cancel are real i18n strings (StringId::DialogOk /
     // DialogCancel), not hardcoded English — the locale tables carry the
     // conventional native button label for each locale.
-    tb.AddItem(BTN | BS_DEFPUSHBUTTON, 346, 186, 64, 13, IDOK, BTN_CLS,
+    tb.AddItem(BTN | BS_DEFPUSHBUTTON, 346, 214, 64, 13, IDOK, BTN_CLS,
                I18n::Get(StringId::DialogOk));
-    tb.AddItem(BTN, 414, 186, 70, 13, IDCANCEL, BTN_CLS,
+    tb.AddItem(BTN, 414, 214, 70, 13, IDCANCEL, BTN_CLS,
                I18n::Get(StringId::DialogCancel));
 }
 
@@ -2386,7 +2578,7 @@ OpenAiSettingsOutcome ShowOpenAiSettingsDialogEx(HWND parent, OpenAiConfig& cfg,
     // combo takes 204 DLU; every other row re-anchors to the new content
     // right edge (484). See BuildOpenAiTemplate for the full measurement
     // trail.
-    tb.Begin(title, 492, 208, /*itemCount=*/20);
+    tb.Begin(title, 492, 236, /*itemCount=*/24);
     BuildOpenAiTemplate(tb);
 
     const INT_PTR rc = ::DialogBoxIndirectParamW(

@@ -3,6 +3,7 @@
 #include "asset_loader.hpp"
 #include "../i18n.hpp"
 #include "../unicode_utils.hpp"
+#include "../bidi_utils.hpp"   // 261128_0001: DirectionForLocale gate for label tracking
 #include "dpi.hpp"
 #include "../translation_progress.hpp"  // 261121_0002 (T4): ShowChunkProgress gate
 #include "theme.hpp"
@@ -435,13 +436,22 @@ void FloatingBadge::ReclampToVisibleMonitors() {
     }
 }
 
-// REQ-R15: physical window size helpers. current_width_/kHeight stay DIP.
+// REQ-R15: physical window size helpers. current_width_/kHeight stay DIP;
+// 261128_0001: the layered window carries the pill plus the 8 DIP shadow halo
+// on every side, so both physical extents add 2*kShadowPadDip to the DIP value.
+// R1-04 (261128_0001 fix round 1): the width axis used to add the halo TWICE
+// — once in needed_width and once here — so the window came out 16 DIP
+// wider than the pill needed and the card sat 8 DIP off-center with an
+// 8-vs-24-DIP asymmetric halo. current_width_ now IS the window DIP width
+// (pill + 2*kShadowPadDip, reserved once in needed_width), so PhysW only
+// scales it; the height axis never double-counted (kHeight is the UNPADDED
+// pill height and PhysH adds the halo exactly once) and stays unchanged.
 int FloatingBadge::PhysW() const {
     return emebalachat::ui::ScaleDipsToPixels(current_width_, dpi_);
 }
 
 int FloatingBadge::PhysH() const {
-    return emebalachat::ui::ScaleDipsToPixels(kHeight, dpi_);
+    return emebalachat::ui::ScaleDipsToPixels(kHeight + 2 * kShadowPadDip, dpi_);
 }
 
 void FloatingBadge::RebindRenderTarget() {
@@ -538,6 +548,14 @@ BadgeZoneLayout FloatingBadge::GetZoneLayout() const {
 // Physical-pixel client x -> the DIP zone planner. WndProc uses it for the
 // press zone, the hover wash and WM_SETCURSOR; the same function is exposed so
 // a caller's zone tooltips cannot drift from the real hit boxes.
+// R1-04/R1-05: the last Render() pass's committed geometry snapshot. A badge
+// that never rendered reports window_dip_width == 0, so a pin cannot pass
+// vacuously on default-constructed zeros.
+BadgeGeometry FloatingBadge::GetGeometry() const {
+    std::lock_guard<std::mutex> lock(data_mutex_);
+    return geometry_;
+}
+
 BadgeZone FloatingBadge::HitTestZone(int client_x) const {
     BadgeZoneLayout layout;
     {
@@ -714,13 +732,18 @@ void FloatingBadge::Render(bool reentry_allowed) {
             &textLayout
         );
         if (textLayout) {
-            // v0.10.4 design sweep (session 261029_0001): +0.3 DIP character
-            // tracking across the whole label — the badge is the brand's most
-            // visible surface and the extra air reads premium rather than
-            // utilitarian. IDWriteTextLayout1 is Win8+; the QI simply fails on
-            // anything older and the label renders untracked (safe no-op).
-            // Metrics are read AFTER the spacing is applied, so the
-            // centering math below and the dynamic pill width stay exact.
+            // 261128_0001: the v0.10.4 sweep COMMENT claimed +0.3 DIP character
+            // tracking but never applied it (dead branch) — the claim is now
+            // real: IDWriteTextLayout1 (Win8+) gets 0.3 DIP lead/trail spacing
+            // over the whole label; the QI simply fails on anything older and
+            // the label renders untracked (safe no-op). Metrics are read AFTER
+            // the spacing is applied, so the centering math below and the
+            // dynamic pill width stay exact. Skipped for the 4 RTL UI locales
+            // (ar/fa/ur/he): extra advance on joining Arabic-script runs can
+            // visually split ligatures, and the badge label there carries the
+            // localized status text.
+            const bool tracking_safe =
+                DirectionForLocale(I18n::GetCurrentLocale()) != TextDirection::RTL;
             if (theme.use_mono_tags) {
                 textLayout->SetFontFamilyName(
                     theme.font_mono,
@@ -732,6 +755,17 @@ void FloatingBadge::Render(bool reentry_allowed) {
 
 
 
+            }
+            if (tracking_safe) {
+                IDWriteTextLayout1* layout1 = nullptr;
+                if (SUCCEEDED(textLayout->QueryInterface(
+                        __uuidof(IDWriteTextLayout1),
+                        reinterpret_cast<void**>(&layout1))) && layout1) {
+                    layout1->SetCharacterSpacing(
+                        0.3f, 0.3f, 0.0f,
+                        DWRITE_TEXT_RANGE{0, static_cast<UINT32>(display_label.size())});
+                    layout1->Release();
+                }
             }
             textLayout->GetMetrics(&metrics);
         }
@@ -801,7 +835,13 @@ void FloatingBadge::Render(bool reentry_allowed) {
         medallionVisualW + gap + textWidth + (has_tag ? tagGap + tagWidth : 0.0f);
     float sidePadding = 18.0f; // pill curvature breathing room on each side
 
-    int needed_width = static_cast<int>(std::ceil(totalContentWidth + (sidePadding * 2.0f)));
+    // 261128_0001: reserve the 8 DIP shadow halo on both sides so the pill
+    // card (inset by kShadowPadDip in the DIB) still fits the content width.
+    // R1-04 (fix round 1): this is the ONE place the width-axis halo is
+    // added — current_width_ (and therefore GetZoneLayout/HitTestZone) is
+    // the full window DIP width; PhysW() scales it without re-padding.
+    int needed_width = static_cast<int>(std::ceil(totalContentWidth + (sidePadding * 2.0f))) +
+                       2 * kShadowPadDip;
     int dynamic_width = (std::max)(180, needed_width);
 
     // If width changed or buffer unallocated, reallocate buffer and resize window
@@ -825,7 +865,7 @@ void FloatingBadge::Render(bool reentry_allowed) {
     // so the ring's outer edge and the label's start are what get balanced.
     float startX = (static_cast<float>(current_width_) - totalContentWidth) / 2.0f;
     float dotCenterX = startX + medallionVisualW * 0.5f;
-    float dotCenterY = static_cast<float>(kHeight) / 2.0f;
+    float dotCenterY = static_cast<float>(kHeight + 2 * kShadowPadDip) / 2.0f;
 
     float textX = startX + medallionVisualW + gap;
     const float tagX = textX + textWidth + tagGap;
@@ -878,9 +918,39 @@ void FloatingBadge::Render(bool reentry_allowed) {
             zone_layout.tag_begin = zone_layout.target_begin + 1;
         }
     }
+    // R1-04 / R1-05 (261128_0001 fix round 1): the vertical anchors are
+    // hoisted ABOVE the publish so the snapshot and the draw pass read the
+    // very same values. The pill band sits at Y = kShadowPadDip with CENTER
+    // paragraph alignment against a kHeight layout band (ink-center =
+    // pad + kHeight/2 = pill center); the chip band centers inside the full
+    // padded window height.
+    const float textY = static_cast<float>(kShadowPadDip);
+    const bool chip_shown = has_tag && tagWidth > 0.0f;
+    const float tag_top =
+        (static_cast<float>(kHeight + 2 * kShadowPadDip) - kTagHeight) * 0.5f;
+
+    BadgeGeometry geometry;
+    geometry.pill_left = static_cast<float>(kShadowPadDip) + 0.5f;
+    geometry.pill_top = static_cast<float>(kShadowPadDip) + 0.5f;
+    geometry.pill_right =
+        static_cast<float>(current_width_) - static_cast<float>(kShadowPadDip) - 0.5f;
+    geometry.pill_bottom =
+        static_cast<float>(kShadowPadDip) + static_cast<float>(kHeight) - 0.5f;
+    geometry.tag_left = chip_shown ? tagX : 0.0f;
+    geometry.tag_top = chip_shown ? tag_top : 0.0f;
+    geometry.tag_right = chip_shown ? tagX + tagWidth : 0.0f;
+    geometry.tag_bottom = chip_shown ? tag_top + kTagHeight : 0.0f;
+    geometry.label_text_top = textY;
+    geometry.tag_text_top = chip_shown ? tag_top : 0.0f;
+    geometry.tag_band_height = chip_shown ? kTagHeight : 0.0f;
+    geometry.window_dip_width = current_width_;
+    geometry.window_dip_height = kHeight + 2 * kShadowPadDip;
+    geometry.shadow_pad_dip = kShadowPadDip;
+    geometry.has_tag = chip_shown;
     {
         std::lock_guard<std::mutex> lock(data_mutex_);
         zone_layout_ = zone_layout;
+        geometry_ = geometry;
     }
 
     // REQ-R15 note: everything above is authored in DIPs; the render target
@@ -892,9 +962,11 @@ void FloatingBadge::Render(bool reentry_allowed) {
     // text_format_ has SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER).
     // When textLayout is created with maxHeight = kHeight (38.0f), DirectWrite
     // automatically centers the text line vertically inside [0, kHeight].
-    // Passing any non-zero Y to DrawTextLayout causes double-centering (pushing
-    // the text downward). Drawing at Y = 0.0f guarantees 100% dead-center alignment!
-    float textY = 0.0f;
+    // 261128_0001: the window is now kHeight + 2*kShadowPadDip tall, so the
+    // layout band must be OFFSET by the top pad (DrawTextLayout at Y =
+    // kShadowPadDip); any offset inside the band would double-center the text.
+    // Drawing at exactly Y = kShadowPadDip keeps the 100% dead-center
+    // alignment (textY hoisted above with the geometry snapshot).
 
     RebindRenderTarget();
     dc_render_target_->BeginDraw();
@@ -904,10 +976,18 @@ void FloatingBadge::Render(bool reentry_allowed) {
     //    a subtle top-to-bottom illumination over the poster navy, matching
     //    the tooltip card / About window family instead of the old generic
     //    obsidian AI-pill gradient.
+    // 261128_0001 (designer-report.md §3): the pill card sits kShadowPadDip
+    // inside the window on every side; DrawElevatedCard's expanding soft
+    // shadow then has a full 8 DIP of transparent DIB to fade into and never
+    // clips at the layered-window edge.
+    // R1-04 (fix round 1): with the halo added once (in needed_width),
+    // current_width_ IS the window DIP width, so the pill card spans
+    // [pad, window - pad] and BOTH halo rings measure exactly
+    // kShadowPadDip — the vertical band [pad, pad + kHeight] inside the
+    // kHeight + 2*pad window, mirrored onto x.
     const D2D1_RECT_F cardRect = D2D1::RectF(
-        0.5f, 0.5f,
-        static_cast<float>(current_width_) - 0.5f,
-        static_cast<float>(kHeight) - 0.5f);
+        geometry.pill_left, geometry.pill_top,
+        geometry.pill_right, geometry.pill_bottom);
     ui::DrawElevatedCard(
         dc_render_target_,
         cardRect,
@@ -915,7 +995,7 @@ void FloatingBadge::Render(bool reentry_allowed) {
         1.0f,
         theme,
         1.0f,
-        0.0f);
+        static_cast<float>(kShadowPadDip));
     if (is_hovered_) {
         ID2D1SolidColorBrush* hoverBorderBrush = nullptr;
         dc_render_target_->CreateSolidColorBrush(
@@ -957,7 +1037,8 @@ void FloatingBadge::Render(bool reentry_allowed) {
                 ui::ColorFromHex(theme.surface_hover, 0.55f), &washBrush);
             if (washBrush) {
                 const float wash_h = 22.0f;
-                const float wash_top = (static_cast<float>(kHeight) - wash_h) * 0.5f;
+                const float wash_top =
+                (static_cast<float>(kHeight + 2 * kShadowPadDip) - wash_h) * 0.5f;
                 const D2D1_ROUNDED_RECT washRr = D2D1::RoundedRect(
                     D2D1::RectF(wash_left, wash_top, wash_right, wash_top + wash_h),
                     4.0f, 4.0f);
@@ -1157,10 +1238,16 @@ void FloatingBadge::Render(bool reentry_allowed) {
     // pill (rounded rect + 1 DIP stroke) so it reads as part of the badge and
     // not as a second widget; hovering it warms the stroke to the theme hover
     // token, the only affordance such a small target can afford.
-    if (has_tag && tagWidth > 0.0f) {
-        const float tag_top = (static_cast<float>(kHeight) - kTagHeight) * 0.5f;
+    if (chip_shown) {
+        // R1-05 (261128_0001 fix round 1): the chip rect and its label come
+        // from the SAME snapshot. Pre-fix the label layout was measured
+        // against a kHeight band and drawn at Y = 0, so CENTER paragraph
+        // alignment ink-centered it at kHeight/2 = 19 DIP - 8 DIP above the
+        // chip center at tag_top + kTagHeight/2 = 27. Drawing a chip-height
+        // band at the chip origin co-centers text and chip.
         const D2D1_ROUNDED_RECT tagRr = D2D1::RoundedRect(
-            D2D1::RectF(tagX, tag_top, tagX + tagWidth, tag_top + kTagHeight),
+            D2D1::RectF(geometry.tag_left, geometry.tag_top,
+                        geometry.tag_right, geometry.tag_bottom),
             kTagRadius, kTagRadius);
         const bool tag_hovered = is_hovered_ && hovered_zone_ == BadgeZone::Tag;
         ID2D1SolidColorBrush* tagFillBrush = nullptr;
@@ -1187,7 +1274,7 @@ void FloatingBadge::Render(bool reentry_allowed) {
                 static_cast<UINT32>(tag_text.size()),
                 code_format_,
                 tagWidth,
-                static_cast<float>(kHeight),
+                geometry.tag_band_height, // R1-05: the CHIP band, not kHeight
                 &tagLayout);
         }
         ID2D1SolidColorBrush* tagTextBrush = nullptr;
@@ -1199,7 +1286,8 @@ void FloatingBadge::Render(bool reentry_allowed) {
             tagLayout->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
             if (tagTextBrush) {
                 dc_render_target_->DrawTextLayout(
-                    D2D1::Point2F(tagX, 0.0f), tagLayout, tagTextBrush);
+                    D2D1::Point2F(geometry.tag_left, geometry.tag_text_top),
+                    tagLayout, tagTextBrush);
             }
         }
         if (tagTextBrush) tagTextBrush->Release();

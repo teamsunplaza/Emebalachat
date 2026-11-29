@@ -7,7 +7,7 @@ cmake_minimum_required(VERSION 3.24)
 # promoted to 0.10.5 on 2026-11-04 (session 261104_0001, see CHANGELOG
 # "v0.10.5"); promoted to 0.10.6 on 2026-11-08 (session 261108_0002, see
 # CHANGELOG "v0.10.6").
-project(Emebalachat VERSION 0.10.10 LANGUAGES C CXX RC)
+project(Emebalachat VERSION 0.10.11 LANGUAGES C CXX RC)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -65,6 +65,10 @@ add_library(Emebalachat_core STATIC
     src/win32_input.cpp
     src/google_translate.cpp
     src/engine.cpp
+    # 261128_0001 (v0.10.11): merge-only writer for the family-shared
+    # engine_client_policy.json chat sampling section (fully wired: startup
+    # sync in main.cpp + the settings-hub apply pre-write sync).
+    src/engine_client_policy_sync.cpp
     # V10F-R1 (261122_0002 fix-list round 1, F-12): the translation coordinator
     # is header-inline (translation_coordinator.hpp, the P2-B/L5-B design); this
     # TU compiles the header's contract/static-assert block standalone (the
@@ -223,6 +227,15 @@ target_link_libraries(Emebalachat_core PUBLIC
     # REQ-050: the gguf-manager Hugging Face add dialog creates a
     # msctls_progress32 progress bar at runtime (InitCommonControlsEx).
     comctl32
+    # 261128_0001 (v0.10.11 chrome foundation): dwmapi = DwmSetWindowAttribute
+    # for src/ui/window_chrome.hpp (immersive dark caption attr 20 + the
+    # Win11-only attrs 33 corner / 34 border / 35 caption / 38 system backdrop,
+    # all fail-soft on Win10). uxtheme = SetWindowTheme ("DarkMode_Explorer"
+    # dialog roots); the private ordinals 135/136 (SetPreferredAppMode /
+    # FlushMenuThemes) are resolved dynamically via GetProcAddress with a
+    # build>=18362 gate inside window_chrome.hpp, so no ordinal import here.
+    dwmapi
+    uxtheme
     d2d1
     dwrite
     dxgi
@@ -292,6 +305,18 @@ add_executable(Emebalachat WIN32
 )
 
 set_target_properties(Emebalachat PROPERTIES OUTPUT_NAME "Emebala_chat")
+
+# 261128_0001 (v0.10.11 chrome foundation): the app manifest ships as an
+# RT_MANIFEST resource compiled from src/app.manifest (the `1 24` line in
+# src/app_icon.rc). CMake's Ninja+MSVC link wrapper (cmake -E vs_link_exe)
+# otherwise appends /MANIFEST:EMBED,ID=1, so link.exe's resource conversion
+# sees TWO manifests with id 1 / lang 0x0409 (the RC-embedded one + its own
+# generated one) and dies with CVTRES CVT1100 "duplicate language: MANIFEST"
+# -> LNK1123. /MANIFEST:NO suppresses the linker-generated manifest and is
+# also detected by vs_link_exe so it stops appending the EMBED flag; the
+# RC-embedded file is then the single manifest (it already carries the
+# assemblyIdentity, asInvoker, PerMonitorV2, and the Win10/11 supportedOS).
+target_link_options(Emebalachat PRIVATE /MANIFEST:NO)
 
 target_link_libraries(Emebalachat PRIVATE
     # REQ-043 (M6 T5): the T1 transitional Emebalachat_engine_core link is
@@ -376,7 +401,10 @@ target_link_libraries(run_tests PRIVATE
 )
 
 if (MSVC)
-    target_compile_options(run_tests PRIVATE /W4 /utf-8 /permissive-)
+    # 261128_0001 (T13): the single-file runner TU (90 .inc includes) hit the
+    # COFF section ceiling (C1128) once the OpenAI-temperature suite joined it;
+    # /bigobj raises the object-file section limit for THIS target only.
+    target_compile_options(run_tests PRIVATE /W4 /utf-8 /permissive- /bigobj)
     if (TARGET llama)
         # P4-B1: same guarded delay-load wiring as the Emebalachat target above.
         set(_eme_delayload_tests

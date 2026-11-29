@@ -1,0 +1,292 @@
+// ---------------------------------------------------------------------------
+// 261128_0001 (v0.10.11 sampling-i18n): the settings-hub sampling / hotkey-
+// capture / active-engine + OpenAI temperature-control StringId suite.
+// Included directly by tests/run_tests.cpp after the harness macros exist.
+// Covers the 18 ids appended at the ENUM TAIL before EnumCount (251 -> 269):
+//   (a) enum adjacency + count: ModelLoadFailedBody + 1 ==
+//       SettingsSamplingSection, SettingsSamplingSyncFailed + 2 == EnumCount
+//       (the fix-r1 hotkey section-header id closes the tail), and
+//       the P5 sentinel moved EnumCount - 39 -> EnumCount - 57 (on to - 58
+//       after that fix-r1 id, to - 62 after the 4 fix-r1-remaining ids, and to
+//       - 63 after the 261128_0001 final-completion save-failure id);
+//   (b) every id resolves non-empty in all 89 authored locales (the explicit
+//       "no missing locale entries" record for THIS batch);
+//   (c) the Korean table carries the AUTHORED KO copy for all 18 (never the
+//       English draft) and the English table matches the authored English;
+//   (d) source wiring: one Get() switch case per id, 88 designators per new
+//       field (the positional English table excepted), and the English
+//       positional table carries all 18 literals with the AUTO chip still its
+//       LAST initializer (the P9b-3 U5 tail pin);
+//   (e) placeholder-token parity: the {..} token set of every id equals the
+//       English set in every locale (all empty today — the check proves no
+//       locale grew a stray brace).
+// Per-locale fill policy (documented 261119 baseline): Korean authored,
+// English authored, the other 87 designated tables carry the English draft
+// verbatim. All fixtures are in-memory strings — no disk, no network, no
+// windows (AGENTS.md §10).
+// ---------------------------------------------------------------------------
+
+void TestSamplingI18n() {
+    std::cout << "[RUN] Testing 261128_0001 sampling-i18n StringIds (18 ids)..."
+              << std::endl;
+    const int failures_before = g_failed_count;
+
+    // ---- (a) enum count + tail adjacency + P5 sentinel --------------------
+    volatile int enum_count = static_cast<int>(StringId::EnumCount);
+    TEST_CHECK(enum_count == 275,
+               "sampling-i18n: StringId::EnumCount is 275 (251 + the 18 ids + the 1 "
+               "fix-r1 hotkey section-header id + the 4 fix-r1-remaining ids + the 1 "
+               "261128_0001 final-completion save-failure id)");
+    volatile int ml_body = static_cast<int>(StringId::ModelLoadFailedBody);
+    volatile int first_new = static_cast<int>(StringId::SettingsSamplingSection);
+    volatile int last_new = static_cast<int>(StringId::SettingsSamplingSyncFailed);
+    volatile int hdr_new = static_cast<int>(StringId::SettingsHotkeySectionHeader);
+    volatile int fix_first = static_cast<int>(StringId::ResetDeclaredConfirmBody);
+    volatile int fix_last = static_cast<int>(StringId::HotkeyReapplyFailedBody);
+    volatile int save_new = static_cast<int>(StringId::SettingsSaveFailed);
+    volatile int no_match = static_cast<int>(StringId::LanguageSearchNoMatch);
+    TEST_CHECK(ml_body + 1 == first_new && last_new + 1 == hdr_new &&
+                   hdr_new + 1 == fix_first && fix_last + 1 == save_new &&
+                   save_new + 1 == enum_count && enum_count - 63 == no_match,
+               "sampling-i18n: the 18 ids close the enum tail after "
+               "ModelLoadFailedBody (the fix-r1 hotkey section-header id follows "
+               "them, then the 4 fix-r1-remaining ids, then the 261128_0001 "
+               "final-completion save-failure id closes the tail) and the P5 "
+               "sentinel reads EnumCount - 63 == LanguageSearchNoMatch");
+
+    // ---- the inventory: enum id / struct field / en / ko -------------------
+    static const StringId kIds[] = {
+        StringId::SettingsSamplingSection,
+        StringId::SettingsPresetAccurate,
+        StringId::SettingsPresetNatural,
+        StringId::SettingsPresetCustom,
+        StringId::SettingsPresetBalanced,
+        StringId::SettingsSamplingAppliesLocalGguf,
+        StringId::SettingsSamplingNotApplicableOpenAi,
+        StringId::SettingsSamplingNotApplicableGoogle,
+        StringId::SettingsSamplingGreedyIgnored,
+        StringId::OpenAiSendTemperature,
+        StringId::OpenAiTemperatureAuto,
+        StringId::OpenAiTemperatureReasoningWarning,
+        StringId::SettingsHotkeyCapturePrompt,
+        StringId::SettingsHotkeyCaptureSuccess,
+        StringId::SettingsHotkeyCaptureInvalid,
+        StringId::SettingsActiveEngine,
+        StringId::SettingsResetConfirmBody,
+        StringId::SettingsSamplingSyncFailed,
+    };
+    static const char* kNames[] = {
+        "SettingsSamplingSection",
+        "SettingsPresetAccurate",
+        "SettingsPresetNatural",
+        "SettingsPresetCustom",
+        "SettingsPresetBalanced",
+        "SettingsSamplingAppliesLocalGguf",
+        "SettingsSamplingNotApplicableOpenAi",
+        "SettingsSamplingNotApplicableGoogle",
+        "SettingsSamplingGreedyIgnored",
+        "OpenAiSendTemperature",
+        "OpenAiTemperatureAuto",
+        "OpenAiTemperatureReasoningWarning",
+        "SettingsHotkeyCapturePrompt",
+        "SettingsHotkeyCaptureSuccess",
+        "SettingsHotkeyCaptureInvalid",
+        "SettingsActiveEngine",
+        "SettingsResetConfirmBody",
+        "SettingsSamplingSyncFailed",
+    };
+    static const char* kFields[] = {
+        "settings_sampling_section",
+        "settings_preset_accurate",
+        "settings_preset_natural",
+        "settings_preset_custom",
+        "settings_preset_balanced",
+        "settings_sampling_applies_local_gguf",
+        "settings_sampling_not_applicable_openai",
+        "settings_sampling_not_applicable_google",
+        "settings_sampling_greedy_ignored",
+        "openai_send_temperature",
+        "openai_temperature_auto",
+        "openai_temperature_reasoning_warning",
+        "settings_hotkey_capture_prompt",
+        "settings_hotkey_capture_success",
+        "settings_hotkey_capture_invalid",
+        "settings_active_engine",
+        "settings_reset_confirm_body",
+        "settings_sampling_sync_failed",
+    };
+    static const wchar_t* kEn[] = {
+        L"Sampling",
+        L"Accurate (default)",
+        L"Natural (Hy-MT)",
+        L"Custom",
+        L"Balanced (user GGUF)",
+        L"Applies to local/GGUF engines right away",
+        L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
+        L"Not applied on the Google engine (server default is used)",
+        L"Temperature 0: top_p/top_k are ignored",
+        L"Send temperature",
+        L"Auto (server default)",
+        L"Reasoning models (o1, gpt-5, …) may reject a temperature request",
+        L"Press a key combination, then Enter · Esc cancels",
+        L"Hotkey saved",
+        L"A main key is required after the modifiers",
+        L"Active engine",
+        L"UI language, translation pairs, drag pins, and theme will reset to defaults. Continue?",
+        L"Could not save the sampling settings to the engine policy file",
+    };
+    static const wchar_t* kKo[] = {
+        L"샘플링",
+        L"정확·일관 (기본값)",
+        L"자연 (Hy-MT 권장)",
+        L"사용자 지정",
+        L"균형 (사용자 GGUF)",
+        L"로컬/GGUF 엔진에 즉시 적용됩니다",
+        L"OpenAI 엔진에는 적용되지 않습니다 (temperature는 OpenAI 설정에서 지정)",
+        L"Google 엔진에는 적용되지 않습니다 (서버 기본값 사용)",
+        L"온도 0: top_p/top_k는 무시됩니다",
+        L"온도 전송",
+        L"자동 (서버 기본값)",
+        L"추론 모델(o1, gpt-5 등)은 온도 요청을 거부할 수 있습니다",
+        L"키 조합을 누른뒤 Enter · Esc 취소",
+        L"단축키가 저장되었습니다",
+        L"수식어 뒤에 메인 키가 필요합니다",
+        L"현재 엔진",
+        L"UI 언어, 번역 언어쌍, 드래그 고정, 테마가 기본값으로 재설정됩니다. 계속할까요?",
+        L"샘플링 설정을 엔진 정책 파일에 저장하지 못했습니다",
+    };
+    static_assert(std::size(kIds) == 18, "sampling-i18n: exactly 18 new ids");
+    static_assert(std::size(kNames) == 18 && std::size(kFields) == 18 &&
+                      std::size(kEn) == 18 && std::size(kKo) == 18,
+                  "sampling-i18n: the four parallel inventories agree");
+
+    const UiLocale initial = I18n::GetCurrentLocale();
+    const auto& locales = GetSupportedUiLocales();
+    TEST_CHECK(static_cast<int>(locales.size()) == AuthoredUiLocaleCount(),
+               "sampling-i18n: the selector holds exactly the authored mapping rows");
+
+    // ---- (c-English) the English table matches the authored English --------
+    I18n::SetLocale(UiLocale::English);
+    int en_mismatch = 0;
+    for (std::size_t i = 0; i < std::size(kIds); ++i) {
+        if (I18n::Get(kIds[i]) != kEn[i]) ++en_mismatch;
+    }
+    TEST_CHECK(en_mismatch == 0,
+               "sampling-i18n: the English table matches the authored English "
+               "for all 18 ids");
+
+    // ---- (b) + (c-Korean) + (e): per-locale sweep --------------------------
+    const auto tokens_of = [](const std::wstring& s) {
+        std::vector<std::wstring> out;
+        for (std::size_t p = s.find(L'{'); p != std::wstring::npos;
+             p = s.find(L'{', p + 1)) {
+            const std::size_t q = s.find(L'}', p);
+            if (q == std::wstring::npos) break;
+            out.push_back(s.substr(p, q - p + 1));
+        }
+        return out;
+    };
+    int non_empty = 0;
+    int token_mismatch = 0;
+    const std::size_t total = locales.size() * std::size(kIds);
+    for (const UiLocaleEntry& entry : locales) {
+        I18n::SetLocale(entry.locale);
+        for (std::size_t i = 0; i < std::size(kIds); ++i) {
+            const std::wstring value = I18n::Get(kIds[i]);
+            if (!value.empty()) ++non_empty;
+            if (tokens_of(value) != tokens_of(kEn[i])) ++token_mismatch;
+        }
+    }
+    TEST_CHECK(non_empty == static_cast<int>(total),
+               "sampling-i18n: all 18 ids resolve non-empty in every authored "
+               "locale (no missing locale entries)");
+    TEST_CHECK(token_mismatch == 0,
+               "sampling-i18n: every locale keeps the English {..} token set "
+               "for all 18 ids (no stray braces)");
+
+    I18n::SetLocale(UiLocale::Korean);
+    int ko_mismatch = 0;
+    for (std::size_t i = 0; i < std::size(kIds); ++i) {
+        if (I18n::Get(kIds[i]) != kKo[i]) ++ko_mismatch;
+    }
+    TEST_CHECK(ko_mismatch == 0,
+               "sampling-i18n: the Korean table carries the authored KO copy "
+               "for all 18 ids (never the English draft)");
+    I18n::SetLocale(initial); // suite-state hygiene
+
+    // ---- (d) source wiring -------------------------------------------------
+    std::string src;
+    if (!ReadRepoSrc(L"src\\i18n.cpp", src)) {
+        TEST_CHECK(false, "sampling-i18n: src\\i18n.cpp must be readable");
+    } else {
+        // One Get() switch case per id, mapping to the struct member.
+        int case_ok = 0;
+        for (std::size_t i = 0; i < std::size(kIds); ++i) {
+            const std::string head = "case StringId::" + std::string(kNames[i]) + ":";
+            const std::size_t at = src.find(head);
+            if (at != std::string::npos &&
+                src.find("return s." + std::string(kFields[i]) + ";", at) <
+                    src.find('\n', at)) {
+                ++case_ok;
+            }
+        }
+        TEST_CHECK(case_ok == static_cast<int>(std::size(kIds)),
+                   "sampling-i18n: the Get() switch carries one member-mapping "
+                   "case per new id");
+
+        // 88 designators per new field (the positional English table excepted).
+        const std::size_t expected_designators =
+            static_cast<std::size_t>(AuthoredUiLocaleCount() - 1);
+        int designator_ok = 0;
+        for (std::size_t i = 0; i < std::size(kFields); ++i) {
+            const std::string needle = "    ." + std::string(kFields[i]) + " = ";
+            std::size_t count = 0;
+            for (std::size_t at = src.find(needle); at != std::string::npos;
+                 at = src.find(needle, at + 1)) {
+                ++count;
+            }
+            if (count == expected_designators) ++designator_ok;
+        }
+        TEST_CHECK(designator_ok == static_cast<int>(std::size(kFields)),
+                   "sampling-i18n: every new field is designated in all 88 "
+                   "designated tables (no locale inherits the default)");
+
+        // The English positional table ends with: my last literal, then the
+        // 4 fix-r1-remaining literals (inserted ahead of the AUTO chip by
+        // that unit), then the AUTO chip literal, then "};" — proving all
+        // 18 literals landed AND the AUTO chip stayed this table's LAST
+        // initializer (P9b-3 U5).
+        const std::string en_tail =
+            "    L\"Could not save the sampling settings to the engine policy "
+            "file\",\n"
+            "    // 261128_0001 fix-r1-remaining (R1-22 N2/N3 + R1-13): slots 269-272 -\n"
+            "    // the two destructive confirm bodies + the hotkey re-apply failure pair\n"
+            "    // (positional, same MSVC C7556 rule as every other tail block; the AUTO\n"
+            "    // chip stays this table's LAST initializer per the P9b-3 U5 tail pin).\n"
+            "    L\"The declared supported-language list will be reset, and all languages will be shown as supported. Continue?\",\n"
+            "    L\"The selected language will be removed from My languages. Its support-check result is deleted with it and cannot be undone. Continue?\",\n"
+            "    L\"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).\",\n"
+            "    L\"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).\",\n"
+            "    // 261128_0001 final-completion (R2-15 caption; R2-17 narrowed\n"
+            "    // the wording, same slot): the config save-failure\n"
+            "    // caption (positional, same MSVC C7556 rule as every other tail block; the\n"
+            "    // AUTO chip stays this table's LAST initializer per the P9b-3 U5 tail pin).\n"
+            "    L\"Some settings were not saved, and some changes may already be active in the current run\",\n"
+            "    L\"Auto - local for supported languages, cloud for the rest\",\n"
+            "};";
+        TEST_CHECK(src.find(en_tail) != std::string::npos,
+                   "sampling-i18n: the English positional table carries the 18 "
+                   "new literals with the AUTO chip still its last initializer "
+                   "(the final-completion save-failure literal sits between the "
+                   "fix-r1-remaining run and the AUTO chip)");
+    }
+
+    if (g_failed_count == failures_before) {
+        std::cout << "[PASS] 261128_0001 sampling-i18n StringIds completed."
+                  << std::endl;
+    } else {
+        std::cout << "[FAIL] 261128_0001 sampling-i18n StringIds: "
+                  << (g_failed_count - failures_before) << " check(s) failed."
+                  << std::endl;
+    }
+}

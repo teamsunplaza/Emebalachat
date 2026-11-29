@@ -163,6 +163,28 @@ OpenAiComboSelection PlanOpenAiComboSelection(
     const std::vector<std::pair<int, std::string>>& items,
     const std::string& target);
 
+// 261128_0001 (T14 openai-ui-router): the OpenAI temperature control's pure
+// form model + the profile/config bridges. Auto (server default) is
+// send=false (the request omits "temperature" entirely); Custom is send=true
+// with the value clamped into [0,2] by ClampOpenAiClientTemperature on every
+// apply. Headless-testable: the dialog proc only reads/writes controls
+// around these helpers, so the suite roundtrips profile <-> form without a
+// window (profile roundtrip/refill is a stated T14 proof).
+struct OpenAiTemperatureForm {
+    bool send = false;  // false = Auto (server default): no "temperature" key
+    float value = 0.2f; // the Custom value; clamped [0,2] on apply
+};
+OpenAiTemperatureForm TemperatureFormFromProfile(const OpenAiProfile& profile);
+void ApplyTemperatureFormToProfile(OpenAiProfile& profile,
+                                   const OpenAiTemperatureForm& form);
+OpenAiTemperatureForm TemperatureFormFromConfig(const OpenAiConfig& cfg);
+void ApplyTemperatureFormToConfig(OpenAiConfig& cfg,
+                                  const OpenAiTemperatureForm& form);
+// Parses the value edit: empty / unparseable / non-finite -> the 0.2 default
+// (the T13 load-choke posture), otherwise clamped into [0,2].
+float ParseOpenAiTemperatureField(std::wstring_view text);
+std::wstring FormatOpenAiTemperatureField(float value);
+
 // REQ-051 (Symptom D): clears EXACTLY the five persisted OpenAI settings
 // fields — base_url, model, api_key_dpapi, api_key_sha256 (the DPAPI/digest
 // pair is wiped TOGETHER so a half-cleared pair can never reach the refuse-

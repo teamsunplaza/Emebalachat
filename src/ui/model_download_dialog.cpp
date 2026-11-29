@@ -6,6 +6,8 @@
 #include "../update_checker.hpp"
 #include "dwrite_helpers.hpp" // IsPointInRect not needed; included for house parity
 #include "openai_settings_window.hpp" // TemplateBuilder (proven DLGTEMPLATE contract)
+#include "theme.hpp"                  // 261128_0001 (remaining-dialog chrome): active theme tokens
+#include "window_chrome.hpp"          // 261128_0001: shared fail-soft dark dialog chrome
 
 #include <atomic>
 #include <string>
@@ -87,6 +89,31 @@ std::wstring MdReplace(std::wstring text, std::wstring_view token, std::wstring_
     return text;
 }
 
+// ---- 261128_0001 (remaining-dialog chrome): shared fail-soft dark dialog
+// chrome (window_chrome.hpp). The download modal owns ONE brush holder
+// released on WM_DESTROY. ThemeTokens carry 0xRRGGBB; GDI wants 0xBBGGRR.
+COLORREF MdGdiColor(UINT32 rgb) {
+    return static_cast<COLORREF>(((rgb & 0xFF0000) >> 16) |
+                                 (rgb & 0x00FF00) |
+                                 ((rgb & 0x0000FF) << 16));
+}
+
+ui::chrome::DarkDialogBrushes& MdDarkBrushes() {
+    static ui::chrome::DarkDialogBrushes brushes;
+    return brushes;
+}
+
+void ApplyMdChrome(HWND dlg) {
+    const ui::ThemeTokens& t = ui::GetActiveTheme();
+    MdDarkBrushes().SetColors(MdGdiColor(t.surface_card),
+                              MdGdiColor(t.surface_elevated),
+                              MdGdiColor(t.text_primary),
+                              MdGdiColor(t.text_secondary));
+    ui::chrome::ApplyDialogDarkChrome(dlg, MdGdiColor(t.surface_canvas),
+                                      MdGdiColor(t.border_outer));
+    ui::chrome::ApplyDarkExplorerThemeTree(dlg);
+}
+
 // V10F/BUG-10 (Option A+B): the ONE cancel route for Esc (IDCANCEL), the
 // title-bar [X] (WM_CLOSE) and [Later]. During the transfer the dialog must
 // NOT close here: FetchAndInstallModel's worker can sit inside a WinHTTP read
@@ -160,6 +187,13 @@ INT_PTR CALLBACK ModelDownloadProc(HWND dlg, UINT msg, WPARAM wParam, LPARAM lPa
             }
             MdApplyVisibility(dlg, MdPhase::Consent, no_space, false);
             ::SetFocus(::GetDlgItem(dlg, no_space ? IDC_MD_LATER : IDC_MD_DOWNLOAD));
+            // 261128_0001 (remaining-dialog chrome): applied LAST in
+            // WM_INITDIALOG (after the disk pre-flight re-texted the body)
+            // so every control, including the msctls_progress32, joins the
+            // DarkMode_Explorer tree walk. The worker thread is spawned
+            // later on IDC_MD_DOWNLOAD and posts value-only messages, so the
+            // chrome never races the V10F/BUG-10 cancel state machine.
+            ApplyMdChrome(dlg);
             return FALSE;
         }
 
@@ -299,15 +333,42 @@ INT_PTR CALLBACK ModelDownloadProc(HWND dlg, UINT msg, WPARAM wParam, LPARAM lPa
             return FALSE;
         }
 
-        case WM_CTLCOLORSTATIC: {
+        case WM_CTLCOLORDLG:
+        case WM_CTLCOLORSTATIC:
+        case WM_CTLCOLORBTN:
+        case WM_CTLCOLOREDIT:
+        case WM_CTLCOLORLISTBOX: {
+            // 261128_0001 (remaining-dialog chrome): the shared dark brush set
+            // (surface_card face, surface_elevated fields, theme text colors)
+            // layered on DarkMode_Explorer — zero owner draw, the controls
+            // stay native (v6 IME/UIA preserved).
             const HDC hdc = reinterpret_cast<HDC>(wParam);
-            const HWND ctl = reinterpret_cast<HWND>(lParam);
-            if (ctl == ::GetDlgItem(dlg, IDC_MD_BODY) && st && st->hash_failed) {
-                ::SetTextColor(hdc, RGB(0xB9, 0x1C, 0x1C)); // #B91C1C (6.4:1 contrast on COLOR_BTNFACE)
-                ::SetBkMode(hdc, TRANSPARENT);
+            HBRUSH brush = MdDarkBrushes().HandleCtlColor(msg, hdc);
+            if (msg == WM_CTLCOLORSTATIC) {
+                // The ONLY red state survives untouched (V10F hash-mismatch
+                // inline notice): the body static keeps its pinned #B91C1C
+                // text over the dark face; every other static takes the
+                // theme's secondary text the HandleCtlColor call just set.
+                const HWND ctl = reinterpret_cast<HWND>(lParam);
+                if (ctl == ::GetDlgItem(dlg, IDC_MD_BODY) && st && st->hash_failed) {
+                    ::SetTextColor(hdc, RGB(0xB9, 0x1C, 0x1C));
+                    ::SetBkMode(hdc, TRANSPARENT);
+                }
             }
-            return reinterpret_cast<INT_PTR>(::GetSysColorBrush(COLOR_BTNFACE));
+            // Fail-soft: when the holder has no brush yet (or the OS gate
+            // refused the whole chrome), keep the historical
+            // COLOR_BTNFACE default so the dialog renders exactly as before.
+            return reinterpret_cast<INT_PTR>(
+                brush != nullptr ? brush : ::GetSysColorBrush(COLOR_BTNFACE));
         }
+
+        case WM_DESTROY:
+            // 261128_0001 (remaining-dialog chrome): release the dark brush
+            // set with the window. Runs on every DialogBox exit arm
+            // (Consent / Result / the V10F/BUG-10 kMdMsgDone close), before
+            // the caller's worker join, and touches no worker state.
+            MdDarkBrushes().Reset();
+            return FALSE;
 
         case WM_CLOSE: {
             // V10F/BUG-10: [X] is the same cancel route — deferred until the
