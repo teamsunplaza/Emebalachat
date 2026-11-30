@@ -325,8 +325,10 @@ void TestHubInteraction() {
                                std::string::npos,
                        "261128 hub-i: every preset EXCEPT Custom is a named "
                        "(locking) preset");
-            TEST_CHECK(hub_cpp.find("SetSamplingQuadReadOnly(dlg, "
-                                    "PresetIsNamedReadOnly(SelectedPreset(dlg)));") !=
+            TEST_CHECK(hub_cpp.find("const bool named_lock = "
+                                    "PresetIsNamedReadOnly(SelectedPreset(dlg));") !=
+                           std::string::npos &&
+                       hub_cpp.find("SetSamplingQuadReadOnly(dlg, named_lock);") !=
                            std::string::npos,
                        "261128 hub-i: the lock follows the LIVE radio state on "
                        "every re-gate (init / preset click / quad edit / engine)");

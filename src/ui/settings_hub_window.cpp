@@ -685,6 +685,23 @@ void SetSamplingQuadReadOnly(HWND dlg, bool read_only) {
     }
 }
 
+// 261201_0001 (settings-live-paint follow-up): top_p/top_k carry an
+// ADDITIONAL greedy lock (temperature == 0) on top of the named-preset lock.
+// Same EM_SETREADONLY mechanism and S9 doctrine as SetSamplingQuadReadOnly -
+// a lock is a read-only state, never EnableWindow (WS_DISABLED stays
+// reserved for the engine-blocked case, whose graytext pair is pinned by the
+// 261129 ncf A-section). Any WM_SETTEXT/EN_CHANGE on the temperature edit
+// re-runs SyncSamplingGates and releases these two the moment the driver
+// leaves 0, so the user is never trapped.
+void SetSamplingQuadTopPkReadOnly(HWND dlg, bool read_only) {
+    const int pair[] = {kIdTopP, kIdTopK};
+    for (int id : pair) {
+        if (HWND edit = ::GetDlgItem(dlg, id)) {
+            ::SendMessageW(edit, EM_SETREADONLY, read_only ? TRUE : FALSE, 0);
+        }
+    }
+}
+
 // Engine + temperature gating for the sampling block. OpenAI/Google disable
 // the quad AND the preset radios (native enabled state - IME/UIA untouched);
 // temperature 0 locks only top_p/top_k while the field itself stays editable
@@ -700,8 +717,10 @@ void SetSamplingQuadReadOnly(HWND dlg, bool read_only) {
 //   * WS_DISABLED  = the ENGINE cannot use these values at all (openai/google
 //                    / no apply-extra seam), rendered by the classic
 //                    graytext face (261129 A-section pins that pair).
-//   * ES_READONLY  = the values are editable in principle but pinned to the
-//                    chosen preset, rendered card+text_dim (>= 4.5:1, T0).
+//   * ES_READONLY  = the values are editable in principle but pinned - to the
+//                    chosen preset, or (261201_0001) to the temperature
+//                    driver's greedy zero - rendered card+text_dim
+//                    (>= 4.5:1, T0), consistent across the whole quad.
 // 261129_0200 fix-r1 (review F-09, comment correction): a read-only EDIT
 // accepts NO input, so typing alone can never release the lock - the release
 // paths are (a) clicking the Custom radio (the explicit "I am editing by
@@ -722,8 +741,18 @@ void SyncSamplingGates(HWND dlg, const HubActions& actions) {
         temperature == 0.0f;
     SetCtrlEnabled(dlg, kIdTemperature, extras && !engine_blocks);
     SetCtrlEnabled(dlg, kIdRepPenalty, extras && !engine_blocks);
-    SetCtrlEnabled(dlg, kIdTopP, extras && !engine_blocks && !greedy);
-    SetCtrlEnabled(dlg, kIdTopK, extras && !engine_blocks && !greedy);
+    // 261201_0001 (settings-live-paint follow-up): greedy (temperature == 0)
+    // LOCKS top_p/top_k through the read-only mechanism, NOT WS_DISABLED.
+    // The values are the preset's own (the Accurate table ships temperature 0,
+    // so the out-of-box hub hit this on every first paint): they stay shown,
+    // legible (card + text_dim, the S9 static look, >= 4.5:1) and CONSISTENT
+    // with the three other quad fields, and the lock releases the moment the
+    // temperature driver moves off 0 (the EN_CHANGE re-gate). WS_DISABLED
+    // stays reserved for the engine-blocked case (openai/google), whose
+    // graytext face pair is pinned by the 261129 ncf A-section - a genuinely
+    // unusable block keeps the honest classic signal.
+    SetCtrlEnabled(dlg, kIdTopP, extras && !engine_blocks);
+    SetCtrlEnabled(dlg, kIdTopK, extras && !engine_blocks);
     const bool presets = extras && !engine_blocks;
     SetCtrlEnabled(dlg, kIdPresetAccurate, presets);
     SetCtrlEnabled(dlg, kIdPresetNatural, presets);
@@ -732,7 +761,11 @@ void SyncSamplingGates(HWND dlg, const HubActions& actions) {
     // The named-preset lock. Only the radio state decides it, so a read-only
     // quad can never be mistaken for an engine-disabled one (the engine case
     // has already set WS_DISABLED above, which wins the rendered face).
-    SetSamplingQuadReadOnly(dlg, PresetIsNamedReadOnly(SelectedPreset(dlg)));
+    // 261201_0001: top_p/top_k carry the greedy lock (temperature 0) on top of
+    // the named-preset lock - see SetSamplingQuadTopPkReadOnly.
+    const bool named_lock = PresetIsNamedReadOnly(SelectedPreset(dlg));
+    SetSamplingQuadReadOnly(dlg, named_lock);
+    SetSamplingQuadTopPkReadOnly(dlg, named_lock || greedy);
     SyncSamplingStatus(dlg);
 }
 
@@ -1043,12 +1076,23 @@ void CreateTabStrip(HWND dlg) {
 // children; the template byte pins stay at 72 items). Visibility is ShowPage's
 // alone - the hosts are created WITHOUT WS_VISIBLE. The rect is the page
 // content band (x 8..412, y 36..284 DLU) through the dialog's own metric.
+// 261201_0001 (settings-live-paint): WS_CLIPSIBLINGS is MANDATORY on the
+// hosts. STATIC carries CS_PARENTDC, so without it each host erases onto the
+// parent dialog's single client surface UNCLIPPED by the sibling controls
+// above it; USER dispatches the paint cycle top-z first, so the bottom-z
+// host paints LAST and its opaque surface_card fill overdraws the entire
+// page band on the SHOWN window (headless WM_PRINT walks were fixed
+// bottom-up in 05a263c, which is why captures were green while the live
+// window was blank). Offscreen probe-verified (docs/261201_0001_session_
+// settings-live-paint/debug-report.md): with the flag, USER clips the host's
+// output against the controls and the band paints; without it, 0 non-card px.
 void CreatePageHosts(HWND dlg) {
     RECT rc{8, 36, 412, 284};
     ::MapDialogRect(dlg, &rc);
     for (std::size_t p = 0; p < kHubPageHostCount; ++p) {
         HWND host = ::CreateWindowExW(
-            0, L"STATIC", L"", SS_NOPREFIX | WS_CHILD, rc.left, rc.top,
+            0, L"STATIC", L"", SS_NOPREFIX | WS_CHILD | WS_CLIPSIBLINGS,
+            rc.left, rc.top,
             rc.right - rc.left, rc.bottom - rc.top, dlg,
             reinterpret_cast<HMENU>(static_cast<INT_PTR>(kHubPageHostIds[p])),
             ::GetModuleHandleW(nullptr), nullptr);

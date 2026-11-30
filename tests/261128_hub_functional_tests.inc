@@ -301,11 +301,12 @@ void TestHubFunctional() {
                    "(HubSamplingStatusId)");
         TEST_CHECK(hub_cpp.find("HubSamplingStatusId(") != std::string::npos,
                    "261128 hub: the status row resolves through HubSamplingStatusId");
-        TEST_CHECK(hub_cpp.find("SetCtrlEnabled(dlg, kIdTopP, extras && "
-                                "!engine_blocks && !greedy);") !=
+        TEST_CHECK(hub_cpp.find("SetSamplingQuadTopPkReadOnly(dlg, "
+                                "named_lock || greedy);") !=
                        std::string::npos,
-                   "261128 hub: temperature 0 locks top_p (and top_k) while "
-                   "openai/google lock the whole quad");
+                   "261128 hub: temperature 0 locks top_p (and top_k) "
+                   "through the read-only lock while openai/google lock "
+                   "the whole quad");
         TEST_CHECK(hub_cpp.find("ApplyPresetToControls") != std::string::npos &&
                        hub_cpp.find("SelectPresetRadio(dlg, kHubPresetCustom);") !=
                            std::string::npos,

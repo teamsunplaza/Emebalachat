@@ -207,6 +207,62 @@ void HubVisSelectTab(HWND dlg, int page) {
     ::SendMessageW(dlg, WM_NOTIFY, 0, reinterpret_cast<LPARAM>(&nm));
 }
 
+// ---- 261201_0001 (settings-live-paint): the LIVE-composite gate ----------
+// HubVisCaptureDialog above exercises the WM_PRINT route, which the app
+// composites bottom-up by construction (EnumChildWindows reversed); the
+// 05a263c regression covered the band on the SHOWN window while every
+// capture stayed green. This helper reads the LIVE surface instead: a
+// GetDC+BitBlt of the dialog's own client DC at a rect (ZERO paint messages -
+// it copies whatever USER composited there), so a test can finally see the
+// first-paint composite a user sees.
+HubVisDib HubVisCaptureLiveRect(HWND dlg, const RECT& rc) {
+    HubVisDib out;
+    out.w = rc.right - rc.left;
+    out.h = rc.bottom - rc.top;
+    if (out.w <= 0 || out.h <= 0) return out;
+    HDC ddc = ::GetDC(dlg);
+    if (ddc == nullptr) return out;
+    HDC mem = ::CreateCompatibleDC(ddc);
+    BITMAPINFO bmi = {};
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = out.w;
+    bmi.bmiHeader.biHeight = -out.h;
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    void* bits = nullptr;
+    HBITMAP dib = ::CreateDIBSection(ddc, &bmi, DIB_RGB_COLORS, &bits, nullptr, 0);
+    if (dib == nullptr || bits == nullptr) {
+        if (dib != nullptr) ::DeleteObject(dib);
+        ::DeleteDC(mem);
+        ::ReleaseDC(dlg, ddc);
+        return out;
+    }
+    HGDIOBJ old = ::SelectObject(mem, dib);
+    ::BitBlt(mem, 0, 0, out.w, out.h, ddc, rc.left, rc.top, SRCCOPY);
+    const DWORD* px = static_cast<const DWORD*>(bits);
+    out.px.assign(px, px + static_cast<size_t>(out.w) * out.h);
+    ::SelectObject(mem, old);
+    ::DeleteObject(dib);
+    ::DeleteDC(mem);
+    ::ReleaseDC(dlg, ddc);
+    out.ok = true;
+    return out;
+}
+
+// Drain the thread queue so queued WM_PAINTs dispatch exactly as they would
+// for a shown window (the live-composite gate shows + pumps, never injects).
+void HubVisPump(int ms) {
+    const DWORD t0 = ::GetTickCount();
+    MSG msg = {};
+    while (::GetTickCount() - t0 < static_cast<DWORD>(ms)) {
+        while (::PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+            ::TranslateMessage(&msg);
+            ::DispatchMessageW(&msg);
+        }
+        ::Sleep(5);
+    }
+}
+
 } // namespace
 
 void TestSettingsHubVisibility() {
@@ -662,6 +718,115 @@ void TestSettingsHubVisibility() {
         }
         HubVisSelectTab(dlg, 0);
         ::DestroyWindow(dlg);
+    }
+
+    // ---- 261201_0001 (settings-live-paint): the LIVE first-paint gate ----
+    // The WM_PRINT route above cannot regress-catch the shown-window bug:
+    // the app composites captures bottom-up by construction, while USER
+    // paints the shown dialog surface dialog-first and children top-z first,
+    // so an unclipped bottom-z opaque host (STATIC == CS_PARENTDC) erased the
+    // whole page band live while every capture stayed green (user screenshots
+    // f_7e0ade8e/f_5c448b28). This block parents a REAL hub to an OFFSCREEN
+    // popup (-32000,-32000: never on any monitor, AGENTS.md §10), shows it,
+    // pumps the queue, and reads the LIVE dialog DC (GetDC+BitBlt, zero paint
+    // messages) at page-control rects: the pixels there must be control
+    // content, not bare surface_card. Offscreen probe calibration: pre-fix
+    // not_card == 0 at every sample; post-fix autosend ~538, band ~41k.
+    {
+        std::string hub_src;
+        TEST_CHECK(ReadRepoSrc(L"src\\ui\\settings_hub_window.cpp", hub_src) &&
+                       hub_src.find("261201_0001 (settings-live-paint)") !=
+                           std::string::npos &&
+                       hub_src.find("SS_NOPREFIX | WS_CHILD | WS_CLIPSIBLINGS") !=
+                           std::string::npos,
+                   "261201_0001: CreatePageHosts creates the hosts with "
+                   "WS_CLIPSIBLINGS (the live overdraw fix)");
+        const DWORD card = ui::GetActiveTheme().surface_card;
+        HWND offscreen = ::CreateWindowExW(
+            0, L"STATIC", L"", WS_POPUP | WS_VISIBLE, -32000, -32000, 1400,
+            1000, nullptr, nullptr, ::GetModuleHandleW(nullptr), nullptr);
+        TEST_CHECK(offscreen != nullptr,
+                   "261201_0001: offscreen parent created (live gate)");
+        HWND live = nullptr;
+        if (offscreen != nullptr) {
+            live = emebalachat::CreateSettingsHubForTest(cfg, runtime,
+                                                         offscreen);
+        }
+        TEST_CHECK(live != nullptr && ::IsWindow(live),
+                   "261201_0001: the real hub is created under the offscreen "
+                   "parent");
+        if (live != nullptr) {
+            ::ShowWindow(live, SW_SHOW);
+            HubVisPump(400);
+
+            const RECT autosend = HubVisControlRect(live, sh::kIdAutoSend);
+            const HubVisDib a = HubVisCaptureLiveRect(live, autosend);
+            const int a_not_card =
+                HubVisCountNotColor(a, RECT{0, 0, a.w, a.h}, card);
+            TEST_CHECK(a.ok && a_not_card >= 100,
+                       "261201_0001 LIVE: the autosend toggle is composited "
+                       "on the shown surface (non-card pixels)");
+
+            const RECT band = HubVisControlRect(live, sh::kIdPageHostGeneral);
+            const HubVisDib b = HubVisCaptureLiveRect(live, band);
+            const int b_not_card =
+                HubVisCountNotColor(b, RECT{0, 0, b.w, b.h}, card);
+            TEST_CHECK(b.ok && b_not_card >= 5000,
+                       "261201_0001 LIVE: the page band carries control "
+                       "content, not the host fill");
+
+            // tab switch rides the production ShowPage path; the newly shown
+            // page must composite too (parent-only invalidate + SW_SHOW marks).
+            HubVisSelectTab(live, 1);
+            HubVisPump(150);
+            const RECT warmup = HubVisControlRect(live, sh::kIdWarmupCombo);
+            const HubVisDib c = HubVisCaptureLiveRect(live, warmup);
+            const int c_not_card =
+                HubVisCountNotColor(c, RECT{0, 0, c.w, c.h}, card);
+            TEST_CHECK(c.ok && c_not_card >= 100,
+                       "261201_0001 LIVE: tab-1 content composites after a "
+                       "real tab switch");
+            HubVisSelectTab(live, 0);
+            HubVisPump(150);
+            const HubVisDib d =
+                HubVisCaptureLiveRect(live, HubVisControlRect(live,
+                                                              sh::kIdAutoSend));
+            const int d_not_card =
+                HubVisCountNotColor(d, RECT{0, 0, d.w, d.h}, card);
+            TEST_CHECK(d.ok && d_not_card >= 100,
+                       "261201_0001 LIVE: tab-0 content composites again "
+                       "after switching back");
+
+            // 261201_0001 quad-face gate (settings-live-paint follow-up):
+            // with the default config (temperature 0 = greedy) and a wired
+            // apply_extra seam, ALL FOUR sampling edits are read-only on
+            // first paint; the greedy pair must render the SAME dark
+            // card-face readonly look as the preset-locked pair - NOT the
+            // classic COLOR_BTNFACE disabled face (pre-fix TopP/TopK read
+            // ~2,900 #F0F0F0 px each on the shown surface).
+            HubVisSelectTab(live, 3);
+            HubVisPump(150);
+            const DWORD btnface = ::GetSysColor(COLOR_BTNFACE) & 0x00FFFFFF;
+            const int quad_ids[] = {sh::kIdTemperature, sh::kIdTopP,
+                                    sh::kIdTopK, sh::kIdRepPenalty};
+            for (int qid : quad_ids) {
+                const HubVisDib q =
+                    HubVisCaptureLiveRect(live, HubVisControlRect(live, qid));
+                const RECT all{0, 0, q.w, q.h};
+                const int area = q.w * q.h;
+                const int light_face =
+                    area - HubVisCountNotColor(q, all, btnface);
+                const int card_face =
+                    area - HubVisCountNotColor(q, all, card);
+                TEST_CHECK(q.ok && light_face < 50 && card_face >= area / 2,
+                           "261201_0001 LIVE: a sampling quad edit renders "
+                           "the dark read-only face on first paint (no "
+                           "classic disabled-white face)");
+            }
+
+            ::DestroyWindow(live);
+        }
+        if (offscreen != nullptr) ::DestroyWindow(offscreen);
     }
     emebalachat::SetHubActions(saved_actions);
 

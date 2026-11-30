@@ -7,8 +7,9 @@
 //   * disabled EDIT text is COLOR_GRAYTEXT-hardwired and measured ~1.2:1
 //     (1.19-1.32 on the three theme cards) on the dark
 //     surface_card/surface_elevated faces
-//     (the user-visible dark-on-dark: the hub's kIdTopP/kIdTopK are WS_DISABLED
-//     at default temperature 0);
+//     (the user-visible dark-on-dark; the hub's genuine WS_DISABLED edits
+//     come from the ENGINE gate - 261201_0001 made the temperature-0 greedy
+//     lock an EM_SETREADONLY state, so this suite drives openai to own one);
 //   * AUTORADIOBUTTON/AUTOCHECKBOX labels/glyphs went black-on-dark under
 //     DarkMode_Explorer (seat-1 measured darkstroke>0 on all 3 themes);
 //   * the closed CBS_DROPDOWNLIST display paired a light face-group with a
@@ -433,6 +434,22 @@ void TestNativeColorFix() {
     TEST_CHECK(dlg != nullptr && ::IsWindow(dlg),
                "261129 ncf: the real hidden hub is created (never shown)");
     if (dlg != nullptr) {
+        // 261201_0001 (settings-live-paint follow-up): the greedy gate no
+        // longer WS_DISABLEs top_p/top_k (the temperature-0 lock is an
+        // EM_SETREADONLY state now), so this suite creates a GENUINELY
+        // disabled edit through the ENGINE gate - select openai in the
+        // active-engine combo (auto/local/google/openai/user_gguf order),
+        // which WS_DISABLEs the whole sampling quad: the case the graytext
+        // pair is designed for.
+        if (HWND engine = ::GetDlgItem(
+                dlg, emebalachat::settings_hub::kIdActiveEngineCombo)) {
+            ::SendMessageW(engine, CB_SETCURSEL, 3, 0);
+            ::SendMessageW(
+                dlg, WM_COMMAND,
+                MAKEWPARAM(emebalachat::settings_hub::kIdActiveEngineCombo,
+                           CBN_SELCHANGE),
+                reinterpret_cast<LPARAM>(engine));
+        }
         struct Row { const char* name; WORD id; int page; bool radioish, disabled_edit, comboish, plain; };
         const Row rows[] = {
             {"radio", emebalachat::settings_hub::kIdThemeFluent, 0, true, false, false, false},
