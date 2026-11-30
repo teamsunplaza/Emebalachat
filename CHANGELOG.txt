@@ -181,6 +181,68 @@ Unit tests: 17,492 checks, 0 failures (final blind-QA run of the
 replacement build; the count is environment-conditional and may vary by a
 few, failures must always be 0).
 
+Same-version replacement (2026-11-30)
+-------------------------------------
+The v0.10.11 installer was replaced in place a second time on 2026-11-30,
+keeping the same version number and the same download link. This
+replacement completes the settings hub work; everything above describes
+the release as a whole.
+
+* Themed settings hub: all four tabs (General, Translation Engine,
+  Languages, Advanced) now paint their native Win32 controls with the
+  active theme through custom dark painting - not a Direct2D rewrite - so
+  no classic light control faces show through. Keyboard navigation (Tab,
+  Enter, Esc), IME-safe hotkey capture and accessibility behavior are
+  preserved.
+* Header text fits in every locale: section headers no longer clip the
+  last glyph (the Korean "디자인 테마" label was cut off at 67 px against a
+  75 px own-font extent and now measures 79 px, clearing its rect by
+  4 px). An automated sweep over 89 locales x 3 themes at 96 and 144 DPI
+  reports zero clipped and zero overlapping headers.
+* Read-only fields are readable: read-only sampling values draw on the
+  card surface with the dim text token (for example #b3a49c on #2b2522),
+  while editable fields keep the elevated surface and primary text;
+  every theme's pair is pinned by the test suite.
+* Theme contrast widened: all three themes (Fluent Craft, Warm Editorial,
+  Refined Monolith) pass the WCAG AA contrast checks against their own
+  surfaces, with per-theme accent fills verified pixel-exact in the suite.
+
+The bundled engine binaries were rebuilt from the same verified engine
+source revision (engine stamp 0.10.11.r20, llama.cpp b12359); their
+source behavior is unchanged, and the bundled model is byte-identical to
+the previous replacement. The product changes in this replacement are in
+the chat application code.
+
+Unit tests: 17,886 checks, 0 failures (measured on the replacement
+build).
+
+Same-version replacement (2026-12-01)
+-------------------------------------
+The v0.10.11 installer was replaced in place again on 2026-12-01,
+keeping the same version number and the same download link. This
+replacement fixes the settings hub's shown-window first paint and one
+related dark-control color inconsistency; everything above describes the
+release as a whole.
+
+* Settings appear immediately when the window opens: page backgrounds
+  are clipped against their sibling controls, so the first paint can no
+  longer erase every label and control over the page band. The settings
+  hub now opens with its content visible instead of a blank themed
+  panel.
+* Sampling fields stay readable at temperature 0: top_p and top_k become
+  read-only instead of disabled and keep the dark card face of the other
+  sampling fields; moving temperature away from 0 releases the lock
+  immediately.
+
+The bundled engine binaries were freshly linked from the same engine
+source revision (engine stamp 0.10.11.r20, llama.cpp b12359); the
+bundled engine staging and model are unchanged, and the product changes
+in this replacement are in the chat application code.
+
+Unit tests: 17,897 checks, 0 failures (final gate run on the released
+tree; the count is environment-conditional and may vary by a few,
+failures must always be 0).
+
 v0.10.10 - 2026-11-24 (rebuild 7)
 ====================
 
