@@ -12,8 +12,14 @@
 #include "../hook.hpp"          // KeyboardHook::ParseHotkey / HotkeySpecToDisplayString
 #include "../unicode_utils.hpp" // ToUtf8 / ToUtf16
 #include "theme.hpp" // ui::SetActiveTheme / GetThemeTokens (the swatch + danger paint)
+#include "dpi.hpp" // 261129_0200 (Proposal B unit 2): ui::WindowDpi /
+                   // ScaleDipsToPixels for the measured layout engine
 #include "window_chrome.hpp" // 261128_0001: shared fail-soft dark dialog chrome
+#include "settings_hub_chrome.hpp" // 261129_0200 (Proposal B unit 3): the
+                                 // hub chrome subclass stack (tab strip /
+                                 // push / toggle / closed-combo paint)
 
+#include <cstdio>  // std::snprintf (the chrome palette theme key)
 #include <cstdlib> // strtod / strtol (C locale is the process default)
 #include <cwchar>  // std::swprintf
 #include <filesystem>
@@ -577,8 +583,21 @@ void RefreshDerivedLabels(HWND dlg, const AppConfig& config) {
     SetCtrlText(dlg, kIdDragPairValue,
                 settings_hub::ComposePairSummary(snap.drag_source_language,
                                                  snap.drag_target_language));
-    SetCtrlText(dlg, kIdUserLangSummary,
-                settings_hub::ComposeUserLanguageSummary(config.user_languages));
+    // 261129_0200 (Proposal B unit 4, S7): an EMPTY user-language list renders
+    // the empty-state hint instead of the blank row the v3 review flagged (a
+    // section header with nothing under it). The decision stays in this window
+    // layer on purpose: ComposeUserLanguageSummary({}) must keep returning ""
+    // (the p3_c3 pure pin, tests/p3_c3_tests.inc:419) so the composer stays a
+    // pure "what is registered" fold and the "what to do when nothing is"
+    // copy stays a UI concern.
+    {
+        std::wstring user_langs =
+            settings_hub::ComposeUserLanguageSummary(config.user_languages);
+        if (user_langs.empty()) {
+            user_langs = I18n::Get(StringId::SettingsUserLangEmpty);
+        }
+        SetCtrlText(dlg, kIdUserLangSummary, user_langs);
+    }
     SetCtrlText(dlg, kIdDeclaredSummary,
                 settings_hub::ComposeDeclaredLanguagesSummary(
                     config.openai_declared_languages));
@@ -637,11 +656,60 @@ void SyncSamplingStatus(HWND dlg) {
                                               g_config_save_failed)));
 }
 
+// The selected preset radio, from the LIVE control state (not the draft): the
+// runtime lock must follow what the user actually sees, exactly like the
+// status row follows the live combo and the live temperature field.
+int SelectedPreset(HWND dlg) {
+    if (IsChecked(dlg, kIdPresetAccurate)) return kHubPresetAccurate;
+    if (IsChecked(dlg, kIdPresetNatural)) return kHubPresetNatural;
+    if (IsChecked(dlg, kIdPresetBalanced)) return kHubPresetBalanced;
+    if (IsChecked(dlg, kIdPresetCustom)) return kHubPresetCustom;
+    // No radio lit (a hand-built draft, or a click that landed outside the
+    // WS_GROUP run): treat it as Custom so the quad stays editable - the
+    // lock must never strand a user whose edits could not be expressed by a
+    // named preset anyway.
+    return kHubPresetCustom;
+}
+
+// 0/1 per the review's rule: every preset EXCEPT Custom pins the four values.
+bool PresetIsNamedReadOnly(int preset) {
+    return preset >= 0 && preset < kHubPresetCount && preset != kHubPresetCustom;
+}
+
+void SetSamplingQuadReadOnly(HWND dlg, bool read_only) {
+    const int quad[] = {kIdTemperature, kIdTopP, kIdTopK, kIdRepPenalty};
+    for (int id : quad) {
+        if (HWND edit = ::GetDlgItem(dlg, id)) {
+            ::SendMessageW(edit, EM_SETREADONLY, read_only ? TRUE : FALSE, 0);
+        }
+    }
+}
+
 // Engine + temperature gating for the sampling block. OpenAI/Google disable
 // the quad AND the preset radios (native enabled state - IME/UIA untouched);
 // temperature 0 locks only top_p/top_k while the field itself stays editable
 // (it is the driver of the lock). Called after every event that can move one
 // of the three inputs: init, quad EN_CHANGE, engine CBN_SELCHANGE, preset fill.
+//
+// 261129_0200 (Proposal B unit 4, S9): NAMED-SELECTION LOCK. When a named
+// preset (Accurate / Natural / Balanced) is the selected radio, the four
+// values ARE that preset's table, so the quad becomes READ-ONLY
+// (EM_SETREADONLY) rather than merely showing numbers the user can silently
+// diverge from. The Custom radio is the explicit "I am editing by hand" slot
+// and releases the lock. Two independent native states, on purpose:
+//   * WS_DISABLED  = the ENGINE cannot use these values at all (openai/google
+//                    / no apply-extra seam), rendered by the classic
+//                    graytext face (261129 A-section pins that pair).
+//   * ES_READONLY  = the values are editable in principle but pinned to the
+//                    chosen preset, rendered card+text_dim (>= 4.5:1, T0).
+// 261129_0200 fix-r1 (review F-09, comment correction): a read-only EDIT
+// accepts NO input, so typing alone can never release the lock - the release
+// paths are (a) clicking the Custom radio (the explicit "I am editing by
+// hand" slot) and (b) a programmatic WM_SETTEXT, which DOES raise EN_CHANGE
+// even on a read-only EDIT (the T3 witness drives exactly that), so an
+// externally-driven value change still flips the selection to Custom. The
+// user is never trapped. EM_SETREADONLY changes no text and no value, so the
+// fail-closed apply/sync arms are untouched.
 void SyncSamplingGates(HWND dlg, const HubActions& actions) {
     const bool extras = static_cast<bool>(actions.apply_extra);
     const int engine_idx = ReadComboIndex(dlg, kIdActiveEngineCombo, 0);
@@ -661,6 +729,10 @@ void SyncSamplingGates(HWND dlg, const HubActions& actions) {
     SetCtrlEnabled(dlg, kIdPresetNatural, presets);
     SetCtrlEnabled(dlg, kIdPresetBalanced, presets);
     SetCtrlEnabled(dlg, kIdPresetCustom, presets);
+    // The named-preset lock. Only the radio state decides it, so a read-only
+    // quad can never be mistaken for an engine-disabled one (the engine case
+    // has already set WS_DISABLED above, which wins the rendered face).
+    SetSamplingQuadReadOnly(dlg, PresetIsNamedReadOnly(SelectedPreset(dlg)));
     SyncSamplingStatus(dlg);
 }
 
@@ -862,12 +934,24 @@ void SyncActionGates(HWND dlg, const HubActions& actions) {
 
 void ShowPage(HWND dlg, int tab) {
     const int active = (tab >= 0 && tab < kHubTabCount) ? tab : 0;
+    // 261129_0200 (Proposal B unit 2, ADR-2): the page backdrop hosts come
+    // first (they sit BEHIND the controls in z-order), then the flat control
+    // set. The trailing InvalidateRect is the S1 acceptance rule: a tab
+    // switch must repaint the whole dialog surface, so any decoration the
+    // previous page owned is erased instead of ghosting over the next one.
+    for (std::size_t p = 0; p < kHubPageHostCount; ++p) {
+        if (HWND host = ::GetDlgItem(dlg, kHubPageHostIds[p])) {
+            ::ShowWindow(host, static_cast<int>(p) == active ? SW_SHOW
+                                                           : SW_HIDE);
+        }
+    }
     for (std::size_t i = 0; i < kHubPageControlCount; ++i) {
         const WORD id = kHubPageControlIds[i];
         if (HWND control = ::GetDlgItem(dlg, id)) {
             ::ShowWindow(control, HubControlTab(id) == active ? SW_SHOW : SW_HIDE);
         }
     }
+    ::InvalidateRect(dlg, nullptr, TRUE);
 }
 
 // The live tab of the runtime strip (-1 when the strip is missing or answers
@@ -948,6 +1032,42 @@ void CreateTabStrip(HWND dlg) {
                        reinterpret_cast<LPARAM>(&item));
     }
     ::SendMessageW(tab, TCM_SETCURSEL, 0, 0);
+}
+
+// 261129_0200 (Proposal B unit 2, ADR-2): the four RUNTIME page backdrop
+// hosts - one opaque card surface per page, created right after the tab
+// strip (so the ApplyHubChrome tree walk below covers them) and pushed to
+// the BOTTOM of the z-order, behind every template control. NO reparenting:
+// the page controls stay direct children of the dialog (IsDialogMessageW tab
+// order walks direct children only; GetDlgItem pins resolve template
+// children; the template byte pins stay at 72 items). Visibility is ShowPage's
+// alone - the hosts are created WITHOUT WS_VISIBLE. The rect is the page
+// content band (x 8..412, y 36..284 DLU) through the dialog's own metric.
+void CreatePageHosts(HWND dlg) {
+    RECT rc{8, 36, 412, 284};
+    ::MapDialogRect(dlg, &rc);
+    for (std::size_t p = 0; p < kHubPageHostCount; ++p) {
+        HWND host = ::CreateWindowExW(
+            0, L"STATIC", L"", SS_NOPREFIX | WS_CHILD, rc.left, rc.top,
+            rc.right - rc.left, rc.bottom - rc.top, dlg,
+            reinterpret_cast<HMENU>(static_cast<INT_PTR>(kHubPageHostIds[p])),
+            ::GetModuleHandleW(nullptr), nullptr);
+        if (host == nullptr) {
+            DIAG_F("UI/SettingsHub/015: page host %zu creation failed (GLE %lu)\n",
+                   p, ::GetLastError());
+            continue;
+        }
+        if (HFONT font = reinterpret_cast<HFONT>(
+                ::SendMessageW(dlg, WM_GETFONT, 0, 0))) {
+            ::SendMessageW(host, WM_SETFONT, reinterpret_cast<WPARAM>(font),
+                           TRUE);
+        }
+        // Behind the controls: every template child was created first, so a
+        // single HWND_BOTTOM pass per host parks the whole host set at the
+        // bottom (mutual host order is irrelevant - only one shows at a time).
+        ::SetWindowPos(host, HWND_BOTTOM, 0, 0, 0, 0,
+                       SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
 }
 
 // 261128_0001 fix round 2 (R2-01): every refusal lands on the page that OWNS
@@ -1131,6 +1251,22 @@ LRESULT CALLBACK HubHotkeyEditSubclass(HWND hwnd, UINT msg, WPARAM wp,
 // keeps its current look (designer §9).
 void ApplyHubChrome(HWND dlg);
 
+// 261129_0200 (Proposal B unit 4/5): the one re-style entry point (typography
+// + chrome + synchronous repaint). Defined next to the chrome helpers below;
+// declared here because PreviewHubTheme sits earlier in the file.
+void RestyleHub(HWND dlg, bool relayout);
+
+// 261129_0200 (Proposal B unit 2): the measured layout engine, defined below;
+// declared here because RestyleHub's relayout leg calls it.
+void ApplyHubMeasuredLayout(HWND dlg);
+
+// 261129_0200 (Proposal B unit 5): set while RestyleHub is applying a re-style.
+// SetWindowTheme makes Windows deliver WM_THEMECHANGED synchronously back to
+// the same window (measured, see the RestyleHub comment), so without this flag
+// the theme-change handler would re-enter the re-style from inside itself.
+// GUI-thread-only, like every other static in this file.
+bool g_restyling_hub = false;
+
 // A theme radio click: live-preview the theme at runtime (never persisted
 // from here) and repaint so the swatch rail + danger chrome follow.
 void PreviewHubTheme(HWND dlg, HubDialogState* st, std::string_view token) {
@@ -1138,10 +1274,14 @@ void PreviewHubTheme(HWND dlg, HubDialogState* st, std::string_view token) {
     ui::SetActiveTheme(apply);
     // 261128_0001 (chrome wiring): the DWM caption/border colors and the
     // CTLCOLOR brush set ride the active tokens, so a preview recolors the
-    // whole chrome at once (InvalidateRect alone would repaint with stale
-    // brushes).
-    ApplyHubChrome(dlg);
-    ::InvalidateRect(dlg, nullptr, TRUE);
+    // whole chrome at once.
+    // 261129_0200 (Proposal B unit 4/5, spec §5.1-1): the header typography,
+    // the chrome and the pixels all move together through RestyleHub, whose
+    // final RedrawWindow(... RDW_UPDATENOW) repaints the dialog AND every child
+    // synchronously. InvalidateRect only marked the dialog dirty, so the
+    // recolor landed whenever the loop next dispatched WM_PAINT - and a
+    // headless capture saw nothing at all.
+    RestyleHub(dlg, /*relayout=*/true);
 }
 
 // Every discard path ([취소] / Esc / the caption X): restore the seed theme
@@ -1175,7 +1315,240 @@ ui::chrome::DarkDialogBrushes& HubDarkBrushes() {
     return brushes;
 }
 
+// 261129_0200 (Proposal B unit 4/5, spec §3.2.6): the six SECTION headers the
+// themed typography applies to - the General theme label, the General hotkey
+// header, the Engines warmup + active-engine labels, the Languages "My
+// languages" header, and the Advanced sampling header. Every one is a
+// LBL|GRP STATIC in the template, so they are exactly the "section" rows and
+// no body label is swept up by accident.
+const WORD kHubHeaderIds[6] = {kIdUiThemeLabel,     kIdHotkeyHeader,
+                               kIdWarmupLabel,      kIdActiveEngineLabel,
+                               kIdUserLangHeader,   kIdSamplingSection};
+
+// 261129_0200 (Proposal B unit 4/5, spec §2.1): the section-header typography
+// holder. The three themes differentiate their headers by size and weight
+// (chrome.header_point_size / header_weight). 261129_0200 fix-r1 (review C8,
+// F-04/F-05): the height is derived from the AUTHORED POINT SIZE at the
+// window's DPI (points * DPI / 72), not from the dialog font's leading-
+// inclusive tmHeight passed as a negative (character) height - the old math
+// rendered the headers ~1 leading factor larger than the 9.5/10/8.5pt ladder
+// and discarded the DPI input. The face is the theme's own font_ui (the
+// token the review found referenced zero times).
+//
+// Lifecycle rules this holder exists to satisfy (spec §5.1-2, verbatim):
+//   * The font is owned HERE, never in HubDialogState - that struct is
+//     copy-assigned at open time, so a raw HFONT member would double-free.
+//     Same function-static-RAII pattern as HubDarkBrushes above and
+//     HubChromeResources in the chrome header.
+//   * Apply() creates the NEW font, selects it onto every header control,
+//     and only THEN deletes the previous one - so the font a control is
+//     using is never the font being freed.
+//   * Reset() first restores the DIALOG font on every header, then frees.
+//   * WM_DESTROY calls Reset() while the controls still exist, before the
+//     chrome subclasses come off (see the WM_DESTROY order).
+class HubHeaderFontSet {
+public:
+    HubHeaderFontSet() = default;
+    HubHeaderFontSet(const HubHeaderFontSet&) = delete;
+    HubHeaderFontSet& operator=(const HubHeaderFontSet&) = delete;
+    ~HubHeaderFontSet() { Release(); }
+
+    // (Re)creates the header font for the active theme at the window's DPI and
+    // selects it onto every header control. Returns the number of controls
+    // that took it (0 = nothing to do or creation failed: the dialog font
+    // stays, which is exactly the pre-fix rendering, so a failure is a
+    // no-op rather than a broken dialog).
+    int Apply(HWND dlg, const ui::ThemeTokens& t) {
+        if (dlg == nullptr) return 0;
+        const UINT dpi = ui::WindowDpi(dlg);
+        // 261129_0200 fix-r1 (review C8, F-04): the authored point size, in
+        // pixels, at the window's DPI. The conversion is the shared pure
+        // helper HubHeaderHeightPx, so the 96/144-DPI + face pin in the layout
+        // suite drives the exact expression this call evaluates (review R2-8:
+        // the round-1 metric had no gate at all).
+        const int height_16 =
+            settings_hub::HubHeaderHeightPx(t.chrome.header_point_size,
+                                            static_cast<int>(dpi));
+        if (height_16 <= 0) return 0;
+        const int weight = t.chrome.header_weight > 0 ? t.chrome.header_weight : FW_SEMIBOLD;
+        HFONT next = ::CreateFontW(
+            -height_16, 0, 0, 0, weight, FALSE, FALSE, FALSE,
+            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+            CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, t.font_ui);
+        if (next == nullptr) return 0;
+        int applied = 0;
+        for (WORD id : kHubHeaderIds) {
+            if (HWND header = ::GetDlgItem(dlg, id)) {
+                ::SendMessageW(header, WM_SETFONT,
+                               reinterpret_cast<WPARAM>(next), FALSE);
+                ++applied;
+            }
+        }
+        // Apply-then-delete: every control already points at `next`, so the old
+        // handle is unreferenced before it is freed.
+        if (font_ != nullptr) ::DeleteObject(font_);
+        font_ = next;
+        return applied;
+    }
+
+    // Restores the dialog font on every header, then frees our handle. Safe to
+    // call repeatedly and safe on a half-initialized dialog.
+    void Reset(HWND dlg) {
+        if (dlg != nullptr && font_ != nullptr) {
+            HFONT dialog_font =
+                reinterpret_cast<HFONT>(::SendMessageW(dlg, WM_GETFONT, 0, 0));
+            for (WORD id : kHubHeaderIds) {
+                if (HWND header = ::GetDlgItem(dlg, id)) {
+                    ::SendMessageW(header, WM_SETFONT,
+                                   reinterpret_cast<WPARAM>(dialog_font), FALSE);
+                }
+            }
+        }
+        Release();
+    }
+
+    HFONT get() const { return font_; }
+
+private:
+    void Release() {
+        if (font_ != nullptr) {
+            ::DeleteObject(font_);
+            font_ = nullptr;
+        }
+    }
+    HFONT font_ = nullptr;
+};
+
+HubHeaderFontSet& HubHeaderFonts() {
+    static HubHeaderFontSet fonts;
+    return fonts;
+}
+
+// 261129_0200 (Proposal B unit 4/5): the ONE re-style entry point. A theme
+// preview, a DPI change, a High Contrast toggle and a WM_THEMECHANGED all move
+// the same three things - the header typography, the chrome palette/tree, and
+// the painted pixels - so they share this function instead of each doing its
+// own partial job (the review's S10 root cause was exactly that kind of drift).
+// The header font is re-applied BEFORE the repaint so the paint and the
+// measured layout both see the final typography.
+//
+// 261129_0200 (Proposal B unit 5, re-entrancy guard): `ApplyHubChrome` ->
+// `ApplyDarkExplorerThemeTree` -> `SetWindowTheme` makes Windows deliver
+// `WM_THEMECHANGED` back to this dialog SYNCHRONOUSLY, from inside the call
+// (measured on Win11 26200: the message arrives before SetWindowTheme returns).
+// The WM_THEMECHANGED branch re-enters this function, so without a guard the
+// chain recurses until the stack overflows (0xC00000FD, deterministic on the
+// first real hub). A nested re-style carries no new state - the outer call is
+// already applying the newest tokens - so it returns immediately. The flag is
+// GUI-thread-only, like every other static in this file, and is restored by an
+// RAII guard so an early return can never strand it set.
+namespace {
+struct HubRestyleGuard {
+    bool& flag;
+    bool previous;
+    explicit HubRestyleGuard(bool& f) : flag(f), previous(f) { flag = true; }
+    ~HubRestyleGuard() { flag = previous; }
+    HubRestyleGuard(const HubRestyleGuard&) = delete;
+    HubRestyleGuard& operator=(const HubRestyleGuard&) = delete;
+};
+} // namespace
+
+void RestyleHub(HWND dlg, bool relayout) {
+    if (g_restyling_hub) {
+        return; // a WM_THEMECHANGED raised by our own re-style; outer owns it
+    }
+    const HubRestyleGuard guard(g_restyling_hub);
+    const ui::ThemeTokens& t = ui::GetActiveTheme();
+    HubHeaderFonts().Apply(dlg, t);
+    ApplyHubChrome(dlg);
+    if (relayout) {
+        // The header font changes a header's extents; anything the measured
+        // layout derives from a header must re-run AFTER the font swap (the
+        // unit-2 handoff note). The dialog font itself is unchanged, so this
+        // only matters for header-driven rows - cheap and always correct.
+        ApplyHubMeasuredLayout(dlg);
+    }
+    ::RedrawWindow(dlg, nullptr, nullptr,
+                   RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN |
+                       RDW_UPDATENOW);
+}
+
+// 261129_0200 (Proposal B unit 3): the palette provider the chrome subclass
+// stack reads at PAINT time is defined at emebalachat::ui::hubchrome scope in
+// SECTION B below (this anonymous namespace cannot open it); the install/
+// remove helpers here are its only hub-side callers.
+
+// Installs/removes the chrome subclass stack over every chrome control (the
+// tab strip, [확인]/[취소], the page push buttons, checks, radios and the two
+// closed combos). Install count MUST equal remove count (the T2 parity gate).
+int InstallHubChrome(HWND dlg) {
+    int installed = 0;
+    if (HWND tab = ::GetDlgItem(dlg, kIdTab)) {
+        installed +=
+            ui::hubchrome::InstallHubChromeControl(tab, kIdResetDefaults) ? 1
+                                                                          : 0;
+    }
+    const WORD footer[] = {IDOK, IDCANCEL};
+    for (WORD id : footer) {
+        if (HWND c = ::GetDlgItem(dlg, id)) {
+            installed +=
+                ui::hubchrome::InstallHubChromeControl(c, kIdResetDefaults)
+                    ? 1
+                    : 0;
+        }
+    }
+    for (std::size_t i = 0; i < kHubPageControlCount; ++i) {
+        if (HWND c = ::GetDlgItem(dlg, kHubPageControlIds[i])) {
+            installed +=
+                ui::hubchrome::InstallHubChromeControl(c, kIdResetDefaults)
+                    ? 1
+                    : 0;
+        }
+    }
+    return installed;
+}
+int RemoveHubChrome(HWND dlg) {
+    int removed = 0;
+    if (HWND tab = ::GetDlgItem(dlg, kIdTab)) {
+        removed += ui::hubchrome::RemoveHubChromeControl(tab) ? 1 : 0;
+    }
+    const WORD footer[] = {IDOK, IDCANCEL};
+    for (WORD id : footer) {
+        if (HWND c = ::GetDlgItem(dlg, id)) {
+            removed += ui::hubchrome::RemoveHubChromeControl(c) ? 1 : 0;
+        }
+    }
+    for (std::size_t i = 0; i < kHubPageControlCount; ++i) {
+        if (HWND c = ::GetDlgItem(dlg, kHubPageControlIds[i])) {
+            removed += ui::hubchrome::RemoveHubChromeControl(c) ? 1 : 0;
+        }
+    }
+    return removed;
+}
+
 void ApplyHubChrome(HWND dlg) {
+    // 261129_0200 (Proposal B unit 5, spec §5.1-3): a system High Contrast
+    // desktop owns EVERY colour decision on this dialog. The chrome subclasses
+    // already hand their pixels back (each proc's first branch delegates), but
+    // the DWM attributes and the DarkMode_Explorer tree are process/window
+    // state that no paint path can undo - so the gate has to be HERE.
+    // 261129_0200 fix-r1 (review C5): a LIVE toggle (the hub open while HC
+    // turns on) must also UNDO the state applied earlier in the session -
+    // revert the dark caption, the explorer tree and the Win11 caption/border
+    // COLOURS (both fail-soft), so the switch lands on system colors end to
+    // end instead of keeping a themed caption/tree/border under the HC
+    // palette.
+    // 261129_0200 fix-r2 (review R2-3): attrs 34/35 are the piece that made
+    // the "system colors end to end" claim false - DWM keeps them across a
+    // repaint and across SetWindowTheme(L""), so the reset is explicit.
+    // Fail-soft by construction: the query answering "not active" keeps the
+    // themed path, so a refused SPI_GETHIGHCONTRAST never blanks the chrome.
+    if (ui::chrome::ShouldUseSystemHighContrastColors()) {
+        ui::chrome::ApplyDarkCaption(dlg, false);
+        ui::chrome::ResetWin11WindowChromeColors(dlg);
+        ui::chrome::RevertDarkExplorerThemeTree(dlg);
+        return;
+    }
     const ui::ThemeTokens& t = ui::GetActiveTheme();
     HubDarkBrushes().SetColors(HubGdiColor(t.surface_card),
                                HubGdiColor(t.surface_elevated),
@@ -1183,6 +1556,12 @@ void ApplyHubChrome(HWND dlg) {
                                HubGdiColor(t.text_secondary));
     ui::chrome::ApplyDialogDarkChrome(dlg, HubGdiColor(t.surface_canvas),
                                       HubGdiColor(t.border_outer));
+    // 261129_0200 (Proposal B unit 3): the per-theme DWM corner rides the
+    // chrome style (Fluent ROUND=2 / Editorial ROUNDSMALL=3 / Monolith
+    // DONOTROUND=1); fail-soft on Win10 per the shared gate.
+    ui::chrome::ApplyWin11WindowChrome(dlg, HubGdiColor(t.surface_canvas),
+                                       HubGdiColor(t.border_outer),
+                                       t.chrome.dwm_corner_preference);
     // DarkMode_Explorer on the root AND every hwnd child (edits, combos, the
     // runtime tab strip) — the designer's "all children" rule.
     ui::chrome::ApplyDarkExplorerThemeTree(dlg);
@@ -1198,11 +1577,61 @@ RECT HubControlRect(HWND dlg, int id) {
     return rc;
 }
 
+// 261129_0200 (Proposal B unit 2): the OWN WS_VISIBLE bit (GWL_STYLE), not
+// IsWindowVisible. The headless suites drive a HIDDEN hub (AGENTS.md §10),
+// where the ancestor-chain answer is always false; the S1/S2 paint guards and
+// the visibility sweep need the control's OWN page state (the same bit
+// spec §5.2 #1 pins).
+bool HubOwnVisible(HWND hwnd) {
+    return hwnd != nullptr &&
+           (::GetWindowLongW(hwnd, GWL_STYLE) & WS_VISIBLE) != 0;
+}
+
+// DLU -> dialog-client px on one axis (MapDialogRect is the dialog-font-aware
+// authority; the horizontal and vertical base units differ, hence the split).
+int HubDluX(HWND dlg, int v) {
+    RECT rc{0, 0, v, 0};
+    ::MapDialogRect(dlg, &rc);
+    return rc.right;
+}
+int HubDluY(HWND dlg, int v) {
+    RECT rc{0, 0, 0, v};
+    ::MapDialogRect(dlg, &rc);
+    return rc.bottom;
+}
+
 // The live theme swatch rail: one miniature chip (canvas/card/elevated bands
 // + an accent stripe) per theme radio, drawn by the DIALOG in its own paint.
 // The radios stay native BS_AUTORADIOBUTTON; the chips are pure decoration
 // (no UIA nodes), sitting in the gutter the narrowed radios freed.
 void DrawThemeSwatchRail(HWND dlg, HDC dc) {
+    // S1 (261129_0200 Proposal B unit 2): the guard coexists with the WM_PAINT
+    // page dispatch - the chips live in the gutters BESIDE the theme radios,
+    // so they may only paint while those radios' own page shows. Reading the
+    // hidden radios' coords on another tab was exactly the S1 ghost.
+    if (!HubOwnVisible(::GetDlgItem(dlg, kIdThemeFluent))) {
+        return;
+    }
+    // 261129_0200 fix-r1 (review C6): the chip stopped painting at rc.right + 4
+    // (which landed on the NEXT radio's glyph) and moved into the reserved
+    // gutter.
+    // 261129_0200 fix-r2 (review R2-4; p3 R3-1 restates the shipped
+    // geometry): the gutter is OUTSIDE this control's client rect, not inside
+    // it. The chip is painted by the PARENT while the radio is a separate
+    // HWND, so a chip drawn inside rc was destroyed by any radio self-repaint
+    // (focus rect, BM_SETCHECK, the subclass's own WS_ERASEBKGND card fill)
+    // with nothing invalidating the parent to restore it. The apply shrinks
+    // each radio by chip_w + gap (HubThemeRailChipGutter) so this painter can
+    // draw the chip in the freed strip: chip.left == rc.right + gap and
+    // chip.right == rc.right + gap + chip_w, i.e. strictly clear of every
+    // child rect (the HubThemeRailChipRect formula; the selected-theme ring
+    // inflates by min(gap, 2) and stays inside the remaining slack). The
+    // caption is measured here with the SAME dialog font the planner
+    // measures, and the fit check keeps painter and planner from drifting
+    // apart.
+    if (ui::chrome::ShouldUseSystemHighContrastColors()) {
+        return; // themed decoration must not fight the HC palette (C5)
+    }
     const ui::ThemeTokens& active = ui::GetActiveTheme();
     static const WORD kThemeRadioIds[3] = {kIdThemeFluent, kIdThemeEditorial,
                                            kIdThemeMonolith};
@@ -1210,14 +1639,50 @@ void DrawThemeSwatchRail(HWND dlg, HDC dc) {
     ::MapDialogRect(dlg, &chip_dlu);
     const int chip_w = chip_dlu.right - chip_dlu.left;
     const int chip_h = chip_dlu.bottom - chip_dlu.top;
+    const UINT dpi = ui::WindowDpi(dlg);
+    // The same metrics the planner feeds HubThemeRailLayoutFor.
+    const int glyph_w = ui::ScaleDipsToPixels(20, dpi);
+    const int gap = ui::ScaleDipsToPixels(4, dpi);
+    HDC mdc = ::GetDC(dlg);
     for (int i = 0; i < 3; ++i) {
         const RECT rc = HubControlRect(dlg, kThemeRadioIds[i]);
         if (rc.right <= rc.left || rc.bottom <= rc.top) continue;
+        // The caption extent in the radio's own (dialog) font.
+        int caption_cx = 0;
+        if (mdc != nullptr) {
+            wchar_t caption[96] = {};
+            ::GetWindowTextW(::GetDlgItem(dlg, kThemeRadioIds[i]), caption, 95);
+            HGDIOBJ old_font = ::SelectObject(
+                mdc, reinterpret_cast<HGDIOBJ>(::SendMessageW(
+                         ::GetDlgItem(dlg, kThemeRadioIds[i]), WM_GETFONT, 0,
+                         0)));
+            SIZE sz{};
+            if (caption[0] != L'\0' &&
+                ::GetTextExtentPoint32W(
+                    mdc, caption,
+                    static_cast<int>(std::char_traits<wchar_t>::length(
+                        caption)),
+                    &sz) != FALSE) {
+                caption_cx = static_cast<int>(sz.cx);
+            }
+            ::SelectObject(mdc, old_font);
+        }
+        // The chip lives in the strip the apply freed on this control's right
+        // edge (one chip plus `gap`), so its left edge is `gap` clear of the
+        // radio's right edge - never under the control, and never on the next
+        // radio's glyph.
+        // Guard: the applied rect must still hold glyph + caption, otherwise
+        // the rail cell was clamped and the freed strip is not really there -
+        // skip the chip rather than spill it onto the neighbour.
+        if (rc.right - rc.left < glyph_w + caption_cx) {
+            continue; // clamped cell: keep the caption, skip the decoration
+        }
+        RECT chip{rc.right + gap,
+                  rc.top + ((rc.bottom - rc.top) - chip_h) / 2,
+                  rc.right + gap + chip_w,
+                  rc.top + ((rc.bottom - rc.top) + chip_h) / 2};
         const ui::ThemeTokens& tokens =
             ui::GetThemeTokens(static_cast<ui::ThemeId>(i));
-        RECT chip{rc.right + 4, rc.top + ((rc.bottom - rc.top) - chip_h) / 2,
-                  rc.right + 4 + chip_w,
-                  rc.top + ((rc.bottom - rc.top) + chip_h) / 2};
         const int band = (chip.right - chip.left + 2) / 3;
         const UINT32 fill_colors[3] = {tokens.surface_canvas, tokens.surface_card,
                                        tokens.surface_elevated};
@@ -1234,16 +1699,20 @@ void DrawThemeSwatchRail(HWND dlg, HDC dc) {
         ::FillRect(dc, &stripe, brush);
         ::DeleteObject(brush);
         if (::IsDlgButtonChecked(dlg, kThemeRadioIds[i]) == BST_CHECKED) {
+            // The selected-theme ring inflates the chip by `ring_pad`, which
+            // must stay inside the freed gap or it would print on the radio.
+            const int ring_pad = gap > 2 ? 2 : gap;
             HPEN pen = ::CreatePen(PS_SOLID, 2, HubGdiColor(active.accent_primary));
             HGDIOBJ old_pen = ::SelectObject(dc, pen);
             HGDIOBJ old_brush = ::SelectObject(dc, ::GetStockObject(HOLLOW_BRUSH));
-            ::RoundRect(dc, chip.left - 2, chip.top - 2, chip.right + 2,
-                        chip.bottom + 2, 3, 3);
+            ::RoundRect(dc, chip.left - ring_pad, chip.top - ring_pad,
+                        chip.right + ring_pad, chip.bottom + ring_pad, 3, 3);
             ::SelectObject(dc, old_brush);
             ::SelectObject(dc, old_pen);
             ::DeleteObject(pen);
         }
     }
+    if (mdc != nullptr) ::ReleaseDC(dlg, mdc);
 }
 
 // Color+shape chrome the native controls cannot express without owner draw:
@@ -1254,7 +1723,11 @@ void DrawCaptureAndDangerChrome(HWND dlg, HDC dc, const HubDialogState* st) {
     const ui::ThemeTokens& tokens = ui::GetActiveTheme();
     if (st != nullptr && st->capture_slot >= 0) {
         RECT rc = HubControlRect(dlg, kHotkeyEditIds[st->capture_slot]);
-        if (rc.right > rc.left) {
+        // The capture ring is General-page chrome: guard on the armed EDIT's
+        // own page state (S1 rule), so a capture left armed can never ring a
+        // hidden edit from another tab.
+        if (rc.right > rc.left &&
+            HubOwnVisible(::GetDlgItem(dlg, kHotkeyEditIds[st->capture_slot]))) {
             ::InflateRect(&rc, 2, 2);
             const UINT32 ring =
                 st->capture_invalid ? tokens.danger_stroke : tokens.accent_primary;
@@ -1267,6 +1740,12 @@ void DrawCaptureAndDangerChrome(HWND dlg, HDC dc, const HubDialogState* st) {
             ::DeleteObject(pen);
         }
     }
+    // S2 (261129_0200): the danger zone is Advanced-page chrome - guard on
+    // the reset button's own page state so the frame + separator can never
+    // ghost onto tabs 0..2.
+    if (!HubOwnVisible(::GetDlgItem(dlg, kIdResetDefaults))) {
+        return;
+    }
     RECT dz = HubControlRect(dlg, kIdResetDefaults);
     if (dz.right > dz.left) {
         ::InflateRect(&dz, 2, 2);
@@ -1276,7 +1755,14 @@ void DrawCaptureAndDangerChrome(HWND dlg, HDC dc, const HubDialogState* st) {
         ::RoundRect(dc, dz.left, dz.top, dz.right, dz.bottom, 4, 4);
         // The separator: position+shape coding above the danger zone, so color
         // is never the only signal (the designer's D1 double defense).
-        HPEN sep_pen = ::CreatePen(PS_SOLID, 1, HubGdiColor(tokens.border_subtle));
+        // S2 fix (261129_0200): border_subtle is an ALPHA pair - GDI ignores
+        // alpha, so the raw token was a pure #FFFFFF line on Fluent. Composite
+        // it over the surface it sits on first (ui::BlendOver, theme.hpp's own
+        // rule for GDI consumers).
+        const COLORREF sep_color = HubGdiColor(ui::BlendOver(
+            tokens.border_subtle, tokens.border_subtle_alpha,
+            tokens.surface_card));
+        HPEN sep_pen = ::CreatePen(PS_SOLID, 1, sep_color);
         ::SelectObject(dc, sep_pen);
         ::MoveToEx(dc, dz.left, dz.top - 3, nullptr);
         ::LineTo(dc, dz.right, dz.top - 3);
@@ -1285,6 +1771,425 @@ void DrawCaptureAndDangerChrome(HWND dlg, HDC dc, const HubDialogState* st) {
         ::DeleteObject(sep_pen);
         ::DeleteObject(pen);
     }
+}
+
+// 261129_0200 (Proposal B unit 2): the parent-painted decoration surface,
+// shared by WM_PAINT and WM_PRINTCLIENT so a headless WM_PRINT capture paints
+// exactly what a shown window paints (the T1 ghost-pixel gate needs the ACTIVE
+// page's chrome and NOTHING from the other pages). The page dispatch reads the
+// hosts' own visibility; the draw functions carry their own control-level
+// guards (the S1/S2 "guard coexistence" rule).
+void PaintHubDecorations(HWND dlg, HDC dc, const HubDialogState* st) {
+    // 261129_0200 fix-r1 (review C5): under a High Contrast desktop every
+    // themed decoration (capture ring, danger frame, swatch rail) must stay
+    // off the surface - the system palette owns those pixels end to end.
+    if (ui::chrome::ShouldUseSystemHighContrastColors()) {
+        return;
+    }
+    const HWND host_general = ::GetDlgItem(dlg, kIdPageHostGeneral);
+    const HWND host_advanced = ::GetDlgItem(dlg, kIdPageHostAdvanced);
+    if (HubOwnVisible(host_general)) {
+        DrawThemeSwatchRail(dlg, dc); // + its own radio guard
+    }
+    if (HubOwnVisible(host_general) || HubOwnVisible(host_advanced)) {
+        DrawCaptureAndDangerChrome(dlg, dc, st); // + its own edit/reset guards
+    }
+}
+
+// One control onto its planned rect (runtime SetWindowPos - the template rows
+// stay byte-identical, ADR-3).
+void HubSetRect(HWND dlg, int id, const HubRect& r) {
+    if (HWND c = ::GetDlgItem(dlg, id)) {
+        ::SetWindowPos(c, nullptr, r.x, r.y, r.w, r.h,
+                       SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+}
+
+// A measured caption pair onto its row (two columns while both captions fit,
+// full-width stack otherwise - rows BELOW must be laid from the returned
+// bottom). Returns the y just below the row.
+int HubApplyPairRow(HWND dlg, int id_a, int id_b, int left_cx, int right_cx,
+                    int top_y, const HubGeneralMetrics& m) {
+    const int row_h = m.line_h + 2 * m.text_pad;
+    const HubRowPairLayout row = HubRowPairLayoutFor(
+        top_y, left_cx, right_cx, m.glyph_pad, m.page_left, m.col_x,
+        m.page_right, row_h, m.row_gap);
+    const HubRect ra{row.x0, row.y0, row.w0, row_h};
+    const HubRect rb{row.x1, row.y1, row.w1, row_h};
+    HubSetRect(dlg, id_a, ra);
+    HubSetRect(dlg, id_b, rb);
+    return row.bottom;
+}
+
+// 261129_0200 (Proposal B unit 2): the measured layout engine - the runtime
+// half of the pure planners in the header. Measure once with the DIALOG's own
+// font (the DS_SETFONT Segoe UI 9pt the template installs; the openai combo
+// precedent), fill HubGeneralMetrics from MapDialogRect anchors +
+// ScaleDipsToPixels paddings at the window's CURRENT DPI, plan through the
+// pure functions, then SetWindowPos every row. Called from WM_INITDIALOG and
+// WM_DPICHANGED - a DPI change re-measures with the rescaled font, so the
+// 89-locale x 96/144-DPI gate describes what the window actually lays out.
+void ApplyHubMeasuredLayout(HWND dlg) {
+    const UINT dpi = ui::WindowDpi(dlg);
+    HDC dc = ::GetDC(dlg);
+    if (dc == nullptr) return;
+    HFONT font = reinterpret_cast<HFONT>(::SendMessageW(dlg, WM_GETFONT, 0, 0));
+    HGDIOBJ old_font = font ? ::SelectObject(dc, font) : nullptr;
+
+    const auto measure_cx = [dc](const std::wstring& text) -> int {
+        if (text.empty()) return 0;
+        SIZE sz{};
+        if (!::GetTextExtentPoint32W(dc, text.c_str(),
+                                     static_cast<int>(text.size()), &sz)) {
+            return 0;
+        }
+        return static_cast<int>(sz.cx);
+    };
+    TEXTMETRICW tm = {};
+    ::GetTextMetricsW(dc, &tm);
+    const int line_h = tm.tmHeight + tm.tmExternalLeading;
+
+    // 261129_0200 fix-r1 (review C8, F-05): the section headers paint in the
+    // themed header font, whose extent can exceed the DIALOG font's line
+    // height. Measure the header font's own line height (when RestyleHub has
+    // created it) so the header controls are sized for the font they
+    // actually render in - the first init pass runs before the font exists
+    // and falls back to the dialog metric; RestyleHub's relayout re-run then
+    // applies the real one.
+    int header_line_h = line_h;
+    if (HFONT header_font = HubHeaderFonts().get()) {
+        HGDIOBJ old_header = ::SelectObject(dc, header_font);
+        TEXTMETRICW htm{};
+        if (::GetTextMetricsW(dc, &htm)) {
+            const int h = htm.tmHeight + htm.tmExternalLeading;
+            if (h > header_line_h) header_line_h = h;
+        }
+        ::SelectObject(dc, old_header);
+    }
+
+    // 261129_0200 debug-fix (blind-qa '디자인 테마' clip, LIVE bug): the
+    // header STRINGS render in the header font too, so a header's WIDTH must
+    // be measured with that font - the dialog-font measure under-sizes the
+    // row (Korean '디자인 테마': 63px dialog font vs 75px header font in a
+    // 67px row -> STATIC clips the tail on a SHOWN window). First init pass
+    // runs before RestyleHub creates the header font (nullptr -> the dialog
+    // font, the old behavior); RestyleHub's relayout re-run then applies the
+    // real one - the same two-pass contract as header_line_h above.
+    const HFONT header_font_for_width = HubHeaderFonts().get();
+    const auto measure_cx_font = [dc](const std::wstring& text,
+                                      HFONT f) -> int {
+        if (text.empty() || f == nullptr) return 0;
+        HGDIOBJ prev = ::SelectObject(dc, f);
+        SIZE sz{};
+        const bool ok = ::GetTextExtentPoint32W(
+                            dc, text.c_str(), static_cast<int>(text.size()),
+                            &sz) != 0;
+        ::SelectObject(dc, prev);
+        return ok ? static_cast<int>(sz.cx) : 0;
+    };
+
+    HubGeneralMetrics m;
+    m.top = HubDluY(dlg, 38);
+    m.page_left = HubDluX(dlg, 8);
+    m.col_x = HubDluX(dlg, 212);
+    m.page_right = HubDluX(dlg, 412);
+    m.page_bottom = HubDluY(dlg, 284);
+    m.rail_x = HubDluX(dlg, 92);
+    m.hotkey_edit_x = HubDluX(dlg, 132);
+    m.line_h = line_h;
+    m.edit_h = HubDluY(dlg, 13);
+    m.toggle_cx[0] = measure_cx(I18n::Get(StringId::MenuAutoSend));
+    m.toggle_cx[1] = measure_cx(I18n::Get(StringId::MenuBackTranslation));
+    m.toggle_cx[2] = measure_cx(I18n::Get(StringId::SettingsLocalContext));
+    m.toggle_cx[3] = measure_cx(I18n::Get(StringId::MenuSoundFeedback));
+    m.toggle_cx[4] = measure_cx(I18n::Get(StringId::MenuShowBadge));
+    m.toggle_cx[5] = measure_cx(I18n::Get(StringId::MenuStartWithWindows));
+    m.toggle_cx[6] = measure_cx(I18n::Get(StringId::SettingsDragToTranslate));
+    m.lang_label_cx = measure_cx(I18n::Get(StringId::MenuUiLanguage));
+    m.lang_value_cx = measure_cx(I18n::Get(StringId::MenuUiLanguageAuto));
+    m.lang_button_cx = measure_cx(I18n::Get(StringId::MenuSearchLangs));
+    m.theme_label_cx =
+        measure_cx_font(I18n::Get(StringId::MenuUiTheme),
+                        header_font_for_width != nullptr ? header_font_for_width
+                                                         : font);
+    m.theme_cx[0] = measure_cx(I18n::Get(StringId::ThemeFluent));
+    m.theme_cx[1] = measure_cx(I18n::Get(StringId::ThemeEditorial));
+    m.theme_cx[2] = measure_cx(I18n::Get(StringId::ThemeMonolith));
+    m.hotkey_label_cx[0] = measure_cx(I18n::Get(StringId::SettingsHotkeyToggle));
+    m.hotkey_label_cx[1] = measure_cx(I18n::Get(StringId::SettingsHotkeyLang));
+    m.hotkey_label_cx[2] = measure_cx(I18n::Get(StringId::SettingsHotkeyMode));
+    m.hotkey_label_cx[3] =
+        measure_cx(I18n::Get(StringId::SettingsHotkeySelection));
+    // The inline-verdict column sizes for the WIDEST verdict string (the
+    // capture prompt lives in the EDIT; only verdicts render in the STATICs).
+    {
+        const int invalid_cx =
+            measure_cx(I18n::Get(StringId::SettingsHotkeyCaptureInvalid));
+        const int success_cx =
+            measure_cx(I18n::Get(StringId::SettingsHotkeyCaptureSuccess));
+        m.verdict_cx = invalid_cx > success_cx ? invalid_cx : success_cx;
+    }
+    m.cheat_cx = measure_cx(I18n::Get(StringId::MenuCheatSheet));
+    m.glyph_pad = ui::ScaleDipsToPixels(20, dpi);
+    m.text_pad = ui::ScaleDipsToPixels(4, dpi);
+    m.gap = ui::ScaleDipsToPixels(4, dpi);
+    m.row_gap = ui::ScaleDipsToPixels(2, dpi);
+    m.group_gap = ui::ScaleDipsToPixels(8, dpi);
+    m.section_gap = ui::ScaleDipsToPixels(8, dpi);
+    m.chip_w = HubDluX(dlg, 16); // DrawThemeSwatchRail's chip metric
+    m.rail_glyph_w = ui::ScaleDipsToPixels(20, dpi);
+    m.hotkey_edit_min_w = HubDluX(dlg, 120);
+
+    // ---- General page: the full measured flow (S3 / S8 / S10) -------------
+    const HubGeneralPageLayout g = HubGeneralPageLayoutFor(m);
+    static const WORD kToggleIds[7] = {
+        kIdAutoSend, kIdBackTranslation, kIdLocalContext, kIdSound, kIdBadge,
+        kIdStartWithWindows, kIdDragToTranslate};
+    // 261129_0200 fix-r1 (review C3): apply the band planner's PER-CELL x/w.
+    // The old loop parked every toggle at page_left at the FULL page width,
+    // so in the two-column plan the later-created sibling of each pair
+    // exactly covered the earlier one (one control of every pair unreachable
+    // by mouse). The band layout is the same function the pure gate sweeps.
+    const int toggle_button_h = m.line_h + 2 * m.text_pad;
+    const HubToggleBandLayout toggle_bands = HubToggleBandLayoutFor(
+        m.toggle_cx, m.glyph_pad, m.page_left, m.col_x, m.page_right, m.top,
+        toggle_button_h, m.row_gap, m.group_gap, 0);
+    for (int i = 0; i < 7; ++i) {
+        if (HWND c = ::GetDlgItem(dlg, kToggleIds[i])) {
+            ::SetWindowPos(c, nullptr, toggle_bands.x[i], toggle_bands.y[i],
+                           toggle_bands.w[i], toggle_button_h,
+                           SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+    }
+    HubSetRect(dlg, kIdUiLanguageLabel, g.lang_label);
+    HubSetRect(dlg, kIdUiLanguageValue, g.lang_value);
+    HubSetRect(dlg, kIdUiLanguageSearch, g.lang_button);
+    // The section headers render in the themed header font (F-05): give them
+    // the header line height even where the flow's rows stay dialog-spaced.
+    {
+        HubRect theme_label = g.theme_label;
+        theme_label.h = header_line_h;
+        HubSetRect(dlg, kIdUiThemeLabel, theme_label);
+    }
+    static const WORD kThemeRadioIds[3] = {kIdThemeFluent, kIdThemeEditorial,
+                                           kIdThemeMonolith};
+    for (int i = 0; i < 3; ++i) {
+        HubSetRect(dlg, kThemeRadioIds[i], g.theme_radios[i]);
+    }
+    {
+        HubRect hotkey_header = g.hotkey_header;
+        hotkey_header.h = header_line_h;
+        HubSetRect(dlg, kIdHotkeyHeader, hotkey_header);
+    }
+    // The headers on the other pages keep their template positions; only
+    // their HEIGHT follows the header font so the enlarged type never clips.
+    for (WORD header_id : {kIdWarmupLabel, kIdActiveEngineLabel,
+                           kIdUserLangHeader, kIdSamplingSection}) {
+        if (HWND c = ::GetDlgItem(dlg, header_id)) {
+            RECT rc{};
+            ::GetWindowRect(c, &rc);
+            ::MapWindowPoints(HWND_DESKTOP, dlg, reinterpret_cast<POINT*>(&rc),
+                              2);
+            ::SetWindowPos(c, nullptr, rc.left, rc.top, rc.right - rc.left,
+                           header_line_h, SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+    }
+    static const WORD kHotkeyLabelIds[4] = {kIdHotkeyToggleLabel,
+                                            kIdHotkeyLangLabel,
+                                            kIdHotkeyModeLabel,
+                                            kIdHotkeySelectionLabel};
+    for (int i = 0; i < 4; ++i) {
+        HubSetRect(dlg, kHotkeyLabelIds[i], g.hotkey_labels[i]);
+        HubSetRect(dlg, kHotkeyEditIds[i], g.hotkey_edits[i]);
+        HubSetRect(dlg, kHotkeyMsgIds[i], g.hotkey_msgs[i]);
+    }
+    HubSetRect(dlg, kIdCheatSheet, g.cheat_button);
+
+    const int row_h = m.line_h + 2 * m.text_pad;
+
+    // ---- Engines page: measured combo widths + compacted action rows (S6/S10)
+    {
+        const int warmup_onuse = measure_cx(I18n::Get(StringId::LoadModeOnUse));
+        const int warmup_pre = measure_cx(I18n::Get(StringId::LoadModeWarmup));
+        const int warmup_cx = warmup_onuse > warmup_pre ? warmup_onuse : warmup_pre;
+        const int engine_labels_cx[5] = {
+            measure_cx(I18n::Get(StringId::LanguageSearchAutoChip)),
+            measure_cx(I18n::Get(StringId::MenuEngineLocal)),
+            measure_cx(I18n::Get(StringId::MenuEngineGoogle)),
+            measure_cx(I18n::Get(StringId::MenuEngineOpenAi)),
+            measure_cx(I18n::Get(StringId::MenuEngineUserGguf))};
+        int engine_cx = 0;
+        for (int i = 0; i < 5; ++i) {
+            if (engine_labels_cx[i] > engine_cx) engine_cx = engine_labels_cx[i];
+        }
+        const int combo_warm = HubFitWidthFor(warmup_cx, m.glyph_pad,
+                                              HubDluX(dlg, 240),
+                                              m.page_right - m.page_left);
+        const int combo_engine = HubFitWidthFor(engine_cx, m.glyph_pad,
+                                                HubDluX(dlg, 240),
+                                                m.page_right - m.page_left);
+        // The two combos keep their template rows (the label/combo/desc stack
+        // is already compact after the 261128 gap fix); widths are measured so
+        // the S10 combo clipping is gone, and the OPENED list gets the same
+        // measured width (the openai dropped-width precedent).
+        if (HWND combo = ::GetDlgItem(dlg, kIdWarmupCombo)) {
+            RECT rc{};
+            ::GetWindowRect(combo, &rc);
+            ::SetWindowPos(combo, nullptr, m.page_left, HubDluY(dlg, 52),
+                           combo_warm, rc.bottom - rc.top,
+                           SWP_NOZORDER | SWP_NOACTIVATE);
+            ::SendMessageW(combo, CB_SETDROPPEDWIDTH,
+                           static_cast<WPARAM>(combo_warm), 0);
+        }
+        if (HWND combo = ::GetDlgItem(dlg, kIdActiveEngineCombo)) {
+            RECT rc{};
+            ::GetWindowRect(combo, &rc);
+            ::SetWindowPos(combo, nullptr, m.page_left, HubDluY(dlg, 110),
+                           combo_engine, rc.bottom - rc.top,
+                           SWP_NOZORDER | SWP_NOACTIVATE);
+            ::SendMessageW(combo, CB_SETDROPPEDWIDTH,
+                           static_cast<WPARAM>(combo_engine), 0);
+        }
+        // The four actions + the declared summary flow from the cloud switch:
+        // measured pair rows (stacking pushes the rows below), then the
+        // summary directly under them (the S6 dead-air reduction).
+        const int openai_cx =
+            measure_cx(I18n::Get(StringId::OpenAiSettingsAction));
+        const int gguf_cx = measure_cx(I18n::Get(StringId::MenuManageGgufModels));
+        // 261129_0200 (Proposal B unit 4): measure the caption the BUTTON renders,
+        // which for these three actions carries an action ellipsis appended at
+        // the template (the source strings stay unellipsized: ModelDlCaption is
+        // also a dialog title, UserLangAddTitle also the add dialog's title).
+        const int dl_cx = measure_cx(I18n::Get(StringId::ModelDlCaption) + L"\u2026");
+        const int reset_decl_cx =
+            measure_cx(I18n::Get(StringId::ResetDeclaredLanguages));
+        int y = HubDluY(dlg, 176);
+        y = HubApplyPairRow(dlg, kIdOpenAi, kIdGgufManager, openai_cx, gguf_cx,
+                            y, m) +
+            m.row_gap;
+        y = HubApplyPairRow(dlg, kIdModelDownload, kIdResetDeclared, dl_cx,
+                            reset_decl_cx, y, m) +
+            m.section_gap;
+        if (HWND summary = ::GetDlgItem(dlg, kIdDeclaredSummary)) {
+            ::SetWindowPos(summary, nullptr, m.page_left, y,
+                           m.page_right - m.page_left, m.line_h,
+                           SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+    }
+
+    // ---- Languages page: pair-row adjacency + measured buttons (S8/S10) ---
+    {
+        const int typing_label_cx = measure_cx(I18n::Get(StringId::MenuTypingGroup));
+        const int drag_label_cx = measure_cx(I18n::Get(StringId::MenuTooltipGroup));
+        const int cue_cx = measure_cx(I18n::Get(StringId::LanguageSearchCue));
+        const int btn_w = HubFitWidthFor(cue_cx, m.text_pad, HubDluX(dlg, 72),
+                                         m.page_right - m.col_x);
+        int y = HubDluY(dlg, 34);
+        // 261129_0200 fix-r1 (review C2): the pair-summary cell is sized from
+        // the label's right edge to the change button's left edge (the span
+        // the planner's gutter reserves), never zero width - the old
+        // pair_value_cx = 0 applied a 0-px rect and hid the configured pair
+        // entirely.
+        // 261129_0200 fix-r2 (review R2-1): the span is authored HERE through
+        // HubPairSummaryLayoutFor - the same pure function the 89-locale gate
+        // sweeps - instead of being re-derived through HubLanguageRowLayoutFor
+        // with the button's LEFT edge as its budget. That call made the
+        // overflow clamp fire on every row (button_x + button_w = btn_x +
+        // btn_w > btn_x, always) and steal exactly btn_w back off the value
+        // cell, leaving a button-width dead gap; a narrow span collapsed to
+        // <= 0, which was the original C2 symptom.
+        const auto pair_row3 = [&](int label_id, int value_id, int btn_id,
+                                   int label_cx, int top_y) {
+            const HubPairSummaryLayout row = HubPairSummaryLayoutFor(
+                m.page_left, m.page_right, label_cx, m.text_pad, m.gap, btn_w,
+                top_y, row_h, m.line_h);
+            HubSetRect(dlg, label_id, row.label);
+            HubSetRect(dlg, value_id, row.value);
+            HubSetRect(dlg, btn_id, row.button);
+            return top_y + row_h;
+        };
+        y = pair_row3(kIdTypingPairLabel, kIdTypingPairValue,
+                      kIdTypingPairChange, typing_label_cx, y);
+        y = pair_row3(kIdDragPairLabel, kIdDragPairValue, kIdDragPairChange,
+                      drag_label_cx, y) +
+            m.section_gap;
+        if (HWND header = ::GetDlgItem(dlg, kIdUserLangHeader)) {
+            // header_line_h (not m.line_h): the section header renders in the
+            // themed header font (review F-05).
+            ::SetWindowPos(header, nullptr, m.page_left, y,
+                           m.page_right - m.page_left, header_line_h,
+                           SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+        y += m.line_h + m.gap;
+        if (HWND summary = ::GetDlgItem(dlg, kIdUserLangSummary)) {
+            ::SetWindowPos(summary, nullptr, m.page_left, y,
+                           m.page_right - m.page_left, 2 * m.line_h,
+                           SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+        y += 2 * m.line_h + m.section_gap;
+        const int add_cx =
+            measure_cx(I18n::Get(StringId::UserLangAddTitle) + L"\u2026");
+        const int manage_cx =
+            measure_cx(I18n::Get(StringId::SettingsUserLangManage));
+        HubApplyPairRow(dlg, kIdUserLangAdd, kIdUserLangManage, add_cx,
+                        manage_cx, y, m);
+    }
+
+    // ---- Advanced page: the action rows only (S6 measured widths) ----------
+    {
+        const int folder_cx = measure_cx(I18n::Get(StringId::OpenConfigFolder));
+        const int update_cx = measure_cx(I18n::Get(StringId::UpdateCheck));
+        const int reset_cx = measure_cx(I18n::Get(StringId::AboutResetButton));
+        int y = HubDluY(dlg, 200);
+        y = HubApplyPairRow(dlg, kIdOpenConfigFolder, kIdCheckUpdates, folder_cx,
+                            update_cx, y, m) +
+            m.section_gap;
+        // The scope sentence + the danger-zone button flow under the pair
+        // (stacking above must never collide with them).
+        if (HWND scope = ::GetDlgItem(dlg, kIdResetScopeLabel)) {
+            ::SetWindowPos(scope, nullptr, m.page_left, y,
+                           m.page_right - m.page_left, 2 * m.line_h,
+                           SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+        y += 2 * m.line_h + m.gap;
+        if (HWND reset = ::GetDlgItem(dlg, kIdResetDefaults)) {
+            const int w = HubFitWidthFor(reset_cx, m.text_pad, HubDluX(dlg, 190),
+                                         (m.page_right - m.page_left) / 2);
+            ::SetWindowPos(reset, nullptr, m.page_left, y, w, row_h,
+                           SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+    }
+
+    // 261129_0200 debug-fix (blind-qa '디자인 테마' clip): the section headers
+    // render in their OWN font (RestyleHub's header font); a template-width or
+    // planner-width header whose own-font extent exceeds its rect clips its
+    // tail on a SHOWN window (STATIC clips at the client rect). Widen any
+    // header that overflows. kIdUiThemeLabel is already planner-sized from
+    // the header-font measure above (this pass then agrees with it, and only
+    // a font/planner drift would move it further); the template-positioned
+    // headers (warmup/active-engine/user-languages/sampling) only had their
+    // HEIGHT header-adjusted before this fix, so they are the real
+    // beneficiaries.
+    for (WORD header_id : kHubHeaderIds) {
+        HWND header = ::GetDlgItem(dlg, header_id);
+        if (header == nullptr) continue;
+        wchar_t text[128] = {};
+        ::GetWindowTextW(header, text, 127);
+        if (text[0] == L'\0') continue;
+        const HFONT f =
+            reinterpret_cast<HFONT>(::SendMessageW(header, WM_GETFONT, 0, 0));
+        const int need_cx = measure_cx_font(text, f) + m.text_pad;
+        RECT rc{};
+        ::GetWindowRect(header, &rc);
+        ::MapWindowPoints(HWND_DESKTOP, dlg, reinterpret_cast<POINT*>(&rc), 2);
+        if (need_cx > rc.right - rc.left) {
+            ::SetWindowPos(header, nullptr, rc.left, rc.top, need_cx,
+                           rc.bottom - rc.top, SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+    }
+
+    if (old_font) ::SelectObject(dc, old_font);
+    ::ReleaseDC(dlg, dc);
 }
 
 void OpenConfigFolder(HWND dlg) {
@@ -1605,6 +2510,10 @@ INT_PTR CALLBACK SettingsHubDialogProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         }
 
         CreateTabStrip(dlg);
+        // 261129_0200 (Proposal B unit 2, ADR-2): the four page backdrop
+        // hosts, right after the strip so the ApplyHubChrome tree walk below
+        // covers them.
+        CreatePageHosts(dlg);
         SyncControlsFromDraft(dlg, st->seed);
         for (int i = 0; i < 4; ++i) {
             st->hotkey_last_valid[i] = st->seed.hotkey[i].canonical;
@@ -1621,6 +2530,10 @@ INT_PTR CALLBACK SettingsHubDialogProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         }
         st->theme_preview.seed = st->seed.ui_theme;
         ShowPage(dlg, 0);
+        // 261129_0200 (Proposal B unit 2): the measured layout engine runs
+        // after the controls exist and ShowPage owns visibility - it only
+        // moves/sizes rows (ADR-3, template bytes untouched).
+        ApplyHubMeasuredLayout(dlg);
         SyncActionGates(dlg, st->actions);
         // 261128_0001: AFTER SyncActionGates - this stacks the engine/temperature
         // sampling gates (openai/google disable the quad, temperature 0 locks
@@ -1633,6 +2546,16 @@ INT_PTR CALLBACK SettingsHubDialogProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         // tab strip is inside the DarkMode_Explorer walk; fail-soft on
         // pre-1903 builds (current look preserved, designer §9).
         ApplyHubChrome(dlg);
+        // 261129_0200 (Proposal B unit 4/5): the themed section-header
+        // typography (chrome.header_*), applied AFTER the first measured
+        // layout so the layout engine still measures the DIALOG font it was
+        // written against, and its own re-run below picks up any header-driven
+        // row.
+        RestyleHub(dlg, /*relayout=*/true);
+        // 261129_0200 (Proposal B unit 3): the chrome subclass stack takes
+        // pixel ownership of the tab strip / push / toggle / closed-combo
+        // controls (install count == remove count; the WM_DESTROY mirror).
+        InstallHubChrome(dlg);
         return TRUE;
     }
     case WM_NOTIFY: {
@@ -1690,6 +2613,16 @@ INT_PTR CALLBACK SettingsHubDialogProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         // 261128_0001: a preset radio fills the four edits from its shipped
         // table (custom keeps them) and re-gates - temperature may have moved
         // off (or onto) zero.
+        // 261129_0200 (Proposal B unit 4, S9): the radio set is written
+        // EXPLICITLY through SelectPresetRadio before the re-gate. Relying on
+        // the button class to auto-uncheck its WS_GROUP siblings left the
+        // previous (named) radio checked alongside Custom, so SelectedPreset
+        // kept answering the named preset and the read-only lock never
+        // released - the exact "stuck in a preset" trap the lock exists to
+        // avoid. SelectPresetRadio is the file's documented single transition
+        // point ("every transition goes through this one function"), and
+        // ApplyPresetToControls returns early for Custom, so without this call
+        // a Custom click changed nothing at all.
         case kIdPresetAccurate:
         case kIdPresetNatural:
         case kIdPresetBalanced:
@@ -1699,6 +2632,7 @@ INT_PTR CALLBACK SettingsHubDialogProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
                                    : id == kIdPresetNatural  ? kHubPresetNatural
                                    : id == kIdPresetBalanced ? kHubPresetBalanced
                                                              : kHubPresetCustom;
+                SelectPresetRadio(dlg, preset);
                 ApplyPresetToControls(dlg, preset);
                 SyncSamplingGates(dlg, st->actions);
                 return TRUE;
@@ -1870,6 +2804,35 @@ INT_PTR CALLBACK SettingsHubDialogProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         // 261128_0001: the shared dark brush set (surface_card face,
         // surface_elevated fields, theme text colors) layered on
         // DarkMode_Explorer — zero owner draw, the controls stay native.
+        // 261129_0200 (Proposal B unit 5, spec §5.1-3): on a High Contrast
+        // desktop the themed faces would fight the user's palette, so answer
+        // FALSE and let the system colors through. The subclasses already
+        // delegate their own pixels; this is the un-subclassed remainder
+        // (labels, edits, page hosts).
+        if (ui::chrome::ShouldUseSystemHighContrastColors()) {
+            return FALSE;
+        }
+        // 261129_0200 debug-fix (spec S9, architect-report §156): a READ-ONLY
+        // EDIT (the sampling preset lock, EM_SETREADONLY) renders as the
+        // spec's static look - card face + text_dim via the STATIC colors -
+        // so the pinned quad is visually distinct from an editable field
+        // (surface_elevated face + text_primary). text_dim on surface_card
+        // is AA-gated (>=4.5:1) by the theme-contrast suite. High Contrast
+        // keeps the system palette (the early return above).
+        if (msg == WM_CTLCOLOREDIT && lp != 0) {
+            HWND ctl = reinterpret_cast<HWND>(lp);
+            wchar_t cls[16] = {};
+            ::GetClassNameW(ctl, cls, 15);
+            if (::lstrcmpiW(cls, L"Edit") == 0 &&
+                (::GetWindowLongW(ctl, GWL_STYLE) & ES_READONLY) != 0) {
+                const ui::ThemeTokens& tk = ui::GetActiveTheme();
+                ::SetTextColor(reinterpret_cast<HDC>(wp),
+                               HubGdiColor(tk.text_dim));
+                ::SetBkColor(reinterpret_cast<HDC>(wp),
+                             HubGdiColor(tk.surface_card));
+                return reinterpret_cast<INT_PTR>(HubDarkBrushes().dlg);
+            }
+        }
         HBRUSH brush = HubDarkBrushes().HandleCtlColor(msg, reinterpret_cast<HDC>(wp), reinterpret_cast<HWND>(lp));
         if (brush == nullptr) {
             return FALSE;
@@ -1881,20 +2844,205 @@ INT_PTR CALLBACK SettingsHubDialogProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         // zone); the controls themselves stay native - zero owner draw.
         PAINTSTRUCT ps;
         HDC dc = ::BeginPaint(dlg, &ps);
-        DrawThemeSwatchRail(dlg, dc);
-        DrawCaptureAndDangerChrome(dlg, dc, st);
+        PaintHubDecorations(dlg, dc, st);
         ::EndPaint(dlg, &ps);
         return TRUE;
     }
+    case WM_PRINTCLIENT: {
+        // 261129_0200 (Proposal B unit 2): capture parity - a headless
+        // WM_PRINT (T1 ghost-pixel gate) must see EXACTLY the parent paint a
+        // shown window produces: the dialog face plus the ACTIVE page's
+        // decorations. The face fill mirrors the WM_ERASEBKGND/CTLCOLOR
+        // erase so the capture is deterministic with or without the erase
+        // pass running first.
+        HDC dc = reinterpret_cast<HDC>(wp);
+        RECT rc{};
+        ::GetClientRect(dlg, &rc);
+        const ui::ThemeTokens& t = ui::GetActiveTheme();
+        HBRUSH bg = ::CreateSolidBrush(HubGdiColor(t.surface_card));
+        ::FillRect(dc, &rc, bg);
+        ::DeleteObject(bg);
+        PaintHubDecorations(dlg, dc, st);
+        return TRUE;
+    }
+    case WM_PRINT: {
+        // 261129_0200 (Proposal B unit 2): DefDlgProc/DefWindowProc do NOT
+        // forward WM_PRINT to WM_PRINTCLIENT for a dialog (standard controls
+        // paint WM_PRINT in their own class procs, which is why the 261129
+        // control captures worked), so the capture parity lives HERE: the
+        // face fill + the active page's decorations, then - only when asked -
+        // the VISIBLE children (smoke fix F1), each at its own origin (the
+        // DefWindowProc child contract).
+        HDC dc = reinterpret_cast<HDC>(wp);
+        const DWORD flags = static_cast<DWORD>(lp);
+        RECT rc{};
+        ::GetClientRect(dlg, &rc);
+        const ui::ThemeTokens& t = ui::GetActiveTheme();
+        HBRUSH bg = ::CreateSolidBrush(HubGdiColor(t.surface_card));
+        ::FillRect(dc, &rc, bg);
+        ::DeleteObject(bg);
+        PaintHubDecorations(dlg, dc, st);
+        if ((flags & PRF_CHILDREN) != 0) {
+            // 261129_0200 debug fix (blind-qa blank-page): walk children
+            // BOTTOM-UP, not top-down. The capture DC is a FLAT surface: paint
+            // sequence is the compositor, so the composite must run in inverse
+            // z-order (bottom-most first), exactly like USER's own
+            // DefWindowProc PRF_CHILDREN walk (order_probe-verified: the
+            // top-z child wins the overlap) and like z-order compositing on a
+            // shown window. The top-down order sent WM_PRINT to the page
+            // controls FIRST and to the HWND_BOTTOM opaque page hosts LAST,
+            // so the active host's solid surface_card fill (measured 328,755
+            // of 328,955 px) erased the entire 707x465 page band after every
+            // control painted - every qa-final capture showed tabs + OK/
+            // Cancel over a blank page.
+            // Enumeration: EnumChildWindows in z-order (top-most first),
+            // DIRECT children only (the chrome combos own their internals;
+            // the old GW_CHILD/GW_HWNDNEXT chain was direct-only too), then
+            // REVERSED. Do NOT use GetWindow(GW_HWNDLAST/GW_HWNDPREV) here:
+            // for a CHILD window those are SIBLING-scoped (USER's "same type"
+            // rule - the hub is a child of HWND_MESSAGE), so the walk escaped
+            // into the message-only/desktop chain and never reached a dialog
+            // child (probe-verified: garbage ids, chain never terminates
+            // inside the parent). GW_CHILD/GW_HWNDNEXT is parent-scoped,
+            // EnumChildWindows is parent-scoped; only the LAST/PREV pair
+            // isn't.
+            HWND direct_children[128] = {};
+            size_t direct_count = 0;
+            struct HubDirectChildrenCtx {
+                HWND owner;
+                HWND* out;
+                size_t cap;
+                size_t* n;
+            };
+            HubDirectChildrenCtx children_ctx{dlg, direct_children, 128,
+                                              &direct_count};
+            ::EnumChildWindows(
+                dlg,
+                [](HWND hwnd, LPARAM lp) -> BOOL {
+                    const auto* c =
+                        reinterpret_cast<const HubDirectChildrenCtx*>(lp);
+                    if (::GetParent(hwnd) == c->owner && *c->n < c->cap) {
+                        c->out[(*c->n)++] = hwnd;
+                    }
+                    return TRUE;
+                },
+                reinterpret_cast<LPARAM>(&children_ctx));
+            for (size_t i = direct_count; i-- > 0;) {
+                HWND child = direct_children[i];
+                // 261129_0200 smoke fix F1 (blind-qa): skip hidden children -
+                // the chrome subclasses decline hidden controls, so the raw
+                // class proc would paint a classic unthemed face into the DC
+                // (the 125x4 native sliver above the page-host band). Gate on
+                // the child's OWN WS_VISIBLE bit: IsWindowVisible() also reads
+                // the ancestors and would skip every child of the never-shown
+                // test hub.
+                if ((::GetWindowLongW(child, GWL_STYLE) & WS_VISIBLE) != 0) {
+                    RECT crc{};
+                    ::GetWindowRect(child, &crc);
+                    ::MapWindowPoints(HWND_DESKTOP, dlg,
+                                      reinterpret_cast<POINT*>(&crc), 2);
+                    POINT old_org{};
+                    ::SetViewportOrgEx(dc, crc.left, crc.top, &old_org);
+                    ::SendMessageW(child, WM_PRINT, wp, lp);
+                    ::SetViewportOrgEx(dc, old_org.x, old_org.y, nullptr);
+                }
+            }
+        }
+        return TRUE;
+    }
+    case WM_DPICHANGED: {
+        // 261129_0200 (Proposal B unit 2, S10): the default per-monitor
+        // scaling - take the suggested rect verbatim (no custom scale math),
+        // then RE-MEASURE and re-lay every runtime row at the new DPI and
+        // repaint synchronously. The dialog font rescales with the window, so
+        // the re-measured extents are the 144-DPI (etc.) ones the T1 sweep
+        // gates. TRUE = handled (no DefDlgProc default resize needed).
+        const RECT* suggested = reinterpret_cast<const RECT*>(lp);
+        if (suggested != nullptr) {
+            ::SetWindowPos(dlg, nullptr, suggested->left, suggested->top,
+                           suggested->right - suggested->left,
+                           suggested->bottom - suggested->top,
+                           SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+        // 261129_0200 fix-r1 (review C8/F-05): the header font is DPI-sized,
+        // so a DPI change recreates it BEFORE the layout pass and repaints
+        // synchronously. RestyleHub(relayout=true) re-measures at the new DPI
+        // after the font swap, so the header rows are sized from the NEW
+        // header font (the swap must precede the layout that sizes its rows).
+        RestyleHub(dlg, /*relayout=*/true);
+        return TRUE;
+    }
+    case WM_THEMECHANGED:
+    case WM_SYSCOLORCHANGE:
+        // 261129_0200 (Proposal B unit 4/5, spec §5.1-3 + §3.5.4): a system-
+        // colour change or a theme switch invalidates every colour decision
+        // this dialog made at init time. WM_THEMECHANGED and WM_SYSCOLORCHANGE
+        // carry no useful parameter at all, so both take the same full
+        // re-style. The chrome subclasses do not need telling: each proc's
+        // FIRST branch re-queries ShouldUseSystemHighContrastColors() at
+        // paint time and delegates to DefSubclassProc when HC is on (spec
+        // §5.1-3), so RestyleHub's synchronous repaint is what makes the
+        // switch visible immediately instead of on the next stray paint.
+        //
+        // 261129_0200 fix-r1 (review C15): WM_SETTINGCHANGE moved to its own
+        // case below - it broadcasts for EVERY system parameter (timers,
+        // metrics, environment) and only SPI_SETHIGHCONTRAST matters here.
+        //
+        // 261129_0200 (Proposal B unit 5, re-entrancy): `ApplyDarkExplorerThemeTree`
+        // calls `SetWindowTheme`, and Windows delivers `WM_THEMECHANGED`
+        // SYNCHRONOUSLY back to the same window from inside that call (measured
+        // on Win11 26200: the message arrives during SetWindowTheme, before it
+        // returns). Without a guard this handler would re-enter RestyleHub from
+        // its own re-style and recurse until the stack overflows (0xC00000FD).
+        // The nested notification carries no new information - the outer call is
+        // already applying the newest state - so it is dropped.
+        if (g_restyling_hub) {
+            return TRUE;
+        }
+        RestyleHub(dlg, /*relayout=*/false);
+        return TRUE;
+    case WM_SETTINGCHANGE:
+        // 261129_0200 fix-r1 (review C15): only the High Contrast broadcast
+        // invalidates the chrome state; every other SPI broadcast (metrics,
+        // timers, environment) used to re-run the full re-style (header-font
+        // recreation + chrome + a SYNCHRONOUS RedrawWindow) for nothing.
+        if (wp != SPI_SETHIGHCONTRAST) {
+            return TRUE; // swallowed: not ours, no re-style owed
+        }
+        if (g_restyling_hub) {
+            return TRUE;
+        }
+        // A live HC toggle while the hub is open: RestyleHub -> ApplyHubChrome
+        // now REVERTS the dark caption + the explorer tree (review C5) before
+        // the synchronous repaint lands the switch on system colors.
+        RestyleHub(dlg, /*relayout=*/false);
+        return TRUE;
     case WM_DESTROY:
-        // 261128_0001: release the dark brush set with the window (a brush
-        // must never outlive the dialog that reflected it).
-        HubDarkBrushes().Reset();
+        // 261129_0200 (Proposal B unit 3): the chrome subclass stack comes off
+        // FIRST (a subclass must never outlive its window), then the hotkey
+        // capture subclasses, then the chrome GDI holder, then the dark brush
+        // set (a brush must never outlive the dialog that reflected it).
+        // 261129_0200 (Proposal B unit 4/5, spec §5.1-2): the header font is
+        // restored onto the controls and freed BEFORE the subclasses come off,
+        // so no WM_NCDESTROY paint can reach a freed HFONT.
+        HubHeaderFonts().Reset(dlg);
+        RemoveHubChrome(dlg);
         for (int i = 0; i < 4; ++i) {
             if (HWND edit = ::GetDlgItem(dlg, kHotkeyEditIds[i])) {
                 ::RemoveWindowSubclass(edit, HubHotkeyEditSubclass, 0);
             }
         }
+        // The GDI holders release LAST, in dependency order: the chrome
+        // resources (pens/brushes the subclass paint bodies borrow) before the
+        // dialog's own dark brush set. The sequence is
+        //   header-font restore -> RemoveHubChrome -> hotkey removals ->
+        //   HubChromeResources().Reset() -> HubDarkBrushes().Reset()
+        // and the order pin in tests/settings_hub_theme_safety_tests.inc reads
+        // it from these CALLS, not from prose.
+        ui::hubchrome::HubChromeResources().Reset();
+        // 261128_0001: release the dark brush set with the window (a brush
+        // must never outlive the dialog that reflected it).
+        HubDarkBrushes().Reset();
         if (st != nullptr) {
             st->hwnd = nullptr;
         }
@@ -1906,6 +3054,51 @@ INT_PTR CALLBACK SettingsHubDialogProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
 
 } // namespace
 } // namespace settings_hub
+
+// 261129_0200 (Proposal B unit 3): the palette provider the chrome subclass
+// stack reads at PAINT time (declared in settings_hub_chrome.hpp, defined here
+// where theme.hpp is includable). A fresh snapshot per paint is what makes a
+// live theme preview recolor the subclasses at once; the theme key feeds the
+// resource holder's recreate-on-change cache. border_subtle arrives
+// PRE-BLENDED (BlendOver onto the card) - GDI has no alpha, and the raw alpha
+// token is the S2 white-line bug.
+namespace ui {
+namespace hubchrome {
+
+HubChromePalette AcquireHubChromePalette() {
+    const ThemeTokens& t = GetActiveTheme();
+    HubChromePalette p;
+    p.surface_card = t.surface_card;
+    p.surface_elevated = t.surface_elevated;
+    p.surface_hover = t.surface_hover;
+    p.surface_pressed = t.surface_pressed;
+    p.text_primary = t.text_primary;
+    p.text_secondary = t.text_secondary;
+    p.text_dim = t.text_dim;
+    p.accent_primary = t.accent_primary;
+    p.accent_subtle = t.accent_subtle;
+    p.accent_ink = t.accent_ink;
+    p.danger_fill = t.danger_fill;
+    p.danger_hover = t.danger_hover;
+    p.danger_stroke = t.danger_stroke;
+    p.danger_ink = t.danger_ink;
+    p.border_strong = t.border_strong;
+    p.focus_ring = t.focus_ring;
+    p.border_subtle_blended =
+        BlendOver(t.border_subtle, t.border_subtle_alpha, t.surface_card);
+    p.card_radius = t.chrome.hub_card_radius;
+    p.control_radius = t.chrome.hub_control_radius;
+    p.tab_radius = t.chrome.hub_tab_radius;
+    p.tab_indicator = t.chrome.tab_indicator;
+    p.section_hairline = t.chrome.section_hairline;
+    const char* key = ThemeIdToKey(GetActiveThemeId());
+    if (key == nullptr) key = "";
+    std::snprintf(p.theme_key, sizeof(p.theme_key), "%s", key);
+    return p;
+}
+
+} // namespace hubchrome
+} // namespace ui
 
 // ---- SECTION B: the public entry points ----------------------------------
 
@@ -2018,7 +3211,13 @@ void BuildSettingsHubTemplate(TemplateBuilder& tb) {
     tb.AddItem(BTN, 204, 176, 190, 16, kIdGgufManager, BTN_CLS,
                I18n::Get(StringId::MenuManageGgufModels));
     tb.AddItem(BTN, 8, 198, 190, 16, kIdModelDownload, BTN_CLS,
-               I18n::Get(StringId::ModelDlCaption));
+               // 261129_0200 (Proposal B unit 4, S6): an action ellipsis on the
+               // HUB button only. ModelDlCaption itself stays unellipsized
+               // because the model-download dialog reuses it as its WINDOW
+               // TITLE (src/ui/model_download_dialog.cpp), where "..." would
+               // be wrong. The append lives here, at the one surface that is a
+               // command.
+               I18n::Get(StringId::ModelDlCaption) + L"\u2026");
     tb.AddItem(BTN, 204, 198, 190, 16, kIdResetDeclared, BTN_CLS,
                I18n::Get(StringId::ResetDeclaredLanguages));
     tb.AddItem(LBL, 8, 220, 404, 9, kIdDeclaredSummary, STATIC_CLS, L"");
@@ -2042,9 +3241,12 @@ void BuildSettingsHubTemplate(TemplateBuilder& tb) {
                I18n::Get(StringId::UserLangsGroup));
     tb.AddItem(LBL, 8, 100, 404, 22, kIdUserLangSummary, STATIC_CLS, L"");
     tb.AddItem(BTN, 8, 128, 190, 16, kIdUserLangAdd, BTN_CLS,
-               I18n::Get(StringId::UserLangAddTitle));
+               I18n::Get(StringId::UserLangAddTitle) + L"\u2026");
+    // 261129_0200 (Proposal B unit 4, S7): the manage button used to REUSE
+    // UserLangsGroup - the very caption of the section header two rows above -
+    // so the two read as duplicates and neither carried the action ellipsis.
     tb.AddItem(BTN, 204, 128, 190, 16, kIdUserLangManage, BTN_CLS,
-               I18n::Get(StringId::UserLangsGroup));
+               I18n::Get(StringId::SettingsUserLangManage));
 
     // ---- Advanced (tab 3) -------------------------------------------------
     // 261128_0001: the sampling SECTION (header + four preset radios + the
@@ -2095,8 +3297,12 @@ void BuildSettingsHubTemplate(TemplateBuilder& tb) {
     // grid into its own danger zone - a permanent scope sentence above it,
     // a parent-painted danger frame + separator around it (position + label
     // + frame, never color alone). The cheat-sheet button left for General.
+    // 261129_0200 (Proposal B unit 4, S5): the scope sentence carries its OWN
+    // non-question copy (SettingsResetScope). It used to reuse
+    // SettingsResetConfirmBody - the MODAL confirmation question - so the
+    // standing label read "... 계속할까요?" with nothing to answer.
     tb.AddItem(LBL, 8, 218, 404, 20, kIdResetScopeLabel, STATIC_CLS,
-               I18n::Get(StringId::SettingsResetConfirmBody));
+               I18n::Get(StringId::SettingsResetScope));
     tb.AddItem(BTN, 8, 242, 190, 16, kIdResetDefaults, BTN_CLS,
                I18n::Get(StringId::AboutResetButton));
 

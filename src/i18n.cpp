@@ -412,7 +412,12 @@ struct LocalizedStrings {
     const wchar_t* settings_tab_languages = L"Languages";
     const wchar_t* settings_tab_advanced = L"Advanced";
     const wchar_t* open_config_folder = L"Open config folder";
-    const wchar_t* reset_declared_languages = L"Reset selection (support all)";
+    // 261129_0200 (Proposal B unit 4, S6): the action now names WHICH
+    // selection it clears (the OpenAI declared-language list, not the
+    // translation pair) and carries the action ellipsis the hub button
+    // renders - the old "Reset selection (support all)" wording described
+    // the effect in language no user recognized.
+    const wchar_t* reset_declared_languages = L"Reset OpenAI declared languages...";
     const wchar_t* recent_languages_header = L"Recent languages";
     // 261122_0002 (v0.10.10 phased fixes, Phase-3 i18n micro-pass): the
     // remaining literals the Phase-3 units flagged for this pass (the
@@ -519,7 +524,7 @@ struct LocalizedStrings {
     const wchar_t* settings_preset_custom = L"Custom";
     const wchar_t* settings_preset_balanced = L"Balanced (user GGUF)";
     const wchar_t* settings_sampling_applies_local_gguf =
-        L"Applies to local/GGUF engines right away";
+        L"Applied to local/GGUF engines when you choose OK";
     const wchar_t* settings_sampling_not_applicable_openai =
         L"Not applied on the OpenAI engine (set temperature in OpenAI settings)";
     const wchar_t* settings_sampling_not_applicable_google =
@@ -574,6 +579,22 @@ struct LocalizedStrings {
     // Per-locale fill: Korean and English authored; the other 87 designated
     // tables carry the English draft verbatim (the documented 261119 policy).
     const wchar_t* settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run";
+    // 261129_0200 (Proposal B unit 4, settings_ui_review v3 S5/S7): the three
+    // settings-hub copy slots the v3 review found missing (see the StringId
+    // block's comment in i18n.hpp). Trailing defaults like the blocks above
+    // (NOT part of EMEBALA_LSTR_FIELDS, so kLocalizedStringsFieldCount stays
+    // 156): the 88 designated tables carry their own designators right after
+    // settings_save_failed, and the English POSITIONAL table carries the three
+    // literals in the same slot (ahead of the AUTO chip line, which stays this
+    // table's LAST initializer per the P9b-3 U5 tail pin). The enum ids sit at
+    // the enum tail right before EnumCount; the Get() switch is the mapping.
+    // Per-locale fill: Korean and English authored; the other 87 designated
+    // tables carry the English draft verbatim (the documented 261119 policy).
+    const wchar_t* settings_reset_scope =
+        L"Resets the UI language, translation pairs, drag pins, and theme to their defaults";
+    const wchar_t* settings_user_lang_empty =
+        L"No languages added yet. Use \"Add my language…\" to add one";
+    const wchar_t* settings_user_lang_manage = L"Manage my languages…";
     // 261116_0003 P9b-3 U5 (language-menu redesign, CEO decision 1.b,
     // decisions.md:540): the picker AUTO-view chip's dedicated label. The Auto
     // view's old chip reused MenuEngineLocal ("내장 로컬 엔진"), hiding that
@@ -958,7 +979,7 @@ const LocalizedStrings kStringsKorean = {
     .settings_tab_languages = L"언어",
     .settings_tab_advanced = L"고급",
     .open_config_folder = L"config.json 폴더 열기",
-    .reset_declared_languages = L"선택 초기화(전체 지원)",
+    .reset_declared_languages = L"OpenAI 선언 언어 초기화…",
     .recent_languages_header = L"최근 사용 언어",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (KO authored).
@@ -994,7 +1015,7 @@ const LocalizedStrings kStringsKorean = {
     .settings_preset_natural = L"자연 (Hy-MT 권장)",
     .settings_preset_custom = L"사용자 지정",
     .settings_preset_balanced = L"균형 (사용자 GGUF)",
-    .settings_sampling_applies_local_gguf = L"로컬/GGUF 엔진에 즉시 적용됩니다",
+    .settings_sampling_applies_local_gguf = L"확인을 누르면 로컬/GGUF 엔진에 적용됩니다",
     .settings_sampling_not_applicable_openai = L"OpenAI 엔진에는 적용되지 않습니다 (temperature는 OpenAI 설정에서 지정)",
     .settings_sampling_not_applicable_google = L"Google 엔진에는 적용되지 않습니다 (서버 기본값 사용)",
     .settings_sampling_greedy_ignored = L"온도 0: top_p/top_k는 무시됩니다",
@@ -1012,6 +1033,11 @@ const LocalizedStrings kStringsKorean = {
     .hotkey_reapply_restart_hint = L"단축키 변경이 즉시 적용되지 않아 이전 단축키가 계속 동작합니다. 새 단축키는 재시작 후 적용되며, 5분 주기 자동 복구가 먼저 적용할 수 있습니다.",
     .hotkey_reapply_failed_body = L"단축키를 다시 설치하지 못해 글로벌 단축키가 중단되었습니다. 앱을 재시작하면 새 단축키가 적용되며, 5분 주기 자동 복구가 먼저 복원할 수 있습니다.",
     .settings_save_failed = L"일부 설정은 저장되지 않았으며, 일부 변경은 현재 실행에 적용되어 있을 수 있습니다",
+    // 261129_0200 (Proposal B unit 4): S5 non-question reset scope, S7 empty
+    // user-language hint + distinct manage caption (KO authored).
+    .settings_reset_scope = L"UI 언어, 번역 언어쌍, 드래그 고정, 테마가 기본값으로 재설정됩니다",
+    .settings_user_lang_empty = L"등록된 언어가 없습니다. \"내 언어 추가…\"로 언어를 등록하세요",
+    .settings_user_lang_manage = L"내 언어 관리…",
     .language_search_auto_chip = L"자동 - 지원 언어는 로컬, 나머지는 클라우드",
 };
 // 2. Japanese (ja)
@@ -1298,7 +1324,7 @@ const LocalizedStrings kStringsJapanese = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -1334,7 +1360,7 @@ const LocalizedStrings kStringsJapanese = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -1352,6 +1378,9 @@ const LocalizedStrings kStringsJapanese = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"自動 - 対応言語はローカル、それ以外はクラウド",
 };
 // 3. Chinese Simplified (zh-CN)
@@ -1638,7 +1667,7 @@ const LocalizedStrings kStringsChineseSimp = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -1674,7 +1703,7 @@ const LocalizedStrings kStringsChineseSimp = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -1692,6 +1721,9 @@ const LocalizedStrings kStringsChineseSimp = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"自动 - 支持的语言使用本地引擎，其余使用云端",
 };
 // 4. Chinese Traditional (zh-TW)
@@ -1978,7 +2010,7 @@ const LocalizedStrings kStringsChineseTrad = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -2014,7 +2046,7 @@ const LocalizedStrings kStringsChineseTrad = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -2032,6 +2064,9 @@ const LocalizedStrings kStringsChineseTrad = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"自動 - 支援的語言使用本機引擎，其餘使用雲端",
 };
 // 5. Vietnamese (vi)
@@ -2318,7 +2353,7 @@ const LocalizedStrings kStringsVietnamese = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -2354,7 +2389,7 @@ const LocalizedStrings kStringsVietnamese = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -2372,6 +2407,9 @@ const LocalizedStrings kStringsVietnamese = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"Tự động - ngôn ngữ được hỗ trợ dùng cục bộ, còn lại dùng đám mây",
 };
 // 6. Spanish (es)
@@ -2655,7 +2693,7 @@ const LocalizedStrings kStringsSpanish = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -2691,7 +2729,7 @@ const LocalizedStrings kStringsSpanish = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -2709,6 +2747,9 @@ const LocalizedStrings kStringsSpanish = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"Auto - local para los idiomas compatibles, la nube para el resto",
 };
 // 7. English (en) - Default Fallback
@@ -3099,7 +3140,7 @@ const LocalizedStrings kStringsEnglish = {
     L"Languages",
     L"Advanced",
     L"Open config folder",
-    L"Reset selection (support all)",
+    L"Reset OpenAI declared languages...",
     L"Recent languages",
     // 261122_0002 (v0.10.10 phased fixes, Phase-3 i18n micro-pass): slots
     // 228..246 - the menu settings label, the settings hub caption/copy, and
@@ -3150,7 +3191,7 @@ const LocalizedStrings kStringsEnglish = {
     L"Natural (Hy-MT)",
     L"Custom",
     L"Balanced (user GGUF)",
-    L"Applies to local/GGUF engines right away",
+    L"Applied to local/GGUF engines when you choose OK",
     L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     L"Not applied on the Google engine (server default is used)",
     L"Temperature 0: top_p/top_k are ignored",
@@ -3176,6 +3217,13 @@ const LocalizedStrings kStringsEnglish = {
     // caption (positional, same MSVC C7556 rule as every other tail block; the
     // AUTO chip stays this table's LAST initializer per the P9b-3 U5 tail pin).
     L"Some settings were not saved, and some changes may already be active in the current run",
+    // 261129_0200 (Proposal B unit 4): S5 non-question reset scope, S7 empty
+    // user-language hint + distinct manage caption (positional, same MSVC C7556
+    // rule as every other tail block; the AUTO chip stays this table's LAST
+    // initializer per the P9b-3 U5 tail pin).
+    L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    L"No languages added yet. Use \"Add my language…\" to add one",
+    L"Manage my languages…",
     L"Auto - local for supported languages, cloud for the rest",
 };
 // ---- REQ-037 (P4 Batch B-3, design §2.1.2): 30 new locale tables below.
@@ -3474,7 +3522,7 @@ const LocalizedStrings kStringsFrench = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -3510,7 +3558,7 @@ const LocalizedStrings kStringsFrench = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -3528,6 +3576,9 @@ const LocalizedStrings kStringsFrench = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"Auto - local pour les langues prises en charge, le cloud pour les autres",
 };
 // 9. German (de)
@@ -3814,7 +3865,7 @@ const LocalizedStrings kStringsGerman = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -3850,7 +3901,7 @@ const LocalizedStrings kStringsGerman = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -3868,6 +3919,9 @@ const LocalizedStrings kStringsGerman = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"Auto - lokal für unterstützte Sprachen, die Cloud für den Rest",
 };
 // 10. Russian (ru)
@@ -4154,7 +4208,7 @@ const LocalizedStrings kStringsRussian = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -4190,7 +4244,7 @@ const LocalizedStrings kStringsRussian = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -4208,6 +4262,9 @@ const LocalizedStrings kStringsRussian = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"Авто - локально для поддерживаемых языков, облако для остальных",
 };
 // 11. Portuguese (pt)
@@ -4494,7 +4551,7 @@ const LocalizedStrings kStringsPortuguese = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -4530,7 +4587,7 @@ const LocalizedStrings kStringsPortuguese = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -4548,6 +4605,9 @@ const LocalizedStrings kStringsPortuguese = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"Auto - local para os idiomas compatíveis, a nuvem para os restantes",
 };
 // 12. Italian (it)
@@ -4834,7 +4894,7 @@ const LocalizedStrings kStringsItalian = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -4870,7 +4930,7 @@ const LocalizedStrings kStringsItalian = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -4888,6 +4948,9 @@ const LocalizedStrings kStringsItalian = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"Auto - locale per le lingue supportate, il cloud per le altre",
 };
 // 13. Dutch (nl)
@@ -5174,7 +5237,7 @@ const LocalizedStrings kStringsDutch = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -5210,7 +5273,7 @@ const LocalizedStrings kStringsDutch = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -5228,6 +5291,9 @@ const LocalizedStrings kStringsDutch = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"Auto - lokaal voor ondersteunde talen, de cloud voor de rest",
 };
 // 14. Polish (pl)
@@ -5514,7 +5580,7 @@ const LocalizedStrings kStringsPolish = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -5550,7 +5616,7 @@ const LocalizedStrings kStringsPolish = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -5568,6 +5634,9 @@ const LocalizedStrings kStringsPolish = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"Auto - lokalnie dla obsługiwanych języków, chmura dla pozostałych",
 };
 // 15. Czech (cs)
@@ -5854,7 +5923,7 @@ const LocalizedStrings kStringsCzech = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -5890,7 +5959,7 @@ const LocalizedStrings kStringsCzech = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -5908,6 +5977,9 @@ const LocalizedStrings kStringsCzech = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"Auto - lokálně pro podporované jazyky, cloud pro ostatní",
 };
 // 16. Hungarian (hu)
@@ -6194,7 +6266,7 @@ const LocalizedStrings kStringsHungarian = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -6230,7 +6302,7 @@ const LocalizedStrings kStringsHungarian = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -6248,6 +6320,9 @@ const LocalizedStrings kStringsHungarian = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"Auto - helyi a támogatott nyelvekhez, felhő a többihez",
 };
 // 17. Romanian (ro)
@@ -6534,7 +6609,7 @@ const LocalizedStrings kStringsRomanian = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -6570,7 +6645,7 @@ const LocalizedStrings kStringsRomanian = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -6588,6 +6663,9 @@ const LocalizedStrings kStringsRomanian = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"Auto - local pentru limbile acceptate, cloud pentru restul",
 };
 // 18. Swedish (sv)
@@ -6874,7 +6952,7 @@ const LocalizedStrings kStringsSwedish = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -6910,7 +6988,7 @@ const LocalizedStrings kStringsSwedish = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -6928,6 +7006,9 @@ const LocalizedStrings kStringsSwedish = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"Auto - lokalt för språk som stöds, molnet för resten",
 };
 // 19. Danish (da)
@@ -7214,7 +7295,7 @@ const LocalizedStrings kStringsDanish = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -7250,7 +7331,7 @@ const LocalizedStrings kStringsDanish = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -7268,6 +7349,9 @@ const LocalizedStrings kStringsDanish = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"Auto - lokalt for understøttede sprog, skyen for resten",
 };
 // 20. Finnish (fi)
@@ -7554,7 +7638,7 @@ const LocalizedStrings kStringsFinnish = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -7590,7 +7674,7 @@ const LocalizedStrings kStringsFinnish = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -7608,6 +7692,9 @@ const LocalizedStrings kStringsFinnish = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"Auto - paikallinen tuetuille kielille, pilvi muille",
 };
 // 21. Norwegian (no / nb)
@@ -7894,7 +7981,7 @@ const LocalizedStrings kStringsNorwegian = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -7930,7 +8017,7 @@ const LocalizedStrings kStringsNorwegian = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -7948,6 +8035,9 @@ const LocalizedStrings kStringsNorwegian = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"Auto - lokal for støttede språk, skyen for resten",
 };
 // 22. Greek (el)
@@ -8234,7 +8324,7 @@ const LocalizedStrings kStringsGreek = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -8270,7 +8360,7 @@ const LocalizedStrings kStringsGreek = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -8288,6 +8378,9 @@ const LocalizedStrings kStringsGreek = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"Αυτόματο - τοπικά για τις υποστηριζόμενες γλώσσες, σύννεφο για τις υπόλοιπες",
 };
 // 23. Turkish (tr)
@@ -8574,7 +8667,7 @@ const LocalizedStrings kStringsTurkish = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -8610,7 +8703,7 @@ const LocalizedStrings kStringsTurkish = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -8628,6 +8721,9 @@ const LocalizedStrings kStringsTurkish = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"Otomatik - desteklenen diller yerel, geri kalanı bulut",
 };
 // 24. Ukrainian (uk)
@@ -8914,7 +9010,7 @@ const LocalizedStrings kStringsUkrainian = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -8950,7 +9046,7 @@ const LocalizedStrings kStringsUkrainian = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -8968,6 +9064,9 @@ const LocalizedStrings kStringsUkrainian = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"Авто - локально для підтримуваних мов, хмара для решти",
 };
 // 25. Thai (th)
@@ -9254,7 +9353,7 @@ const LocalizedStrings kStringsThai = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -9290,7 +9389,7 @@ const LocalizedStrings kStringsThai = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -9308,6 +9407,9 @@ const LocalizedStrings kStringsThai = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"อัตโนมัติ - ภาษาที่รองรับใช้โลคัล ที่เหลือใช้คลาวด์",
 };
 // 26. Indonesian (id)
@@ -9594,7 +9696,7 @@ const LocalizedStrings kStringsIndonesian = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -9630,7 +9732,7 @@ const LocalizedStrings kStringsIndonesian = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -9648,6 +9750,9 @@ const LocalizedStrings kStringsIndonesian = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"Auto - lokal untuk bahasa yang didukung, cloud untuk sisanya",
 };
 // 27. Malay (ms)
@@ -9934,7 +10039,7 @@ const LocalizedStrings kStringsMalay = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -9970,7 +10075,7 @@ const LocalizedStrings kStringsMalay = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -9988,6 +10093,9 @@ const LocalizedStrings kStringsMalay = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"Auto - setempat untuk bahasa yang disokong, cloud untuk selebihnya",
 };
 // 28. Filipino (fil)
@@ -10276,7 +10384,7 @@ const LocalizedStrings kStringsFilipino = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -10312,7 +10420,7 @@ const LocalizedStrings kStringsFilipino = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -10330,6 +10438,9 @@ const LocalizedStrings kStringsFilipino = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"Awtomatik - lokal para sa mga sinusuportahang wika, cloud para sa iba",
 };
 // 29. Hindi (hi)
@@ -10616,7 +10727,7 @@ const LocalizedStrings kStringsHindi = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -10652,7 +10763,7 @@ const LocalizedStrings kStringsHindi = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -10670,6 +10781,9 @@ const LocalizedStrings kStringsHindi = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"Auto - local for supported languages, cloud for the rest",
 };
 // 30. Bengali (bn)
@@ -10956,7 +11070,7 @@ const LocalizedStrings kStringsBengali = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -10992,7 +11106,7 @@ const LocalizedStrings kStringsBengali = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -11010,6 +11124,9 @@ const LocalizedStrings kStringsBengali = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"Auto - local for supported languages, cloud for the rest",
 };
 // 31. Arabic (ar) — RTL language; string CONTENT is logical-order UTF-16, the
@@ -11297,7 +11414,7 @@ const LocalizedStrings kStringsArabic = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -11333,7 +11450,7 @@ const LocalizedStrings kStringsArabic = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -11351,6 +11468,9 @@ const LocalizedStrings kStringsArabic = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"Auto - local for supported languages, cloud for the rest",
 };
 // 32. Persian (fa) — RTL
@@ -11637,7 +11757,7 @@ const LocalizedStrings kStringsPersian = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -11673,7 +11793,7 @@ const LocalizedStrings kStringsPersian = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -11691,6 +11811,9 @@ const LocalizedStrings kStringsPersian = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"Auto - local for supported languages, cloud for the rest",
 };
 // 33. Urdu (ur) — RTL
@@ -11977,7 +12100,7 @@ const LocalizedStrings kStringsUrdu = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -12013,7 +12136,7 @@ const LocalizedStrings kStringsUrdu = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -12031,6 +12154,9 @@ const LocalizedStrings kStringsUrdu = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"Auto - local for supported languages, cloud for the rest",
 };
 // 34. Hebrew (he) — RTL
@@ -12317,7 +12443,7 @@ const LocalizedStrings kStringsHebrew = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -12353,7 +12479,7 @@ const LocalizedStrings kStringsHebrew = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -12371,6 +12497,9 @@ const LocalizedStrings kStringsHebrew = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"Auto - local for supported languages, cloud for the rest",
 };
 // 35. Khmer (km)
@@ -12657,7 +12786,7 @@ const LocalizedStrings kStringsKhmer = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -12693,7 +12822,7 @@ const LocalizedStrings kStringsKhmer = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -12711,6 +12840,9 @@ const LocalizedStrings kStringsKhmer = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"Auto - local for supported languages, cloud for the rest",
 };
 // 36. Lao (lo)
@@ -12997,7 +13129,7 @@ const LocalizedStrings kStringsLao = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -13033,7 +13165,7 @@ const LocalizedStrings kStringsLao = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -13051,6 +13183,9 @@ const LocalizedStrings kStringsLao = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"Auto - local for supported languages, cloud for the rest",
 };
 // 37. Burmese (my)
@@ -13337,7 +13472,7 @@ const LocalizedStrings kStringsBurmese = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -13373,7 +13508,7 @@ const LocalizedStrings kStringsBurmese = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -13391,6 +13526,9 @@ const LocalizedStrings kStringsBurmese = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"Auto - local for supported languages, cloud for the rest",
 };
 // 38. Gujarati (gu)
@@ -13649,7 +13787,7 @@ const LocalizedStrings kStringsGujarati = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -13685,7 +13823,7 @@ const LocalizedStrings kStringsGujarati = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -13703,6 +13841,9 @@ const LocalizedStrings kStringsGujarati = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"ઓટો - સપોર્ટેડ ભાષાઓ માટે લોકલ, બાકીના માટે ક્લાઉડ",
 };
 // 39. Telugu (te)
@@ -13961,7 +14102,7 @@ const LocalizedStrings kStringsTelugu = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -13997,7 +14138,7 @@ const LocalizedStrings kStringsTelugu = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -14015,6 +14156,9 @@ const LocalizedStrings kStringsTelugu = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"ఆటో - మద్దతు ఉన్న భాషలకు లోకల్, మిగిలినవాటికి క్లౌడ్",
 };
 // 40. Marathi (mr)
@@ -14273,7 +14417,7 @@ const LocalizedStrings kStringsMarathi = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -14309,7 +14453,7 @@ const LocalizedStrings kStringsMarathi = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -14327,6 +14471,9 @@ const LocalizedStrings kStringsMarathi = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"ऑटो - सपोर्टेड भाषांसाठी लोकल, बाकीसाठी क्लाउड",
 };
 // 41. Tamil (ta)
@@ -14585,7 +14732,7 @@ const LocalizedStrings kStringsTamil = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -14621,7 +14768,7 @@ const LocalizedStrings kStringsTamil = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -14639,6 +14786,9 @@ const LocalizedStrings kStringsTamil = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"ஆட்டோ - ஆதரிக்கப்படும் மொழிகளுக்கு லோக்கல், மீதமுள்ளவற்றுக்கு கிளவுட்",
 };
 // 42. Tibetan (bo)
@@ -14897,7 +15047,7 @@ const LocalizedStrings kStringsTibetan = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -14933,7 +15083,7 @@ const LocalizedStrings kStringsTibetan = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -14951,6 +15101,9 @@ const LocalizedStrings kStringsTibetan = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"རང་ཤེས - རྒྱབ་སྐྱོར་སྐད་ནང་ཐོག ལྷག་མ་སྦག",
 };
 // 43. Kazakh (kk)
@@ -15208,7 +15361,7 @@ const LocalizedStrings kStringsKazakh = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -15244,7 +15397,7 @@ const LocalizedStrings kStringsKazakh = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -15262,6 +15415,9 @@ const LocalizedStrings kStringsKazakh = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"Авто - қолдау бар тілдерге жергілікті, қалғандарына бұлт",
 };
 // 44. Mongolian (mn)
@@ -15520,7 +15676,7 @@ const LocalizedStrings kStringsMongolian = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -15556,7 +15712,7 @@ const LocalizedStrings kStringsMongolian = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -15574,6 +15730,9 @@ const LocalizedStrings kStringsMongolian = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"Авто - дэмжигддэг хэлд локал, үлдсэнд үүл",
 };
 // 45. Uyghur (ug)
@@ -15832,7 +15991,7 @@ const LocalizedStrings kStringsUyghur = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -15868,7 +16027,7 @@ const LocalizedStrings kStringsUyghur = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -15886,6 +16045,9 @@ const LocalizedStrings kStringsUyghur = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"ئاپتوماتىك - قوللانىدىغان تىللاردا يەرلىك، قالغىنىدا بۇلۇت",
 };
 // 46. Cantonese (yue)
@@ -16144,7 +16306,7 @@ const LocalizedStrings kStringsCantonese = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -16180,7 +16342,7 @@ const LocalizedStrings kStringsCantonese = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -16198,6 +16360,9 @@ const LocalizedStrings kStringsCantonese = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"自動 - 支援嘅語言用本機，其餘用雲端",
 };
 // 47. Bosnian (bs)
@@ -16456,7 +16621,7 @@ const LocalizedStrings kStringsBosnian = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -16492,7 +16657,7 @@ const LocalizedStrings kStringsBosnian = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -16510,6 +16675,9 @@ const LocalizedStrings kStringsBosnian = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"Auto - lokalno za podržane jezike, oblak za ostale",
 };
 // 48. Serbian (sr)
@@ -16768,7 +16936,7 @@ const LocalizedStrings kStringsSerbian = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -16804,7 +16972,7 @@ const LocalizedStrings kStringsSerbian = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -16822,6 +16990,9 @@ const LocalizedStrings kStringsSerbian = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"Ауто - локално за подржане језике, облак за остале",
 };
 // 49. Croatian (hr)
@@ -17080,7 +17251,7 @@ const LocalizedStrings kStringsCroatian = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -17116,7 +17287,7 @@ const LocalizedStrings kStringsCroatian = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -17134,6 +17305,9 @@ const LocalizedStrings kStringsCroatian = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"Auto - lokalno za podržane jezike, oblak za ostale",
 };
 // 50. Slovenian (sl)
@@ -17392,7 +17566,7 @@ const LocalizedStrings kStringsSlovenian = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -17428,7 +17602,7 @@ const LocalizedStrings kStringsSlovenian = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -17446,6 +17620,9 @@ const LocalizedStrings kStringsSlovenian = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"Samodejno - lokalno za podprte jezike, oblak za ostale",
 };
 // 51. Slovak (sk)
@@ -17704,7 +17881,7 @@ const LocalizedStrings kStringsSlovak = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -17740,7 +17917,7 @@ const LocalizedStrings kStringsSlovak = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -17758,6 +17935,9 @@ const LocalizedStrings kStringsSlovak = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"Automaticky: lokálne pre podporované jazyky, cloud pre ostatné",
 };
 // 52. Bulgarian (bg)
@@ -18016,7 +18196,7 @@ const LocalizedStrings kStringsBulgarian = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -18052,7 +18232,7 @@ const LocalizedStrings kStringsBulgarian = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -18070,6 +18250,9 @@ const LocalizedStrings kStringsBulgarian = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"Автоматично: локално за поддържаните езици, облак за останалите",
 };
 // 53. Lithuanian (lt)
@@ -18328,7 +18511,7 @@ const LocalizedStrings kStringsLithuanian = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -18364,7 +18547,7 @@ const LocalizedStrings kStringsLithuanian = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -18382,6 +18565,9 @@ const LocalizedStrings kStringsLithuanian = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"Automatiškai: vietinis palaikomoms kalboms, debesis kitoms",
 };
 // 54. Latvian (lv)
@@ -18640,7 +18826,7 @@ const LocalizedStrings kStringsLatvian = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -18676,7 +18862,7 @@ const LocalizedStrings kStringsLatvian = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -18694,6 +18880,9 @@ const LocalizedStrings kStringsLatvian = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"Automātiski: vietēji atbalstītajām valodām, mākonis pārējām",
 };
 // 55. Estonian (et)
@@ -18952,7 +19141,7 @@ const LocalizedStrings kStringsEstonian = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -18988,7 +19177,7 @@ const LocalizedStrings kStringsEstonian = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -19006,6 +19195,9 @@ const LocalizedStrings kStringsEstonian = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"Automaatne: toetatud keeltele kohalik, ülejäänutele pilv",
 };
 // 56. Afrikaans (af)
@@ -19264,7 +19456,7 @@ const LocalizedStrings kStringsAfrikaans = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -19300,7 +19492,7 @@ const LocalizedStrings kStringsAfrikaans = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -19318,6 +19510,9 @@ const LocalizedStrings kStringsAfrikaans = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"Outomaties: plaaslik vir ondersteunde tale, wolk vir die res",
 };
 // 57. Catalan (ca)
@@ -19576,7 +19771,7 @@ const LocalizedStrings kStringsCatalan = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -19612,7 +19807,7 @@ const LocalizedStrings kStringsCatalan = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -19630,6 +19825,9 @@ const LocalizedStrings kStringsCatalan = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"Automàtic: local per a les llengües compatibles, núvol per a la resta",
 };
 // 58. Icelandic (is)
@@ -19888,7 +20086,7 @@ const LocalizedStrings kStringsIcelandic = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -19924,7 +20122,7 @@ const LocalizedStrings kStringsIcelandic = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -19942,6 +20140,9 @@ const LocalizedStrings kStringsIcelandic = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"Sjálfvirkt: staðbundið fyrir studd tungumál, ský fyrir hin",
 };
 // 59. Albanian (sq)
@@ -20200,7 +20401,7 @@ const LocalizedStrings kStringsAlbanian = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -20236,7 +20437,7 @@ const LocalizedStrings kStringsAlbanian = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -20254,6 +20455,9 @@ const LocalizedStrings kStringsAlbanian = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"Automatike: lokale për gjuhët e mbështetura, re për të tjerat",
 };
 // 60. Macedonian (mk)
@@ -20512,7 +20716,7 @@ const LocalizedStrings kStringsMacedonian = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -20548,7 +20752,7 @@ const LocalizedStrings kStringsMacedonian = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -20566,6 +20770,9 @@ const LocalizedStrings kStringsMacedonian = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"Автоматски: локално за поддржаните јазици, облак за останатите",
 };
 // 61. Welsh (cy)
@@ -20824,7 +21031,7 @@ const LocalizedStrings kStringsWelsh = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -20860,7 +21067,7 @@ const LocalizedStrings kStringsWelsh = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -20878,6 +21085,9 @@ const LocalizedStrings kStringsWelsh = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"Awtomatig: lleol ar gyfer ieithoedd â chefnogaeth, cwmwl ar gyfer y gweddill",
 };
 // 62. Irish (ga)
@@ -21136,7 +21346,7 @@ const LocalizedStrings kStringsIrish = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -21172,7 +21382,7 @@ const LocalizedStrings kStringsIrish = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -21190,6 +21400,9 @@ const LocalizedStrings kStringsIrish = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"Uathoibríoch: áitiúil do na teangacha tacaithe, néal don chuid eile",
 };
 // 63. Basque (eu)
@@ -21448,7 +21661,7 @@ const LocalizedStrings kStringsBasque = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -21484,7 +21697,7 @@ const LocalizedStrings kStringsBasque = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -21502,6 +21715,9 @@ const LocalizedStrings kStringsBasque = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"Automatikoa: onartutako hizkuntzetarako tokikoa, gainerakoetarako hodeia",
 };
 // 261119_0001 phase-3 batch 3: UI-language-89 locale table (MT draft + human review pending). Fully designated, 199 fields in struct order.
@@ -21760,7 +21976,7 @@ const LocalizedStrings kStringsGalician = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -21796,7 +22012,7 @@ const LocalizedStrings kStringsGalician = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -21814,6 +22030,9 @@ const LocalizedStrings kStringsGalician = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"Auto: local para as linguas admitidas, nube para as demais",
 };
 // 261119_0001 phase-3 batch 3: UI-language-89 locale table (MT draft + human review pending). Fully designated, 199 fields in struct order.
@@ -22072,7 +22291,7 @@ const LocalizedStrings kStringsSwahili = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -22108,7 +22327,7 @@ const LocalizedStrings kStringsSwahili = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -22126,6 +22345,9 @@ const LocalizedStrings kStringsSwahili = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"Otomatiki: ndani kwa lugha zinazotumika, wingu kwa zilizobaki",
 };
 // 261119_0001 phase-3 batch 3: UI-language-89 locale table (MT draft + human review pending). Fully designated, 199 fields in struct order.
@@ -22384,7 +22606,7 @@ const LocalizedStrings kStringsHaitianCreole = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -22420,7 +22642,7 @@ const LocalizedStrings kStringsHaitianCreole = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -22438,6 +22660,9 @@ const LocalizedStrings kStringsHaitianCreole = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"Otomatik: lokal pou lang ki sipòte yo, nwaj pou rès yo",
 };
 // 261119_0001 phase-3 batch 3: UI-language-89 locale table (MT draft + human review pending). Fully designated, 199 fields in struct order.
@@ -22696,7 +22921,7 @@ const LocalizedStrings kStringsUzbek = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -22732,7 +22957,7 @@ const LocalizedStrings kStringsUzbek = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -22750,6 +22975,9 @@ const LocalizedStrings kStringsUzbek = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"Avto: qoʻllab-quvvatlanadigan tillarda mahalliy, qolganlarida bulut",
 };
 // 261119_0001 phase-3 batch 3: UI-language-89 locale table (MT draft + human review pending). Fully designated, 199 fields in struct order.
@@ -23008,7 +23236,7 @@ const LocalizedStrings kStringsAzerbaijani = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -23044,7 +23272,7 @@ const LocalizedStrings kStringsAzerbaijani = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -23062,6 +23290,9 @@ const LocalizedStrings kStringsAzerbaijani = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"Avto: dəstəklənən dillərdə yerli, qalanlarda bulud",
 };
 // 261119_0001 phase-3 batch 3: UI-language-89 locale table (MT draft + human review pending). Fully designated, 199 fields in struct order.
@@ -23320,7 +23551,7 @@ const LocalizedStrings kStringsBelarusian = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -23356,7 +23587,7 @@ const LocalizedStrings kStringsBelarusian = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -23374,6 +23605,9 @@ const LocalizedStrings kStringsBelarusian = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"Аўта: лакальны для падтрымліваных моў, воблака для астатніх",
 };
 // 261119_0001 phase-3 batch 3: UI-language-89 locale table (MT draft + human review pending). Fully designated, 199 fields in struct order.
@@ -23632,7 +23866,7 @@ const LocalizedStrings kStringsKyrgyz = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -23668,7 +23902,7 @@ const LocalizedStrings kStringsKyrgyz = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -23686,6 +23920,9 @@ const LocalizedStrings kStringsKyrgyz = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"Авто: колдоого алынган тилдерде жергиликтүү, калгандарында булут",
 };
 // 261119_0001 phase-3 batch 3: UI-language-89 locale table (MT draft + human review pending). Fully designated, 199 fields in struct order.
@@ -23944,7 +24181,7 @@ const LocalizedStrings kStringsTajik = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -23980,7 +24217,7 @@ const LocalizedStrings kStringsTajik = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -23998,6 +24235,9 @@ const LocalizedStrings kStringsTajik = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"Авто: маҳаллӣ барои забонҳои дастгиршуда, абр барои боқимонда",
 };
 // 261119_0001 phase-3 batch 3: UI-language-89 locale table (MT draft + human review pending). Fully designated, 199 fields in struct order.
@@ -24256,7 +24496,7 @@ const LocalizedStrings kStringsEsperanto = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -24292,7 +24532,7 @@ const LocalizedStrings kStringsEsperanto = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -24310,6 +24550,9 @@ const LocalizedStrings kStringsEsperanto = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"Aŭto: loka por subtenataj lingvoj, nubo por la ceteraj",
 };
 // 261119_0001 phase-3 batch 3: UI-language-89 locale table (MT draft + human review pending). Fully designated, 199 fields in struct order.
@@ -24568,7 +24811,7 @@ const LocalizedStrings kStringsArmenian = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -24604,7 +24847,7 @@ const LocalizedStrings kStringsArmenian = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -24622,6 +24865,9 @@ const LocalizedStrings kStringsArmenian = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"Ինքնավար՝ տեղային աջակցվող լեզուների համար, ամպ՝ մնացածի համար",
 };
 // 261119_0001 phase-3 batch 3: UI-language-89 locale table (MT draft + human review pending). Fully designated, 199 fields in struct order.
@@ -24880,7 +25126,7 @@ const LocalizedStrings kStringsGeorgian = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -24916,7 +25162,7 @@ const LocalizedStrings kStringsGeorgian = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -24934,6 +25180,9 @@ const LocalizedStrings kStringsGeorgian = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"ავტო: მხარდაჭერილი ენებისთვის ლოკალური, დანარჩენისთვის ღრუბელი",
 };
 // 261119_0001 phase-3 batch 3: UI-language-89 locale table (MT draft + human review pending). Fully designated, 199 fields in struct order.
@@ -25192,7 +25441,7 @@ const LocalizedStrings kStringsSinhala = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -25228,7 +25477,7 @@ const LocalizedStrings kStringsSinhala = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -25246,6 +25495,9 @@ const LocalizedStrings kStringsSinhala = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"ස්වයං: සහාය වන භාෂාවලදී දේශීය, අනෙකුත්වලදී වලාකුළු",
 };
 // 261119_0001 phase-3 batch 3: UI-language-89 locale table (MT draft + human review pending). Fully designated, 199 fields in struct order.
@@ -25504,7 +25756,7 @@ const LocalizedStrings kStringsMalayalam = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -25540,7 +25792,7 @@ const LocalizedStrings kStringsMalayalam = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -25558,6 +25810,9 @@ const LocalizedStrings kStringsMalayalam = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"ഓട്ടോ: പിന്തുണയ്ക്കുന്ന ഭാഷകൾക്ക് ലോക്കൽ, ബാക്കി ക്ലൗഡ്",
 };
 // 261119_0001 phase-3 batch 4 (FINAL): UI-language-89 Kannada (kn) locale table
@@ -25826,7 +26081,7 @@ const LocalizedStrings kStringsKannada = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -25862,7 +26117,7 @@ const LocalizedStrings kStringsKannada = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -25880,6 +26135,9 @@ const LocalizedStrings kStringsKannada = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"ಸ್ವಯಂ: ಬೆಂಬಲಿತ ಭಾಷೆಗಳಿಗೆ ಸ್ಥಳೀಯ, ಉಳಿದವಕ್ಕೆ ಕ್ಲೌಡ್",
 };
 
@@ -26149,7 +26407,7 @@ const LocalizedStrings kStringsPunjabi = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -26185,7 +26443,7 @@ const LocalizedStrings kStringsPunjabi = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -26203,6 +26461,9 @@ const LocalizedStrings kStringsPunjabi = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"ਆਟੋ: ਸਮਰਥਿਤ ਭਾਸ਼ਾਵਾਂ ਲਈ ਸਥਾਨਕ, ਬਾਕੀ ਲਈ ਕਲਾਊਡ",
 };
 
@@ -26472,7 +26733,7 @@ const LocalizedStrings kStringsOdia = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -26508,7 +26769,7 @@ const LocalizedStrings kStringsOdia = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -26526,6 +26787,9 @@ const LocalizedStrings kStringsOdia = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"ସ୍ୱଚାଳିତ: ସମର୍ଥିତ ଭାଷା ପାଇଁ ସ୍ଥାନୀୟ, ଅନ୍ୟ ପାଇଁ କ୍ଲାଉଡ୍",
 };
 
@@ -26795,7 +27059,7 @@ const LocalizedStrings kStringsAmharic = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -26831,7 +27095,7 @@ const LocalizedStrings kStringsAmharic = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -26849,6 +27113,9 @@ const LocalizedStrings kStringsAmharic = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"ራስ-ሰር: ለሚደገፉ ቋንቋዎች በአካባቢ, ለቀሪዎቹ በደመና",
 };
 
@@ -27118,7 +27385,7 @@ const LocalizedStrings kStringsTigrinya = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -27154,7 +27421,7 @@ const LocalizedStrings kStringsTigrinya = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -27172,6 +27439,9 @@ const LocalizedStrings kStringsTigrinya = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"ብኡንብኡ: ንዝድገፉ ቋንቋታት ከባቢ, ንተረፍቲ ደመና",
 };
 
@@ -27441,7 +27711,7 @@ const LocalizedStrings kStringsPashto = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -27477,7 +27747,7 @@ const LocalizedStrings kStringsPashto = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -27495,6 +27765,9 @@ const LocalizedStrings kStringsPashto = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"اتومات: د ملاتړ شوو ژبو لپاره ځایي، د نورو لپاره کلاوډ",
 };
 
@@ -27764,7 +28037,7 @@ const LocalizedStrings kStringsSindhi = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -27800,7 +28073,7 @@ const LocalizedStrings kStringsSindhi = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -27818,6 +28091,9 @@ const LocalizedStrings kStringsSindhi = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"خودڪار: حمايتي ٻولين لاءِ مقامي، باقي لاءِ ڪلائوڊ",
 };
 
@@ -28087,7 +28363,7 @@ const LocalizedStrings kStringsNepali = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -28123,7 +28399,7 @@ const LocalizedStrings kStringsNepali = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -28141,6 +28417,9 @@ const LocalizedStrings kStringsNepali = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"स्वतः: समर्थित भाषाका लागि स्थानीय, बाँकीका लागि क्लाउड",
 };
 
@@ -28410,7 +28689,7 @@ const LocalizedStrings kStringsAssamese = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -28446,7 +28725,7 @@ const LocalizedStrings kStringsAssamese = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -28464,6 +28743,9 @@ const LocalizedStrings kStringsAssamese = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"চালিত: সমৰ্থিত ভাষাৰ বাবে স্থানীয়, বাকীৰ বাবে ক্লাউড",
 };
 
@@ -28733,7 +29015,7 @@ const LocalizedStrings kStringsDzongkha = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -28769,7 +29051,7 @@ const LocalizedStrings kStringsDzongkha = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -28787,6 +29069,9 @@ const LocalizedStrings kStringsDzongkha = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"རང་བཞིན: རྒྱབ་སྐྱོར་ཡོད་པའི་སྐད་ཡིག་ལ་ས་གནས། ལྷག་མ་ལ་སྤྲིན",
 };
 
@@ -29056,7 +29341,7 @@ const LocalizedStrings kStringsSanskrit = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -29092,7 +29377,7 @@ const LocalizedStrings kStringsSanskrit = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -29110,6 +29395,9 @@ const LocalizedStrings kStringsSanskrit = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"स्वयम्: समर्थितासु भाषासु स्थानीयम्, शेषासु मेघः",
 };
 
@@ -29379,7 +29667,7 @@ const LocalizedStrings kStringsMaithili = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -29415,7 +29703,7 @@ const LocalizedStrings kStringsMaithili = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -29433,6 +29721,9 @@ const LocalizedStrings kStringsMaithili = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"स्वतः: समर्थित भाषाक लेल स्थानीय, बाँकीक लेल क्लाउड",
 };
 
@@ -29702,7 +29993,7 @@ const LocalizedStrings kStringsKonkaniGoan = {
     .settings_tab_languages = L"Languages",
     .settings_tab_advanced = L"Advanced",
     .open_config_folder = L"Open config folder",
-    .reset_declared_languages = L"Reset selection (support all)",
+    .reset_declared_languages = L"Reset OpenAI declared languages...",
     .recent_languages_header = L"Recent languages",
     // 261122_0002 Phase-3 micro-pass: menu settings label, settings hub
     // caption/copy, cheat-sheet appendix (EN draft).
@@ -29738,7 +30029,7 @@ const LocalizedStrings kStringsKonkaniGoan = {
     .settings_preset_natural = L"Natural (Hy-MT)",
     .settings_preset_custom = L"Custom",
     .settings_preset_balanced = L"Balanced (user GGUF)",
-    .settings_sampling_applies_local_gguf = L"Applies to local/GGUF engines right away",
+    .settings_sampling_applies_local_gguf = L"Applied to local/GGUF engines when you choose OK",
     .settings_sampling_not_applicable_openai = L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
     .settings_sampling_not_applicable_google = L"Not applied on the Google engine (server default is used)",
     .settings_sampling_greedy_ignored = L"Temperature 0: top_p/top_k are ignored",
@@ -29756,6 +30047,9 @@ const LocalizedStrings kStringsKonkaniGoan = {
     .hotkey_reapply_restart_hint = L"The hotkey change could not be applied immediately, so the previous hotkeys stay active. The new hotkeys apply after a restart (the periodic self-heal may apply them sooner).",
     .hotkey_reapply_failed_body = L"The global hotkeys could not be reinstalled and are currently unavailable. Restart the app to apply the new hotkeys (the periodic self-heal may restore them sooner).",
     .settings_save_failed = L"Some settings were not saved, and some changes may already be active in the current run",
+    .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
+    .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
+    .settings_user_lang_manage = L"Manage my languages…",
     .language_search_auto_chip = L"स्वयंचलित: आदार दिल्ल्या भासांक थळावें, उरिल्ल्यांक क्लाउड",
 };
 
@@ -30494,6 +30788,11 @@ std::wstring I18n::Get(StringId id) {
         // while the member sits ahead of the AUTO chip; switch order is
         // irrelevant).
         case StringId::SettingsSaveFailed:      return s.settings_save_failed;
+        // 261129_0200 (Proposal B unit 4): S5 reset scope, S7 user-language
+        // empty-state hint + manage caption.
+        case StringId::SettingsResetScope:      return s.settings_reset_scope;
+        case StringId::SettingsUserLangEmpty:   return s.settings_user_lang_empty;
+        case StringId::SettingsUserLangManage:  return s.settings_user_lang_manage;
 
         case StringId::EnumCount:
         default: return L""; // empty by design - the completeness test skips it

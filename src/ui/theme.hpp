@@ -18,66 +18,133 @@ enum class ThemeId : int {
     Monolith = 2    // Direction C: Refined Heritage Monolith
 };
 
+// 261129_0200 (Proposal B unit 1, theme-diff spec v3 §2.1): hub-only chrome
+// style. The settings hub is the one surface that owns its radii and tab
+// indicator per theme; the shared D2D radii below (card/control/badge) stay
+// untouched because badge/tooltip/about/drag_icon read them (ADR-1).
+// `dwm_corner_preference` mirrors DWM_WINDOW_CORNER_PREFERENCE numerically so
+// this header keeps no dwmapi dependency (unit 3 passes the value through).
+struct ThemeChromeStyle {
+    float hub_card_radius;       // A: 10, B: 6, C: 0
+    float hub_control_radius;    // A: 5,  B: 2, C: 0
+    float hub_tab_radius;        // A: 4,  B: 2, C: 0
+    int   dwm_corner_preference; // 2=ROUND, 3=ROUNDSMALL, 1=DONOTROUND
+    int   tab_indicator;         // 0=pill bar, 1=bottom underline, 2=top cap+divider
+    bool  section_hairline;      // Editorial/Monolith draw the 1px header rule
+    float header_point_size;     // A: 9.5, B: 10, C: 8.5
+    int   header_weight;         // FW_SEMIBOLD (600) in all three
+};
+// 261129_0200 fix-r1 (review C8): hub_badge_radius / header_uppercase /
+// header_tracking_px were removed - nothing in src/ consumed them (the
+// differentiation pins certified rendering no code implemented), GDI cannot
+// express letter tracking, and the swatch-chip radius is fixed by the DLU
+// chip metric. Header identity rides the point-size/weight pair, which the
+// font holder applies.
+
 struct ThemeTokens {
     ThemeId id;
     const char* key;           // "fluent", "editorial", "monolith"
     const wchar_t* display_en; // L"Fluent Craft", L"Warm Editorial", L"Refined Monolith"
 
-    // Surfaces (261128_0001: card/elevated/hover/pressed retuned per
-    // designer-report.md §2.1-2.3; canvas unchanged. Card/elevated steps over
-    // canvas are >= 6 RGB per channel so cards stay identifiable without a
-    // hairline; the edge is carried by step + shadow + top specular instead.)
-    UINT32 surface_canvas;        // A: 0x1C1D21, B: 0x161615, C: 0x0B0F17
+    // Surfaces (261129_0200 Proposal B unit 1: v3 palette, theme-diff spec
+    // §2.2. Canvas/card/elevated/hover/pressed stay a strictly rising
+    // luminance ladder in every theme (press < canvas < card < elevated <
+    // hover), so cards stay identifiable without a hairline; the edge is
+    // carried by step + shadow + top specular.)
+    UINT32 surface_canvas;        // A: 0x1C1D21, B: 0x191614, C: 0x0D0D0E
     float  surface_canvas_alpha;  // A: 0.96f,    B: 0.98f,    C: 0.97f
-    UINT32 surface_elevated;      // A: 0x282B32, B: 0x242421, C: 0x1A2436
-    UINT32 surface_card;          // A: 0x22252B, B: 0x1E1E1B, C: 0x131C2B
-    UINT32 surface_hover;         // A: 0x31353D, B: 0x2E2E2A, C: 0x223046
-    UINT32 surface_pressed;       // A: 0x17181C, B: 0x121211, C: 0x080B11
+    UINT32 surface_elevated;      // A: 0x292D36, B: 0x2B2521, C: 0x1F1F22
+    UINT32 surface_card;          // A: 0x22252B, B: 0x221E1B, C: 0x151517
+    UINT32 surface_hover;         // A: 0x333843, B: 0x362E29, C: 0x2A2A2E
+    UINT32 surface_pressed;       // A: 0x17191D, B: 0x13110F, C: 0x080809
 
     // Borders & Dividers
     UINT32 border_outer;          // A: 0x0A0B0D, B: 0x080807, C: 0x05070B
     float  border_outer_alpha;    // A: 0.65f,    B: 0.75f,    C: 0.75f
     UINT32 border_inner;          // A: 0xFFFFFF, B: 0xFFFFFF, C: 0xFFFFFF
     float  border_inner_alpha;    // A: 0.08f,    B: 0.06f,    C: 0.07f
-    UINT32 border_subtle;         // A: 0xFFFFFF, B: 0x33332F, C: 0x232D3F
+    // border_subtle stays an ALPHA token on purpose: GDI has no alpha, so any
+    // GDI consumer must composite it with ui::BlendOver() first (hub separator
+    // — see spec §2.2). D2D consumers blend it natively.
+    UINT32 border_subtle;         // A: 0xFFFFFF, B: 0x403730, C: 0x303036
     float  border_subtle_alpha;   // A: 0.08f,    B: 1.00f,    C: 1.00f
     UINT32 border_hover;          // A: 0x60CDFF, B: 0xFF5500, C: 0xC5A869
     float  border_hover_alpha;    // A: 0.75f,    B: 0.85f,    C: 0.70f
 
-    // Text Hierarchy — usage ladder (261128_0001 designer-report.md §2.4):
-    //   primary / secondary / dim: WCAG AA >= 4.5:1 on canvas, card AND
-    //     elevated (worst case = elevated; measured per-theme ratios live in
-    //     docs/261128_0001_session_sampling-ui-ux-v01011/coder-report-theme-tokens.md).
+    // Text Hierarchy — usage ladder:
+    //   primary / secondary / dim: WCAG AA >= 4.5:1 on canvas (both the
+    //     composited-over-black and composited-over-white cases), card,
+    //     elevated AND hover (worst case = hover; the 3-theme x 5-surface x
+    //     3-text matrix is gated by tests/theme_contrast_tests.inc).
     //   muted: decorative glyphs, large text (>= 18pt or 14pt bold, 3:1) and
     //     disabled-state icons ONLY. Any new muted use needs a review pass.
-    UINT32 text_primary;          // A: 0xF3F4F6, B: 0xF4F1EA, C: 0xECE7DC
-    UINT32 text_secondary;        // A: 0xA1A6B0, B: 0xA8A49C, C: 0x9A968E
-    UINT32 text_muted;            // A: 0x6E737D, B: 0x6E6B65, C: 0x686A70
-    UINT32 text_dim;              // A: 0x8E96A4, B: 0x938D82, C: 0x8590A3 (261128_0001: AA lift, §2.1-2.3)
+    UINT32 text_primary;          // A: 0xF3F5F8, B: 0xF5EFE6, C: 0xF1F0EB
+    UINT32 text_secondary;        // A: 0xB6BCC7, B: 0xC8BBA9, C: 0xB3B2AC
+    UINT32 text_muted;            // A: 0x7D8594, B: 0x877A6C, C: 0x787772
+    UINT32 text_dim;              // A: 0x9CA4B3, B: 0xAC9E8E, C: 0x979690 (AA on hover, v3 §2.2)
 
     // Accents & Semantic States
-    UINT32 accent_primary;        // A: 0x60CDFF, B: 0xFF5500, C: 0xC5A869
-    UINT32 accent_subtle;         // A: 0x3898EC, B: 0xCC4400, C: 0x9E8550
+    UINT32 accent_primary;        // A: 0x60CDFF, B: 0xE27D4B, C: 0xCBB074
+    // accent_subtle is a BACKGROUND token (badge / info-fill containers): it
+    // carries accent_primary text, gated at >= 4.5:1 against accent_primary.
+    UINT32 accent_subtle;         // A: 0x16394D, B: 0x3D2114, C: 0x2C2619
     UINT32 state_ready;           // A: 0x6CCB5F, B: 0x4E9A51, C: 0x4E9F76
     UINT32 state_busy;            // A: 0xFCE100, B: 0xE09F3E, C: 0xD49B4B
     UINT32 state_off;             // A: 0x6E737D, B: 0x6E6B65, C: 0x5F6672
     UINT32 state_danger;          // A: 0xFF99A4, B: 0xD64545, C: 0xC85A53
-    UINT32 danger_fill;           // A: 0x3B1A1E, B: 0x361919, C: 0x33181A
-    UINT32 danger_hover;          // A: 0x522329, B: 0x4A2222, C: 0x472023
-    UINT32 danger_stroke;         // A: 0xC42B1C, B: 0xB83B3B, C: 0xA34842
-    UINT32 danger_ink;            // A: 0xFFCCD2, B: 0xF5C6C6, C: 0xEED0CD
+    UINT32 danger_fill;           // A: 0x3B1A1E, B: 0x3B1A19, C: 0x361719
+    UINT32 danger_hover;          // A: 0x522329, B: 0x4E2322, C: 0x4A2023
+    UINT32 danger_stroke;         // A: 0xE0564A, B: 0xDC5E53, C: 0xD25C56 (>= 3:1 on card)
+    UINT32 danger_ink;            // A: 0xFFD4D8, B: 0xFAD2CE, C: 0xF7D0CD
 
-    // Geometry & Typography
+    // Geometry & Typography — shared D2D surfaces (ADR-1: values frozen; the
+    // hub's own radii live in `chrome` below).
     float badge_radius;           // A: 6.0f,  B: 5.0f, C: 7.0f
     float card_radius;            // A: 10.0f, B: 8.0f, C: 10.0f
     float control_radius;         // A: 5.0f,  B: 4.0f, C: 5.0f
     const wchar_t* font_ui;       // L"Segoe UI"
     const wchar_t* font_mono;     // L"Consolas"
     bool use_mono_tags;           // A: false, B: true, C: false
+
+    // 261129_0200 Proposal B unit 1 (theme-diff spec §2.2): tail extension —
+    // appended AFTER the six frozen geometry fields above so every existing
+    // positional field keeps its index and no consumer breaks.
+    UINT32 border_strong;         // A: 0x747C8C, B: 0x827468, C: 0x76767E (>= 3:1 on card/elevated)
+    UINT32 accent_ink;            // A: 0x0B141A, B: 0x18100B, C: 0x11100C (ink ON accent_primary)
+    UINT32 focus_ring;            // A: 0x7AD7FF, B: 0xF29F70, C: 0xE2C88E (>= 3:1 on card/elevated)
+    ThemeChromeStyle chrome;      // hub-only radii / indicator / header style
 };
 
 inline D2D1_COLOR_F ColorFromHex(UINT32 hex, float alpha = 1.0f) noexcept {
     return D2D1::ColorF(hex, alpha);
+}
+
+// 261129_0200 Proposal B unit 1 (theme-diff spec §2.2): GDI has no alpha, so
+// every GDI consumer of an alpha token (border_subtle, border_inner,
+// border_outer, …) must composite it against the surface it sits on first.
+// This is the pure integer twin of the D2D blend: per channel
+// round(fg*a + bg*(1-a)) with a clamped to [0,1]. Self-pin: alpha 0 returns
+// bg, alpha 1 returns fg, and the Fluent hairline (0xFFFFFF at 0.08 over
+// 0x22252B) lands on 0x34363C — the value the v3 spec table names.
+inline constexpr UINT32 BlendOver(UINT32 fg_rgb, float alpha, UINT32 bg_rgb) noexcept {
+    const float a = (alpha < 0.0f) ? 0.0f : ((alpha > 1.0f) ? 1.0f : alpha);
+    auto blend_ch = [a](UINT32 fg, UINT32 bg, int shift) noexcept -> UINT32 {
+        const float f = static_cast<float>((fg >> shift) & 0xFFu);
+        const float b = static_cast<float>((bg >> shift) & 0xFFu);
+        const float v = f * a + b * (1.0f - a);
+        return static_cast<UINT32>(v + 0.5f) & 0xFFu;
+    };
+    return (blend_ch(fg_rgb, bg_rgb, 16) << 16) |
+           (blend_ch(fg_rgb, bg_rgb, 8) << 8) |
+           blend_ch(fg_rgb, bg_rgb, 0);
+}
+
+// 0xRRGGBB (ThemeTokens) -> 0xBBGGRR (COLORREF / GDI). New chrome code uses
+// this; the per-dialog HubGdiColor/EhsGdiColor twins predate it and stay.
+inline constexpr COLORREF GdiOf(UINT32 rgb) noexcept {
+    return static_cast<COLORREF>(((rgb & 0xFF0000u) >> 16) |
+                                 (rgb & 0x00FF00u) |
+                                 ((rgb & 0x0000FFu) << 16));
 }
 
 inline ThemeId ParseThemeId(std::string_view key) noexcept {
@@ -119,114 +186,129 @@ inline const ThemeTokens& GetThemeTokens(ThemeId id) noexcept {
         ThemeId::Fluent,
         "fluent",
         L"Fluent Craft",
-        // Surfaces (261128_0001 §2.1)
+        // Surfaces (261129_0200 unit 1, v3 §2.2)
         0x1C1D21, 0.96f,
-        0x282B32,
+        0x292D36,
         0x22252B,
-        0x31353D,
-        0x17181C,
+        0x333843,
+        0x17191D,
         // Borders & Dividers
         0x0A0B0D, 0.65f,
         0xFFFFFF, 0.08f,
         0xFFFFFF, 0.08f,
         0x60CDFF, 0.75f,
         // Text Hierarchy
-        0xF3F4F6,
-        0xA1A6B0,
-        0x6E737D,
-        0x8E96A4,
+        0xF3F5F8,
+        0xB6BCC7,
+        0x7D8594,
+        0x9CA4B3,
         // Accents & Semantic States
         0x60CDFF,
-        0x3898EC,
+        0x16394D,
         0x6CCB5F,
         0xFCE100,
         0x6E737D,
         0xFF99A4,
         0x3B1A1E,
         0x522329,
-        0xC42B1C,
-        0xFFCCD2,
-        // Geometry & Typography
+        0xE0564A,
+        0xFFD4D8,
+        // Geometry & Typography (shared D2D radii frozen, ADR-1)
         6.0f, 10.0f, 5.0f,
         L"Segoe UI",
         L"Consolas",
-        false
+        false,
+        // Hub chrome tokens (v3 §2.2) + hub-only ThemeChromeStyle (v3 §2.1)
+        0x747C8C,
+        0x0B141A,
+        0x7AD7FF,
+        {10.0f, 5.0f, 4.0f, 2, 0, false, 9.5f, 600}
     };
 
     static constexpr ThemeTokens kEditorial = {
         ThemeId::Editorial,
         "editorial",
         L"Warm Editorial",
-        // Surfaces (261128_0001 §2.2)
-        0x161615, 0.98f,
-        0x242421,
-        0x1E1E1B,
-        0x2E2E2A,
-        0x121211,
+        // Surfaces (261129_0200 unit 1, v3 §2.2)
+        0x191614, 0.98f,
+        0x2B2521,
+        0x221E1B,
+        0x362E29,
+        0x13110F,
         // Borders & Dividers
         0x080807, 0.75f,
         0xFFFFFF, 0.06f,
-        0x33332F, 1.00f,
+        0x403730, 1.00f,
         0xFF5500, 0.85f,
         // Text Hierarchy
-        0xF4F1EA,
-        0xA8A49C,
-        0x6E6B65,
-        0x938D82,
+        0xF5EFE6,
+        0xC8BBA9,
+        0x877A6C,
+        0xAC9E8E,
         // Accents & Semantic States
-        0xFF5500,
-        0xCC4400,
+        0xE27D4B,
+        0x3D2114,
         0x4E9A51,
         0xE09F3E,
         0x6E6B65,
         0xD64545,
-        0x361919,
-        0x4A2222,
-        0xB83B3B,
-        0xF5C6C6,
-        // Geometry & Typography
+        0x3B1A19,
+        0x4E2322,
+        0xDC5E53,
+        0xFAD2CE,
+        // Geometry & Typography (shared D2D radii frozen, ADR-1)
         5.0f, 8.0f, 4.0f,
         L"Segoe UI",
         L"Consolas",
-        true
+        true,
+        // Hub chrome tokens (v3 §2.2) + hub-only ThemeChromeStyle (v3 §2.1)
+        0x827468,
+        0x18100B,
+        0xF29F70,
+        {6.0f, 2.0f, 2.0f, 3, 1, true, 10.0f, 600}
     };
 
     static constexpr ThemeTokens kMonolith = {
         ThemeId::Monolith,
         "monolith",
         L"Refined Monolith",
-        // Surfaces (261128_0001 §2.3)
-        0x0B0F17, 0.97f,
-        0x1A2436,
-        0x131C2B,
-        0x223046,
-        0x080B11,
+        // Surfaces (261129_0200 unit 1, v3 §2.2 — the lapis navy is gone)
+        0x0D0D0E, 0.97f,
+        0x1F1F22,
+        0x151517,
+        0x2A2A2E,
+        0x080809,
         // Borders & Dividers
         0x05070B, 0.75f,
         0xFFFFFF, 0.07f,
-        0x232D3F, 1.00f,
+        0x303036, 1.00f,
         0xC5A869, 0.70f,
         // Text Hierarchy
-        0xECE7DC,
-        0x9A968E,
-        0x686A70,
-        0x8590A3,
+        0xF1F0EB,
+        0xB3B2AC,
+        0x787772,
+        0x979690,
         // Accents & Semantic States
-        0xC5A869,
-        0x9E8550,
+        0xCBB074,
+        0x2C2619,
         0x4E9F76,
         0xD49B4B,
         0x5F6672,
         0xC85A53,
-        0x33181A,
-        0x472023,
-        0xA34842,
-        0xEED0CD,
-        // Geometry & Typography
+        0x361719,
+        0x4A2023,
+        0xD25C56,
+        0xF7D0CD,
+        // Geometry & Typography (shared D2D radii frozen, ADR-1)
         7.0f, 10.0f, 5.0f,
         L"Segoe UI",
         L"Consolas",
-        false
+        false,
+        // Hub chrome tokens (v3 §2.2) + hub-only ThemeChromeStyle (v3 §2.1)
+        0x76767E,
+        0x11100C,
+        0xE2C88E,
+        {0.0f, 0.0f, 0.0f, 1, 2, true, 8.5f, 600}
     };
 
     switch (id) {
@@ -564,7 +646,10 @@ inline void DrawSwapIcon(ID2D1RenderTarget* rt,
 namespace emebalachat::ui {
 using ::ui::ThemeId;
 using ::ui::ThemeTokens;
+using ::ui::ThemeChromeStyle;
 using ::ui::ColorFromHex;
+using ::ui::BlendOver;
+using ::ui::GdiOf;
 using ::ui::ParseThemeId;
 using ::ui::ThemeIdToKey;
 using ::ui::GetThemeTokens;

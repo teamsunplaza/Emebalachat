@@ -37,9 +37,32 @@ inline constexpr DWORD kAttrBorderColor = 34;              // Win11 22000+
 inline constexpr DWORD kAttrCaptionColor = 35;             // Win11 22000+
 inline constexpr DWORD kAttrSystemBackdropType = 38;       // Win11 22523+
 
+// DWMWA_COLOR_DEFAULT (0xFFFFFFFF): the documented "let the system draw it"
+// value for the two colour attributes. Declared numerically for the same
+// reason as the ids above - older SDK headers do not name it.
+inline constexpr DWORD kDwmColorDefault = 0xFFFFFFFFu;
+
 // DWM_WINDOW_CORNER_PREFERENCE: DWMWCP_DEFAULT=0, DONOTROUND=1, ROUND=2,
 // ROUNDSMALL=3. Designer §4.2 asks for DWMWCP_ROUND on Win11.
 inline constexpr int kCornerPreferenceRound = 2;
+
+// 261129_0200 (Proposal B unit 3, spec §5.1-3): the High Contrast delegation
+// gate. When a system High Contrast theme is active, every hub chrome paint
+// (tab strip / push / toggle / combo subclasses in settings_hub_chrome.hpp)
+// must hand the pixels back to the system so the user's palette is honoured
+// end-to-end. Pure flag half (headless-testable) + the SPI wrapper (fail-soft:
+// a failed query reads "not active", keeping the themed path).
+constexpr bool HighContrastActiveFromFlags(DWORD high_contrast_flags) {
+    return (high_contrast_flags & HCF_HIGHCONTRASTON) != 0;
+}
+inline bool ShouldUseSystemHighContrastColors() {
+    HIGHCONTRASTW hc{};
+    hc.cbSize = sizeof(hc);
+    if (!::SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(hc), &hc, 0)) {
+        return false;
+    }
+    return HighContrastActiveFromFlags(hc.dwFlags);
+}
 
 // uxtheme.dll private ordinals (undocumented; multi-source corroborated —
 // win32metadata#2003, Wine uxtheme exports, docs.rs darkmode hook):
@@ -122,17 +145,21 @@ inline bool ApplyDarkCaption(HWND hwnd, bool enable) {
     return SUCCEEDED(hr);
 }
 
-// Win11-only trio: rounded corners (33 = DWMWCP_ROUND), caption fill (35),
-// border color (34). Each DwmSetWindowAttribute call is independent and
-// fail-soft; on Win10 the build gate skips all three (current angular window
-// with default border = no regression, designer D-10).
+// Win11-only trio: rounded corners (33), caption fill (35), border color (34).
+// Each DwmSetWindowAttribute call is independent and fail-soft; on Win10 the
+// build gate skips all three (current angular window with default border =
+// no regression, designer D-10). The corner preference is a CALLER input
+// (261129_0200 Proposal B unit 3: the settings hub passes its active theme's
+// chrome.dwm_corner_preference 2/3/1); the default keeps every pre-existing
+// three-argument call and pin untouched.
 inline bool ApplyWin11WindowChrome(HWND hwnd, COLORREF caption_color,
-                                   COLORREF border_color) {
+                                   COLORREF border_color,
+                                   int corner_preference = kCornerPreferenceRound) {
     if (!hwnd || !SupportsWin11WindowChrome(QueryWindowsBuildNumber())) {
         return false;
     }
     bool accepted = false;
-    const int corner = kCornerPreferenceRound;
+    const int corner = corner_preference;
     accepted = SUCCEEDED(::DwmSetWindowAttribute(
                   hwnd, kAttrWindowCornerPreference, &corner, sizeof(corner))) ||
               accepted;
@@ -157,6 +184,30 @@ inline bool ApplySystemBackdrop(HWND hwnd, int backdrop_type) {
     const HRESULT hr = ::DwmSetWindowAttribute(
         hwnd, kAttrSystemBackdropType, &backdrop_type, sizeof(backdrop_type));
     return SUCCEEDED(hr);
+}
+
+// 261129_0200 fix-r2 (review R2-3): the INVERSE of ApplyWin11WindowChrome's
+// two colour attributes. The caption fill (35) and border colour (34) are
+// per-window DWM STATE: SetWindowTheme(L"") and a repaint do not undo them, so
+// a live High Contrast activation that only reverted attr 20 left the theme's
+// dark caption/border under the user's system palette. DWMWA_COLOR_DEFAULT
+// (0xFFFFFFFF) hands both back to the system. Fail-soft per attribute (Win10
+// answers E_INVALIDARG on the build gate, a rejected attribute never aborts
+// the other); returns whether ANY attribute was accepted.
+inline bool ResetWin11WindowChromeColors(HWND hwnd) {
+    if (!hwnd || !SupportsWin11WindowChrome(QueryWindowsBuildNumber())) {
+        return false;
+    }
+    bool accepted = false;
+    accepted = SUCCEEDED(::DwmSetWindowAttribute(
+                  hwnd, kAttrCaptionColor, &kDwmColorDefault,
+                  sizeof(kDwmColorDefault))) ||
+              accepted;
+    accepted = SUCCEEDED(::DwmSetWindowAttribute(
+                  hwnd, kAttrBorderColor, &kDwmColorDefault,
+                  sizeof(kDwmColorDefault))) ||
+              accepted;
+    return accepted;
 }
 
 // uxtheme!SetWindowTheme (a NORMAL export, hence the uxtheme link): paints
@@ -464,6 +515,32 @@ inline void ApplyDarkExplorerThemeTree(HWND root) {
             return TRUE;
         },
         reinterpret_cast<LPARAM>(&ctx));
+}
+
+// 261129_0200 fix-r1 (review C5): the inverse walk for a LIVE High Contrast
+// toggle. ApplyDarkExplorerThemeTree (and the DWM dark caption) are window
+// STATE, not paint - once applied they survive the HC activation that gates
+// every future ApplyHubChrome call, leaving a themed caption/tree under the
+// user's system palette. This clears the theme back to the system default
+// over the same tree (SetWindowTheme(L"") is the documented reset; the
+// classic-theme carve-out already carried the same L"" reset), and the
+// caller pairs it with ApplyDarkCaption(hwnd, false) for attr 20. Fail-soft
+// end to end; the caller repaints afterwards.
+inline void RevertDarkExplorerThemeTree(HWND root) {
+    if (root == nullptr) {
+        return;
+    }
+    const HRESULT hr_root = ::SetWindowTheme(root, L"", L"");
+    (void)hr_root;
+    ::EnumChildWindows(
+        root,
+        [](HWND hwnd, LPARAM lp) -> BOOL {
+            (void)lp;
+            const HRESULT hr = ::SetWindowTheme(hwnd, L"", L"");
+            (void)hr;
+            return TRUE;
+        },
+        0);
 }
 
 } // namespace chrome

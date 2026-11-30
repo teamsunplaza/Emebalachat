@@ -168,6 +168,13 @@ add_library(Emebalachat_core STATIC
     # holds the only window-creating code.
     src/translation_history.cpp
     src/ui/translation_editor_window.cpp
+    # 261129_0200 fix-r2 (review R2-11): the settings-hub chrome header's
+    # standalone TU. It includes ONLY settings_hub_chrome.hpp (never the chrome
+    # helper header the header deliberately does not name) and ODR-uses the
+    # declarations it depends on, so a re-nested High Contrast seam stops the
+    # BUILD instead of waiting for a test to notice. Defines no symbols - the
+    # src/update_checker.cpp / translation_coordinator.cpp precedent.
+    src/ui/settings_hub_chrome_selfcheck.cpp
 )
 
 target_include_directories(Emebalachat_core PUBLIC

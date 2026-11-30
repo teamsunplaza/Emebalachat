@@ -647,7 +647,7 @@ void TestReq048OpenAiTemplateSerialization() {
                                "    L\"Languages\",\n"
                                "    L\"Advanced\",\n"
                                "    L\"Open config folder\",\n"
-                               "    L\"Reset selection (support all)\",\n"
+                               "    L\"Reset OpenAI declared languages...\",\n"
                                "    L\"Recent languages\",\n"
                                "    // 261122_0002 (v0.10.10 phased fixes, Phase-3 i18n "
                                "micro-pass): slots\n"
@@ -705,7 +705,7 @@ void TestReq048OpenAiTemplateSerialization() {
                                "    L\"Natural (Hy-MT)\",\n"
                                "    L\"Custom\",\n"
                                "    L\"Balanced (user GGUF)\",\n"
-                               "    L\"Applies to local/GGUF engines right away\",\n"
+                               "    L\"Applied to local/GGUF engines when you choose OK\",\n"
                                "    L\"Not applied on the OpenAI engine (set temperature in OpenAI settings)\",\n"
                                "    L\"Not applied on the Google engine (server default is used)\",\n"
                                "    L\"Temperature 0: top_p/top_k are ignored\",\n"
@@ -731,6 +731,13 @@ void TestReq048OpenAiTemplateSerialization() {
                                "    // caption (positional, same MSVC C7556 rule as every other tail block; the\n"
                                "    // AUTO chip stays this table's LAST initializer per the P9b-3 U5 tail pin).\n"
                                "    L\"Some settings were not saved, and some changes may already be active in the current run\",\n"
+                               "    // 261129_0200 (Proposal B unit 4): S5 non-question reset scope, S7 empty\n"
+                               "    // user-language hint + distinct manage caption (positional, same MSVC C7556\n"
+                               "    // rule as every other tail block; the AUTO chip stays this table's LAST\n"
+                               "    // initializer per the P9b-3 U5 tail pin).\n"
+                               "    L\"Resets the UI language, translation pairs, drag pins, and theme to their defaults\",\n"
+                               "    L\"No languages added yet. Use \\\"Add my language\u2026\\\" to add one\",\n"
+                               "    L\"Manage my languages\u2026\",\n"
                                "    L\"Auto - local for supported languages, cloud for the "
                                "rest\",\n"
                                "};") != std::string::npos,
@@ -751,7 +758,7 @@ void TestReq048OpenAiTemplateSerialization() {
         // model-load-failed ids, the 18 261128_0001 sampling-i18n ids, the 1
         // fix-r1 hotkey section-header id, the 4 fix-r1-remaining ids and the 1
         // 261128_0001 final-completion save-failure id now
-        // own the enum tail, so the P5 sentinel pin reads EnumCount - 63), same rule
+        // own the enum tail, so the P5 sentinel pin reads EnumCount - 66), same rule
         // as P9b-1/U5.
         {
             volatile int auto_chip = static_cast<int>(StringId::LanguageSearchAutoChip);

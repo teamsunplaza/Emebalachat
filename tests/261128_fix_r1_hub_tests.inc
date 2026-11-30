@@ -166,14 +166,23 @@ void TestFixR1Hub() {
             emebalachat::StringId::HotkeyReapplyFailedBody);
         volatile int save_id = static_cast<int>(
             emebalachat::StringId::SettingsSaveFailed);
+        // 261129_0200 (Proposal B unit 4): the three S5/S7 ids close the tail.
+        volatile int s_scope = static_cast<int>(
+            emebalachat::StringId::SettingsResetScope);
+        volatile int s_empty = static_cast<int>(
+            emebalachat::StringId::SettingsUserLangEmpty);
+        volatile int s_manage = static_cast<int>(
+            emebalachat::StringId::SettingsUserLangManage);
         TEST_CHECK(sync_failed + 1 == hdr && hdr + 1 == fix_first &&
-                       fix_last + 1 == save_id && save_id + 1 == enum_count,
+                       fix_last + 1 == save_id && save_id + 1 == s_scope &&
+                       s_scope + 1 == s_empty && s_empty + 1 == s_manage &&
+                       s_manage + 1 == enum_count,
                    "fix-r1 hub: the header id follows SettingsSamplingSyncFailed and "
                    "the 4 fix-r1-remaining ids follow the header (every landed "
                    "id keeps its value); the 261128_0001 final-completion "
                    "save-failure id closes the tail after them");
-        TEST_CHECK(enum_count == 275,
-                   "fix-r1 hub: StringId::EnumCount is 275 (269 + the header id + the 4 fix-r1-remaining ids + the 1 final-completion save-failure id)");
+        TEST_CHECK(enum_count == 278,
+                   "fix-r1 hub: StringId::EnumCount is 278 (275 + the 3 261129_0200 Proposal B unit-4 S5/S7 ids)");
     }
 
     // ---- 3. Behavioral R1-01/R1-02: hidden hub + real prefilter ----------

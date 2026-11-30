@@ -113,7 +113,7 @@ struct NcfCapture {
     bool visible = false;
 };
 
-NcfCapture NcfCaptureControl(HWND ctl) {
+NcfCapture NcfCaptureControl(HWND ctl, DWORD dark_ignore = 0xFFFFFFFFu) {
     NcfCapture out;
     RECT rc = {};
     ::GetClientRect(ctl, &rc);
@@ -184,8 +184,21 @@ NcfCapture NcfCaptureControl(HWND ctl) {
     const double dom_l = NcfLum(out.dominant);
     for (const auto& e : hist) {
         if (e.first == out.dominant) continue;
+        // 261129_0200 fix-r2 (review R2-4 follow-through): a control may carry
+        // DESIGNED ink darker than half the dominant face - the checked radio's
+        // accent_ink dot is exactly that, and it is the control's own glyph,
+        // not a dark-on-dark label. Counting it as "dark ink" made this gate
+        // read the glyph's share of the face; narrowing the radio rect for the
+        // swatch gutter (R2-4) raised that share enough to trip it with an
+        // IDENTICAL pixel count on every theme. The caller passes the one
+        // color this row is allowed to carry (0xFFFFFFFF = ignore none) so the
+        // gate still catches any OTHER dark cluster (the real black-ink
+        // regression) and still catches a bare 0x000000.
+        const bool designed =
+            (e.first & 0x00FFFFFF) == (dark_ignore & 0x00FFFFFF);
         const double cl = NcfLum(e.first);
-        if (cl < 0.5 * dom_l) out.dark_pct += 100.0 * e.second / total;
+        if (!designed && cl < 0.5 * dom_l)
+            out.dark_pct += 100.0 * e.second / total;
         if (cl > 3.0 * dom_l + 0.01) out.light_pct += 100.0 * e.second / total;
         if (NcfContrast(e.first, out.dominant) < 1.6 &&
             e.second * 100 >= total * 3)
@@ -454,7 +467,17 @@ void TestNativeColorFix() {
                 ::SendMessageW(ctl, WM_PAINT, 0, 0);
                 ::RedrawWindow(ctl, nullptr, nullptr,
                                RDW_INVALIDATE | RDW_UPDATENOW | RDW_ERASENOW);
-                NcfCapture cap = NcfCaptureControl(ctl);
+                // 261129_0200 fix-r2 (review R2-4 follow-through): the CHECKED
+                // radio (the loop's last theme click leaves every radio
+                // checked in turn) carries the control's own accent_ink dot.
+                // That glyph is designed ink on the accent fill, not the
+                // black-label regression this floor hunts, so the row passes
+                // its own mark color as the one excluded dark cluster.
+                const DWORD mark_ink =
+                    (r.radioish && ::ui::GetActiveTheme().accent_ink != 0)
+                        ? ::ui::GetActiveTheme().accent_ink
+                        : 0xFFFFFFFFu;
+                NcfCapture cap = NcfCaptureControl(ctl, mark_ink);
                 if (cap.ok) {
                     // R2-05: the capture is evidence, not an assertion — an
                     // always-true TEST_CHECK would inflate the count without
@@ -523,67 +546,66 @@ void TestNativeColorFix() {
                     }
                 }
                 if (r.comboish) {
-                    // The behavioral pins through the REAL dialog proc (the A2
-                    // witness): the closed combo must receive the system
-                    // COLOR_WINDOW brush + COLOR_WINDOWTEXT ink from the hub's
-                    // own CTLCOLOR routing, on BOTH legs of branch (b)
-                    // (R2-07). Never-shown WM_PRINT capture cannot carry this
-                    // control class's selected-text pixels
-                    // (designer-report-visual-final.md §5), so the pixel check
-                    // below is a SMOKE FLOOR, not a contrast proof, and the
-                    // white-island FACE is held by these COLOR_WINDOW brush
-                    // pins plus the shown-private-desktop captures (F2/F3)
-                    // rather than by a captured pixel equality.
-                    HDC cdc = ::CreateCompatibleDC(nullptr);
-                    ::SetTextColor(cdc, RGB(0x12, 0x34, 0x56));
-                    HBRUSH canswer = reinterpret_cast<HBRUSH>(
-                        ::SendMessageW(dlg, WM_CTLCOLOREDIT,
-                                       reinterpret_cast<WPARAM>(cdc),
-                                       reinterpret_cast<LPARAM>(ctl)));
-                    TEST_CHECK(canswer == ::GetSysColorBrush(COLOR_WINDOW),
-                               "261129 ncf: the real hub proc routes the "
-                               "closed combo to the system window face (EDIT leg)");
-                    TEST_CHECK(::GetTextColor(cdc) ==
-                                   ::GetSysColor(COLOR_WINDOWTEXT),
-                               "261129 ncf: the real hub proc pairs the "
-                               "combo with COLOR_WINDOWTEXT (system pair)");
-                    ::SetTextColor(cdc, RGB(0x12, 0x34, 0x56));
-                    HBRUSH canswer_static = reinterpret_cast<HBRUSH>(
-                        ::SendMessageW(dlg, WM_CTLCOLORSTATIC,
-                                       reinterpret_cast<WPARAM>(cdc),
-                                       reinterpret_cast<LPARAM>(ctl)));
-                    TEST_CHECK(canswer_static ==
-                                   ::GetSysColorBrush(COLOR_WINDOW),
-                               "261129 ncf R2-07: the real hub proc routes the "
-                               "combo's STATIC leg to the system window face");
-                    TEST_CHECK(::GetTextColor(cdc) ==
-                                   ::GetSysColor(COLOR_WINDOWTEXT),
-                               "261129 ncf R2-07: the STATIC leg keeps the "
-                               "COLOR_WINDOWTEXT half of the system pair");
-                    ::DeleteDC(cdc);
+                    // 261129_0200 (Proposal B unit 3) RETARGET: the closed
+                    // combo's pixels are now owned by the hub chrome subclass
+                    // stack (settings_hub_chrome.hpp) - the classic
+                    // system-face/system-text CTLCOLOR pair no longer moves a
+                    // pixel on this control (the inert brush answer in
+                    // DarkDialogBrushes branch (b) remains for the OTHER ten
+                    // dialogs and is pinned by section A2 above). The
+                    // load-bearing pins are therefore the THEME FACE/INK
+                    // pixels per active theme: dominant == surface_elevated
+                    // with light selection ink on it (never the #FDFDFD
+                    // white island of the pre-fix capture, designer F3).
+                    TEST_CHECK(cap.ok,
+                               "261129 ncf: the subclassed closed combo paints "
+                               "under WM_PRINT (no capture limitation)");
+                    if (cap.ok) {
+                        const ::ui::ThemeTokens& tt = ::ui::GetActiveTheme();
+                        TEST_CHECK(cap.dominant == tt.surface_elevated,
+                                   "261129 ncf: the closed combo face is the "
+                                   "theme's surface_elevated (the theme face/"
+                                   "ink pair owns the pixels)");
+                        TEST_CHECK(cap.light_pct >= 1.0,
+                                   "261129 ncf: the closed combo carries "
+                                   "light selection ink on the dark face "
+                                   "(readable, all themes)");
+                    }
                 }
                 if (cap.ok && r.comboish) {
-                    // SMOKE FLOOR ONLY (R1-03): never-shown WM_PRINT cannot
-                    // paint this control class's text (the capture route
-                    // returns a flat sentinel + arrow stub), so this asserts
-                    // merely that the closed combo still PAINTS some pixels at
-                    // >= 2:1 against its captured dominant. It is NOT evidence
-                    // about the selected-text pixels and it does NOT pin the
-                    // face color — a dark face with light ink would still clear
-                    // this floor, which is exactly why the load-bearing proof is
-                    // the four COLOR_WINDOW/COLOR_WINDOWTEXT brush pins above
-                    // (R2-07) plus the shown-private-desktop captures. The
-                    // authoritative pre-fix figure is #5E6064 ink on #FDFDFD =
-                    // 6.19:1 (designer-report-visual-final.md F3); the earlier
-                    // never-shown route disagreed on that pair and is not cited
-                    // as a contrast figure. The post-fix #1F1F1F/#FFFFFF
-                    // (16.48:1) and the current COLOR_WINDOWTEXT pair (21:1 on
-                    // the default palette, designer §6) come from the shown
-                    // captures, not from this floor.
-                    TEST_CHECK(cap.readable_pct >= 5.0,
-                               "261129 ncf SMOKE FLOOR: the closed combo "
-                               "still paints >=5% pixels at >= 2:1 against "
-                               "its face (gross render regression absent)");
+                    // 261129_0200 fix-r1 (review C9/F-03): the on-screen
+                    // witness is restored via the LIVE paint path. The chrome
+                    // subclass stack now handles WM_PAINT itself (BeginPaint
+                    // around the SAME paint body the WM_PRINT capture above
+                    // exercises - review fix C1), so a real RDW_UPDATENOW
+                    // paint cycle on the never-shown control is the same code
+                    // the shown window runs. The update region must validate
+                    // (the subclass consumed the paint) and the face must
+                    // keep the themed pixels afterwards.
+                    // 261129_0200 fix-r2 (review R2-6): the pixel assertion
+                    // now reads a capture taken AFTER this second live cycle.
+                    // The round-1 version reused the capture taken before it,
+                    // so the check could not fail on anything the cycle did.
+                    ::RedrawWindow(ctl, nullptr, nullptr,
+                                   RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW);
+                    RECT ur{};
+                    ::GetUpdateRect(ctl, &ur, FALSE);
+                    TEST_CHECK(ur.right <= ur.left && ur.bottom <= ur.top,
+                               "261129 ncf fix-r1 C9: the closed combo's live "
+                               "WM_PAINT cycle validates the update region "
+                               "(the subclass owns the shown paint path)");
+                    const NcfCapture live_cap = NcfCaptureControl(ctl);
+                    TEST_CHECK(live_cap.ok &&
+                                   live_cap.dominant ==
+                                       ::ui::GetActiveTheme().surface_elevated,
+                               "261129 ncf fix-r1 C9: after the live paint "
+                               "cycle the closed combo face is still the "
+                               "theme's surface_elevated (fresh capture)");
+                    TEST_CHECK(live_cap.ok && live_cap.light_pct >= 1.0,
+                               "261129 ncf fix-r2 R2-6: the FRESH capture "
+                               "after the second live cycle still carries the "
+                               "light selection ink (the cycle repainted the "
+                               "caption, it did not erase it)");
                 }
             }
         }

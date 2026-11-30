@@ -123,11 +123,22 @@ void TestSettingsTrayChrome() {
                            std::string::npos,
                        "261128 stc: preview still switches the runtime theme "
                        "first (contract unchanged)");
-            TEST_CHECK(preview.find("ApplyHubChrome(dlg);") != std::string::npos,
-                       "261128 stc: a theme preview reapplies the DWM/brush "
-                       "chrome before repainting");
-            TEST_CHECK(preview.find("InvalidateRect") != std::string::npos,
-                       "261128 stc: preview still invalidates the dialog");
+            // 261129_0200 (Proposal B unit 4/5, spec §5.1-1): the preview now repaints
+            // SYNCHRONOUSLY through RestyleHub, so the pin follows the swap
+            // from the old invalidate-only path. The region must still restore
+            // the chrome and must now drive a real RedrawWindow with
+            // RDW_UPDATENOW (the atomicity the review asked for). The direct
+            // ApplyHubChrome call MOVED INTO RestyleHub - asserting it here
+            // would contradict the pin below, which requires its absence.
+            TEST_CHECK(preview.find("RestyleHub(dlg,") != std::string::npos,
+                       "261128 stc: preview re-styles through RestyleHub "
+                       "(typography + chrome + paint as one step)");
+            TEST_CHECK(hub.find("RDW_UPDATENOW") != std::string::npos,
+                       "261128 stc: the hub repaints synchronously "
+                       "(RedrawWindow ... RDW_UPDATENOW, not a bare invalidate)");
+            TEST_CHECK(preview.find("ApplyHubChrome(dlg);") == std::string::npos,
+                       "261128 stc: preview no longer applies the chrome on its "
+                       "own (RestyleHub owns that step)");
         }
     }
 

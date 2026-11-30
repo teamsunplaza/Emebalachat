@@ -7,6 +7,8 @@
 // builds (boring-technology stability rule); local declarations below avoid
 // SDK-header include-order dependencies.
 #include <windows.h>
+#include <mutex>
+#include <unordered_map>
 
 // DPI_AWARENESS_CONTEXT / shcore prototypes we need at compile time without
 // forcing <shcore.h> include-order dependencies on every TU.
@@ -24,6 +26,30 @@ enum monitor_dpi_type_local { MDT_EFFECTIVE_DPI_LOCAL = 0 };
 
 namespace emebalachat {
 namespace ui {
+
+// 261129_0200 debug-fix test seam (see WindowDpi): per-window DPI override,
+// set/cleared only by test suites around a synthetic WM_DPICHANGED. Empty in
+// production, so WindowDpi is unchanged for every live path.
+namespace {
+std::mutex g_dpi_override_mu;
+std::unordered_map<HWND, UINT> g_dpi_overrides;
+
+const UINT* WindowDpiOverride(HWND hwnd) {
+    std::lock_guard<std::mutex> lock(g_dpi_override_mu);
+    const auto it = g_dpi_overrides.find(hwnd);
+    return it == g_dpi_overrides.end() ? nullptr : &it->second;
+}
+}  // namespace
+
+void SetWindowDpiOverrideForTesting(HWND hwnd, UINT dpi) {
+    std::lock_guard<std::mutex> lock(g_dpi_override_mu);
+    g_dpi_overrides[hwnd] = dpi;
+}
+
+void ClearWindowDpiOverrideForTesting(HWND hwnd) {
+    std::lock_guard<std::mutex> lock(g_dpi_override_mu);
+    g_dpi_overrides.erase(hwnd);
+}
 
 namespace {
 
@@ -152,6 +178,13 @@ UINT MonitorDpiAtPoint(POINT pt) {
 UINT WindowDpi(HWND hwnd) {
     if (!hwnd) {
         return kDpiBase;
+    }
+    // 261129_0200 debug-fix test seam: a per-window DPI override so a suite
+    // can drive the REAL WM_DPICHANGED re-measure path (RestyleHub relayout)
+    // headlessly, where no 144-DPI monitor exists. Empty in production; the
+    // tests set it in a scoped guard around the synthetic WM_DPICHANGED.
+    if (const UINT* override = WindowDpiOverride(hwnd)) {
+        return *override;
     }
     typedef UINT(WINAPI* GetDpiForWindowFn)(HWND);
     static GetDpiForWindowFn fn = [] {

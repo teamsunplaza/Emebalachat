@@ -18502,7 +18502,7 @@ struct Req044LstrMirror {
     // AUTO chip).
     // 261128_0001 final-completion: 274 -> 275 (the 1 config save-failure
     // caption, inserted ahead of the AUTO chip).
-    const wchar_t* f[275];
+    const wchar_t* f[278];
 };
 
 } // namespace
@@ -18515,8 +18515,8 @@ void TestReq044I18nFieldOrder() {
     static_assert(sizeof(Req044LstrMirror) % sizeof(const wchar_t*) == 0,
                   "REQ-044: Req044LstrMirror must be an array of uniform pointers");
     constexpr std::size_t kExpectedFieldCount =
-        sizeof(Req044LstrMirror) / sizeof(const wchar_t*);   // == 275
-    static_assert(kExpectedFieldCount == 275,
+        sizeof(Req044LstrMirror) / sizeof(const wchar_t*);   // == 278
+    static_assert(kExpectedFieldCount == 278,
                    "REQ-044/045/047/048/050/051/UC/MD/REQ-060/v0.10.5-theme/261108_0002-WS3/261116_0003-P5/P6a/P7/P9b-1/P9b3U5/P9c1b/261121_0001-U-C/261121_0002/261122_0001-BU2/261122_0002-P2/261122_0002-P3/261122_0002-P3MP/261123_0001/261123_0001-Ctx/261124_0001/261128_0001-sampling-i18n/261128_0001-fix-r1-remaining: LocalizedStrings field count changed - "
                    "update the i18n.cpp X-macro list, the 89 locale tables, AND this mirror");
     // Read through a volatile so the runtime TEST_CHECK is a genuine runtime
@@ -18525,11 +18525,11 @@ void TestReq044I18nFieldOrder() {
     // runtime record that the count held.
     volatile std::size_t observed_field_count = kExpectedFieldCount;
     volatile int observed_enum_count = static_cast<int>(StringId::EnumCount);
-    TEST_CHECK(observed_field_count == 275,
-                "REQ-044/045/047/048/050/051/UC/MD/REQ-060/v0.10.5-theme/261108_0002-WS3/261111_0001-U6/261116_0003-P5/261116_0003-P6a/261116_0003-P7/261116_0003-P9b-1/261116_0003-P9b3U5/261116_0003-P9c1b/261121_0001-U-C/261121_0002/261122_0001-BU2/261122_0002-P2/261122_0002-P3/261122_0002-P3MP/261123_0001/261123_0001-Ctx/261124_0001/261128_0001-sampling-i18n/261128_0001-fix-r1-remaining/261128_0001-final-completion: LocalizedStrings field count is 275 "
+    TEST_CHECK(observed_field_count == 278,
+                "REQ-044/045/047/048/050/051/UC/MD/REQ-060/v0.10.5-theme/261108_0002-WS3/261111_0001-U6/261116_0003-P5/261116_0003-P6a/261116_0003-P7/261116_0003-P9b-1/261116_0003-P9b3U5/261116_0003-P9c1b/261121_0001-U-C/261121_0002/261122_0001-BU2/261122_0002-P2/261122_0002-P3/261122_0002-P3MP/261123_0001/261123_0001-Ctx/261124_0001/261128_0001-sampling-i18n/261128_0001-fix-r1-remaining/261128_0001-final-completion/261129_0200-unit4: LocalizedStrings field count is 278 "
                 "(the real sizeof-vs-EnumCount assert lives in i18n.cpp; this is the mirror record)");
-    TEST_CHECK(observed_enum_count == 275,
-                "REQ-044/045/047/048/050/051/UC/MD/REQ-060/v0.10.5-theme/261108_0002-WS3/261111_0001-U6/261116_0003-P5/261116_0003-P6a/261116_0003-P7/261116_0003-P9b-1/261116_0003-P9b3U5/261116_0003-P9c1b/261121_0001-U-C/261121_0002/261122_0001-BU2/261122_0002-P2/261122_0002-P3/261122_0002-P3MP/261123_0001/261123_0001-Ctx/261124_0001/261128_0001-sampling-i18n/261128_0001-fix-r1/261128_0001-fix-r1-remaining/261128_0001-final-completion: StringId::EnumCount is 275 (struct fields == switch cases; 157 pre-removal X-macro ids (156 after the SEC-M1 removal) + 4 theme + 5 WS3 back-translation ids + 3 user-model ids + 2 language-picker ids + 1 P6a flat-menu search-row id + 1 P7 picker engine-chip count id + 23 P9b-1 user-language surface ids + 2 P9c-1b OpenAI declaration checklist ids + 1 P9b-3 U5 picker AUTO chip id + the 4 261121_0001 U-C ids - the 1 dead 261121_0002 SEC-M1 translate_truncated_notice id + the 5 261121_0002 progress/cancel ids + the 6 261122_0001 B-U2 OpenAI profile ids + the 8 261122_0002 Phase-2 translation-card editor ids + the 7 261122_0002 Phase-3 settings-window redesign ids + the 19 261122_0002 Phase-3 micro-pass strings + the 1 261123_0001 user-model load-failure hint id + the 1 261123_0001 Unit-C local-context checkbox id + the 2 261124_0001 model-load-failed ids + the 18 261128_0001 sampling-i18n ids + the 1 261128_0001 fix-r1 hotkey section-header id + the 4 261128_0001 fix-r1-remaining ids + the 1 261128_0001 final-completion save-failure id)");
+    TEST_CHECK(observed_enum_count == 278,
+                "REQ-044/045/047/048/050/051/UC/MD/REQ-060/v0.10.5-theme/261108_0002-WS3/261111_0001-U6/261116_0003-P5/261116_0003-P6a/261116_0003-P7/261116_0003-P9b-1/261116_0003-P9b3U5/261116_0003-P9c1b/261121_0001-U-C/261121_0002/261122_0001-BU2/261122_0002-P2/261122_0002-P3/261122_0002-P3MP/261123_0001/261123_0001-Ctx/261124_0001/261128_0001-sampling-i18n/261128_0001-fix-r1/261128_0001-fix-r1-remaining/261128_0001-final-completion/261129_0200-unit4: StringId::EnumCount is 278 (struct fields == switch cases; 157 pre-removal X-macro ids (156 after the SEC-M1 removal) + 4 theme + 5 WS3 back-translation ids + 3 user-model ids + 2 language-picker ids + 1 P6a flat-menu search-row id + 1 P7 picker engine-chip count id + 23 P9b-1 user-language surface ids + 2 P9c-1b OpenAI declaration checklist ids + 1 P9b-3 U5 picker AUTO chip id + the 4 261121_0001 U-C ids - the 1 dead 261121_0002 SEC-M1 translate_truncated_notice id + the 5 261121_0002 progress/cancel ids + the 6 261122_0001 B-U2 OpenAI profile ids + the 8 261122_0002 Phase-2 translation-card editor ids + the 7 261122_0002 Phase-3 settings-window redesign ids + the 19 261122_0002 Phase-3 micro-pass strings + the 1 261123_0001 user-model load-failure hint id + the 1 261123_0001 Unit-C local-context checkbox id + the 2 261124_0001 model-load-failed ids + the 18 261128_0001 sampling-i18n ids + the 1 261128_0001 fix-r1 hotkey section-header id + the 4 261128_0001 fix-r1-remaining ids + the 1 261128_0001 final-completion save-failure id)");
 
     // ---- (b) Korean designated-initializer smoke check ----
     // The Korean table was converted to C++20 designated initializers; a wrong
@@ -21171,6 +21171,32 @@ void TestS261029UaOutputGate() {
 #include "261129_native_color_fix_tests.inc"
 
 // ---------------------------------------------------------------------------
+// 261129_0200 (Proposal B unit 2): the settings-hub page-host / visibility
+// suite (T1 #1-#3) - the four runtime backdrop hosts (4878..4881, separate
+// table, 70/72 pins intact), the WS_VISIBLE 100% sweep over a real hidden
+// hub, and the WM_PRINT ghost-pixel gate (S1 swatch gutters + S2 danger band
+// pure surface_card off-page, zero #FFFFFF ghosts, BlendOver separator).
+#include "settings_hub_visibility_tests.inc"
+
+// ---------------------------------------------------------------------------
+// 261129_0200 (Proposal B unit 2): the settings-hub measured layout + i18n
+// suite (T1 #4) - the pure planners (rail wrap, pair stacking, toggle band
+// gaps, language adjacency, two-line verdict rows) and the 89-locale x
+// 96/144-DPI measured-overflow gate through HubGeneralPageLayoutFor, plus a
+// real hidden hub per representative locale.
+#include "settings_hub_layout_i18n_tests.inc"
+
+// ---------------------------------------------------------------------------
+// 261129_0200 (Proposal B unit 3): the settings-hub chrome theme-safety suite
+// (T2 #5/#7/#8) - the chrome subclass stack's GDI leak gate (20 theme cycles +
+// a re-open, GetGuiResources flat), the 3-theme WM_PRINT pixel gates (IDOK
+// accent fill pairwise distinct, tab-strip pane band pure surface_card, closed
+// combo dark face, danger_fill variant, zero #FFFFFF), and the subclass parity
+// contract (pure id->kind counts, install/remove mirror, High Contrast first-
+// branch delegation, the DWM corner pass-through).
+#include "settings_hub_theme_safety_tests.inc"
+
+// ---------------------------------------------------------------------------
 // 261129_0001 (urgent v0.10.11 same-version replacement): the GGUF manager's
 // [모델 설정] activation button. One-body equivalence with the list
 // double-click, the retirement of the residency (eviction) toggle from this
@@ -22930,6 +22956,9 @@ void TestP7LanguageSearchCountStrings() {
     // 261128_0001 final-completion witness: the config save-failure id then
     // closes the tail (no landed id renumbered).
     volatile int save_id = static_cast<int>(StringId::SettingsSaveFailed);
+    volatile int s_scope = static_cast<int>(StringId::SettingsResetScope);
+    volatile int s_empty = static_cast<int>(StringId::SettingsUserLangEmpty);
+    volatile int s_manage = static_cast<int>(StringId::SettingsUserLangManage);
     volatile int sentinel = static_cast<int>(StringId::EnumCount);
     TEST_CHECK(count_id == menu_search + 1 && count_id + 1 == cue &&
                    count_id + 2 == no_match && no_match + 1 == phase2_first &&
@@ -22938,7 +22967,9 @@ void TestP7LanguageSearchCountStrings() {
                    ctx_id + 1 == ml_title && ml_title + 1 == ml_body &&
                    ml_body + 1 == s_first && s_last + 1 == hdr_id &&
                    hdr_id + 1 == fix_first && fix_last + 1 == save_id &&
-                   save_id + 1 == sentinel && sentinel - 63 == no_match,
+                   save_id + 1 == s_scope && s_scope + 1 == s_empty &&
+                   s_empty + 1 == s_manage && s_manage + 1 == sentinel &&
+                   sentinel - 66 == no_match,
                "P7: the count id sits between MenuSearchLangs and the P5 pair, the "
                "261122_0002 Phase-2 block closes into the Phase-3 block "
                "(KeepTranslatedPart + 1 == SettingsTabGeneral), the Phase-3 block "
@@ -22953,8 +22984,9 @@ void TestP7LanguageSearchCountStrings() {
                "SettingsHotkeySectionHeader, SettingsHotkeySectionHeader + 1 == "
                "ResetDeclaredConfirmBody, HotkeyReapplyFailedBody + 1 == "
                "SettingsSaveFailed, SettingsSaveFailed + 1 == "
-               "EnumCount), and the P5 tail-order pin "
-               "(EnumCount - 63 == LanguageSearchNoMatch) holds");
+               "SettingsResetScope, SettingsUserLangManage + 1 == EnumCount), "
+               "and the P5 tail-order pin "
+               "(EnumCount - 66 == LanguageSearchNoMatch) holds");
     if (g_failed_count == failures_before) {
         std::cout << "[PASS] 261116_0003 P7 LanguageSearchCount per-locale pins completed."
                   << std::endl;
@@ -23216,7 +23248,7 @@ void TestP9b1UserLanguageStrings() {
     // 261128_0001 appended the 18 sampling-i18n ids after those, fix-r1
     // appended the 1 hotkey section-header id at the tail, fix-r1-remaining
     // the 4 confirm/failure ids, and 261128_0001 final-completion the 1
-    // config save-failure id, so the pin reads EnumCount - 63 now.
+    // config save-failure id, so the pin reads EnumCount - 66 now.
     volatile int prev_tail = static_cast<int>(StringId::GgufManagerActivated);
     volatile int first_new = static_cast<int>(StringId::UserLangsGroup);
     volatile int last_new = static_cast<int>(StringId::OpenAiDeclaredHint);
@@ -23227,10 +23259,10 @@ void TestP9b1UserLanguageStrings() {
     volatile int sentinel = static_cast<int>(StringId::EnumCount);
     TEST_CHECK(first_new == prev_tail + 1 && last_new - first_new == 25 &&
                    last_new + 1 == menu_search && count_id == menu_search + 1 &&
-                   cue == count_id + 1 && no_match == cue + 1 && sentinel - 63 == no_match,
+                   cue == count_id + 1 && no_match == cue + 1 && sentinel - 66 == no_match,
                "P9b-1/P9b-3 U5/P9c-1b: the 26 ids are contiguous between the pre-P6a enum tail "
                "(GgufManagerActivated) and MenuSearchLangs, keeping the P6a/P7 adjacency "
-               "and the P5 tail pin (EnumCount - 63 == LanguageSearchNoMatch, the 8 "
+               "and the P5 tail pin (EnumCount - 66 == LanguageSearchNoMatch, the 8 "
                "261122_0002 Phase-2 ids + the 7 Phase-3 ids + the 19 Phase-3 micro-pass "
                "ids + the 1 261123_0001 user-model load-failure hint id + the 1 "
                "261123_0001 Unit-C local-context checkbox id + the 2 261124_0001 "
@@ -23353,10 +23385,10 @@ void TestP9b3AutoChipStrings() {
     volatile int sentinel = static_cast<int>(StringId::EnumCount);
     TEST_CHECK(auto_chip == script_none + 1 && auto_chip + 1 == decl_title &&
                    decl_title + 1 == decl_hint && decl_hint + 1 == menu_search &&
-                   sentinel - 63 == no_match,
+                   sentinel - 66 == no_match,
                "P9b-3 U5/P9c-1b: the AUTO chip still follows UserLangScriptNone and the "
                "P9c-1b ids close the pre-MenuSearchLangs block; the P5 tail "
-               "pin (EnumCount - 63 == LanguageSearchNoMatch) still holds");
+               "pin (EnumCount - 66 == LanguageSearchNoMatch) still holds");
 
     // ---- palette wiring (source scan; the window is Win32-only) -------------
     std::string palette_src;
@@ -26081,6 +26113,10 @@ int main() {
     // 261128_0001 fix round 1 (R1-11): the theme-token contrast gate.
     theme_contrast_tests::TestThemeContrastFormulaSelfPin();
     theme_contrast_tests::TestThemeContrastSurfaceLadder();
+    // 261129_0200 Proposal B unit 1 (T0): the v3 extended tokens + the
+    // hub-only ThemeChromeStyle differentiation gates.
+    theme_contrast_tests::TestThemeContrastExtendedTokens();
+    theme_contrast_tests::TestThemeChromeStyleDifferentiation();
     // 261128_0001 (sampling-i18n): the 18 new StringIds' tables/counts/tokens
     // + no-missing-locale record — registered with the 261128_0001 cluster.
     TestSamplingI18n();
@@ -26136,6 +26172,13 @@ int main() {
     // behavior, negative contrast baselines and the real hidden-hub render
     // regression (3 themes).
     TestNativeColorFix();
+    // 261129_0200 (Proposal B unit 2): the settings-hub page-host /
+    // visibility suite (T1 #1-#3) and the measured-layout + 89-locale gate
+    // (T1 #4) — right after the hub render regression so the real-hub seams
+    // (CreateSettingsHubForTest + action guard) stay grouped.
+    TestSettingsHubVisibility();
+    TestSettingsHubLayoutI18n();
+    TestSettingsHubThemeSafety();
     // B3 fix (session 260928_0001): the per-family single-instance mutex pins —
     // registered at the end of main() (the suite lives in an end-of-file .inc
     // after ResolveRepoFile), per the end-of-file pattern.

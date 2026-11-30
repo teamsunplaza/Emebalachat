@@ -279,13 +279,83 @@ void TestHubInteraction() {
                        "261128 hub-i: the pair-change buttons carry the palette "
                        "cue string");
             // The danger zone: the scope sentence above, the reset alone below.
+            // 261129_0200 (Proposal B unit 4, S5): the scope label now carries
+            // its OWN non-question copy (SettingsResetScope). This pin used to
+            // require the hub to link SettingsResetConfirmBody here, which
+            // locked in the defect the v3 review reported - the standing label
+            // read "... 계속할까요?" with nothing to answer. The modal body
+            // string stays for main.cpp's confirm gate (pinned separately by
+            // 261128_main_runtime_tests.inc).
             TEST_CHECK(hub_cpp.find("kIdResetScopeLabel") != std::string::npos &&
-                       hub_cpp.find("StringId::SettingsResetConfirmBody") !=
+                       hub_cpp.find("StringId::SettingsResetScope") !=
                            std::string::npos &&
                        hub_cpp.find("kIdResetDefaults, BTN_CLS") !=
                            std::string::npos,
                        "261128 hub-i: the reset sits in its own danger-zone row "
-                       "with the scope label");
+                       "with the non-question scope label");
+            TEST_CHECK(hub_cpp.find("kIdResetScopeLabel, STATIC_CLS,\n"
+                                    "               I18n::Get(StringId::SettingsResetConfirmBody)") ==
+                           std::string::npos,
+                       "261128 hub-i: the scope label no longer reuses the modal "
+                       "confirmation question (S5)");
+
+            // 261129_0200 (Proposal B unit 4, S9): the NAMED-PRESET LOCK. A
+            // named preset (Accurate / Natural / Balanced) means the four
+            // values ARE that preset's table, so the quad goes READ-ONLY; the
+            // Custom radio is the explicit hand-editing slot and releases it.
+            // The earlier behavior let EN_CHANGE silently flip the radio to
+            // Custom, so a "named preset" could display numbers the user had
+            // already diverged from with no visible lock.
+            //
+            // The mechanism MUST be EM_SETREADONLY and not EnableWindow: the
+            // engine gate already owns WS_DISABLED (openai/google), and the two
+            // states have to stay visually and semantically distinct
+            // (ES_READONLY = card + text_dim, >= 4.5:1; disabled = classic
+            // graytext, pinned by the 261129 A-section).
+            TEST_CHECK(hub_cpp.find("void SetSamplingQuadReadOnly(HWND dlg, "
+                                    "bool read_only)") != std::string::npos &&
+                           hub_cpp.find("::SendMessageW(edit, EM_SETREADONLY, "
+                                        "read_only ? TRUE : FALSE, 0);") !=
+                               std::string::npos,
+                       "261128 hub-i: the named-preset lock uses EM_SETREADONLY "
+                       "(not EnableWindow) on all four sampling edits");
+            TEST_CHECK(hub_cpp.find("bool PresetIsNamedReadOnly(int preset)") !=
+                               std::string::npos &&
+                           hub_cpp.find("preset != kHubPresetCustom") !=
+                               std::string::npos,
+                       "261128 hub-i: every preset EXCEPT Custom is a named "
+                       "(locking) preset");
+            TEST_CHECK(hub_cpp.find("SetSamplingQuadReadOnly(dlg, "
+                                    "PresetIsNamedReadOnly(SelectedPreset(dlg)));") !=
+                           std::string::npos,
+                       "261128 hub-i: the lock follows the LIVE radio state on "
+                       "every re-gate (init / preset click / quad edit / engine)");
+            // The engine gate must not have been turned into the lock: WS_DISABLED
+            // stays SetCtrlEnabled's job (openai/google), and the read-only call
+            // must not be conditional on the engine token.
+            TEST_CHECK(hub_cpp.find("SetCtrlEnabled(dlg, kIdTemperature, extras "
+                                    "&& !engine_blocks);") != std::string::npos,
+                       "261128 hub-i: the engine gate still owns WS_DISABLED "
+                       "(openai/google), separate from the read-only lock");
+            // A read-only EDIT keeps routing EN_CHANGE (real typing, paste and
+            // the careted field all still reach us), so the manual-edit path
+            // must still exist to release the lock instead of trapping the user.
+            TEST_CHECK(hub_cpp.find("if (!g_syncing_controls) {\n"
+                                    "                    SelectPresetRadio(dlg, "
+                                    "kHubPresetCustom);") != std::string::npos,
+                       "261128 hub-i: a manual quad edit still flips the radio to "
+                       "Custom, which releases the read-only lock");
+            // The S9 terminology/behaviour wording: the status row must no
+            // longer promise an immediate apply ("즉시 적용") that contradicts
+            // the [확인]-then-apply contract the dialog actually implements.
+            // The authority is the i18n string; the hub reads it through
+            // HubSamplingStatusId, so pinning the string is enough.
+            TEST_CHECK(I18n::Get(StringId::SettingsSamplingAppliesLocalGguf) ==
+                               L"확인을 누르면 로컬/GGUF 엔진에 적용됩니다" &&
+                           I18n::Get(StringId::SettingsSamplingAppliesLocalGguf)
+                                   .find(L"즉시") == std::wstring::npos,
+                       "261128 hub-i: the sampling status copy says it applies on "
+                       "OK, not immediately (S9)");
         }
         // Counts: the mechanical sweep the hub-functional suite runs pins the
         // AddItem count to kHubItemCount; here pin the new ids' page ownership

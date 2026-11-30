@@ -849,6 +849,37 @@ enum class StringId {
     // English draft verbatim (the documented 261119 policy).
     SettingsSaveFailed,           // "일부 설정은 저장되지 않았으며, 일부 변경은 현재 실행에 적용되어 있을 수 있습니다" / "Some settings were not saved, and some changes may already be active in the current run"
 
+    // 261129_0200 (Proposal B unit 4, settings_ui_review v3 S5/S7): the
+    // settings-hub copy the v3 review found missing. Three ids, all appended at
+    // the enum tail immediately before EnumCount so every landed StringId keeps
+    // its numeric value and EnumCount absorbs +3 (275 -> 278); the P5 sentinel
+    // therefore becomes EnumCount - 66 (was - 63).
+    //
+    // S5: kIdResetScopeLabel used to reuse SettingsResetConfirmBody - the
+    // MODAL confirmation question - as a permanent, always-visible label, so
+    // the danger zone read "... 계속할까요?" with nothing to answer. This id is
+    // the non-question DESCRIPTION of the same scope; SettingsResetConfirmBody
+    // stays untouched and keeps serving main.cpp's MessageBoxW confirm gate
+    // (261128_main_runtime_tests.inc pins that usage).
+    //
+    // S7: kIdUserLangManage reused UserLangsGroup ("내 언어") - the same caption
+    // as the section header right above it - and RefreshDerivedLabels left
+    // kIdUserLangSummary EMPTY when no language was registered, so the section
+    // showed a heading with nothing under it. SettingsUserLangManage is the
+    // distinct action caption; SettingsUserLangEmpty is the empty-state hint.
+    // ComposeUserLanguageSummary({}) stays "" (the p3_c3 pure pin) - the empty
+    // hint is a WINDOW-layer decision, applied by RefreshDerivedLabels.
+    //
+    // STRUCT slots take the positions right AFTER settings_save_failed and
+    // right BEFORE language_search_auto_chip (the AUTO chip stays the
+    // struct-tail closer per the P9b-3 U5 pin), so the enum order and the
+    // struct order differ on purpose; the Get() switch is the mapping.
+    // Per-locale fill: Korean and English authored; the other 87 designated
+    // tables carry the English draft verbatim (the documented 261119 policy).
+    SettingsResetScope,           // "UI 언어, 번역 언어쌍, 드래그 고정, 테마가 기본값으로 재설정됩니다" / "Resets the UI language, translation pairs, drag pins, and theme to their defaults"
+    SettingsUserLangEmpty,        // "등록된 언어가 없습니다. \"내 언어 추가…\"로 언어를 등록하세요" / "No languages added yet. Use \"Add my language…\" to add one"
+    SettingsUserLangManage,       // "내 언어 관리…" / "Manage my languages…"
+
     // R6 Phase 5: sentinel for the table-completeness unit test
     // (every StringId below it must return a non-empty value in all locales
     // exposed by GetSupportedUiLocales() - 89 since UI-language-89 phase 3,

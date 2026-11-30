@@ -241,6 +241,18 @@ enum : WORD {
     kIdHotkeyModeMsg,      // 4875
     kIdHotkeySelectionMsg, // 4876
     kIdResetScopeLabel,    // 4877
+    // 261129_0200 (Proposal B unit 2, ADR-2): the four RUNTIME page backdrop
+    // hosts, one per tab. They are created in WM_INITDIALOG (never in the
+    // template) and deliberately NOT in kHubPageControlIds, so the 70-control
+    // table pin and the p3_c3 cdit == 72 byte pin stay green. 4878..4881 are
+    // the free band right after kIdResetScopeLabel. A host is an opaque card
+    // surface behind its page's controls: no reparenting (IsDialogMessageW
+    // tab order walks DIRECT children only, and GetDlgItem pins resolve
+    // template children), just z-order + visibility.
+    kIdPageHostGeneral,   // 4878
+    kIdPageHostEngines,   // 4879
+    kIdPageHostLanguages, // 4880
+    kIdPageHostAdvanced,  // 4881
 };
 
 // DLU geometry. The strip is a header band only (y 6..30): the page controls
@@ -853,6 +865,609 @@ UserLanguageRemovalPlan PlanUserLanguageRemoval(
     const std::vector<UserLanguage>& entries,
     std::string_view selected_stored_name,
     bool writes_allowed);
+
+// ---- 261129_0200 (Proposal B unit 2): page hosts + measured layout engine ----
+
+// The four page backdrop hosts, in page order. A SEPARATE table on purpose:
+// kHubPageControlIds stays at exactly 70 entries (the p3_c3 pin), and the
+// ShowPage loop walks both tables so a host can never be orphaned.
+inline constexpr WORD kHubPageHostIds[] = {
+    kIdPageHostGeneral, kIdPageHostEngines, kIdPageHostLanguages,
+    kIdPageHostAdvanced,
+};
+inline constexpr std::size_t kHubPageHostCount =
+    sizeof(kHubPageHostIds) / sizeof(kHubPageHostIds[0]);
+
+// Pure (constexpr): a page-host id -> its page (0..3), or -1 for everything
+// else. Hosts are chrome to HubControlTab (it answers -1) - their page
+// ownership lives here.
+constexpr int HubPageHostIndex(WORD id) {
+    return id == kIdPageHostGeneral     ? 0
+           : id == kIdPageHostEngines   ? 1
+           : id == kIdPageHostLanguages ? 2
+           : id == kIdPageHostAdvanced  ? 3
+                                        : -1;
+}
+
+// Pure (constexpr): the WS_VISIBLE truth of one DIRECT child of the hub
+// dialog when the strip shows `tab` (ShowPage already clamps tab to 0..3).
+// Chrome (the tab strip, [확인], [취소]) is always visible; a page host and a
+// page control are visible exactly while their page shows. Any other id has
+// no business being a direct child and reads as hidden - the visibility sweep
+// counts such ids as mismatches. NOTE this is the OWN WS_VISIBLE bit (the
+// same GWL_STYLE bit the sweep reads), not IsWindowVisible: the headless
+// suites drive a hidden hub (AGENTS.md §10), where the ancestor-chain answer
+// is always false.
+constexpr bool HubChildVisibleOnTab(WORD id, int tab) {
+    return (id == kIdTab || id == IDOK || id == IDCANCEL)
+               ? true
+               : (HubPageHostIndex(id) >= 0 ? HubPageHostIndex(id) == tab
+                    : (HubControlTab(id) >= 0 && HubControlTab(id) == tab));
+}
+
+// ---- measured layout planners -------------------------------------------
+// Pure (constexpr) rect planning. Inputs are MEASURED text extents
+// (GetTextExtentPoint32W / DT_CALCRECT on the real dialog font, at the
+// window's current DPI) plus padding/anchor values the caller derives from
+// dpi.hpp / MapDialogRect. No Win32 in here, so the 89-locale x 96/144-DPI
+// sweep drives the exact production math headlessly (T1 #4).
+
+// One control rect in dialog-client pixels.
+struct HubRect {
+    int x = 0;
+    int y = 0;
+    int w = 0;
+    int h = 0;
+};
+
+// S3: the theme swatch rail - three measured caption cells (radio glyph +
+// caption + gutter chip), laid left to right and WRAPPED to a second row
+// when the running width would exceed `avail_w`. `fits` is false only when a
+// single cell cannot fit even a whole row (the caption clips - the 89-locale
+// gate counts that as an overflow) or when a later cell must be clamped.
+struct HubRailCell {
+    int x = 0;
+    int y = 0;
+    int w = 0;
+    int row = 0;
+};
+struct HubThemeRailLayout {
+    HubRailCell cells[3];
+    int rows = 1;
+    int row_h = 0;
+    bool fits = true;
+};
+
+constexpr HubThemeRailLayout HubThemeRailLayoutFor(const int caption_cx[3],
+                                                   int glyph_w, int chip_w,
+                                                   int gap, int avail_w,
+                                                   int row_h) {
+    HubThemeRailLayout out;
+    out.row_h = row_h > 0 ? row_h : 0;
+    const int g = gap > 0 ? gap : 0;
+    int x = 0;
+    int row = 0;
+    for (int i = 0; i < 3; ++i) {
+        const int need = (glyph_w > 0 ? glyph_w : 0) +
+                         (caption_cx[i] > 0 ? caption_cx[i] : 0) + g +
+                         (chip_w > 0 ? chip_w : 0);
+        int w = need;
+        if (avail_w > 0 && need > avail_w) {
+            out.fits = false;
+            w = avail_w;
+        }
+        if (avail_w > 0 && x > 0 && x + w > avail_w) {
+            ++row; // wrap; a cell that still overflows on its own row clamps
+            x = 0;
+            if (w > avail_w) {
+                w = avail_w;
+                out.fits = false;
+            }
+        }
+        out.cells[i].x = x;
+        out.cells[i].y = row * out.row_h;
+        out.cells[i].w = w;
+        out.cells[i].row = row;
+        x += w + g;
+    }
+    out.rows = row + 1;
+    return out;
+}
+
+// 261129_0200 fix-r2 (review R2-4): one rail cell reserves glyph + caption +
+// gap + chip, but the CHIP is painted by the PARENT while the radio is its own
+// HWND - a chip drawn inside the radio rect is erased by any radio
+// self-repaint (focus rect, BM_SETCHECK, the subclass's card fill) with
+// nothing invalidating the parent. The apply therefore narrows each applied
+// radio by the gutter and the painter draws the chip in the freed strip, so
+// no chip pixel ever sits under a child rect. This is the ONE formula the
+// apply, the painter's bound and the layout gate all read.
+constexpr int HubThemeRailChipGutter(int chip_w, int gap) {
+    return (chip_w > 0 ? chip_w : 0) + (gap > 0 ? gap : 0);
+}
+constexpr HubRect HubThemeRailRadioRect(const HubRect& cell, int chip_w,
+                                        int gap) {
+    HubRect out = cell;
+    const int gutter = HubThemeRailChipGutter(chip_w, gap);
+    if (out.w > gutter) out.w -= gutter; // too narrow: the caption keeps it all
+    return out;
+}
+// The chip rect for one APPLIED radio rect: `gap` clear of its right edge, one
+// chip wide (the freed gutter).
+constexpr HubRect HubThemeRailChipRect(const HubRect& radio, int chip_w,
+                                       int chip_h, int gap) {
+    HubRect out;
+    if (radio.w <= 0 || radio.h <= 0 || chip_w <= 0 || chip_h <= 0) return out;
+    out.x = radio.x + radio.w + (gap > 0 ? gap : 0);
+    out.y = radio.y + (radio.h - chip_h) / 2;
+    out.w = chip_w;
+    out.h = chip_h;
+    return out;
+}
+
+// S8: one measured row of one or two captioned cells (checkbox pairs, action
+// button pairs). The authored two-column shape survives while BOTH captions
+// fit their own column; otherwise the pair STACKS full-width (the runtime
+// regroup rule - the template rows never change). `fits` is false when even
+// the stacked full width cannot hold a caption.
+struct HubRowPairLayout {
+    int y0 = 0;
+    int y1 = 0;
+    int x0 = 0;
+    int x1 = 0;
+    int w0 = 0;
+    int w1 = 0;
+    bool two_col = true;
+    int bottom = 0;
+    bool fits = true;
+};
+
+constexpr HubRowPairLayout HubRowPairLayoutFor(int top_y, int left_cx,
+                                               int right_cx, int glyph_pad,
+                                               int left_x, int right_x,
+                                               int right_edge_x, int row_h,
+                                               int row_gap) {
+    HubRowPairLayout out;
+    const int full_w = right_edge_x - left_x;
+    const int left_col_w = right_x - left_x;
+    const int right_col_w = right_edge_x - right_x;
+    const int need_left = (left_cx > 0 ? left_cx : 0) +
+                          (glyph_pad > 0 ? glyph_pad : 0);
+    const int need_right = (right_cx > 0 ? right_cx : 0) +
+                           (glyph_pad > 0 ? glyph_pad : 0);
+    out.y0 = top_y;
+    out.x0 = left_x;
+    out.two_col = need_left <= left_col_w && need_right <= right_col_w;
+    if (out.two_col) {
+        out.w0 = left_col_w;
+        out.x1 = right_x;
+        out.w1 = right_col_w;
+        out.y1 = top_y;
+    } else {
+        out.w0 = full_w;
+        out.x1 = left_x;
+        out.w1 = full_w;
+        out.y1 = top_y + row_h + (row_gap > 0 ? row_gap : 0);
+        if (need_left > full_w || need_right > full_w) {
+            out.fits = false;
+        }
+    }
+    out.bottom = out.two_col ? top_y + row_h
+                             : out.y1 + row_h;
+    return out;
+}
+
+// S8: the seven General toggles regrouped into the three logical bands
+// (behavior: auto-send / back-translation / local-context; display: sound /
+// badge; system: start-with-Windows / drag-to-translate). Rows keep their
+// authored pairs (0,1) (2) (3,4) (5,6) while the measured captions fit the
+// columns; a too-wide pair stacks. `group_gap` is the EXTRA air between
+// bands, so the grouping is visible without touching the template.
+struct HubToggleBandLayout {
+    int y[7] = {0, 0, 0, 0, 0, 0, 0};
+    int x[7] = {0, 0, 0, 0, 0, 0, 0};
+    int w[7] = {0, 0, 0, 0, 0, 0, 0};
+    int bottom = 0;
+    bool fits = true;
+};
+
+constexpr HubToggleBandLayout HubToggleBandLayoutFor(
+    const int caption_cx[7], int glyph_pad, int left_x, int right_x,
+    int right_edge_x, int top_y, int row_h, int row_gap, int group_gap,
+    int max_bottom) {
+    HubToggleBandLayout out;
+    // The four authored rows and the band each belongs to.
+    const int row_idx[4][2] = {{0, 1}, {2, -1}, {3, 4}, {5, 6}};
+    const int row_group[4] = {0, 0, 1, 2};
+    int y = top_y;
+    for (int r = 0; r < 4; ++r) {
+        const int a = row_idx[r][0];
+        const int b = row_idx[r][1];
+        if (b < 0) {
+            // The full-width row (local-context): always one cell.
+            const int need = (caption_cx[a] > 0 ? caption_cx[a] : 0) +
+                             (glyph_pad > 0 ? glyph_pad : 0);
+            out.x[a] = left_x;
+            out.w[a] = right_edge_x - left_x;
+            out.y[a] = y;
+            if (need > out.w[a]) out.fits = false;
+            y += row_h;
+        } else {
+            const HubRowPairLayout pair = HubRowPairLayoutFor(
+                y, caption_cx[a], caption_cx[b], glyph_pad, left_x, right_x,
+                right_edge_x, row_h, row_gap);
+            out.y[a] = pair.y0;
+            out.x[a] = pair.x0;
+            out.w[a] = pair.w0;
+            out.y[b] = pair.y1;
+            out.x[b] = pair.x1;
+            out.w[b] = pair.w1;
+            if (!pair.fits) out.fits = false;
+            y = pair.bottom;
+        }
+        if (r + 1 < 4) {
+            y += (row_gap > 0 ? row_gap : 0);
+            if (row_group[r] != row_group[r + 1]) {
+                y += (group_gap > 0 ? group_gap : 0);
+            }
+        }
+    }
+    out.bottom = y;
+    if (max_bottom > 0 && out.bottom > max_bottom) out.fits = false;
+    return out;
+}
+
+// S8: the UI-language row adjacency - the measured value cell hugs the
+// label's right edge and the measured [검색…] button hugs the value, all on
+// one vertical center (the old template parked the button 4 DLU above the
+// value and 4 DLU away from it). The value cell yields width first when the
+// row is over budget: the action button must stay clickable at full caption
+// width, the value cell is display-only and can compress.
+struct HubLanguageRowLayout {
+    int value_x = 0;
+    int value_w = 0;
+    int button_x = 0;
+    int button_w = 0;
+    bool fits = true;
+};
+
+constexpr HubLanguageRowLayout HubLanguageRowLayoutFor(
+    int label_x, int label_cx, int value_cx, int button_cx, int gap,
+    int button_pad, int right_edge_x) {
+    HubLanguageRowLayout out;
+    const int g = gap > 0 ? gap : 0;
+    out.value_x = label_x + (label_cx > 0 ? label_cx : 0) + g;
+    out.value_w = value_cx > 0 ? value_cx : 0;
+    out.button_w = (button_cx > 0 ? button_cx : 0) +
+                   2 * (button_pad > 0 ? button_pad : 0);
+    out.button_x = out.value_x + out.value_w + g;
+    if (right_edge_x > 0 && out.button_x + out.button_w > right_edge_x) {
+        const int overflow = out.button_x + out.button_w - right_edge_x;
+        out.value_w -= overflow;
+        out.button_x = out.value_x + out.value_w + g;
+    }
+    out.fits = out.value_w >= 0 &&
+               (right_edge_x <= 0 ||
+                out.button_x + out.button_w <= right_edge_x);
+    return out;
+}
+
+// S10: the hotkey row's measured columns - the inline-verdict column claims
+// the right side up to the measured verdict width (capped so the EDIT keeps
+// `edit_min_w`), so a long verdict wraps into the reserved second line
+// instead of clipping on one 9-DLU line.
+struct HubHotkeyRowColumns {
+    int edit_x = 0;
+    int edit_w = 0;
+    int msg_x = 0;
+    int msg_w = 0;
+    bool fits = true;
+};
+
+constexpr HubHotkeyRowColumns HubHotkeyRowColumnsFor(int edit_x,
+                                                     int edit_min_w,
+                                                     int verdict_cx,
+                                                     int text_pad, int gap,
+                                                     int right_edge_x) {
+    HubHotkeyRowColumns out;
+    out.edit_x = edit_x;
+    const int g = gap > 0 ? gap : 0;
+    const int pad = text_pad > 0 ? text_pad : 0;
+    const int floor_w = edit_min_w > 0 ? edit_min_w : 0;
+    const int span = right_edge_x - edit_x;
+    int msg_w = (verdict_cx > 0 ? verdict_cx : 0) + 2 * pad;
+    const int min_msg_w = 2 * pad + 1;
+    if (msg_w < min_msg_w) msg_w = min_msg_w;
+    int edit_w = span - g - msg_w;
+    if (edit_w < floor_w) {
+        edit_w = floor_w;
+        msg_w = span - g - edit_w;
+    }
+    out.edit_w = edit_w;
+    out.msg_x = edit_x + edit_w + g;
+    out.msg_w = msg_w;
+    out.fits = edit_w >= floor_w && msg_w >= min_msg_w;
+    return out;
+}
+
+// S10: the hotkey block rows. Every inline-verdict STATIC reserves TWO text
+// lines (the S10 clip fix: the verdict rows were one 9-DLU line in all 89
+// locales), and the rows re-space to the measured heights. `fits` is false
+// when the block runs past `max_bottom`.
+struct HubHotkeyRowLayout {
+    int label_y = 0;
+    int edit_y = 0;
+    int msg_y = 0;
+    int msg_h = 0;
+};
+struct HubHotkeyBlockLayout {
+    HubHotkeyRowLayout rows[4];
+    int bottom = 0;
+    bool fits = true;
+};
+
+constexpr HubHotkeyBlockLayout HubHotkeyBlockLayoutFor(int top_y, int edit_h,
+                                                       int label_h,
+                                                       int msg_line_h,
+                                                       int row_gap,
+                                                       int max_bottom) {
+    HubHotkeyBlockLayout out;
+    const int msg_h = 2 * (msg_line_h > 0 ? msg_line_h : 0);
+    int row_h = msg_h;
+    if (edit_h > row_h) row_h = edit_h;
+    if (label_h > row_h) row_h = label_h;
+    int y = top_y;
+    for (int i = 0; i < 4; ++i) {
+        out.rows[i].msg_h = msg_h;
+        out.rows[i].label_y = y + (row_h - label_h) / 2;
+        out.rows[i].edit_y = y + (row_h - edit_h) / 2;
+        out.rows[i].msg_y = y + (row_h - msg_h) / 2;
+        y += row_h + (row_gap > 0 ? row_gap : 0);
+    }
+    out.bottom = y - (row_gap > 0 ? row_gap : 0);
+    out.fits = max_bottom <= 0 || out.bottom <= max_bottom;
+    return out;
+}
+
+// S6/S10: one captioned control's measured width (caption + symmetric text
+// padding), clamped to [min_w, avail_w]. The cheat-sheet button, the pair
+// change buttons and the two combos size through this, which is what removes
+// the S10 measured clipping (17 / 11 / 7 locales).
+constexpr int HubFitWidthFor(int caption_cx, int text_pad, int min_w,
+                             int avail_w) {
+    int w = (caption_cx > 0 ? caption_cx : 0) +
+            2 * (text_pad > 0 ? text_pad : 0);
+    if (min_w > 0 && w < min_w) w = min_w;
+    if (avail_w > 0 && w > avail_w) w = avail_w;
+    return w;
+}
+
+// 261129_0200 fix-r2 (review R2-1): the Languages page's pair-summary row -
+// label | value | change button, left to right on one vertical center. The
+// value cell is the label-right -> button-left span the design specifies; the
+// button keeps its measured width against the page's right edge. The 89-locale
+// x 96/144-DPI gate sweeps THIS function, so the applied rects and the gate
+// cannot describe different math (the round-1 defect: the caller handed the
+// planner the button's LEFT edge as its budget, so the clamp subtracted a full
+// button width from the value cell on every row in every locale).
+struct HubPairSummaryLayout {
+    HubRect label;
+    HubRect value;
+    HubRect button;
+    bool fits = true;
+};
+constexpr HubPairSummaryLayout HubPairSummaryLayoutFor(
+    int page_left, int page_right, int label_cx, int text_pad, int gap,
+    int button_w, int top_y, int row_h, int line_h) {
+    HubPairSummaryLayout out;
+    const int pad = text_pad > 0 ? text_pad : 0;
+    const int g = gap > 0 ? gap : 0;
+    const int bw = button_w > 0 ? button_w : 0;
+    const int value_y = top_y + (row_h - line_h) / 2;
+    out.label = HubRect{page_left, value_y, (label_cx > 0 ? label_cx : 0) + pad,
+                        line_h};
+    out.button = HubRect{page_right - bw, top_y, bw, row_h};
+    const int value_x = page_left + out.label.w + g;
+    const int value_span = out.button.x - g - value_x;
+    out.value = HubRect{value_x, value_y, value_span > 0 ? value_span : 0,
+                        line_h};
+    // `fits` is false only when the authored span cannot hold the cell at all
+    // (a locale whose label + button leave nothing): the gate counts it as an
+    // overflow instead of letting it hide the configured pair.
+    out.fits = value_span > 0 && out.label.w > 0 && bw > 0;
+    return out;
+}
+
+// 261129_0200 fix-r2 (review R2-8): the section-header character height from
+// the authored point size at the window DPI. CreateFontW's negative height is
+// the CHARACTER height (leading-exclusive), so the conversion goes through the
+// point definition (1pt = dpi/72 px) - not through the dialog font's
+// leading-inclusive tmHeight, which inflated every header by one leading
+// factor. The 1/16 fixed point keeps the 9.5 / 8.5 half-point sizes exact.
+// 0 or negative = fail-soft no-op for the caller.
+constexpr int HubHeaderHeightPx(float point_size, int dpi) {
+    if (point_size <= 0.0f || dpi <= 0) return 0;
+    const int height_16 =
+        MulDiv(static_cast<int>(point_size * 16.0f), dpi, 72 * 16);
+    return height_16 > 0 ? height_16 : 0;
+}
+
+// The General page's whole measured flow in one pure plan: the toggle bands,
+// the UI-language adjacency row, the theme label + wrapping swatch rail, the
+// hotkey header + four two-line-verdict rows, and the cheat-sheet button.
+// Production applies the rects; the 89-locale sweep feeds the SAME function
+// measured extents and asserts `fits` (plus bottom inside the page) at 96
+// and 144 DPI - planner and gate can never drift apart.
+struct HubGeneralMetrics {
+    // Anchors (dialog-client px): the page column geometry.
+    int top = 0;
+    int page_left = 0;
+    int col_x = 0;       // the second toggle/button column's left edge
+    int page_right = 0;
+    int page_bottom = 0;
+    int rail_x = 0;      // the theme radios' left edge (the rail origin)
+    int hotkey_edit_x = 0;
+    // Measured text (px at one DPI).
+    int line_h = 0;      // one text line (tmHeight + tmExternalLeading)
+    int edit_h = 0;      // the hotkey EDIT row height
+    int toggle_cx[7] = {0, 0, 0, 0, 0, 0, 0};
+    int lang_label_cx = 0;
+    int lang_value_cx = 0;
+    int lang_button_cx = 0;
+    int theme_label_cx = 0;
+    int theme_cx[3] = {0, 0, 0};
+    int hotkey_label_cx[4] = {0, 0, 0, 0};
+    int verdict_cx = 0;  // widest inline-verdict string
+    int cheat_cx = 0;
+    // Paddings (px), usually ScaleDipsToPixels of the DLU paddings.
+    int glyph_pad = 0;
+    int text_pad = 0;
+    int gap = 0;
+    int row_gap = 0;
+    int group_gap = 0;
+    int section_gap = 0;
+    int chip_w = 0;      // the swatch chip width the parent paint uses
+    int rail_glyph_w = 0;
+    int hotkey_edit_min_w = 0;
+};
+
+struct HubGeneralPageLayout {
+    int toggle_y[7] = {0, 0, 0, 0, 0, 0, 0};
+    HubRect lang_label;
+    HubRect lang_value;
+    HubRect lang_button;
+    HubRect theme_label;
+    HubRect theme_radios[3];
+    int rail_rows = 1;
+    HubRect hotkey_header;
+    HubRect hotkey_labels[4];
+    HubRect hotkey_edits[4];
+    HubRect hotkey_msgs[4];
+    HubRect cheat_button;
+    int bottom = 0;
+    bool fits = true;
+};
+
+constexpr HubGeneralPageLayout HubGeneralPageLayoutFor(
+    const HubGeneralMetrics& m) {
+    HubGeneralPageLayout out;
+    const int row_h = m.line_h > 0 ? m.line_h : 0;
+    const int button_h = row_h + 2 * (m.text_pad > 0 ? m.text_pad : 0);
+
+    // 1) the toggle bands (S8 logical groups).
+    const HubToggleBandLayout toggles = HubToggleBandLayoutFor(
+        m.toggle_cx, m.glyph_pad, m.page_left, m.col_x, m.page_right, m.top,
+        button_h, m.row_gap, m.group_gap, 0);
+    for (int i = 0; i < 7; ++i) out.toggle_y[i] = toggles.y[i];
+    if (!toggles.fits) out.fits = false;
+    int y = toggles.bottom + (m.section_gap > 0 ? m.section_gap : 0);
+
+    // 2) the UI-language row (S8 adjacency), all one vertical center.
+    {
+        const int row_center = y + button_h / 2;
+        out.lang_label.x = m.page_left;
+        out.lang_label.w =
+            (m.lang_label_cx > 0 ? m.lang_label_cx : 0) + m.text_pad;
+        out.lang_label.h = row_h;
+        out.lang_label.y = row_center - row_h / 2;
+        const HubLanguageRowLayout lang = HubLanguageRowLayoutFor(
+            out.lang_label.x, out.lang_label.w, m.lang_value_cx,
+            m.lang_button_cx, m.gap, m.text_pad, m.page_right);
+        out.lang_value.x = lang.value_x;
+        out.lang_value.w = lang.value_w;
+        out.lang_value.h = row_h;
+        out.lang_value.y = row_center - row_h / 2;
+        out.lang_button.x = lang.button_x;
+        out.lang_button.w = lang.button_w;
+        out.lang_button.h = button_h;
+        out.lang_button.y = row_center - button_h / 2;
+        if (!lang.fits) out.fits = false;
+    }
+    y += button_h + (m.section_gap > 0 ? m.section_gap : 0);
+
+    // 3) the theme label + the wrapping swatch rail (S3).
+    out.theme_label.x = m.page_left;
+    // 261129_0200 debug-fix: the header renders in the header font, which
+    // can outgrow the label column beside the theme rail (measured: 2 of 89
+    // locales). Widen into the rail = the radio (higher z) re-clips the
+    // tail; clamp = the STATIC clips it. Instead the header takes the FULL
+    // row and the radio rail drops below it - no clip, no overlap, in every
+    // locale. theme_label_cx arrives header-font-measured from the apply
+    // side (the cpp); the pure gates feed their own measure.
+    const int label_need_w =
+        (m.theme_label_cx > 0 ? m.theme_label_cx : 0) + m.text_pad;
+    const int label_col_w = m.rail_x - m.page_left - m.gap;
+    const bool label_wraps_row = label_need_w > label_col_w;
+    out.theme_label.w = label_wraps_row ? (m.page_right - m.page_left)
+                                        : label_need_w;
+    out.theme_label.h = row_h;
+    out.theme_label.y = y;
+    {
+        const int rail_y =
+            label_wraps_row ? y + row_h + m.row_gap : y;
+        const HubThemeRailLayout rail = HubThemeRailLayoutFor(
+            m.theme_cx, m.rail_glyph_w, m.chip_w, m.gap,
+            m.page_right - m.rail_x, button_h);
+        out.rail_rows = rail.rows;
+        for (int i = 0; i < 3; ++i) {
+            // 261129_0200 fix-r2 (review R2-4): the applied control stops
+            // short of the reserved chip gutter, so the parent-painted chip
+            // sits OUTSIDE every child rect and no radio self-repaint can
+            // erase it. The planner's cell keeps its full caption measure.
+            const HubRect cell{m.rail_x + rail.cells[i].x, rail_y + rail.cells[i].y,
+                               rail.cells[i].w, button_h};
+            out.theme_radios[i] =
+                HubThemeRailRadioRect(cell, m.chip_w, m.gap);
+        }
+        if (!rail.fits) out.fits = false;
+        y += (label_wraps_row ? row_h + m.row_gap : 0) +
+             rail.rows * button_h;
+    }
+    y += (m.section_gap > 0 ? m.section_gap : 0);
+
+    // 4) the hotkey header + the four two-line-verdict rows (S10).
+    out.hotkey_header.x = m.page_left;
+    out.hotkey_header.w = m.page_right - m.page_left;
+    out.hotkey_header.h = row_h;
+    out.hotkey_header.y = y;
+    y += row_h + (m.gap > 0 ? m.gap : 0);
+    {
+        const HubHotkeyRowColumns cols = HubHotkeyRowColumnsFor(
+            m.hotkey_edit_x, m.hotkey_edit_min_w, m.verdict_cx, m.text_pad,
+            m.gap, m.page_right);
+        if (!cols.fits) out.fits = false;
+        const HubHotkeyBlockLayout block = HubHotkeyBlockLayoutFor(
+            y, m.edit_h, row_h, row_h, m.row_gap, 0);
+        for (int i = 0; i < 4; ++i) {
+            out.hotkey_labels[i].x = m.page_left;
+            out.hotkey_labels[i].y = block.rows[i].label_y;
+            out.hotkey_labels[i].w =
+                (m.hotkey_label_cx[i] > 0 ? m.hotkey_label_cx[i] : 0) +
+                m.text_pad;
+            out.hotkey_labels[i].h = row_h;
+            out.hotkey_edits[i].x = cols.edit_x;
+            out.hotkey_edits[i].y = block.rows[i].edit_y;
+            out.hotkey_edits[i].w = cols.edit_w;
+            out.hotkey_edits[i].h = m.edit_h;
+            out.hotkey_msgs[i].x = cols.msg_x;
+            out.hotkey_msgs[i].y = block.rows[i].msg_y;
+            out.hotkey_msgs[i].w = cols.msg_w;
+            out.hotkey_msgs[i].h = block.rows[i].msg_h;
+        }
+        y = block.bottom + (m.section_gap > 0 ? m.section_gap : 0);
+    }
+
+    // 5) the cheat-sheet button (S6: measured width, no clipped caption).
+    out.cheat_button.x = m.hotkey_edit_x;
+    out.cheat_button.y = y;
+    out.cheat_button.w = HubFitWidthFor(m.cheat_cx, m.text_pad,
+                                        m.hotkey_edit_min_w,
+                                        m.page_right - m.hotkey_edit_x);
+    out.cheat_button.h = button_h;
+    out.bottom = y + button_h;
+    if (m.page_bottom > 0 && out.bottom > m.page_bottom) out.fits = false;
+    return out;
+}
 
 } // namespace settings_hub
 

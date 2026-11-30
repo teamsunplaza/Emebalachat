@@ -33,10 +33,9 @@ void TestSamplingI18n() {
 
     // ---- (a) enum count + tail adjacency + P5 sentinel --------------------
     volatile int enum_count = static_cast<int>(StringId::EnumCount);
-    TEST_CHECK(enum_count == 275,
-               "sampling-i18n: StringId::EnumCount is 275 (251 + the 18 ids + the 1 "
-               "fix-r1 hotkey section-header id + the 4 fix-r1-remaining ids + the 1 "
-               "261128_0001 final-completion save-failure id)");
+    TEST_CHECK(enum_count == 278,
+               "sampling-i18n: StringId::EnumCount is 278 (275 + the 3 "
+               "261129_0200 Proposal B unit-4 S5/S7 ids)");
     volatile int ml_body = static_cast<int>(StringId::ModelLoadFailedBody);
     volatile int first_new = static_cast<int>(StringId::SettingsSamplingSection);
     volatile int last_new = static_cast<int>(StringId::SettingsSamplingSyncFailed);
@@ -44,15 +43,21 @@ void TestSamplingI18n() {
     volatile int fix_first = static_cast<int>(StringId::ResetDeclaredConfirmBody);
     volatile int fix_last = static_cast<int>(StringId::HotkeyReapplyFailedBody);
     volatile int save_new = static_cast<int>(StringId::SettingsSaveFailed);
+    volatile int s_scope = static_cast<int>(StringId::SettingsResetScope);
+    volatile int s_empty = static_cast<int>(StringId::SettingsUserLangEmpty);
+    volatile int s_manage = static_cast<int>(StringId::SettingsUserLangManage);
     volatile int no_match = static_cast<int>(StringId::LanguageSearchNoMatch);
     TEST_CHECK(ml_body + 1 == first_new && last_new + 1 == hdr_new &&
                    hdr_new + 1 == fix_first && fix_last + 1 == save_new &&
-                   save_new + 1 == enum_count && enum_count - 63 == no_match,
+                   save_new + 1 == s_scope && s_scope + 1 == s_empty &&
+                   s_empty + 1 == s_manage && s_manage + 1 == enum_count &&
+                   enum_count - 66 == no_match,
                "sampling-i18n: the 18 ids close the enum tail after "
                "ModelLoadFailedBody (the fix-r1 hotkey section-header id follows "
                "them, then the 4 fix-r1-remaining ids, then the 261128_0001 "
-               "final-completion save-failure id closes the tail) and the P5 "
-               "sentinel reads EnumCount - 63 == LanguageSearchNoMatch");
+               "final-completion save-failure id, then the 3 261129_0200 S5/S7 ids "
+               "close the tail) and the P5 sentinel reads "
+               "EnumCount - 66 == LanguageSearchNoMatch");
 
     // ---- the inventory: enum id / struct field / en / ko -------------------
     static const StringId kIds[] = {
@@ -121,7 +126,7 @@ void TestSamplingI18n() {
         L"Natural (Hy-MT)",
         L"Custom",
         L"Balanced (user GGUF)",
-        L"Applies to local/GGUF engines right away",
+        L"Applied to local/GGUF engines when you choose OK",
         L"Not applied on the OpenAI engine (set temperature in OpenAI settings)",
         L"Not applied on the Google engine (server default is used)",
         L"Temperature 0: top_p/top_k are ignored",
@@ -141,7 +146,7 @@ void TestSamplingI18n() {
         L"자연 (Hy-MT 권장)",
         L"사용자 지정",
         L"균형 (사용자 GGUF)",
-        L"로컬/GGUF 엔진에 즉시 적용됩니다",
+        L"확인을 누르면 로컬/GGUF 엔진에 적용됩니다",
         L"OpenAI 엔진에는 적용되지 않습니다 (temperature는 OpenAI 설정에서 지정)",
         L"Google 엔진에는 적용되지 않습니다 (서버 기본값 사용)",
         L"온도 0: top_p/top_k는 무시됩니다",
@@ -272,6 +277,13 @@ void TestSamplingI18n() {
             "    // caption (positional, same MSVC C7556 rule as every other tail block; the\n"
             "    // AUTO chip stays this table's LAST initializer per the P9b-3 U5 tail pin).\n"
             "    L\"Some settings were not saved, and some changes may already be active in the current run\",\n"
+            "    // 261129_0200 (Proposal B unit 4): S5 non-question reset scope, S7 empty\n"
+            "    // user-language hint + distinct manage caption (positional, same MSVC C7556\n"
+            "    // rule as every other tail block; the AUTO chip stays this table's LAST\n"
+            "    // initializer per the P9b-3 U5 tail pin).\n"
+            "    L\"Resets the UI language, translation pairs, drag pins, and theme to their defaults\",\n"
+            "    L\"No languages added yet. Use \\\"Add my language…\\\" to add one\",\n"
+            "    L\"Manage my languages…\",\n"
             "    L\"Auto - local for supported languages, cloud for the rest\",\n"
             "};";
         TEST_CHECK(src.find(en_tail) != std::string::npos,

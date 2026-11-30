@@ -149,6 +149,13 @@ UINT MonitorDpiAtPoint(POINT pt);
 // MonitorDpiAtPoint of the window rect center, then 96).
 UINT WindowDpi(HWND hwnd);
 
+// 261129_0200 debug-fix test seam: per-window DPI override consulted by
+// WindowDpi BEFORE the live APIs. Test-only (a suite sets it in a scoped
+// guard around a synthetic WM_DPICHANGED to exercise the real re-measure
+// path headlessly); production never calls these, so live DPI is unchanged.
+void SetWindowDpiOverrideForTesting(HWND hwnd, UINT dpi);
+void ClearWindowDpiOverrideForTesting(HWND hwnd);
+
 // 261029_0001 U-I (R1-21): work areas (physical px, virtual-screen coords) of
 // every monitor currently attached to this desktop. `primary_index` receives
 // the index of the primary monitor's rect, or kNoWorkArea when the enumeration
