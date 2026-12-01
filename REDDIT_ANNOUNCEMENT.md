@@ -1,4 +1,4 @@
-﻿# 📚 Reddit Post Title:
+# 📚 Reddit Post Title:
 # Introducing Emebala: Translating Knowledge Across Civilizations (Now Split into Reader & Chat)
 
 ---
@@ -37,8 +37,8 @@ I realized how much friction we tolerate every day: opening a browser tab, pasti
 I built **Emebala Chat** as an ultra-lightweight, native Windows tool (pure C++20 and Win32, no Electron bloat):
 
 * **In-Place Translation**: Type naturally in your native language in any app (Discord, Slack, KakaoTalk, browsers, in-game chat). When you hit `Enter`, the text you just typed is erased and instantly replaced with the translation right at your cursor.
-* **No Clipboard Pollution**: It specifically bypasses Windows Clipboard History (`Win` + `V`), preserving your private messages.
-* **Dual Engines**: Runs locally on-device using a local model (Hy-MT2-1.8B via llama.cpp with CUDA GPU acceleration or CPU), or via a built-in cloud engine (Google Translate, no API key setup needed).
+* **Clipboard Privacy**: Temporary paste text is tagged to stay out of Windows Clipboard History (`Win` + `V`) and Cloud Clipboard. Those tags are advisory for third-party clipboard managers, and translated text remains briefly on the system clipboard during the paste before the previous clipboard is restored.
+* **Translation Engines**: Runs locally on-device through a shared per-user engine (Hy-MT2-1.8B via llama.cpp with CUDA GPU acceleration or CPU), via a built-in cloud engine (Google Translate, no API key setup needed), or through an OpenAI-compatible endpoint you configure.
 * **Direct2D Pill Badge**: A small, floating status badge that lets you click to pause or switch languages, plus drag-to-translate (double `Ctrl`+`C`) with native Windows speech (TTS).
 
 Here is a short 20-second video showing how it actually works on Windows:
@@ -61,7 +61,7 @@ While Chat is built for quick communication, **Emebala Reader** is built for dee
 
 ## 🌍 Preserving Languages & Regional Dialects
 
-Beyond major languages, we want Emebala to protect linguistic heritage. Through the Hy-MT2 model, it supports **33 world languages (1,056 bidirectional pairs)** plus **5 regional dialects and indigenous tongues** often ignored by mainstream tech: Cantonese, Tibetan, Uyghur, Mongolian, and Kazakh.
+Beyond major languages, we want Emebala to protect linguistic heritage. Emebala Chat's registry covers **89 translation targets plus Auto Detect**, and all 89 are selectable as interface languages (the menu and core surfaces are translated in every one; labels added for the 0.10.10 settings hub and editor still show English outside Korean while the translation pass catches up). The built-in Hy-MT2 model serves its official 38 targets, Google serves 88, and OpenAI-compatible or user-added GGUF engines can be offered all 89. This includes Cantonese, Tibetan, Uyghur, Mongolian, and Kazakh, alongside major world languages.
 
 ---
 
@@ -82,7 +82,7 @@ Emebala aims to be a digital 'Stone Tablet' that preserves and shares human know
 If you want to try either tool or inspect the source code, everything is open:
 
 * 🌐 **Homepage**: https://www.emebala.org/
-* ⚡ **Emebala Chat (Windows Installer)**: [Direct Download (.exe)](https://pub-9e1fd15dbb4e489c8010bb5617dbe4fb.r2.dev/Emebalachat_Setup_0.10.0.exe) | [GitHub](https://github.com/teamsunplaza/Emebalachat)
+* ⚡ **Emebala Chat (Windows Installer)**: [Direct Download (.exe)](https://github.com/teamsunplaza/Emebalachat/releases/download/v0.10.11/Emebalachat_Setup_0.10.11.exe) | [GitHub](https://github.com/teamsunplaza/Emebalachat)
 * 📖 **Emebala Reader (Releases)**: [GitHub Releases](https://github.com/teamsunplaza/emebala/releases)
 * 📑 **User Manuals**: [English Manual (PDF)](https://emebala.org/assets/emebala_manual_en.pdf) | [Korean Manual (PDF)](https://emebala.org/assets/emebala_manual_kr.pdf)
 * 📚 **Technical Documentation**: https://emebala.org/docs.html

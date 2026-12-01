@@ -469,8 +469,9 @@ Known limitations (documented)
 * Display names are fixed in the UI language that was active when the
   profile was saved; they do not re-translate on language switch.
 * New UI strings (pin/edit/hub labels, cheat-sheet gestures) ship with
-  English text in the 88 non-Korean locales for now; translations land
-  in a follow-up pass.
+  English text in locales other than Korean and English for now; translations
+  land in a follow-up pass. As of v0.10.11, 63 of the 278 string fields still
+  hold the English draft in all 87 locales other than Korean and English.
 
 v0.10.10 - 2026-11-22
 ====================

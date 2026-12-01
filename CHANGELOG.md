@@ -5,6 +5,248 @@ All notable changes to Emebala Chat are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.10.11] - 2026-11-28
+
+Sampling that takes effect, a darker native surface, settings that tell you
+the truth. The settings hub's sampling controls now reach the local and
+user-`.gguf` engines, native windows adopt the active dark theme, and a
+refused settings apply names the failure instead of looking successful.
+The installer was replaced in place on 2026-11-29, 2026-11-30, and
+2026-12-01 without changing this version or its download link.
+
+### Added
+
+- **Live local/GGUF sampling**: Accurate / Natural / Balanced / Custom presets
+  and the four raw fields are merged into Emebala Chat's section of
+  `%LOCALAPPDATA%\Emebala\Common\engine_client_policy.json` at startup and on
+  every settings-hub apply. The engine reads the policy per job, so changes
+  take effect without a restart. Google and OpenAI-compatible requests never
+  carry these values. Sibling clients' sections and unknown keys are preserved.
+- **Per-model sampling profiles**: a user-registered `.gguf` model's registry
+  profile overrides the chat policy, which overrides compiled-in defaults.
+  Models added through the app are seeded with the Balanced profile; existing
+  profiles and the bundled Hy-MT2 model are not rewritten.
+- **Opt-in OpenAI temperature**: `send_temperature` defaults to `false`, keeping
+  default request bytes unchanged. Custom sends a value clamped to `[0, 2]`
+  and travels with each named profile. Known reasoning models omit the key,
+  and an HTTP 400 caused by it is retried once without it. `top_p`, `top_k`,
+  and repetition penalty are never sent to OpenAI-compatible endpoints.
+- **Native dark chrome**: a manifest declares Per-Monitor V2 and ComCtl32 v6.
+  Windows 11 captions, borders, menus, and dialog surfaces follow the active
+  theme, with OS-build gates and fail-soft behavior. Windows 10 keeps its
+  light caption. Native controls, IME, and UI Automation behavior are retained.
+- **Card polish and accessible contrast**: badge, tooltip, and About shadows
+  are no longer clipped; the badge halo is centered and card surfaces have a
+  gradient with a top highlight. Dim text clears WCAG AA on all three themes,
+  measured across the theme and surface matrix by the test suite.
+- **Settings hub dialog behavior**: Tab cycles fields, Enter applies, Esc
+  cancels, and the hotkey capture box swallows typed and IME input while armed.
+
+### Fixed
+
+- Engine changes made in the settings hub route new translations immediately.
+- Clearing all declared OpenAI languages, deleting a user language, and
+  resetting to defaults ask for confirmation first.
+- A refused apply reveals the relevant tab and focuses its error row. Nothing
+  is applied and Cancel still discards the pending edits.
+- Withdrawing diagnostic-log or content-log consent takes effect in the
+  running session. If the settings save fails, the runtime keeps the pair
+  shown by the checkboxes, while the in-memory config reverts to the saved
+  file. A reopened hub shows the live logger gates, not contradictory file
+  values, and the status row names the save failure.
+- Failed hotkey changes restore the previous keys and explain that the new
+  keys apply after a restart.
+- With `%LOCALAPPDATA%` missing or malformed, the sampling-policy sync fails
+  closed instead of creating stray folders under the current directory.
+- A shared policy file sitting at its 1 MiB size limit no longer locks the
+  sampling setting out: the merged rewrite is measured against the same limit
+  before the file is replaced, so an oversized rewrite is refused with the
+  existing file untouched.
+- The config writer refuses reparse-point temp paths, cleans up failed temp
+  files, and treats a zero-byte-progress write as failure.
+- The user-GGUF row offers the model manager when no model is registered
+  instead of showing a false model name.
+
+### Same-version replacements
+
+- **2026-11-29**: the GGUF manager's old per-model **Load mode** button became
+  **Set model**, which activates the selected model through the same path as
+  double-click. Per-model residency is now display-only. The global
+  `engine_host.warmup` policy remains editable in the settings hub's
+  **Translation engines** tab. Disabled and read-only native controls received
+  readable color pairs.
+- **2026-11-30**: all four settings-hub tabs paint their native Win32 controls
+  in the active theme without a Direct2D rewrite. An automated sweep over
+  89 locales, three themes, and 96/144 DPI found zero clipped or overlapping
+  headers. Read-only sampling values use the readable dim-text token.
+- **2026-12-01**: page backgrounds are clipped against sibling controls so the
+  first paint no longer erases the settings content. At temperature 0,
+  `top_p` and `top_k` are read-only rather than disabled and unlock immediately
+  when temperature changes.
+
+### Engine and verification
+
+- The shared engine rebuilt from the same verified source revision with stamp
+  `0.10.11.r20` and llama.cpp `b12359`. Protocol, worker source behavior, and
+  bundled model are unchanged. `ENGINE_REVISION` remains `.r20`.
+- Final released-tree gate: **17,897 checks, 0 failures**. The total is
+  environment-conditional and can differ by a few between machines (for
+  example, console-attachment checks); failures must always be 0.
+
+### Known limitations
+
+- The shared policy lock serializes adopting writers. A concurrent foreign
+  write is detected by the post-write verification rather than prevented;
+  the apply fails visibly with the file left intact. Lock timeouts also fail
+  closed.
+- Dark captions and corner rounding are Windows 11 features. Windows 10 keeps
+  its light caption by design.
+- A model sampling profile is honored only when all four values are in range.
+
+## [0.10.10] - 2026-11-22
+
+Any translation model, its own prompt format. OpenAI-compatible endpoint
+profiles, universal cancel, progressive long-form translation, a translation
+editor, and a consolidated settings hub arrived in this release. The shared
+engine moved to llama.cpp `v1.0.0` (build `b12359`) and can render a user
+model's own embedded Jinja chat template. Same-version rebuilds through
+2026-11-24 are included below.
+
+### Added
+
+- **OpenAI endpoint profiles**: named endpoint + model combinations each keep
+  their own DPAPI-protected API key, HTTP consent, reasoning effort, and
+  temperature controls. Existing settings migrate to the first profile;
+  saving the same endpoint and model pair updates it in place. The
+  supported-language declaration is a separate top-level
+  `openai_declared_languages` view filter, not per-profile state.
+- **Universal cancel**: Esc, badge click, and app exit cancel typing, drag,
+  selection, re-translation, and back-translation jobs. Stalled network
+  requests abort by closing their socket. Local-engine cancellation reaches
+  the frozen pipe protocol's in-flight request and its retry.
+- **Progressive long-form translation**: completed chunks append to the card
+  as they arrive, OpenAI endpoints support SSE streaming, and a network retry
+  resumes from the failed chunk while keeping partial results.
+- **Reading and editing surface**: long-text cards widen through
+  360/480/620 DIP, can be pinned, and the back-translation card scrolls its
+  panels independently with RTL rendering. The card's edit action opens a
+  resizable original/translation/back-translation editor with re-translate
+  and apply-back actions. Its 10-entry history is memory-only and is never
+  written to disk.
+- **Selection translation**: `Ctrl+Alt+T` translates the current selection and
+  replaces it in place, bypassing line-block heuristics. It does not fire
+  while translation is paused.
+- **Settings hub**: General / Translation engines / Languages / Advanced tabs consolidate
+  runtime toggles, engine selection and management, language pairs, user
+  languages, hotkeys, diagnostic logging, and sampling. The optional
+  previous-sentence context pilot applies only to the built-in local engine
+  when the host advertises `context_v1`; it defaults off and excludes
+  user-`.gguf` and cloud requests.
+- **Interface completion**: TTS voice lookup uses Windows locale names across
+  all 89 targets. The badge has separate pause, language, and engine/tag
+  zones. The tray menu has a recent-language submenu and a My Languages
+  manager with Add and Delete actions.
+
+### Fixed
+
+- Enter in Windows Terminal, cmd, PowerShell, and other terminals passes
+  through without injecting Ctrl+C. Drag gestures over terminals no longer
+  show misleading empty-selection notices.
+- Badge and tray double-clicks no longer trigger their single-click action
+  first. Tooltip language-picker selection and Esc no longer dismiss the card.
+- OpenAI settings update reasoning choices and model lists immediately,
+  preserve HTTP consent per origin, reject bracketed IPv6 parse regressions,
+  and ignore superseded model fetches.
+- Exiting during a probe or translation cancels it, saves config, removes the
+  tray icon, and cannot leak strict-local text to Google.
+- OpenAI typing failures show the real HTTP error. Model downloads can be
+  cancelled, including while stalled, and releases without a SHA-256 notes
+  line are refused before download.
+- Very large documents: the 262,144-character guard no longer risks wiping a
+  whole document on a trailing blank line, and local chunks stay below the
+  1 MiB engine pipe-frame limit with terminology carried between chunks.
+- GGUF manager fixes cover in-use deletion, duplicate cleanup refresh,
+  progress display, case-only filename duplicates, URL spaces, and reopening
+  the manager only once per session for an incompatible loaded model.
+- API keys are removed from synthesized profiles when settings are deleted,
+  profile writes use locked setters, profile fields are size-capped, and
+  cleartext request/dialog buffers are zeroed after use.
+- The second-instance notice no longer steals focus.
+
+### Same-version rebuilds
+
+- **2026-11-22 rebuild 2**: reliability, long-form, and interface completion
+  described above; 14,971 checks, 0 failures.
+- **2026-11-23 rebuild 3**: incompatible user-GGUF loads open the manager once
+  per session, fresh installs seed the drag target from the real OS language,
+  and the per-model policy button says Load mode.
+- **2026-11-23 rebuild 4**: optional previous-sentence context pilot in the
+  settings hub, default off and gated by `context_v1`.
+- **2026-11-24 rebuild 5**: the installer asks before replacing a different
+  shared engine and never silently downgrades a newer installed engine.
+  `ENGINE_REVISION` moves `.r17` to `.r18`.
+- **2026-11-24 rebuild 6**: llama.cpp moves from `b6099` to `v1.0.0` / `b12359`.
+  Unsupported GGUF files now report possible engine/model incompatibility
+  instead of falsely reporting a missing file. `ENGINE_REVISION` moves `.r18`
+  to `.r19`.
+- **2026-11-24 rebuild 7**: user models with unknown embedded formats render
+  through their own Jinja chat template. Templates above 64 KiB are declined,
+  stalled renders hit a watchdog, and render failure falls back to the prior
+  behavior. `ENGINE_REVISION` moves `.r19` to `.r20`; 15,515 checks, 0 failures.
+
+### Known limitations
+
+- Downgrading to a pre-profile build keeps the active profile but drops the
+  stored profile library on the next save. Back up profiles before downgrading.
+- Long profile names are truncated only in the closed picker.
+- Saved profile display names do not re-translate when the UI language changes.
+- New UI strings (pin/edit/hub labels, cheat-sheet gestures) ship with English
+  text in the locales other than Korean for now; translations land in a
+  follow-up pass. The pass had not landed by v0.10.11: 63 of the 278 string
+  fields (`settings_hub_title`, the four tab captions, the sampling rows, the
+  editor actions, and the cheat-sheet lines) still hold the English draft in
+  all 87 locales other than Korean and English.
+
+## [0.10.9] - 2026-11-21
+
+Reliability release for every engine. Short OpenAI-compatible requests stop
+failing on provider-specific request defaults, the local engine stops
+rejecting correct translations, and long text is translated in full.
+
+### Added
+
+- **Reasoning effort**: the OpenAI settings window gains a Reasoning effort
+  dropdown. The app reads the server's advertised values from the same
+  `/v1/models` response it already fetches, falls back to the standard list
+  (server default / none / minimal / low / medium / high) when the server
+  advertises none, omits the key entirely when left at the server default
+  (a non-reasoning model answers HTTP 400 to that key), and retries once
+  without the key if a server rejects it.
+- Back-translation shows original and translated-back text in separate,
+  independently scrolling panels without stealing focus or clipping.
+- Multi-chunk progress is visible in the badge, and cancel stops at the next
+  cloud chunk boundary or when the current local request returns. Original
+  text remains in place and no Enter is sent.
+
+### Fixed
+
+- The OpenAI-compatible non-streaming receive timeout is 60 seconds rather
+  than 5. Requests no longer hard-code temperature or an 8,192-token limit.
+- Array-form content, null content with a finish reason, and embedded
+  thinking blocks parse correctly and expose the real failure cause.
+- Local length-ratio and foreign-script gates apply only above their documented
+  length thresholds, preserving valid proper nouns and natural expansion.
+  Internal output line breaks are normalized instead of truncating the answer.
+- No-space CJK/Thai sentences are no longer rejected as single words.
+- Text above 1,500 characters is split at blank lines, line breaks, sentence
+  endings, or clauses, translated in order, and reassembled with separators
+  preserved. The local 15-chunk pre-refusal and fixed 30-second IPC timeout
+  are removed; the deadline scales with the request.
+- Enter capture accepts up to 262,144 characters and 16,384 line breaks (was
+  16,384 / 256, which dropped longer multi-line input with a false "no
+  selection").
+- Every translation request has a total time budget and response-size cap.
+
 ## [0.10.8] - 2026-11-19
 
 Language-menu redesign. Each engine now offers its own language list instead of
@@ -492,6 +734,11 @@ Upgrading from any 0.10.x build is fully supported.
 - The model-verification cache is a tamper-cost measure, not a security
   boundary against a same-user attacker.
 
+[0.10.11]: https://github.com/teamsunplaza/Emebalachat/releases/tag/v0.10.11
+[0.10.10]: https://github.com/teamsunplaza/Emebalachat/releases/tag/v0.10.10
+[0.10.9]: https://github.com/teamsunplaza/Emebalachat/releases/tag/v0.10.9
+[0.10.8]: https://github.com/teamsunplaza/Emebalachat/releases/tag/v0.10.8
+[0.10.7]: https://github.com/teamsunplaza/Emebalachat/releases/tag/v0.10.7
 [0.10.6]: https://github.com/teamsunplaza/Emebalachat/releases/tag/v0.10.6
 [0.10.5]: https://github.com/teamsunplaza/Emebalachat/releases/tag/v0.10.5
 [0.10.4]: https://github.com/teamsunplaza/Emebalachat/releases/tag/v0.10.4

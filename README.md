@@ -52,9 +52,9 @@ Type naturally in your native language, press <kbd>Enter</kbd>, and the text you
 Traditional desktop translation utilities suffer from clunky Electron wrappers, slow response times (> 500ms), privacy leaks into Windows Clipboard History (<kbd>Win</kbd>+<kbd>V</kbd>), or awkward copy-paste manual workflows. **Emebala Chat** eliminates all of these pain points:
 
 - **Instantaneous Native Performance** — Built in pure C++20 with MSVC static runtime (`/MT`), linking directly against Win32, Direct2D, DirectWrite, and WinHTTP.
-- **Dual-Engine Flexibility**:
+- **Multi-Engine Flexibility**:
   - **Local AI Engine**: Powered by [llama.cpp](https://github.com/ggerganov/llama.cpp) tag `v1.0.0` (build `b12359`) loading Tencent's **Hy-MT2-1.8B** (Q8_0 quantized model, ~1.9 GB). GPU offload (`n_gpu_layers = 99`, CUDA sm_75+), with automatic CPU-only fallback when CUDA hardware or drivers are absent. Local translations are served by a shared background engine system installed per-user under `%LOCALAPPDATA%\Emebala\Common\engine\`: an orchestrator process, `Emebala.Engine.exe`, keeps a single GPU-resident copy of the model that every installed Emebala app reuses and delegates each translation job to a dedicated translation worker process.
-  - **Cloud Engine**: Built-in, high-speed asynchronous WinHTTP Google Translate client that requires **zero API keys and zero external runtime DLLs**. Cloud use is consent-gated and structurally disclosed before first serve (see [Privacy & Data Handling](#privacy--data-handling-technical)).
+  - **Cloud Engines**: a built-in, high-speed asynchronous WinHTTP Google Translate client that requires **zero API keys and zero external runtime DLLs** (consent-gated and structurally disclosed before first serve), and an OpenAI-compatible client that talks only to the endpoint you configure (see [Privacy & Data Handling](#privacy--data-handling-technical)).
 - **Invisible In-Place Translation** — Type naturally in your native language, press <kbd>Enter</kbd>, and watch the text instantly transform—working in any chat, form, or document field. By default the translated text only **replaces** what you typed; toggling Auto-Send (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Enter</kbd>) makes the app also **send** it for you.
 - **Hardware-Accelerated Minimalist UI** — Non-intrusive floating pill badge rendered via hardware Direct2D displaying real-time translation state and language pairs.
 
@@ -67,7 +67,7 @@ Download **`Emebalachat_Setup_0.10.11.exe`** from [**Releases**](https://github.
 - Automatic installation to `%ProgramFiles%\Emebalachat`
 - Optional auto-start with Windows login
 - Automatic download of the `Hy-MT2-1.8B-Q8_0.gguf` model from Hugging Face into the shared per-user store `%LOCALAPPDATA%\Emebala\Common\models\`, verified against the SHA-256 hash pinned in `EXPECTED_MODEL_SHA256` (a pre-existing model file that fails verification triggers an explicit delete-and-redownload / keep decision). When upgrading from 0.10.0 or earlier, the legacy per-app copy in the install folder (`{app}\models\`) is removed — it is not migrated — and is re-downloaded only if the shared store does not already hold the pinned model
-- Silent installation of the shared inference host `Emebala.Engine.exe` into `%LOCALAPPDATA%\Emebala\Common\engine\` (no extra wizard steps); it is replaced only when the installed host is missing or older than this version, and it is removed on uninstall only when no other Emebala app remains installed, no Emebala process is running, and you explicitly confirm the deletion (No/preserve is the default; silent uninstalls always keep it)
+- **Silent installation of the shared inference host** `Emebala.Engine.exe` and translation worker into `%LOCALAPPDATA%\Emebala\Common\engine\` — no separate engine install step. Missing or stale owned components are repaired. When an existing engine differs and the install is interactive, setup asks **Replace** (default, recommended) or **Keep**; a newer installed engine is always kept, and `/SILENT` runs use those same defaults without showing the page. Shared files are removed on uninstall only when no other Emebala app remains installed, no Emebala process is running, and you explicitly confirm the deletion (No/preserve is the default; silent uninstalls always keep them)
 - A generated `config.json` in the install folder; when the model download is skipped or declined, it starts with `engine_type: "google"` — cloud mode. This is safe by construction: the app's blocking first-run privacy notice discloses the Google transmission and no translation is served until you acknowledge it (see [Privacy & Data Handling](#privacy--data-handling-technical) §4).
 - Bundling of this `README.md` into the install folder (`{app}\README.md`), so the first-run notice's "re-read this in the README file" guidance is actionable on a clean machine
 - Installer UI languages: 32 languages registered in `[Languages]` (English, Korean, Japanese, Chinese Simplified/Traditional, plus 27 additional official Inno Setup translations)
@@ -85,10 +85,10 @@ If it enhances your daily workflow: [**Sponsor on Gumroad**](https://teamsunplaz
 - **IME Composition Flushing**: Simulates a synthetic right-arrow advance before selection to force Windows CJK/Korean IME composition buffers into committed strings. Enter pressed while an IME composition is open commits the composition first (Korean IMEs route Enter as the commit keystroke), and the translation pipeline only fires when composition state allows it.
 - **Pass-through Safety**: <kbd>Shift</kbd>+<kbd>Enter</kbd> (newline), <kbd>Ctrl</kbd>+<kbd>Enter</kbd>, <kbd>Alt</kbd>-bearing and <kbd>Win</kbd>-bearing combinations pass through unhindered. Editor/IDE foreground apps (VS Code family, Cursor, Windsurf, VSCodium, and AI CLI editors, per `kEditorApps`) are excluded from the Enter-translate pipeline entirely, so a bare Enter never captures a whole document there.
 
-### 2. Dual Translation Engines
+### 2. Translation Engines and Routes
 
 - **Local AI Engine**:
-  - Direct C++ integration with `llama.cpp` (tag `v1.0.0`, build `b12359`).
+  - Local inference runs in the shared engine's llama.cpp worker (tag `v1.0.0`, build `b12359`); the Chat executable itself links no llama.cpp code.
   - Employs **Tencent Hy-MT2-1.8B** (Q8_0 quantization, ~1.9 GB) across the 38 target languages listed below (its official set; the cloud engines offer more).
   - GPU offload via CUDA (`n_gpu_layers = 99`, Compute Capability 7.5+ / Turing and newer), automatically falling back to a CPU-only model load when CUDA hardware or drivers are absent.
   - Model file integrity is verified with a SHA-256 hash (cached in a `<model>.sha256ok` marker keyed on size, mtime and a content sample of three fixed 1 MiB windows, so a same-size model swap triggers a full re-hash) before the model is handed to llama.cpp.
@@ -156,7 +156,7 @@ With the `auto` engine the menus show the **Google** list (88), because auto may
 
 Every language menu (typing and drag source/target in the tray and badge menu, plus both tooltip dropdowns) starts with a **Search…** (검색…) row and lists the active engine's languages:
 
-- **Search** — the picker matches the language code, the native name, the English name, the name in each of the 89 interface languages, and script aliases (`한글`, `漢字`, `kana`, `Cyrillic`, …). Matching folds case and diacritics, so `KO`, `korean`, `Koreanisch`, `한국어` and `한글` all rank Korean first, and `tieng viet` finds Vietnamese.
+- **Search** — the picker matches the language code, the native name, the English name, the name in each of the other interface languages that publish a CLDR name list (86 exonym columns from the generated 89-locale alias matrix; English and ht/gom contribute none), and script aliases (`한글`, `漢字`, `kana`, `Cyrillic`, …). Matching folds case and diacritics, so `KO`, `korean`, `Koreanisch`, `한국어` and `한글` all rank Korean first, and `tieng viet` finds Vietnamese.
 - **Engine chip** — the picker header names the engine whose list is on screen and how many languages it holds (for example `Google · 88 languages` for a target list; a source list counts Auto Detect too, so it shows one more), and the number is the list size, not the number of search hits, so typing never makes the engine look poorer than it is. Under the `auto` engine the chip instead carries a dedicated label, `Auto - local for supported languages, cloud for the rest`, with no count: the list on screen is the cloud one, and the label names both legs instead of implying everything is local.
 - **Ghost row** — a language you pinned stays pinned when you switch engines: if the new engine does not offer it, the menu keeps the row at the top, greyed and checked, and your value is preserved and still sent to the engine as-is instead of being silently reset.
 - **`auto` routing** — under the `auto` engine, a pair outside the local model's set is sent to the cloud engine (choosing `auto` is the consent). Pinning `local` keeps that pair on-device and shows the degradation notice instead.
@@ -243,6 +243,7 @@ The 89-target registry covers the mainstream set, but it cannot know what a free
 |:--------|:-------|:------------|
 | <kbd>F9</kbd> | **Toggle Active / Paused** | Enables or pauses real-time translation with audio chime + on-screen notice (default `hotkey_toggle` value; configurable, see below) |
 | <kbd>Ctrl</kbd> + <kbd>F9</kbd> | **Cycle Target Language** | Cycles forward through the target list of the **typing** pair for the **active engine**, the same view the language menu shows (38 targets on the local engine, 88 on Google, all 89 on the free-form engines, or the declared subset when a declaration is active); a current target outside that list restarts the cycle at its first entry, and a pinned language the active engine does not offer stays usable through the routing rules above |
+| <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>T</kbd> | **Translate Selection** | Translates the current selection and replaces it in place (0.10.10+), bypassing line-block heuristics; does not fire while paused. Configurable as `hotkey_selection_translate`. |
 | <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Enter</kbd> | **Toggle Auto-Send Mode** | Toggles whether <kbd>Enter</kbd> is automatically sent (chat apps) / a newline injected (editors) after translation |
 | <kbd>Enter</kbd> | **Translate & Replace** | Intercepts the bare Enter, translates the current input block (only the block being typed after your last manual newline), replaces the text in place, and sends only when Auto-Send allows it |
 | <kbd>Shift</kbd> + <kbd>Enter</kbd> | **Newline Pass-through** | Inserted by the host app untouched (chat-app convention); counted internally so the next <kbd>Enter</kbd> translates only the newest block |
@@ -253,9 +254,22 @@ The 89-target registry covers the mainstream set, but it cannot know what a free
 | **Badge Right-Click** | **Context Menu** | Opens the same menu as the tray icon (engine, UI language, typing & drag language pairs, toggles, About, Exit) |
 | **Badge Left-Drag** | **Reposition Window** | Moves badge across monitors; saves position persistently |
 
-**Customizing hotkeys via `config.json`** — edit `hotkey_toggle` (default `"F9"`), `hotkey_lang` (default `"Ctrl+F9"`), and `hotkey_mode` (default `"Ctrl+Shift+Enter"`); values accept `Mod+Key`: Ctrl/Shift/Alt/Win + F1-F24, Enter, Esc, Tab, Space, Insert, Delete, Home, End, PgUp/PgDn, arrows, A-Z, 0-9. Invalid or empty values fall back to the compiled-in defaults. `drag_hotkey` supports only `"double_ctrl_c"`. When combos overlap, one action fires in order: toggle > lang > mode. Editing the file by hand needs a restart; since 0.10.11 the settings hub applies a changed combo **immediately** (it re-installs the keyboard hook in-session, and if the re-install fails it restores your previous keys and tells you the new ones take effect after a restart, so a bad moment never leaves you hotkey-less in silence).
+**Customizing hotkeys via `config.json`** — edit `hotkey_toggle` (default `"F9"`), `hotkey_lang` (default `"Ctrl+F9"`), `hotkey_mode` (default `"Ctrl+Shift+Enter"`), and `hotkey_selection_translate` (0.10.10+, default `"Ctrl+Alt+T"`, translates and replaces the current selection); values accept `Mod+Key`: Ctrl/Shift/Alt/Win + F1-F24, Enter, Esc, Tab, Space, Insert, Delete, Home, End, PgUp/PgDn, arrows, A-Z, 0-9. Invalid or empty values fall back to the compiled-in defaults. `drag_hotkey` supports only `"double_ctrl_c"`. When combos overlap, one action fires in order: toggle > lang > mode > selection translate (the three main combos are matched as one priority-ordered table before the selection combo is checked, so a selection combo that collides with any of them never fires). Editing the file by hand needs a restart; since 0.10.11 the settings hub applies a changed combo **immediately** (it re-installs the keyboard hook in-session, and if the re-install fails it restores your previous keys and tells you the new ones take effect after a restart, so a bad moment never leaves you hotkey-less in silence).
 
 **Multi-line posts (forums, editors).** Only the block you are currently typing is translated; lines above your caret are preserved exactly as they are and are never re-translated automatically. If you edited or inserted a line higher up and want just that line translated, place the caret at the end of that line and press <kbd>Enter</kbd> — lines below it stay untouched. When the app intentionally leaves such text untranslated, it shows a one-time notice instead of staying silent. (Selecting text and pressing double <kbd>Ctrl</kbd>+<kbd>C</kbd> shows a read-only translation card at the cursor — it never replaces your text.)
+
+## Settings hub (0.10.10+)
+
+Open **Settings…** from the tray menu to edit runtime options without hand-editing JSON. The modeless window has four tabs:
+
+- **General**: auto-send, previous-sentence context pilot, floating back-translation, sound, badge visibility, start with Windows, drag-to-translate, UI language, theme, and all four hotkeys.
+- **Translation engines**: active engine, cloud-fallback consent, global local-model load policy, and entry points for OpenAI settings, the GGUF manager, model download, and declared-language reset.
+- **Languages**: typing and drag language pairs plus Add / Manage My languages.
+- **Advanced**: diagnostic-log switches, sampling presets, the config folder, update check, reset to defaults, and the hotkey guide.
+
+**Apply** validates the whole draft before saving. A validation or sampling-policy failure keeps the window open, reveals the tab that owns the error, and leaves Cancel available to discard the pending edits. If saving `config.json` itself fails after other changes have reached their runtime stores, the status row says that some settings were not saved and some changes may already be active; Cancel closes the dialog but cannot roll those changes back. Hotkey, theme, engine, and diagnostic-log changes take effect in the running session; diagnostic consent follows the live logger gates even when saving the settings file fails. The hub uses native Win32 controls with custom themed painting, not a Direct2D rewrite, so keyboard navigation, IME, and UI Automation behavior remain native.
+
+Long translation cards also support progressive chunk output, automatic width changes, pinning, independent back-translation scrolling, and an in-memory editor for correction and re-translation. The editor history holds at most 10 entries and is never written to disk.
 
 ## Configuration Reference (`config.json`)
 
@@ -287,6 +301,7 @@ The canonical config file is `%LOCALAPPDATA%\Emebalachat\config.json`. On first 
   "hotkey_toggle": "F9",
   "hotkey_lang": "Ctrl+F9",
   "hotkey_mode": "Ctrl+Shift+Enter",
+  "hotkey_selection_translate": "Ctrl+Alt+T",
   "temperature": 0.0,
   "top_p": 0.6,
   "top_k": 20,
@@ -301,7 +316,7 @@ The canonical config file is `%LOCALAPPDATA%\Emebalachat\config.json`. On first 
 <details>
 <summary><strong>Parameter details (all keys)</strong></summary>
 
-- `ui_language`: Interface language (`"auto"` = follow Windows display language, or a locale code such as `"ko"`, `"en"`, `"ja"`, `"zh-CN"`, `"zh-TW"`). All 89 translation targets are available as interface languages. Changeable live from the tray menu: **UI 언어** > **Auto** or **검색…** opens a searchable picker (type a code, an endonym, an English name, or the name in any interface language).
+- `ui_language`: Interface language (`"auto"` = follow Windows display language, or a locale code such as `"ko"`, `"en"`, `"ja"`, `"zh-CN"`, `"zh-TW"`). All 89 translation targets are selectable as interface languages, and every locale carries a complete string table. 63 of the 278 string fields — the ones added for the 0.10.10+ settings hub, the tooltip/editor actions, the model-load notices, and the cheat-sheet gestures — still hold English text in all 87 locales other than Korean and English, pending the follow-up translation pass, so a non-Korean UI can mix translated and English labels. Changeable live from the tray menu: **UI 언어** > **Auto** or **검색…** opens a searchable picker (type a code, an endonym, an English name, or the name in any interface language).
 - `ui_theme` (0.10.5+): UI design theme: `"fluent"` (default, Fluent Craft), `"editorial"` (Warm Editorial), or `"monolith"` (Refined Monolith). Changeable live from the tray **UI Theme** submenu or the 3-pill switcher at the top of the About window; the picked value persists in this key. Unknown values fall back to `"fluent"`.
 - `engine_type`:
   - `"auto"` (default): Prefers local LLM if the model exists; falls back to Google Translate when the model is absent or a local attempt fails.
@@ -324,7 +339,7 @@ The canonical config file is `%LOCALAPPDATA%\Emebalachat\config.json`. On first 
   - `spawn` (default `true`): start the engine on demand when it is not running (fixed path `%LOCALAPPDATA%\Emebala\Common\engine\Emebala.Engine.exe`).
   - `idle_exit_ms` (default `600000` = 10 minutes): persisted for observability only — the engine applies its own 10-minute idle-exit default and this value does not change it. When the engine exits, the next translation request respawns it automatically.
   - `worker_idle_ms` (0.10.3+, default `90000` = 90 seconds): how long a translation worker may sit unused before the engine host exits it to free its memory. The host reads this value once at startup from `config.json`; values below 5000 clamp to 5000, above 86400000 (24 h) clamp to 86400000, and 0 or negative restores the default. The next translation after an eviction respawns the worker automatically.
-  - `warmup` (0.10.3+, default `false`): translation-model load mode, editable from the tray engine menu ("Translation model load settings…"). When `false` ("Load when used (recommended)"), the worker and the model stay unloaded until your first translation, keeping memory free at the cost of a slower first translation. When `true` ("Preload"), the app holds a standing engine-host connection so the worker is pre-spawned and the pinned model is loaded in the background — the first translation starts immediately, but the model stays resident in memory until the app exits. You can also see each model's residency policy there, and [Set model] (or double-clicking the row: the same action) activates the selected model; since the 0.10.11 replacement build (2026-11-29) the residency flag itself is no longer editable from this app - the old "Load mode" button that flipped it is gone.
+  - `warmup` (0.10.3+, default `false`): global translation-model load policy, editable in the settings hub's **Translation engines** tab combo and in the separate "Translation model load settings…" dialog. When `false` ("Load when used (recommended)"), the worker and the model stay unloaded until your first translation, keeping memory free at the cost of a slower first translation. When `true` ("Preload"), the app holds a standing engine-host connection so the worker is pre-spawned and the pinned model is loaded in the background. The first translation starts immediately, but the model stays resident until the app exits. In the GGUF model manager, **Set model** (or double-clicking a row) activates that model. Since the 2026-11-29 replacement, per-model residency is display-only there; the old per-model **Load mode** button is gone. That change does not remove this global warmup control.
   Whenever the engine cannot be used (missing binaries, connection failure, version/token mismatch, busy, timeout), translation does not fail silently: the app offers a one-click repair, falls back to the cloud engine under the normal consent rules, or shows a clear notice that local translation is unavailable.
 - `openai` (0.10.1+): Settings for the OpenAI Compatible engine — `base_url`, `model`, and the API key, stored Windows-user-encrypted as `api_key_dpapi` plus an `api_key_sha256` integrity digest (never in cleartext). Normally written for you by the settings dialog; `http_consent_given` records your explicit consent before a plaintext `http://` endpoint is used. Since 0.10.11 the block also carries an opt-in temperature pair: `send_temperature` (default `false`) and `temperature` (default `0.2`, clamped into `[0, 2]` at load and at write). While the switch is `false` — the shipped default — the request body is byte-for-byte what older builds sent: no `temperature` key at all, so the server applies its own default ("Auto (server default)" in the dialog). Setting it to `true` ("Custom") adds `"temperature": <value>` to every chat request; the value is a finite JSON number, never `nan`/`inf`, and exactly `true` (case-sensitive) enables the send — anything else reads as `false`. The pair travels with the named profile: each `openai_profiles` entry keeps its own copy, and profile activation refills the dialog. The switch is deliberately opt-in and `top_p` / `top_k` / `repetition_penalty` are **never** sent to an OpenAI-compatible endpoint. Reasoning models (o1, o3, gpt-5, DeepSeek-R1, QwQ, …) reject a temperature request: the dialog warns you when Custom is on, the client additionally omits the key for a known reasoning model name, and if a server still answers HTTP 400 the app retries once without the temperature key (the extra retry attempt exists only while the switch is on, so default request volume is unchanged).
 - `user_model_id` (0.10.1+): Registry id of the `.gguf` model you registered in the user model manager; this is what `engine_type: "user_gguf"` serves.
@@ -333,7 +348,7 @@ The canonical config file is `%LOCALAPPDATA%\Emebalachat\config.json`. On first 
 - `diag_log_content`: Diagnostic-log privacy gate, **subordinate to `diag_log_enabled`**. When `false` (default, and while the master switch is off), logs record **shape only** — key codes, lengths, timings, window class. Set `true` to additionally record user content (typed characters, window titles, captured text, translation output). **Applies through the settings hub immediately in both directions** — un-ticking it stops content recording for the rest of the run, no restart needed (hand-edited, the key follows `diag_log_enabled` at the next start). If the settings file itself cannot be written, the in-session gates **keep** the values the checkboxes show (consent fails CLOSED: a withdrawn content consent stays off for the rest of the run and is never silently re-enabled; 261128_0001 fix round 4, R2-16), while the in-memory config pair reverts to the surviving file, so a restart re-applies the last **saved** consent pair exactly as the file holds it (never an unsaved draft) and the next start cannot silently reverse the decision, and a settings hub reopened afterwards ticks the boxes from those live runtime gates instead of the reverted file values, so the dialog never contradicts what is actually being recorded (261128_0001 fix round 5, R5-03). The dialog stays open with the status row naming the save failure in its own dedicated localized message (261128_0001 final-completion, R2-15 caption). `content: true` with `enabled: false` still writes nothing. Only enable while actively troubleshooting: your typed content will be written to disk.
 - `privacy_notice_shown`: One-shot record of the blocking first-run privacy notice. Default `false` — a fresh install shows the notice once; dismissing it sets the flag to `true` so it never re-appears. Do not set this by hand unless you understand what the notice says.
 - `drag_hotkey`: Drag-capture gesture pattern; only `"double_ctrl_c"` is supported.
-- `hotkey_toggle` / `hotkey_lang` / `hotkey_mode`: Trigger combos in `Mod+Key` form (defaults `F9`, `Ctrl+F9`, `Ctrl+Shift+Enter`; invalid values fall back to defaults). Editing the file by hand needs a restart; applying through the settings hub re-installs the keyboard hook in-session (§ "Customizing hotkeys via `config.json`").
+- `hotkey_toggle` / `hotkey_lang` / `hotkey_mode` / `hotkey_selection_translate` (0.10.10+): Trigger combos in `Mod+Key` form (defaults `F9`, `Ctrl+F9`, `Ctrl+Shift+Enter`, `Ctrl+Alt+T`; invalid values fall back to defaults). Selection translation replaces the current selection in place and does not run while paused. Editing the file by hand needs a restart; applying through the settings hub re-installs the keyboard hook in-session (§ "Customizing hotkeys via `config.json`").
 - `temperature` / `top_p` / `top_k` / `repetition_penalty`: Sampling parameters for the local and user-`.gguf` engines. These keys have been in `config.json` for a long time, but **since 0.10.11 they actually take effect**: at every app start, and again whenever the settings hub applies a change, the app merges them into the shared engine policy file (`%LOCALAPPDATA%\Emebala\Common\engine_client_policy.json`, under `clients → emebala-chat → sampling`; `repetition_penalty` maps onto the file's `rep_pen` key). The merge rewrites only those four values — the sections belonging to the other Emebala apps and any unknown keys are preserved — and the engine picks the new values up on its next policy read without a restart. The settings hub offers four presets (0.10.11): **Accurate** (the shipped defaults `0 / 0.6 / 20 / 1.0`, deterministic), **Natural** (`0.7 / 0.6 / 20 / 1.05`, Tencent Hy-MT2's official recommendation), **Balanced** (`0.3 / 0.85 / 40 / 1.05`) and **Custom** (the four edit fields). The hub's status line tells you which engines the values apply to: they do nothing on the Google and OpenAI-compatible engines, and at temperature 0 the engine serves greedy translation so `top_p`/`top_k` are ignored. **If the policy file cannot be written** (unreadable/corrupt document, wrong schema version, another app's section not an object, a document — or a merged rewrite — over the 1 MiB size cap, a reparse point in the path, or an I/O failure) the hub refuses the whole apply, jumps the dialog to the Advanced tab so the line "could not save the sampling settings to the engine policy file" is actually visible and focused, and keeps the dialog open so [취소] still means discard; a failed sync at startup never blocks the app — it is logged shape-only and the engine keeps serving with the last policy it read. A per-model override wins over these values: see `user_model_id` and the model registry profiles below.
 - Per-model sampling profiles (0.10.11, engine side): a user-registered `.gguf` model may carry its own `profiles` block in the shared model registry (`%LOCALAPPDATA%\Emebala\Common\models\registry.json`). When the chat engine translates with such a model, the precedence is **model profile → the `emebala-chat` policy values above → compiled-in defaults**, and every model added through the app since 0.10.11 is seeded with the Balanced profile automatically (existing profiles are never touched, and a profile is only used when all four values are inside the valid ranges). The bundled Hy-MT2 model carries no profile, so it is served by the policy values above.
 - `badge_x` / `badge_y`: Screen coordinates of the floating badge (`-1` places it at the bottom-right of the primary monitor, above the taskbar).
@@ -356,12 +371,12 @@ with no internet access.
   no sign-in.** The app never learns who you are.
 - **External communication happens only when you turn it on.** The complete list of every case in which the app talks to the outside world:
   - **Cloud translation, behind the consent gate.** The Google Translate client (§3) sends exactly one thing: the single string you asked to translate, and only under the consent rules of §4. Pinning `engine_type: "local"` with `cloud_fallback_enabled: false` (the default) sends nothing at all.
-  - **A user-configured OpenAI-compatible engine.** Requests go only to the base URL you entered yourself, and only after you configured that engine; the app never falls back to it implicitly (its key is stored DPAPI-protected and shown back only masked, see [Key Features §2](#2-dual-translation-engines)).
+  - **A user-configured OpenAI-compatible engine.** Requests go only to the base URL you entered yourself, and only after you configured that engine; the app never falls back to it implicitly (its key is stored DPAPI-protected and shown back only masked, see [Key Features §2](#2-translation-engines-and-routes)).
   - **Update and model downloads, on your explicit request.** The About window's **Check for updates** (0.10.2+) fetches the GitHub release metadata and, when you ask it to, downloads the installer; the in-app model download fetches the pinned Hy-MT2 GGUF from Hugging Face. Those two verify the SHA-256 of what they downloaded before anything is run or served. The `.gguf` manager's own **Add from Hugging Face** download (same window family as the model list) is a third, separate request to the URL you entered: it validates the downloaded file's GGUF structure before registering it rather than a pinned hash. Neither runs in the background.
   - Nothing else. The About window's three links open your *browser*; the app itself fetches nothing from them.
 - **Diagnostic logging is OFF by default** (§6): a shipped, untouched install writes no log file at all, and logs are shape-only unless you explicitly opt in to content.
 
-### 2. Two translation pipelines — know which one you are on
+### 2. Translation pipelines — know which one you are on
 
 **(a) Local model → zero egress.** With the `Hy-MT2-1.8B` GGUF model present and the
 engine set to `local` (or `auto`, which prefers the local model when it exists),
@@ -370,7 +385,7 @@ translation runs entirely on your own CPU/GPU via llama.cpp. This path makes
 leaves the machine while it serves. CUDA GPU offload falls back automatically to
 CPU-only loading when no compatible GPU is present; the model file is SHA-256
 verified before load (see §7). The 0.10.1 shared inference host
-([Key Features §2](#2-dual-translation-engines)) is equally local: it talks to
+([Key Features §2](#2-translation-engines-and-routes)) is equally local: it talks to
 the app over a Windows named pipe reachable only from your own user account —
 never over TCP/HTTP — and it follows the same logging policy, shape-only and
 opt-in (§6). The pinned model file itself is only ever replaced together with
@@ -381,6 +396,11 @@ Google's public, keyless web-translation endpoints. It is real translation by a 
 third party (Google): **whatever single text you ask to translate is transmitted to
 Google and processed on Google's servers.** §3 states exactly what leaves, over what
 transport, and to which hosts.
+
+**(c) OpenAI-compatible endpoint → your own cloud provider.** Only reachable when you
+configure it; the request goes to the base URL you entered, carrying the text, your
+model name, and your DPAPI-protected key, and never falls back to Google or the local
+model on its own.
 
 ### 3. The cloud (Google) path, precisely
 
@@ -562,7 +582,7 @@ The output binaries will be placed in `build\`:
 
 ### Running Unit Tests
 
-Emebala Chat includes a self-contained unit test suite (17,492 checks as of v0.10.11, the final blind-QA run; the count is environment-conditional and may vary slightly, failures must always be 0) verifying every core module:
+Emebala Chat includes a self-contained unit test suite. The released 0.10.11 tree recorded **17,897 checks, 0 failures**. The total is environment-conditional and can vary by a few between machines (for example, console-attachment checks), but failures must always be 0. The suite verifies every core module:
 
 ```powershell
 .\build\run_tests.exe
@@ -581,7 +601,7 @@ Expected output (excerpt):
 [RUN] Testing Smart Bypass...
 [PASS] Smart Bypass tests completed.
 ...
-Total Checks: 17492
+Total Checks: 17897
 Failures:     0
 ========================================
 >>> ALL CORE TESTS PASSED SUCCESSFULLY! <<<
@@ -614,9 +634,12 @@ installer\output\Emebalachat_Setup_0.10.11.exe
 
 ```text
 C:\path\to\Emebalachat\
-├── CMakeLists.txt              # Primary CMake build specification (C++20, llama.cpp FetchContent)
+├── CMakeLists.txt              # Chat build; consumes the sibling engine repo (llama.cpp FetchContent)
 ├── LICENSE                     # MIT Permissive Open-Source License
 ├── README.md                   # This documentation
+├── CHANGELOG.md                # Release history through v0.10.11
+├── CHANGELOG.txt               # Legacy mirror; the installer ships this copy into {app}
+├── AGENTS.md                   # Project guidance for coding agents
 ├── config.example.json         # Reference configuration template
 ├── installer\                  # Inno Setup 6.x packaging scripts
 │   ├── README.md               # Installer build guide
@@ -625,33 +648,65 @@ C:\path\to\Emebalachat\
 │   ├── assets\                 # Optional setup icons & wizard graphics
 │   └── output\                 # Compiled installer binaries
 ├── src\                        # Production C++20 source code
-│   ├── app_icon.rc             # Embedded multi-size branded application icon
-│   ├── bidi_utils.hpp/.cpp     # RTL script classification & first-strong direction detection
+│   ├── app.manifest            # Per-Monitor V2, ComCtl32 v6, asInvoker
+│   ├── app_icon.rc             # App icon + embedded manifest resource
+│   ├── bidi_utils.hpp/.cpp     # RTL classification & first-strong direction detection
 │   ├── config.hpp/.cpp         # Config serialization & 90-row registry (engine masks)
-│   ├── diag_logger.hpp/.cpp    # Per-run diagnostic log file (shape-only by default)
-│   ├── engine.hpp/.cpp         # Dual-engine translation manager (llama.cpp + WinHTTP)
+│   ├── diag_logger.hpp/.cpp    # Per-run diagnostic log (shape-only by default)
+│   ├── engine.hpp/.cpp         # Router: shared engine host / Google / OpenAI-compatible
+│   ├── engine_client_policy_sync.hpp/.cpp # Shared sampling-policy merge writer
+│   ├── gguf_validator.hpp/.cpp # Registration-time, llama-free GGUF header gate
 │   ├── google_translate.hpp/.cpp # Standalone WinHTTP Google Translate client
-│   ├── hook.hpp/.cpp           # Asynchronous low-level keyboard hook (WH_KEYBOARD_LL)
-│   ├── i18n.hpp/.cpp           # Internationalization and localization strings
-│   ├── main.cpp                # Application entry point, mutex & message loop
+│   ├── hook.hpp/.cpp           # Low-level keyboard hook (WH_KEYBOARD_LL)
+│   ├── hook_thread.hpp        # Dedicated hook message-pump thread
+│   ├── i18n.hpp/.cpp           # 89 interface-language string tables
+│   ├── language_alias.hpp/.cpp # Generated alias matrix + search matcher
+│   ├── main.cpp                # Entry point, mutex, privacy gate & message loop
+│   ├── model_downloader.hpp/.cpp # Consent, progress, cancel & hash-verified downloads
+│   ├── model_verify_sample.hpp # Shared model-verification content sample
 │   ├── mouse_hook.hpp/.cpp     # Low-level mouse hook (drag-to-translate gestures)
-│   ├── smart_bypass.hpp/.cpp   # Content filter (URLs, numbers, emojis, script matching)
+│   ├── openai_compatible_client.hpp/.cpp # OpenAI-compatible HTTP/SSE client
+│   ├── smart_bypass.hpp/.cpp   # URLs, numbers, emojis, script matching filter
 │   ├── sound.hpp/.cpp          # Synthesized WinMM audio notifications
+│   ├── translation_coordinator.hpp/.cpp # Cross-engine translation coordination
+│   ├── translation_context.hpp # Local previous-sentence context builder
+│   ├── translation_history.hpp/.cpp # 10-entry, memory-only translation history
+│   ├── translation_progress.hpp # Shared chunk-progress calculations
+│   ├── tray_toggle_debounce.hpp # Single/double-click arbitration helper
 │   ├── unicode_utils.hpp/.cpp  # UTF-8 / UTF-16 conversion & script classification
-│   ├── version.hpp             # Single source of truth for app name & version string
-│   ├── win32_input.hpp/.cpp    # Simulated keyboard injection & RAII clipboard manager
+│   ├── update_checker.hpp/.cpp # GitHub release metadata, hash gate & download
+│   ├── user_language_probe.hpp/.cpp # First-use user-language capability probe
+│   ├── version.hpp             # App name & version string source
+│   ├── vulkan_guard.hpp/.cpp   # Delay-load guard + driverless backend probe
+│   ├── win32_input.hpp/.cpp    # Key injection & RAII clipboard manager
 │   ├── worker.hpp/.cpp         # Background pipeline worker thread
-│   └── ui\                     # Hardware-accelerated presentation layer
-│       ├── about_window.hpp/.cpp # About dialog (version, reset-to-defaults button)
+│   └── ui\                     # Direct2D presentation + native Win32 dialogs
+│       ├── about_window.hpp/.cpp # About, update check & reset-to-defaults
 │       ├── asset_loader.hpp/.cpp # PNG/ICO loading for D2D surfaces
 │       ├── badge.hpp/.cpp      # Direct2D / DirectWrite floating pill badge
+│       ├── badge_transient.hpp # Badge status/transient state helpers
 │       ├── dpi.hpp/.cpp        # Per-Monitor V2 DPI awareness helpers
 │       ├── drag_icon.hpp/.cpp  # Draggable floating translation icon
-│       ├── tooltip.hpp/.cpp    # Translation result tooltip card
-│       └── tray.hpp/.cpp       # Shell_NotifyIconW system tray integration
+│       ├── dwrite_helpers.hpp  # DirectWrite text/layout helpers
+│       ├── engine_host_settings_window.hpp/.cpp # Global local load policy
+│       ├── gguf_model_manager_window.hpp/.cpp # User GGUF registration & activation
+│       ├── language_search_palette.hpp/.cpp # Searchable language picker
+│       ├── layered_renderer.hpp/.cpp # Layered D2D window rendering
+│       ├── model_download_dialog.hpp/.cpp # Consent + model download progress
+│       ├── openai_settings_window.hpp/.cpp # Endpoint profiles & model settings
+│       ├── settings_hub_chrome.hpp # Native-control themed painting stack
+│       ├── settings_hub_chrome_selfcheck.cpp # Painting/layout self-check helpers
+│       ├── settings_hub_window.hpp/.cpp # Four-tab modeless settings hub
+│       ├── theme.hpp           # Three-theme tokens & contrast definitions
+│       ├── tooltip.hpp/.cpp    # Translation/back-translation result card
+│       ├── translation_editor_window.hpp/.cpp # In-memory correction & re-translate
+│       ├── tray.hpp/.cpp       # Shell_NotifyIconW system tray integration
+│       ├── user_language_dialog.hpp/.cpp # Add-my-language dialog
+│       ├── user_language_manager_dialog.hpp/.cpp # Probe evidence & overrides
+│       └── window_chrome.hpp   # DWM/uxtheme native dark-chrome helpers
 └── tests\                      # Native unit test suite (run_tests.cpp + the
                                 # per-feature *.inc suites it includes)
-    └── run_tests.cpp           # 17,492 unit checks covering all core modules
+    └── run_tests.cpp           # 17,897 released-tree checks
 ```
 
 ### Architecture
@@ -676,16 +731,19 @@ flowchart TB
         RESTORE[RAII Clipboard State Restoration]
     end
 
-    subgraph Translation_Engines ["Dual Translation Architecture"]
-        ROUTER{"Engine Router\n(auto / local / google)"}
-        LLM["Local AI: llama.cpp (b12359)\nHy-MT2-1.8B Q8_0\nCUDA Layer Offload / CPU"]
-        GTRANS["Cloud Engine: WinHTTP Client\nGoogle Translate API\nZero External DLLs"]
+    subgraph Translation_Engines ["Translation Routes"]
+        ROUTER{"Engine Router\n(auto / local / google / openai / user_gguf)"}
+        HOST["Shared Emebala.Engine.exe\nNamed Pipe (current-user ACL)"]
+        WORKER["Emebala.Engine.ggml-translate.exe\nllama.cpp b12359 / Hy-MT2 or user GGUF\nCUDA / CPU"]
+        GTRANS["Google: WinHTTP Client\nConsent-Gated"]
+        OPENAI["OpenAI-Compatible: WinHTTP\nUser Endpoint + DPAPI Key"]
     end
 
-    subgraph Presentation_Layer ["Direct2D Presentation & UI"]
+    subgraph Presentation_Layer ["Direct2D Presentation, Native Dialogs & Settings"]
         BADGE["Floating Pill Badge\n(Direct2D / DirectWrite / Per-Monitor DPI)"]
         TRAY["System Notification Tray\n(Shell_NotifyIconW Context Menu)"]
         AUDIO["WinMM Audio Feedback\n(Synthesized Status Tones)"]
+        HUB["Settings Hub + Native Dialogs\nThemed Win32 Controls"]
     end
 
     KBD --> HOOK
@@ -704,16 +762,21 @@ flowchart TB
     BYPASS -- Bypass Triggered --> RESTORE
     BYPASS -- Needs Translation --> ROUTER
 
-    ROUTER -- Local Model Available --> LLM
-    ROUTER -- Local Model Missing or Auto Fallback --> GTRANS
+    ROUTER -- Local or User GGUF --> HOST
+    HOST --> WORKER
+    ROUTER -- Google --> GTRANS
+    ROUTER -- OpenAI-Compatible --> OPENAI
 
-    LLM --> PASTE[Set Text & Paste: Ctrl + V]
+    WORKER --> PASTE[Set Text & Paste: Ctrl + V]
     GTRANS --> PASTE
+    OPENAI --> PASTE
     PASTE --> RESTORE
     RESTORE --> BADGE
     RESTORE --> AUDIO
     TRAY -. Controls & Updates .-> TASK
     BADGE -. Drag / Click Gestures .-> TASK
+    HUB -. Apply Settings .-> ROUTER
+    HUB -. Hotkeys, Consent, Theme .-> TASK
 ```
 
 </details>

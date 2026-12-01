@@ -8,12 +8,12 @@ Guidance for AI coding agents working in this repository. Read this first; it su
 
 Key product facts:
 
-- **Dual translation engines**: a local engine served by the shared per-user host (`Emebala.Engine.exe` orchestrator + `Emebala.Engine.ggml-translate.exe` worker — one unified family name everywhere since session 260930_0003, llama.cpp tag `v1.0.0` / build `b12359` loading Tencent Hy-MT2-1.8B, Q8_0 GGUF, ~1.9 GB, CUDA GPU offload with CPU fallback) and a cloud engine (direct async WinHTTP client to Google Translate, no API key). The Chat app itself carries **no embedded inference**: its exe is llama-free, and local serving fails over through one-click repair → consent-gated cloud → explicit unavailability notice. Engine selection is `auto` / `local` / `google` via `config.json`. RT-C (260926_0003): the translate worker auto-gates its GPU offload on the free local VRAM at worker start (DXGI `IDXGIAdapter3::QueryVideoMemoryInfo`, threshold 1.5 GiB; below → CPU leg directly, protecting a co-resident Listener ASR worker's VRAM on 8 GB-class cards). `EMEBALA_MT_GPU=0/1` overrides (inherited environment).
+- **Translation routes**: a local engine served by the shared per-user host (`Emebala.Engine.exe` orchestrator + `Emebala.Engine.ggml-translate.exe` worker, one unified family name since session 260930_0003, llama.cpp tag `v1.0.0` / build `b12359` loading Tencent Hy-MT2-1.8B, Q8_0 GGUF, ~1.9 GB, CUDA GPU offload with CPU fallback), Google Translate through a direct async WinHTTP client (no API key), and a user-configured OpenAI-compatible WinHTTP client. The Chat app itself carries **no embedded inference**: its exe is llama-free, and local serving fails over through one-click repair → consent-gated cloud → explicit unavailability notice. Engine selection is `auto` / `local` / `google` / `openai` / `user_gguf` via `config.json`. The settings hub (0.10.10+) consolidates runtime toggles, engine/language settings, hotkeys, logging, and sampling in four tabs. RT-C (260926_0003): the translate worker auto-gates its GPU offload on the free local VRAM at worker start (DXGI `IDXGIAdapter3::QueryVideoMemoryInfo`, threshold 1.5 GiB; below → CPU leg directly, protecting a co-resident Listener ASR worker's VRAM on 8 GB-class cards). `EMEBALA_MT_GPU=0/1` overrides (inherited environment).
 - **The shared engine lives in its own repository** (v0.10.7, 261111_0001 U7): the orchestrator host, the ggml-translate worker, the llama-coupled `Emebalachat_engine_core` library, and the `engine_host_*` client/parsers moved to a sibling checkout `../Emebala_engine` (relative to this repo root) and are consumed via `add_subdirectory` (`EMEBALA_ENGINE_DIR`). Emebala Listener/Reader consume the same engine repo. See "The shared engine repository" below.
 - **Sampling authority (v0.10.11, 261128_0001)**: the local/user-`.gguf` sampling quad (`temperature`/`top_p`/`top_k`/`repetition_penalty` in `config.json`) reaches the engine through `src/engine_client_policy_sync.cpp` — a merge-only, cross-process-locked, atomic writer into the family-shared `%LOCALAPPDATA%\Emebala\Common\engine_client_policy.json` under `clients."emebala-chat".sampling` (sibling sections and unknown keys preserved; fail-closed statuses; the 1 MiB document cap gates BOTH the read and the merged output before the atomic write (261128_0001 fix round 2 R2-09 / round 3 R2-11, `DocumentTooLarge`, bytes untouched); value-equality no-op; the hub REFUSES the whole apply, switches to the Advanced tab and focuses the `SettingsSamplingSyncFailed` row (261128_0001 fix round 2 R2-01: the reason must be on the page the user is looking at) when the sync fails; startup sync failure is shape-only-logged and never blocks). The engine host additionally resolves a per-model `SamplingProfile` from the model registry for chat user-`.gguf` jobs (precedence: model profile > chat client policy > compiled-in defaults; app-added models are seeded with the Balanced quad by `BuildUserGgufModelEntry`). The settings hub exposes presets Accurate (0/0.6/20/1.0) / Natural (0.7/0.6/20/1.05) / Balanced (0.3/0.85/40/1.05) / Custom. The OpenAI engine carries a separate opt-in pair (`send_temperature` default false / `temperature` default 0.2 clamped [0,2], inside the `openai` block AND per `openai_profiles` entry): while off, request bytes are pre-session-identical; `top_p`/`top_k`/`repetition_penalty` are never sent to OpenAI; reasoning-model names omit the key and a 400 retries once without it.
 - **Privacy-first design**: the app operates no servers; cloud translation is consent-gated; clipboard use is RAII snapshot/restore with Windows Clipboard History exclusion formats; diagnostic logging is OFF by default and shape-only unless `diag_log_content` is explicitly enabled, and a consent change made in the settings hub reaches the runtime logger the moment the apply lands (withdrawal is never deferred to a restart; if the apply's own `SaveToFile()` fails, the **runtime keeps the pair the checkboxes visibly show** so consent fails CLOSED — a withdrawn content consent is never restored ON mid-session, an unpersisted grant stays live — 261128_0001 fix round 4 R2-16; only the in-memory config pair reverts to the surviving file, so the next start re-applies exactly the file; and a hub reopened after such a refusal re-seeds the two checkboxes from the `diag::` runtime gates rather than the reverted config fields, so the dialog can never contradict the logger — 261128_0001 fix round 5 R5-03) and the hub stays open with the `SettingsSaveFailed` caption on the status row, never the sampling-sync wording — 261128_0001 final-completion.
 - **Native dark chrome (v0.10.11, 261128_0001)**: `src/app.manifest` (RT_MANIFEST id 1 via `src/app_icon.rc`, shipped with `target_link_options(Emebalachat PRIVATE /MANIFEST:NO)` — removing that flag breaks the link with CVTRES CVT1100) declares ComCtl32 v6 + PerMonitorV2 + asInvoker; `src/ui/window_chrome.hpp` wraps the DWM dark-caption attrs (20 @ build ≥ 18362; 33/34/35 @ ≥ 22000; 38 @ ≥ 22523) and the uxtheme dark entries (ordinals 135/136 resolved via GetProcAddress, gated ≥ 18362) — all fail-soft, so Win10 keeps its light caption; every native dialog/menu surface adopts it (no custom title bar, IME/UIA stay native). Theme tokens lifted `text_dim` to WCAG AA on all 3 themes (pinned by `tests/theme_contrast_tests.inc`), badge/tooltip/drag-icon draw clip-free shadow halos (`shadow_pad_dip`), and the settings hub pumps through `IsDialogMessageW` with an IME-swallowing hotkey-capture subclass.
-- **89 translation targets plus Auto Detect** in one 90-row language registry (`kAllLanguages`), each row carrying an `engine_mask` capability column: the built-in local model offers its official 38 targets, Google offers 88 (Tibetan has no Google bit), and the OpenAI-compatible / user-`.gguf` engines offer all 89. Menus list `GetLanguagesForEngine(...)` views, the searchable picker matches codes / native / English / 37-locale exonyms / script aliases, and `LocalPairReliable` reads the same masks so menu and router cannot drift. UI localized in 37 languages; installer UI in 32 languages.
+- **89 translation targets plus Auto Detect** in one 90-row language registry (`kAllLanguages`), each row carrying an `engine_mask` capability column: the built-in local model offers its official 38 targets, Google offers 88 (Tibetan has no Google bit), and the OpenAI-compatible / user-`.gguf` engines offer all 89. Menus list `GetLanguagesForEngine(...)` views, the searchable picker matches codes / native / English / exonyms from the generated 89-locale CLDR alias matrix (86 exonym columns: no `en` column, and `ht`/`gom` publish no CLDR file) / script aliases, and `LocalPairReliable` reads the same masks so menu and router cannot drift. UI string tables exist for all 89 locales; 63 of the 278 fields — the ones added for the 0.10.10+ settings hub, the tooltip/editor actions, the model-load notices, and the cheat-sheet gestures — still carry English text in all 87 locales other than Korean and English (follow-up translation pass pending; `src/i18n.cpp` `settings_hub_title` / `settings_tab_engines` are the pinned examples). Installer UI in 32 languages.
 - The produced binary is `Emebala_chat.exe` (CMake target name is `Emebalachat`; rename is via `OUTPUT_NAME`).
 
 ## Technology Stack & Runtime Architecture
@@ -39,20 +39,24 @@ src/                    # chat-side production C++20 sources; one module per .hp
   version.hpp           # version string source of truth (stringizes EMEBALACHAT_VERSION_STR)
   hook.cpp / hook.hpp   # low-level keyboard hook, Enter pipeline gating
   worker.cpp / worker.hpp  # background pipeline worker thread + task queue
-  engine.cpp            # dual-engine router (shared engine host / Google; no embedded llama)
+  engine.cpp            # engine router (shared engine host / Google / OpenAI-compatible; no embedded llama)
   engine.hpp            # TranslationManager contract; re-exports the engine-repo
                         # helper/protocol headers (kPinnedModelFilename, host client)
   google_translate.cpp  # async WinHTTP Google Translate client
   smart_bypass.cpp      # non-translatable content filter
   win32_input.cpp       # key injection + RAII clipboard manager
   unicode_utils.cpp / bidi_utils.cpp  # UTF conversion, script classification, RTL
-  i18n.cpp / config.cpp # UI strings (~37 langs) + config serialization / 90-row
+  i18n.cpp / config.cpp # UI strings (89 langs) + config serialization / 90-row
                         # language registry with per-engine capability masks
   language_alias.cpp / language_alias.hpp  # generated alias matrix + SearchLanguages
                         # matcher (code / native / English / exonym / script)
   diag_logger.cpp       # opt-in per-run diagnostic log (shape-only by default)
   model_verify_sample.hpp  # shared R1-19 content sample (consumed by the engine repo too)
+  engine_client_policy_sync.cpp # shared sampling-policy merge/atomic writer
   gguf_validator.*      # registration-time GGUF header gate (llama-free)
+  openai_compatible_client.* # OpenAI-compatible WinHTTP/SSE client
+  translation_coordinator.* # cross-engine translation coordination
+  translation_history.hpp # 10-entry, memory-only translation history
   user_language_probe.*  # first-use capability-probe runner (one fixed sentence,
                         # verdict cached per engine+model on the user entry)
   sound.cpp / mouse_hook.cpp / vulkan_guard.cpp / hook_thread.hpp / tray_toggle_debounce.hpp
@@ -62,7 +66,13 @@ src/                    # chat-side production C++20 sources; one module per .hp
     user_language_dialog.cpp  # "add my language" dialog (typed names -> resolved code + inferred script)
     user_language_manager_dialog.cpp  # "My languages" manager (probe badge, evidence, retest, override)
     layered_renderer.cpp  asset_loader.cpp  dpi.cpp  (Per-Monitor V2 DPI)
-tests/run_tests.cpp     # single-file unit test suite (17,492 checks), links
+    engine_host_settings_window.*  gguf_model_manager_window.*
+    openai_settings_window.*  model_download_dialog.*
+    settings_hub_window.*  settings_hub_chrome.hpp  settings_hub_chrome_selfcheck.cpp
+    theme.hpp  window_chrome.hpp  # theme tokens + native dark chrome
+    translation_editor_window.*  # in-memory correction/re-translate editor
+tests/run_tests.cpp     # single-file unit test suite (17,897 released-tree checks;
+                        # count is environment-conditional by a few), links
                         # Emebalachat_core + the engine-repo libs (+ m6_engine_host_*.inc,
                         # m7_*, req0xx_*.inc suites); ResolveRepoFile() falls back to the
                         # engine repo (EMEBALA_ENGINE_REPO_DIR) for engine-source pins
@@ -83,7 +93,7 @@ checkout. What lives there: `src/engine_core/` (llama-coupled
 inference), `host_main.cpp` + `host_v2_*` (the orchestrator),
 `ggml_translate_worker.cpp`, `worker_protocol.hpp`, all `engine_host_*` modules,
 `engine_host_protocol.hpp`, `single_slot_worker.hpp`, `overlapped_io_util.hpp`,
-and `engine_icon.rc`. What stays here: the app, its pipeline/UI, the dual-engine
+and `engine_icon.rc`. What stays here: the app, its pipeline/UI, the engine
 router (`engine.cpp`), and the support library the engine compiles against
 (`Emebalachat_core`: diag_logger, unicode_utils, config, engine.hpp,
 smart_bypass, model_verify_sample.hpp, vulkan_guard).
@@ -128,7 +138,7 @@ cmake --build build --config Release
 
 # Unit tests (or: ctest --test-dir build)
 .\build\run_tests.exe
-# Expect "Total Checks: 17492 / Failures: 0 / >>> ALL CORE TESTS PASSED SUCCESSFULLY! <<<"
+# Expect "Total Checks: 17897 / Failures: 0 / >>> ALL CORE TESTS PASSED SUCCESSFULLY! <<<"
 # (the count varies by a few with environment-conditional checks, e.g. console
 # attachment; failures must always be 0)
 ```
@@ -152,16 +162,17 @@ Useful variants:
 
 - **Language & style**: C++20, RAII throughout, `snake_case` files with paired `.hpp/.cpp`, includes grouped with explanatory trailing comments (`// R6 B1: ...`). No external coding-style file exists — match the surrounding code.
 - **Comment annotations**: changes are tagged with requirement/session IDs in comments, e.g. `REQ-006`, `P4-B1`, `R18`, `P5-F1`, and session slugs like `260909_0004`. Keep these tags when editing the code they annotate; add a tag referencing the design doc/decision when making a non-trivial change. Session reports live under `docs/<YYMMDD>_NNNN_session_<slug>/` as `HHMMSS_<type>-<topic>.md` files; each session folder typically has a `decisions.md`.
-- **Version bump procedure**: version appears in exactly three places that must stay in sync — `CMakeLists.txt` `project(... VERSION x.y.z)` (single source of truth; `version.hpp` stringizes `EMEBALACHAT_VERSION_STR` and must receive it UNQUOTED), `installer/setup.iss` `AppVersion`/`OutputBaseFilename`, and `README.md` badges/download text.
+- **Version bump procedure**: `CMakeLists.txt` `project(... VERSION x.y.z)` is the build's single source of truth (`version.hpp` stringizes `EMEBALACHAT_VERSION_STR` and must receive it UNQUOTED). Mirror the release identity in `installer/setup.iss` `AppVersion`/`OutputBaseFilename`, `README.md` badges/download text, and the matching `CHANGELOG.md` release entry.
 - **Third-party warning isolation (R18)**: never loosen warning flags on project code to silence llama.cpp/ggml noise. The isolated set (`llama ggml ggml-base ggml-cpu ggml-cuda ggml-vulkan common llama-common`; v1.0.0 renamed upstream's `common` target to `llama-common`, so both names are listed and the `if(TARGET)` guard makes the absent one a no-op) carries `/W0 /wd4244 /wd4267` (MSVC) and `--diag-suppress=177` (nvcc) plus SYSTEM-include remapping, applied in the engine repo's `CMakeLists.txt` since the v0.10.7 split. Project TUs keep `/W4`.
 - **Installer memo pages**: any text passed to `CreateOutputMsgMemoPage` (About/Guide wizard pages) MUST go through the RTF-safe `MessageLines()`/`ToRtf()` in `setup.iss` `[Code]` — never assign plain non-ASCII text to a memo page (TRichEditViewer mojibake under ANSI code pages). The display-text gate extracts and verifies these functions.
 - **Model integrity**: `EXPECTED_MODEL_SHA256` in `installer/setup.iss` pins the Hy-MT2-1.8B-Q8_0.gguf SHA-256 (recompute with `certutil -hashfile <file> SHA256` if the hosted file ever changes); the app re-verifies at load time with a `.sha256ok` size+mtime marker cache.
+- **Changelog authority**: `CHANGELOG.md` is the canonical public changelog. Update it in the same change as a release or documentation correction; preserve older entries and add matching GitHub release-tag reference links. `CHANGELOG.txt` is the legacy in-repo mirror; it is tracked and the installer ships it into `{app}` (`installer/setup.iss:735`), so regenerate it when `CHANGELOG.md` changes — the shipped copy is what users read, and no gate compares the two.
 - **Git**: conventional commits (`feat(ledger):`, `fix(prompt):`, `refactor(capture):`, `test(capture):`). Remote: `github.com/teamsunplaza/Emebalachat`. Releases are GitHub Releases built from the Inno Setup output.
 
 ## Testing Strategy
 
-1. **Unit tests** — `tests/run_tests.cpp`, one self-contained file linking `Emebalachat_core` (+ `Emebala_engine_core` for llama-guarded suites), 17,492 checks covering every core module (config/languages, unicode/normalization, bidi, smart bypass, engine routing, engine-host protocol/scheduler/worker/registry/manifest/components/bootstrap, UI-audit fixes, clipboard, hooks, worker, UI helpers, vulkan guard). Run after every build; CTest name is `CoreTests`. Add checks there for logic changes.
-2. **E2E harness** — `tools/e2e/req027_e2e.py` drives the real app against a real Notepad window (12 scenarios: capture correctness, multi-language blocks, paste-window suppression, caret-mid-line, backspace clamp, per-hwnd offset isolation, tray UI-language enumeration). Verdicts are judged from the diagnostic log; INCONCLUSIVE is auto-retried once. Interactive desktop only.
+1. **Unit tests** — `tests/run_tests.cpp`, one self-contained file linking `Emebalachat_core` (+ `Emebala_engine_core` for llama-guarded suites), 17,897 checks on the released tree (the count is environment-conditional by a few, e.g. console attachment) covering every core module (config/languages, unicode/normalization, bidi, smart bypass, engine routing, engine-host protocol/scheduler/worker/registry/manifest/components/bootstrap, UI-audit fixes, clipboard, hooks, worker, UI helpers, vulkan guard). Run after every build; CTest name is `CoreTests`. Add checks there for logic changes.
+2. **E2E harness** — `tools/e2e/req027_e2e.py` drives the real app against a real Notepad window (14 scenarios: capture correctness, multi-language blocks, paste-window suppression, caret-mid-line, backspace clamp, per-hwnd offset isolation, tray UI-language enumeration). Verdicts are judged from the diagnostic log; INCONCLUSIVE is auto-retried once. Interactive desktop only.
 3. **Gates** — the three installer gates above (encoding, display text, uninstall contract) plus benchmark/verification scripts under `tools/` (e.g. `run_fidelity_experiment.py`, `fidelity_probe`) used during translation-quality tuning sessions.
 4. **Manual QA gate** — `docs/RELEASE-CHECKLIST.md` lists user-verified release items (IME composition behavior, hotkeys, privacy-notice flow) that cannot be automated. Note this file and the whole `docs/` tree are gitignored (local-only).
 

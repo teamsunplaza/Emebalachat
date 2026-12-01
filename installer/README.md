@@ -39,13 +39,22 @@ This directory contains the Inno Setup script and assets for building the Emebal
    If the staging dir is left empty the installer still compiles
    (`skipifsourcedoesntexist`), and the runtime staged gate makes the setup
    install nothing it does not carry.
-   > **Release policy (2026-09-26)**: the v0.10.1.r11 release ships with an
-   > EMPTY staging dir on purpose — the ~600 MiB staged build was judged too
-   > heavy, and the Listener installer (slot owner) delivers the asr worker +
-   > CUDA runtime itself. Chat-only installs get the Listener-compatible
-   > orchestrator (asr relay is code, not payload) at the usual ~117 MB.
-   > Restage the pair only when a release explicitly wants Chat-first
-   > installs to carry the asr slot.
+   > **Current release configuration**: a release build ships the staged
+   > `installer\bundled\engine\` payload — the asr worker + manifest and the
+   > three CUDA v13.3 runtime DLLs (682,184,683 bytes / ~682 MB on disk in the
+   > tree that produced v0.10.11). The resulting chat setup is 741-860 MB
+   > (v0.10.11 is 859,606,097 bytes); every release from v0.10.1 on carries
+   > this payload, so a clean machine gets GPU/ASR coverage without also
+   > installing the Listener. Staging is still the Listener's slot:
+   > `ShouldInstallEngineWorkerAsr` first-installs it only when the store has
+   > no file, and never replaces an existing store copy (G3).
+   > **Historical decision (2026-09-26)**: one build in the v0.10.1 cycle was
+   > recorded as shipping with an EMPTY staging dir on purpose — the ~600 MiB
+   > staged payload was judged too heavy, and the Listener installer (slot
+   > owner) delivered the asr worker + CUDA runtime itself. Every installer
+   > kept under `installer\output\` from v0.10.1 on is 741-860 MB, so the
+   > shipped builds carry the payload and this note is history, not policy.
+   > Do not read it as permission to leave the staging dir empty.
 
 ## How to Compile
 
@@ -123,7 +132,7 @@ iscc.exe setup.iss
 After a successful compile, the installer will be created at:
 
 ```
-output\Emebalachat_Setup_0.10.4.exe
+output\Emebalachat_Setup_0.10.11.exe
 ```
 
 ## Optional: Custom Icons and Images
@@ -142,19 +151,21 @@ output\Emebalachat_Setup_0.10.4.exe
    guidance resolves on a clean machine — REQ-207/208, design 144800 §2.3)
 2. Creates Start Menu shortcuts and (optionally) a desktop shortcut
 3. Optionally registers the app for auto-start with Windows
-4. Bundles the shared inference host `Emebala.Engine.exe` into the per-user
+4. Bundles the shared inference host `Emebala.Engine.exe` and its
+   `Emebala.Engine.ggml-translate.exe` worker + manifest into the per-user
    common store `%LOCALAPPDATA%\Emebala\Common\engine\` (REQ-043, plan
-   `emebala-engine-host-shared-inference` §7.1). The `[Files]` entry carries a
-   `Check: ShouldInstallEngineHost` gate: it installs/replaces the host only
-   when `engine.version` next to it is missing, unreadable, or **older** than
-   this installer's `AppVersion` (the stamp records the bundled host version =
-   the app version that wrote it); an equal or **newer** stamp (another Emebala
-   app already placed a same/newer host) skips the copy. The flag
-   `uninsneveruninstall` keeps Inno's own uninstaller away from the shared
-   file. An informational Shared Engine wizard page (shown right after About,
-   REQ-048 F1) explains this install-or-reuse behavior; it adds no user
-   choice. A running host is stopped best-effort (`taskkill`) before the copy
-   so the exe is not locked.
+   `emebala-engine-host-shared-inference` §7.1). `ShouldInstallEngineHost`
+   repairs a missing file, replaces an owned slot whose component record
+   differs, and replaces matching-record files whose bytes differ. Since
+   0.10.10, when this installer carries a different engine the wizard asks
+   **Replace** (default, recommended) or **Keep**. Keep leaves the existing
+   host, worker, manifest, version stamps, and processes untouched. A newer
+   installed engine is always kept and the choice page is hidden; silent
+   installs use the same defaults without showing the page. The flag
+   `uninsneveruninstall` keeps Inno's own uninstaller away from shared files.
+   The Shared Engine wizard page (shown right after About, REQ-048 F1)
+   explains the decision. A running host is stopped best-effort (`taskkill`)
+   only on the replace path so its exe is not locked.
 5. Downloads the AI translation model `Hy-MT2-1.8B-Q8_0.gguf` (file size 1.9 GB;
    the wizard UI rounds it to "about 2 GB" and declares `ExtraDiskSpaceRequired`
    = 2.1 GB) from Hugging Face into the **shared common store**
@@ -166,8 +177,9 @@ output\Emebalachat_Setup_0.10.4.exe
    runs before the download and is independent of its outcome, so the shared
    store is pin-checked and the model re-downloaded when needed.
 6. Generates a `config.json` in the install folder during post-install
-   (`CreateConfigFile`); its `model_path` points at the shared common store so
-   the embedded fallback engine finds the same model. On first launch the app
+   (`CreateConfigFile`); its legacy `model_path` records the shared-store
+   location for compatibility, while local serving is routed through
+   `Emebala.Engine.exe`. On first launch the app
    one-shot migrates the config to `%LOCALAPPDATA%\Emebalachat\config.json`,
    which is the canonical location from then on
 7. If the model download is skipped or declined, the generated config starts with
@@ -297,5 +309,9 @@ standard wizard chrome (Next/Cancel/etc.) is fully translated by the 32 official
 ISL files.
 
 > Note: installer UI languages are separate from the 89 in-app translation
-> targets (38 on the built-in local model) and the 37 UI locales supported by
-> the app itself (see the root README).
+> targets (38 on the built-in local model) and the 89 UI locales the app
+> carries string tables for (since 0.10.8; see the root README). 63 of the 278
+> string fields, the ones added for 0.10.10+ surfaces (settings hub,
+> tooltip/editor actions, model-load notices, cheat-sheet gestures), still
+> hold English text in the 87 locales other than Korean and English pending
+> the follow-up translation pass, so a translated UI can mix the two.

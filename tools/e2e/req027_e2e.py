@@ -49,8 +49,8 @@ Hangul lines, presses Enter, and judges the result on three layers:
     (cloud/network/engine/process-environment factors - never conflated
     with a product FAIL).
 
-Scenarios (arg 1) - design 210000 section 2.4 matrix (12; ime_composing is
-deliberately NOT automated, see README "Handed to user QA"):
+Scenarios (arg 1) - design 210000 section 2.4 matrix plus follow-ups (14;
+ime_composing is deliberately NOT automated, see README "Handed to user QA"):
   qa27b               one Hangul line + Enter -> only that line replaced
   example1            six sentences, each Enter -> non-cumulative captures
   consecutive         two same-language lines back-to-back -> no
