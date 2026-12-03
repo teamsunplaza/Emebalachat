@@ -781,14 +781,14 @@ void TestP5LanguagePicker() {
         // 1 hotkey section-header id, fix-r1-remaining the 4 confirm /
         // failure ids, and 261128_0001 final-completion the 1 config
         // save-failure id at the tail, so the
-        // pin reads EnumCount - 66 now.
+        // pin reads EnumCount - 68 now.
         volatile int theme_tail = static_cast<int>(StringId::ThemeMonolith);
         volatile int first_new = static_cast<int>(StringId::LanguageSearchCue);
         volatile int last_new = static_cast<int>(StringId::LanguageSearchNoMatch);
         volatile int phase2_first = static_cast<int>(StringId::PinTooltipCard);
         volatile int sentinel = static_cast<int>(StringId::EnumCount);
         TEST_CHECK(first_new > theme_tail && last_new > first_new && last_new < sentinel &&
-                       phase2_first == last_new + 1 && sentinel - 66 == last_new,
+                       phase2_first == last_new + 1 && sentinel - 68 == last_new,
                    "P5 (11): the two ids are contiguous; the 8 261122_0002 Phase-2 ids "
                    "and the 7 261122_0002 Phase-3 ids and the 19 261122_0002 Phase-3 "
                    "micro-pass ids and the 1 261123_0001 hint id and the 1 261123_0001 "
@@ -797,7 +797,7 @@ void TestP5LanguagePicker() {
                    "section-header id and the 4 fix-r1-remaining ids and the 1 "
                    "261128_0001 final-completion save-failure id and the 3 "
                    "261129_0200 unit-4 S5/S7 ids close the enum tail "
-                   "(EnumCount - 66 == LanguageSearchNoMatch)");
+                   "(EnumCount - 68 == LanguageSearchNoMatch)");
     }
 
     if (g_failed_count == failures_before) {

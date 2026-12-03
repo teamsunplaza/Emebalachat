@@ -66,7 +66,9 @@ constexpr short kOpenAiShellW = 492;
 // 261128_0001: grew 208 -> 236 for the OpenAI temperature row (label +
 // Auto/Custom mode combo + value edit + reasoning warning) above the
 // declaration section; every y below the temperature row shifted +28.
-constexpr short kOpenAiShellH = 236;
+// The system prompt row (label + multi-line edit + hint) spans y=126..190
+// below the temperature row; the shell height is 304.
+constexpr short kOpenAiShellH = 304;
 constexpr short kOpenAiLabelX = 8;
 constexpr short kOpenAiLabelW = 114;
 constexpr short kOpenAiEditX  = 130;
@@ -104,6 +106,7 @@ constexpr WORD kB1Order[] = {
     104, 105, 106,                         // B1 row 5: 모델 + [모델 목록 가져오기]
     112, 113,                              // B1 row 6: 추론강도 (label + closed combo)
     118, 119, 120, 121,                    // B1 row 6b: 온도 전송 (label + mode + value + warning)
+    122, 123, 124,                         // B1 row 6c: 시스템 프롬프트 (label + edit + hint)
     109, 110, 111,                         // B1 row 7: 언어 선언 섹션 (타이틀/리스트/힌트)
     108, IDOK, IDCANCEL,                   // B1 row 8: 액션 행
 };
@@ -135,12 +138,17 @@ const ItemExpectation kExpected[] = {
     {119, kComboCls,  true,  L"",   130, 99, 160, 64}, // IDC_TEMP_MODE (Auto/Custom)
     {120, kEditCls,   true,  L"",   296, 98, 60, 12},  // IDC_TEMP_VALUE
     {121, kStaticCls, false, L"",   8,   113, kOpenAiFullW, 9},  // IDC_TEMP_WARN (i18n)
-    {109, kStaticCls, false, L"",   8,   126, kOpenAiFullW, 9},  // P9c-1b IDC_DECLARE_TITLE (i18n title)
-    {110, kListboxCls,true,  L"",   8,   137, kOpenAiFullW, 52},// P9c-1b IDC_DECLARE_LIST
-    {111, kStaticCls, false, L"",   8,   192, kOpenAiFullW, 18},// P9c-1b IDC_DECLARE_HINT (i18n title)
-    {108, kBtnCls,    false, L"",   8,   214, 142, 13},// REQ-051 IDC_DELETE_BTN (i18n title)
-    {IDOK,     kBtnCls, true, L"OK",     346, 214, 64, 13},
-    {IDCANCEL, kBtnCls, true, L"Cancel", 414, 214, 70, 13},
+    // The system prompt row (label + multi-line edit + two-line hint), above
+    // the declaration section and the action row.
+    {122, kStaticCls, false, L"",   8,   127, kOpenAiLabelW, 9},  // IDC_PROMPT_LABEL (i18n)
+    {123, kEditCls,   true,  L"",   130, 126, kOpenAiEditW, 44}, // IDC_PROMPT_EDIT (multi-line)
+    {124, kStaticCls, false, L"",   130, 172, kOpenAiEditW, 18}, // IDC_PROMPT_HINT (i18n)
+    {109, kStaticCls, false, L"",   8,   194, kOpenAiFullW, 9},  // P9c-1b IDC_DECLARE_TITLE (i18n title)
+    {110, kListboxCls,true,  L"",   8,   205, kOpenAiFullW, 52},// P9c-1b IDC_DECLARE_LIST
+    {111, kStaticCls, false, L"",   8,   260, kOpenAiFullW, 18},// P9c-1b IDC_DECLARE_HINT (i18n title)
+    {108, kBtnCls,    false, L"",   8,   282, 142, 13},// REQ-051 IDC_DELETE_BTN (i18n title)
+    {IDOK,     kBtnCls, true, L"OK",     346, 282, 64, 13},
+    {IDCANCEL, kBtnCls, true, L"Cancel", 414, 282, 70, 13},
 };
 
 // Little-endian WORD/DWORD readers over the raw template buffer.
@@ -217,7 +225,7 @@ void TestReq048OpenAiTemplateSerialization() {
             TEST_CHECK(req048_detail::ReadWord(base, 14) == req048_detail::kOpenAiShellW,
                        "REQ-048 P2 (a): byte offset 14 == cx (492, B-U6fix shell width)");
             TEST_CHECK(req048_detail::ReadWord(base, 16) == req048_detail::kOpenAiShellH,
-                       "REQ-048 P2 (a): byte offset 16 == cy (236, shell height after the 261128_0001 temperature row)");
+                       "REQ-048 P2 (a): byte offset 16 == cy (304, shell height after the system prompt row)");
         }
     }
 
@@ -249,7 +257,7 @@ void TestReq048OpenAiTemplateSerialization() {
         // rebuilt the template in the B1 row order with the 4-control profile
         // row on top: 16 -> 20 items, shell 262x190 -> 396x208 DLU (the
         // OFFLINE-measured 89-locale geometry, design-pick.md items 5 + 8a).
-        tb.Begin(L"production", kOpenAiShellW, kOpenAiShellH, /*itemCount=*/24);
+        tb.Begin(L"production", kOpenAiShellW, kOpenAiShellH, /*itemCount=*/27);
         BuildOpenAiTemplate(tb);
         const BYTE* base = reinterpret_cast<const BYTE*>(tb.Get());
         const size_t tpl_base = 0; // buffer origin == template origin for a fresh builder
@@ -278,10 +286,11 @@ void TestReq048OpenAiTemplateSerialization() {
         // Header: style, exstyle, cdit, x, y, cx, cy (18 bytes).
         size_t off = 18;
         const WORD cdit = ReadWord(base, 8);
-        TEST_CHECK(cdit == 24,
-                   "REQ-048 P2 (b): header cdit == 24 (4 profile-row controls + "
+        TEST_CHECK(cdit == 27,
+                   "REQ-048 P2 (b): header cdit == 27 (4 profile-row controls + "
                    "9 app controls + 2 reasoning controls + 4 temperature "
-                   "controls + 3 declaration checklist controls + OK + Cancel)");
+                   "controls + 3 system prompt controls + 3 declaration "
+                   "checklist controls + OK + Cancel)");
         // menu (WORD 0), windowClass (WORD 0), title string, pointsize, font.
         TEST_CHECK(ReadWord(base, off) == 0, "REQ-048 P2 (b): menu == 0 (none)");
         off += 2;
@@ -310,15 +319,15 @@ void TestReq048OpenAiTemplateSerialization() {
                        "REQ-048 P2 (b): item start is 4-byte aligned");
             // Fixed part: style(4) exstyle(4) x(2) y(2) cx(2) cy(2) id(2) = 18.
             const WORD id = ReadWord(base, off + 16);
-            TEST_CHECK(i < 24, "REQ-048 P2 (b): item index within expectation table");
-            if (i >= 24) break;
+            TEST_CHECK(i < 27, "REQ-048 P2 (b): item index within expectation table");
+            if (i >= 27) break;
             const ItemExpectation& exp = kExpected[i];
             TEST_CHECK(id == exp.id, "REQ-048 P2 (b): item id matches production constant");
             // REQ-050-era geometry pin (coordinates refreshed by 261122_0001
             // B-U3 + B-U6fix): x/y/cx/cy must match the production AddItem
             // coordinates exactly — label column x=8 w=114, edits x=130 w=354,
             // fetch right-aligned w=126, profile save/del right-aligned w=74/68,
-            // REQ-051 delete x=8 y=214 w=142, checklist spans x=8 w=476,
+            // REQ-051 delete x=8 y=282 w=142, checklist spans x=8 w=476,
             // OK x=346 w=64, Cancel x=414 w=70 (the 492-DLU shell).
             // Fixed part: style(4) exstyle(4) x(2) y(2) cx(2) cy(2) id(2) = 18,
             // so x/y/cx/cy live at off+8..off+15 (id is off+16).
@@ -341,6 +350,16 @@ void TestReq048OpenAiTemplateSerialization() {
                                  "ES_AUTOHSCROLL (single-line idiom)"
                                : "REQ-050: single-line edits carry ES_AUTOHSCROLL "
                                  "(IDC_BASE_URL/IDC_API_KEY)");
+            }
+            // The system prompt edit (123) is multi-line: Enter inserts a line
+            // break (ES_WANTRETURN) and long templates scroll vertically.
+            // WS_CHILD|WS_VISIBLE|WS_BORDER|WS_TABSTOP = 0x50810000,
+            // +WS_VSCROLL (0x00200000) +ES_WANTRETURN (0x1000)
+            // +ES_AUTOVSCROLL (0x0040) +ES_MULTILINE (0x0004) = 0x50A11044.
+            if (exp.id == 123) {
+                TEST_CHECK(ReadDword(base, off) == 0x50A11044u,
+                           "system prompt: the template edit is multi-line with "
+                           "ES_WANTRETURN and a vertical scroll bar");
             }
             // 261116_0003 P9c-1b: the declaration LISTBOX (110) must be the
             // multi-select idiom and must NOT sort: the listbox index IS the
@@ -738,6 +757,11 @@ void TestReq048OpenAiTemplateSerialization() {
                                "    L\"Resets the UI language, translation pairs, drag pins, and theme to their defaults\",\n"
                                "    L\"No languages added yet. Use \\\"Add my language\u2026\\\" to add one\",\n"
                                "    L\"Manage my languages\u2026\",\n"
+                               "    // The OpenAI system prompt row: label + placeholder hint (positional, same\n"
+                               "    // MSVC C7556 rule as every other tail block; the AUTO chip stays this\n"
+                               "    // table's LAST initializer per the P9b-3 U5 tail pin).\n"
+                               "    L\"System prompt\",\n"
+                               "    L\"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.\",\n"
                                "    L\"Auto - local for supported languages, cloud for the "
                                "rest\",\n"
                                "};") != std::string::npos,
@@ -1418,7 +1442,7 @@ void TestReq048OpenAiTemplateSerialization() {
 // buttons: width - 8 DLU), the reasoning combo's widest ITEM (the localized
 // server-default label) must fit the combo, the declaration hint must
 // greedily wrap to at most the two lines cy=18 holds, and every control
-// rect must lie inside the 492x236 shell (261128_0001 temperature row). Headless: a memory DC +
+// rect must lie inside the 492x304 shell (system prompt row). Headless: a memory DC +
 // font are created and released; no window ever exists (AGENTS.md §10).
 //
 // This is the RUNTIME side of the offline measurement that fixed the
@@ -1537,6 +1561,8 @@ void TestOpenAiLabelFits() {
          "SettingsPresetCustom (combo item)"},
         {StringId::OpenAiTemperatureReasoningWarning, req048_detail::kOpenAiFullW, 4,
          "OpenAiTemperatureReasoningWarning"},
+        {StringId::OpenAiSystemPromptLabel, req048_detail::kOpenAiLabelW, 4,
+         "OpenAiSystemPromptLabel"},
         {StringId::OpenAiProfileSave, 74, 8, "OpenAiProfileSave (button)"},
         {StringId::OpenAiProfileDelete, 68, 8, "OpenAiProfileDelete (button)"},
         {StringId::OpenAiFetchModels, 126, 8, "OpenAiFetchModels (button)"},
@@ -1566,9 +1592,20 @@ void TestOpenAiLabelFits() {
         // word-wrap at the pin margin must need at most 2 lines (cy=18 holds
         // two 8-DLU-vertical lines) and no single word may exceed the usable
         // width.
-        {
-            const std::wstring hint = I18n::Get(StringId::OpenAiDeclaredHint);
-            const int usable = req048_detail::kOpenAiFullW - 4;
+        // The system prompt hint sits under the edit (354 DLU wide) and gets
+        // the same two-line wrap rule.
+        const struct {
+            StringId id;
+            short control_w;
+            const char* name;
+        } kWrapHints[] = {
+            {StringId::OpenAiDeclaredHint, req048_detail::kOpenAiFullW, "declared hint"},
+            {StringId::OpenAiSystemPromptHint, req048_detail::kOpenAiEditW,
+             "system prompt hint"},
+        };
+        for (const auto& wrap_hint : kWrapHints) {
+            const std::wstring hint = I18n::Get(wrap_hint.id);
+            const int usable = wrap_hint.control_w - 4;
             int lines = 1;
             int line_w = 0;
             std::wstring word;
@@ -1594,8 +1631,8 @@ void TestOpenAiLabelFits() {
                 }
             }
             flush_word();
-            const std::string what = "B-U3 hint wrap: " + code + " (" +
-                                     std::to_string(lines) + " lines)";
+            const std::string what = "B-U3 hint wrap: " + code + " " + wrap_hint.name +
+                                     " (" + std::to_string(lines) + " lines)";
             TEST_CHECK(!hint.empty() && !word_overflow && lines <= 2, what.c_str());
         }
     }

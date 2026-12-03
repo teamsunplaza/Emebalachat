@@ -33,9 +33,9 @@ void TestSamplingI18n() {
 
     // ---- (a) enum count + tail adjacency + P5 sentinel --------------------
     volatile int enum_count = static_cast<int>(StringId::EnumCount);
-    TEST_CHECK(enum_count == 278,
-               "sampling-i18n: StringId::EnumCount is 278 (275 + the 3 "
-               "261129_0200 Proposal B unit-4 S5/S7 ids)");
+    TEST_CHECK(enum_count == 280,
+               "sampling-i18n: StringId::EnumCount is 280 (275 + the 3 "
+               "261129_0200 Proposal B unit-4 S5/S7 ids + the 2 OpenAI system prompt ids)");
     volatile int ml_body = static_cast<int>(StringId::ModelLoadFailedBody);
     volatile int first_new = static_cast<int>(StringId::SettingsSamplingSection);
     volatile int last_new = static_cast<int>(StringId::SettingsSamplingSyncFailed);
@@ -50,14 +50,14 @@ void TestSamplingI18n() {
     TEST_CHECK(ml_body + 1 == first_new && last_new + 1 == hdr_new &&
                    hdr_new + 1 == fix_first && fix_last + 1 == save_new &&
                    save_new + 1 == s_scope && s_scope + 1 == s_empty &&
-                   s_empty + 1 == s_manage && s_manage + 1 == enum_count &&
-                   enum_count - 66 == no_match,
+                   s_empty + 1 == s_manage && s_manage + 3 == enum_count &&
+                   enum_count - 68 == no_match,
                "sampling-i18n: the 18 ids close the enum tail after "
                "ModelLoadFailedBody (the fix-r1 hotkey section-header id follows "
                "them, then the 4 fix-r1-remaining ids, then the 261128_0001 "
                "final-completion save-failure id, then the 3 261129_0200 S5/S7 ids "
                "close the tail) and the P5 sentinel reads "
-               "EnumCount - 66 == LanguageSearchNoMatch");
+               "EnumCount - 68 == LanguageSearchNoMatch");
 
     // ---- the inventory: enum id / struct field / en / ko -------------------
     static const StringId kIds[] = {
@@ -284,6 +284,11 @@ void TestSamplingI18n() {
             "    L\"Resets the UI language, translation pairs, drag pins, and theme to their defaults\",\n"
             "    L\"No languages added yet. Use \\\"Add my language…\\\" to add one\",\n"
             "    L\"Manage my languages…\",\n"
+            "    // The OpenAI system prompt row: label + placeholder hint (positional, same\n"
+            "    // MSVC C7556 rule as every other tail block; the AUTO chip stays this\n"
+            "    // table's LAST initializer per the P9b-3 U5 tail pin).\n"
+            "    L\"System prompt\",\n"
+            "    L\"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.\",\n"
             "    L\"Auto - local for supported languages, cloud for the rest\",\n"
             "};";
         TEST_CHECK(src.find(en_tail) != std::string::npos,

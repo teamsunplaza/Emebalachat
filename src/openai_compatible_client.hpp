@@ -96,6 +96,13 @@ struct OpenAiConfig {
     // top_p/top_k/rep are never serialized on any path.
     bool send_temperature = false;
     float temperature = 0.2f;
+
+    // User-defined system prompt template. Empty (or whitespace-only) means
+    // the built-in prompt; otherwise it replaces the built-in prompt and its
+    // "{source}" / "{target}" placeholders are filled with the English
+    // language names (see BuildOpenAiSystemPrompt). Persisted as
+    // "system_prompt" in the openai block and in every openai_profiles entry.
+    std::string system_prompt;
 };
 
 // ---- Pure policy / security helpers (unit-testable headlessly) ----
@@ -501,6 +508,16 @@ std::string BuildChatBody(std::string_view model, std::string_view system,
 // answered as a chat message instead of being translated.
 std::string BuildOpenAiSystemPrompt(std::string_view source_lang,
                                     std::string_view target_lang);
+
+// The system prompt for a request whose config may carry a user template.
+// A blank `custom_template` (empty or whitespace only) returns the built-in
+// prompt above. Otherwise the template is used verbatim except that every
+// "{source}" becomes the source language's English name ("the detected
+// language" for an AUTO/empty source) and every "{target}" becomes the
+// target language's English name.
+std::string BuildOpenAiSystemPrompt(std::string_view source_lang,
+                                    std::string_view target_lang,
+                                    std::string_view custom_template);
 
 // §3.2: reassembles per-chunk translations into the request's output text.
 // Each chunk's translation is followed by that chunk's SOURCE trailing

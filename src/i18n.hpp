@@ -880,6 +880,15 @@ enum class StringId {
     SettingsUserLangEmpty,        // "등록된 언어가 없습니다. \"내 언어 추가…\"로 언어를 등록하세요" / "No languages added yet. Use \"Add my language…\" to add one"
     SettingsUserLangManage,       // "내 언어 관리…" / "Manage my languages…"
 
+    // The OpenAI settings dialog's system prompt row. The two ids sit at the
+    // enum tail immediately before EnumCount (EnumCount is 280; the P5
+    // sentinel is EnumCount - 68). The STRUCT slots
+    // take the positions right AFTER settings_user_lang_manage and right
+    // BEFORE language_search_auto_chip (the AUTO chip stays the struct-tail
+    // closer per the P9b-3 U5 pin); the Get() switch is the mapping.
+    OpenAiSystemPromptLabel,      // "시스템 프롬프트" / "System prompt"
+    OpenAiSystemPromptHint,       // "비워 두면 기본 프롬프트를 사용합니다. {source}와 {target}은 언어 이름으로 바뀝니다." / "Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names."
+
     // R6 Phase 5: sentinel for the table-completeness unit test
     // (every StringId below it must return a non-empty value in all locales
     // exposed by GetSupportedUiLocales() - 89 since UI-language-89 phase 3,
