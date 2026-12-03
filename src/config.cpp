@@ -668,6 +668,9 @@ constexpr std::size_t kMaxOpenAiApiKeyDpapiConfigBytes = 16384;
 // multi-MB value that rides verbatim into every consent check + rewrite.
 // 256 is far above any real host:port (DNS <= 253 + ":65535") yet bounded.
 constexpr std::size_t kMaxOpenAiHttpConsentOriginConfigBytes = 256;
+// The user system prompt rides into every per-chunk request body, so it is
+// bounded like the other openai strings. 16 KiB holds any realistic prompt.
+constexpr std::size_t kMaxOpenAiSystemPromptConfigBytes = 16384;
 
 // Byte cap that never splits a UTF-8 code point (CapUserLanguageField's rule
 // restated beside this choke point so this anonymous namespace stays
@@ -769,6 +772,11 @@ void ApplyOpenAiConfigPair(const std::string& k, const std::string& v, OpenAiCon
         out.reasoning_effort = (v.size() <= kMaxOpenAiReasoningEffortConfigChars)
                                    ? v
                                    : v.substr(0, kMaxOpenAiReasoningEffortConfigChars);
+    } else if (k == "system_prompt") {
+        // The user system prompt template. "" (absent key, empty value) keeps
+        // the built-in prompt; the value is capped on a UTF-8 code-point
+        // boundary like the other openai strings.
+        out.system_prompt = CapOpenAiConfigField(v, kMaxOpenAiSystemPromptConfigBytes);
     }
 }
 
@@ -2615,6 +2623,8 @@ std::string SerializeOpenAiProfiles(const std::vector<OpenAiProfile>& profiles) 
         ss << "      \"base_url\": \"" << EscapeJsonString(profile.cfg.base_url) << "\",\n";
         ss << "      \"model\": \"" << EscapeJsonString(profile.cfg.model) << "\",\n";
         ss << "      \"reasoning_effort\": \"" << EscapeJsonString(profile.cfg.reasoning_effort)
+           << "\",\n";
+        ss << "      \"system_prompt\": \"" << EscapeJsonString(profile.cfg.system_prompt)
            << "\",\n";
         ss << "      \"api_key_dpapi\": \"" << EscapeJsonString(profile.cfg.api_key_dpapi)
            << "\",\n";
@@ -4482,6 +4492,9 @@ std::string AppConfig::ToJsonStringLocked() const {
     // HTTP 400), which is why "" is the default and can never be confused with
     // the standard "none" effort value.
     ss << "    \"reasoning_effort\": \"" << EscapeJsonString(openai.reasoning_effort) << "\",\n";
+    // The user system prompt template, ALWAYS serialized (the sticky-key
+    // policy of this block); "" means the built-in prompt.
+    ss << "    \"system_prompt\": \"" << EscapeJsonString(openai.system_prompt) << "\",\n";
     ss << "    \"api_key_dpapi\": \"" << EscapeJsonString(openai.api_key_dpapi) << "\",\n";
     ss << "    \"api_key_sha256\": \"" << EscapeJsonString(openai.api_key_sha256) << "\",\n";
     ss << "    \"http_consent_given\": " << (openai.http_consent_given ? "true" : "false") << ",\n";

@@ -18502,7 +18502,7 @@ struct Req044LstrMirror {
     // AUTO chip).
     // 261128_0001 final-completion: 274 -> 275 (the 1 config save-failure
     // caption, inserted ahead of the AUTO chip).
-    const wchar_t* f[278];
+    const wchar_t* f[280];
 };
 
 } // namespace
@@ -18515,8 +18515,8 @@ void TestReq044I18nFieldOrder() {
     static_assert(sizeof(Req044LstrMirror) % sizeof(const wchar_t*) == 0,
                   "REQ-044: Req044LstrMirror must be an array of uniform pointers");
     constexpr std::size_t kExpectedFieldCount =
-        sizeof(Req044LstrMirror) / sizeof(const wchar_t*);   // == 278
-    static_assert(kExpectedFieldCount == 278,
+        sizeof(Req044LstrMirror) / sizeof(const wchar_t*);   // == 280
+    static_assert(kExpectedFieldCount == 280,
                    "REQ-044/045/047/048/050/051/UC/MD/REQ-060/v0.10.5-theme/261108_0002-WS3/261116_0003-P5/P6a/P7/P9b-1/P9b3U5/P9c1b/261121_0001-U-C/261121_0002/261122_0001-BU2/261122_0002-P2/261122_0002-P3/261122_0002-P3MP/261123_0001/261123_0001-Ctx/261124_0001/261128_0001-sampling-i18n/261128_0001-fix-r1-remaining: LocalizedStrings field count changed - "
                    "update the i18n.cpp X-macro list, the 89 locale tables, AND this mirror");
     // Read through a volatile so the runtime TEST_CHECK is a genuine runtime
@@ -18525,11 +18525,11 @@ void TestReq044I18nFieldOrder() {
     // runtime record that the count held.
     volatile std::size_t observed_field_count = kExpectedFieldCount;
     volatile int observed_enum_count = static_cast<int>(StringId::EnumCount);
-    TEST_CHECK(observed_field_count == 278,
-                "REQ-044/045/047/048/050/051/UC/MD/REQ-060/v0.10.5-theme/261108_0002-WS3/261111_0001-U6/261116_0003-P5/261116_0003-P6a/261116_0003-P7/261116_0003-P9b-1/261116_0003-P9b3U5/261116_0003-P9c1b/261121_0001-U-C/261121_0002/261122_0001-BU2/261122_0002-P2/261122_0002-P3/261122_0002-P3MP/261123_0001/261123_0001-Ctx/261124_0001/261128_0001-sampling-i18n/261128_0001-fix-r1-remaining/261128_0001-final-completion/261129_0200-unit4: LocalizedStrings field count is 278 "
+    TEST_CHECK(observed_field_count == 280,
+                "REQ-044/045/047/048/050/051/UC/MD/REQ-060/v0.10.5-theme/261108_0002-WS3/261111_0001-U6/261116_0003-P5/261116_0003-P6a/261116_0003-P7/261116_0003-P9b-1/261116_0003-P9b3U5/261116_0003-P9c1b/261121_0001-U-C/261121_0002/261122_0001-BU2/261122_0002-P2/261122_0002-P3/261122_0002-P3MP/261123_0001/261123_0001-Ctx/261124_0001/261128_0001-sampling-i18n/261128_0001-fix-r1-remaining/261128_0001-final-completion/261129_0200-unit4: LocalizedStrings field count is 280 "
                 "(the real sizeof-vs-EnumCount assert lives in i18n.cpp; this is the mirror record)");
-    TEST_CHECK(observed_enum_count == 278,
-                "REQ-044/045/047/048/050/051/UC/MD/REQ-060/v0.10.5-theme/261108_0002-WS3/261111_0001-U6/261116_0003-P5/261116_0003-P6a/261116_0003-P7/261116_0003-P9b-1/261116_0003-P9b3U5/261116_0003-P9c1b/261121_0001-U-C/261121_0002/261122_0001-BU2/261122_0002-P2/261122_0002-P3/261122_0002-P3MP/261123_0001/261123_0001-Ctx/261124_0001/261128_0001-sampling-i18n/261128_0001-fix-r1/261128_0001-fix-r1-remaining/261128_0001-final-completion/261129_0200-unit4: StringId::EnumCount is 278 (struct fields == switch cases; 157 pre-removal X-macro ids (156 after the SEC-M1 removal) + 4 theme + 5 WS3 back-translation ids + 3 user-model ids + 2 language-picker ids + 1 P6a flat-menu search-row id + 1 P7 picker engine-chip count id + 23 P9b-1 user-language surface ids + 2 P9c-1b OpenAI declaration checklist ids + 1 P9b-3 U5 picker AUTO chip id + the 4 261121_0001 U-C ids - the 1 dead 261121_0002 SEC-M1 translate_truncated_notice id + the 5 261121_0002 progress/cancel ids + the 6 261122_0001 B-U2 OpenAI profile ids + the 8 261122_0002 Phase-2 translation-card editor ids + the 7 261122_0002 Phase-3 settings-window redesign ids + the 19 261122_0002 Phase-3 micro-pass strings + the 1 261123_0001 user-model load-failure hint id + the 1 261123_0001 Unit-C local-context checkbox id + the 2 261124_0001 model-load-failed ids + the 18 261128_0001 sampling-i18n ids + the 1 261128_0001 fix-r1 hotkey section-header id + the 4 261128_0001 fix-r1-remaining ids + the 1 261128_0001 final-completion save-failure id)");
+    TEST_CHECK(observed_enum_count == 280,
+                "REQ-044/045/047/048/050/051/UC/MD/REQ-060/v0.10.5-theme/261108_0002-WS3/261111_0001-U6/261116_0003-P5/261116_0003-P6a/261116_0003-P7/261116_0003-P9b-1/261116_0003-P9b3U5/261116_0003-P9c1b/261121_0001-U-C/261121_0002/261122_0001-BU2/261122_0002-P2/261122_0002-P3/261122_0002-P3MP/261123_0001/261123_0001-Ctx/261124_0001/261128_0001-sampling-i18n/261128_0001-fix-r1/261128_0001-fix-r1-remaining/261128_0001-final-completion/261129_0200-unit4: StringId::EnumCount is 280 (struct fields == switch cases; 157 pre-removal X-macro ids (156 after the SEC-M1 removal) + 4 theme + 5 WS3 back-translation ids + 3 user-model ids + 2 language-picker ids + 1 P6a flat-menu search-row id + 1 P7 picker engine-chip count id + 23 P9b-1 user-language surface ids + 2 P9c-1b OpenAI declaration checklist ids + 1 P9b-3 U5 picker AUTO chip id + the 4 261121_0001 U-C ids - the 1 dead 261121_0002 SEC-M1 translate_truncated_notice id + the 5 261121_0002 progress/cancel ids + the 6 261122_0001 B-U2 OpenAI profile ids + the 8 261122_0002 Phase-2 translation-card editor ids + the 7 261122_0002 Phase-3 settings-window redesign ids + the 19 261122_0002 Phase-3 micro-pass strings + the 1 261123_0001 user-model load-failure hint id + the 1 261123_0001 Unit-C local-context checkbox id + the 2 261124_0001 model-load-failed ids + the 18 261128_0001 sampling-i18n ids + the 1 261128_0001 fix-r1 hotkey section-header id + the 4 261128_0001 fix-r1-remaining ids + the 1 261128_0001 final-completion save-failure id)");
 
     // ---- (b) Korean designated-initializer smoke check ----
     // The Korean table was converted to C++20 designated initializers; a wrong
@@ -21036,6 +21036,13 @@ void TestS261029UaOutputGate() {
 // verbs under a concurrent serialising reader.
 #include "openai_temperature_config_tests.inc"
 
+// The OpenAI user system prompt: template expansion in
+// BuildOpenAiSystemPrompt, the "system_prompt" key in the openai block and in
+// every openai_profiles entry, and the dialog/request wiring. Defines
+// TestOpenAiSystemPrompt; registered in main() right after the OpenAI
+// temperature suites.
+#include "openai_system_prompt_tests.inc"
+
 // 261128_0001 (T16, v0.10.11): the client half of the safe-optional OpenAI
 // temperature (src/openai_compatible_client.hpp/.cpp: ClampOpenAiClientTemperature
 // + the additive 8-argument BuildChatBody overload). Staged as an .inc next to
@@ -22968,8 +22975,8 @@ void TestP7LanguageSearchCountStrings() {
                    ml_body + 1 == s_first && s_last + 1 == hdr_id &&
                    hdr_id + 1 == fix_first && fix_last + 1 == save_id &&
                    save_id + 1 == s_scope && s_scope + 1 == s_empty &&
-                   s_empty + 1 == s_manage && s_manage + 1 == sentinel &&
-                   sentinel - 66 == no_match,
+                   s_empty + 1 == s_manage && s_manage + 3 == sentinel &&
+                   sentinel - 68 == no_match,
                "P7: the count id sits between MenuSearchLangs and the P5 pair, the "
                "261122_0002 Phase-2 block closes into the Phase-3 block "
                "(KeepTranslatedPart + 1 == SettingsTabGeneral), the Phase-3 block "
@@ -22984,9 +22991,9 @@ void TestP7LanguageSearchCountStrings() {
                "SettingsHotkeySectionHeader, SettingsHotkeySectionHeader + 1 == "
                "ResetDeclaredConfirmBody, HotkeyReapplyFailedBody + 1 == "
                "SettingsSaveFailed, SettingsSaveFailed + 1 == "
-               "SettingsResetScope, SettingsUserLangManage + 1 == EnumCount), "
+               "SettingsResetScope, SettingsUserLangManage + 3 == EnumCount), "
                "and the P5 tail-order pin "
-               "(EnumCount - 66 == LanguageSearchNoMatch) holds");
+               "(EnumCount - 68 == LanguageSearchNoMatch) holds");
     if (g_failed_count == failures_before) {
         std::cout << "[PASS] 261116_0003 P7 LanguageSearchCount per-locale pins completed."
                   << std::endl;
@@ -26097,6 +26104,7 @@ int main() {
     // (same session; config-only, no client/UI wiring in this unit).
     TestOpenAiTemperatureConfig();
     TestOpenAiTemperatureClient();
+    TestOpenAiSystemPrompt();
     // 261128_0001 fix round 1 (R1-07/09/10/12): the deferred openai_gguf
     // follow-up legs, registered right after the client suite they extend
     // (same .inc-cluster ordering rule as the config/client pair above).

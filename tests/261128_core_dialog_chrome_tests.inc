@@ -300,7 +300,7 @@ void TestCoreDialogChrome() {
     for (const char* marker :
          {"SyncTemperatureControls(", "RefillOpenAiProfileCombo(",
           "PlanOpenAiReasoningComboPopulate(", "IDC_TEMP_MODE", "IDC_TEMP_VALUE",
-          "IDC_TEMP_WARN", "tb.Begin(title, 492, 236, /*itemCount=*/24);"}) {
+          "IDC_TEMP_WARN", "tb.Begin(title, 492, 304, /*itemCount=*/27);"}) {
         TEST_CHECK(openai.find(marker) != std::string::npos,
                    std::string("261128 cdc: OpenAI control/logic marker "
                                "unchanged: ") + marker);

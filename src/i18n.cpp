@@ -595,6 +595,20 @@ struct LocalizedStrings {
     const wchar_t* settings_user_lang_empty =
         L"No languages added yet. Use \"Add my language…\" to add one";
     const wchar_t* settings_user_lang_manage = L"Manage my languages…";
+    // The OpenAI settings dialog's system prompt row: the label and the
+    // placeholder hint under the template edit. Trailing defaults like the
+    // blocks above (NOT part of EMEBALA_LSTR_FIELDS, so
+    // kLocalizedStringsFieldCount stays 156): the 88 designated tables carry
+    // their own designators right after settings_user_lang_manage, and the
+    // English POSITIONAL table carries the two literals in the same slots
+    // (ahead of the AUTO chip line, which stays this table's LAST initializer
+    // per the P9b-3 U5 tail pin). The enum ids sit at the enum tail right
+    // before EnumCount; the Get() switch is the mapping. Per-locale fill:
+    // Korean and English authored; the other 87 designated tables carry the
+    // English text.
+    const wchar_t* openai_system_prompt_label = L"System prompt";
+    const wchar_t* openai_system_prompt_hint =
+        L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.";
     // 261116_0003 P9b-3 U5 (language-menu redesign, CEO decision 1.b,
     // decisions.md:540): the picker AUTO-view chip's dedicated label. The Auto
     // view's old chip reused MenuEngineLocal ("내장 로컬 엔진"), hiding that
@@ -1038,6 +1052,8 @@ const LocalizedStrings kStringsKorean = {
     .settings_reset_scope = L"UI 언어, 번역 언어쌍, 드래그 고정, 테마가 기본값으로 재설정됩니다",
     .settings_user_lang_empty = L"등록된 언어가 없습니다. \"내 언어 추가…\"로 언어를 등록하세요",
     .settings_user_lang_manage = L"내 언어 관리…",
+    .openai_system_prompt_label = L"시스템 프롬프트",
+    .openai_system_prompt_hint = L"비워 두면 기본 프롬프트를 사용합니다. {source}와 {target}은 언어 이름으로 바뀝니다.",
     .language_search_auto_chip = L"자동 - 지원 언어는 로컬, 나머지는 클라우드",
 };
 // 2. Japanese (ja)
@@ -1381,6 +1397,8 @@ const LocalizedStrings kStringsJapanese = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"自動 - 対応言語はローカル、それ以外はクラウド",
 };
 // 3. Chinese Simplified (zh-CN)
@@ -1724,6 +1742,8 @@ const LocalizedStrings kStringsChineseSimp = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"自动 - 支持的语言使用本地引擎，其余使用云端",
 };
 // 4. Chinese Traditional (zh-TW)
@@ -2067,6 +2087,8 @@ const LocalizedStrings kStringsChineseTrad = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"自動 - 支援的語言使用本機引擎，其餘使用雲端",
 };
 // 5. Vietnamese (vi)
@@ -2410,6 +2432,8 @@ const LocalizedStrings kStringsVietnamese = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"Tự động - ngôn ngữ được hỗ trợ dùng cục bộ, còn lại dùng đám mây",
 };
 // 6. Spanish (es)
@@ -2750,6 +2774,8 @@ const LocalizedStrings kStringsSpanish = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"Auto - local para los idiomas compatibles, la nube para el resto",
 };
 // 7. English (en) - Default Fallback
@@ -3224,6 +3250,11 @@ const LocalizedStrings kStringsEnglish = {
     L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     L"No languages added yet. Use \"Add my language…\" to add one",
     L"Manage my languages…",
+    // The OpenAI system prompt row: label + placeholder hint (positional, same
+    // MSVC C7556 rule as every other tail block; the AUTO chip stays this
+    // table's LAST initializer per the P9b-3 U5 tail pin).
+    L"System prompt",
+    L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     L"Auto - local for supported languages, cloud for the rest",
 };
 // ---- REQ-037 (P4 Batch B-3, design §2.1.2): 30 new locale tables below.
@@ -3579,6 +3610,8 @@ const LocalizedStrings kStringsFrench = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"Auto - local pour les langues prises en charge, le cloud pour les autres",
 };
 // 9. German (de)
@@ -3922,6 +3955,8 @@ const LocalizedStrings kStringsGerman = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"Auto - lokal für unterstützte Sprachen, die Cloud für den Rest",
 };
 // 10. Russian (ru)
@@ -4265,6 +4300,8 @@ const LocalizedStrings kStringsRussian = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"Авто - локально для поддерживаемых языков, облако для остальных",
 };
 // 11. Portuguese (pt)
@@ -4608,6 +4645,8 @@ const LocalizedStrings kStringsPortuguese = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"Auto - local para os idiomas compatíveis, a nuvem para os restantes",
 };
 // 12. Italian (it)
@@ -4951,6 +4990,8 @@ const LocalizedStrings kStringsItalian = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"Auto - locale per le lingue supportate, il cloud per le altre",
 };
 // 13. Dutch (nl)
@@ -5294,6 +5335,8 @@ const LocalizedStrings kStringsDutch = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"Auto - lokaal voor ondersteunde talen, de cloud voor de rest",
 };
 // 14. Polish (pl)
@@ -5637,6 +5680,8 @@ const LocalizedStrings kStringsPolish = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"Auto - lokalnie dla obsługiwanych języków, chmura dla pozostałych",
 };
 // 15. Czech (cs)
@@ -5980,6 +6025,8 @@ const LocalizedStrings kStringsCzech = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"Auto - lokálně pro podporované jazyky, cloud pro ostatní",
 };
 // 16. Hungarian (hu)
@@ -6323,6 +6370,8 @@ const LocalizedStrings kStringsHungarian = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"Auto - helyi a támogatott nyelvekhez, felhő a többihez",
 };
 // 17. Romanian (ro)
@@ -6666,6 +6715,8 @@ const LocalizedStrings kStringsRomanian = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"Auto - local pentru limbile acceptate, cloud pentru restul",
 };
 // 18. Swedish (sv)
@@ -7009,6 +7060,8 @@ const LocalizedStrings kStringsSwedish = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"Auto - lokalt för språk som stöds, molnet för resten",
 };
 // 19. Danish (da)
@@ -7352,6 +7405,8 @@ const LocalizedStrings kStringsDanish = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"Auto - lokalt for understøttede sprog, skyen for resten",
 };
 // 20. Finnish (fi)
@@ -7695,6 +7750,8 @@ const LocalizedStrings kStringsFinnish = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"Auto - paikallinen tuetuille kielille, pilvi muille",
 };
 // 21. Norwegian (no / nb)
@@ -8038,6 +8095,8 @@ const LocalizedStrings kStringsNorwegian = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"Auto - lokal for støttede språk, skyen for resten",
 };
 // 22. Greek (el)
@@ -8381,6 +8440,8 @@ const LocalizedStrings kStringsGreek = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"Αυτόματο - τοπικά για τις υποστηριζόμενες γλώσσες, σύννεφο για τις υπόλοιπες",
 };
 // 23. Turkish (tr)
@@ -8724,6 +8785,8 @@ const LocalizedStrings kStringsTurkish = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"Otomatik - desteklenen diller yerel, geri kalanı bulut",
 };
 // 24. Ukrainian (uk)
@@ -9067,6 +9130,8 @@ const LocalizedStrings kStringsUkrainian = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"Авто - локально для підтримуваних мов, хмара для решти",
 };
 // 25. Thai (th)
@@ -9410,6 +9475,8 @@ const LocalizedStrings kStringsThai = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"อัตโนมัติ - ภาษาที่รองรับใช้โลคัล ที่เหลือใช้คลาวด์",
 };
 // 26. Indonesian (id)
@@ -9753,6 +9820,8 @@ const LocalizedStrings kStringsIndonesian = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"Auto - lokal untuk bahasa yang didukung, cloud untuk sisanya",
 };
 // 27. Malay (ms)
@@ -10096,6 +10165,8 @@ const LocalizedStrings kStringsMalay = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"Auto - setempat untuk bahasa yang disokong, cloud untuk selebihnya",
 };
 // 28. Filipino (fil)
@@ -10441,6 +10512,8 @@ const LocalizedStrings kStringsFilipino = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"Awtomatik - lokal para sa mga sinusuportahang wika, cloud para sa iba",
 };
 // 29. Hindi (hi)
@@ -10784,6 +10857,8 @@ const LocalizedStrings kStringsHindi = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"Auto - local for supported languages, cloud for the rest",
 };
 // 30. Bengali (bn)
@@ -11127,6 +11202,8 @@ const LocalizedStrings kStringsBengali = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"Auto - local for supported languages, cloud for the rest",
 };
 // 31. Arabic (ar) — RTL language; string CONTENT is logical-order UTF-16, the
@@ -11471,6 +11548,8 @@ const LocalizedStrings kStringsArabic = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"Auto - local for supported languages, cloud for the rest",
 };
 // 32. Persian (fa) — RTL
@@ -11814,6 +11893,8 @@ const LocalizedStrings kStringsPersian = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"Auto - local for supported languages, cloud for the rest",
 };
 // 33. Urdu (ur) — RTL
@@ -12157,6 +12238,8 @@ const LocalizedStrings kStringsUrdu = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"Auto - local for supported languages, cloud for the rest",
 };
 // 34. Hebrew (he) — RTL
@@ -12500,6 +12583,8 @@ const LocalizedStrings kStringsHebrew = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"Auto - local for supported languages, cloud for the rest",
 };
 // 35. Khmer (km)
@@ -12843,6 +12928,8 @@ const LocalizedStrings kStringsKhmer = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"Auto - local for supported languages, cloud for the rest",
 };
 // 36. Lao (lo)
@@ -13186,6 +13273,8 @@ const LocalizedStrings kStringsLao = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"Auto - local for supported languages, cloud for the rest",
 };
 // 37. Burmese (my)
@@ -13529,6 +13618,8 @@ const LocalizedStrings kStringsBurmese = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"Auto - local for supported languages, cloud for the rest",
 };
 // 38. Gujarati (gu)
@@ -13844,6 +13935,8 @@ const LocalizedStrings kStringsGujarati = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"ઓટો - સપોર્ટેડ ભાષાઓ માટે લોકલ, બાકીના માટે ક્લાઉડ",
 };
 // 39. Telugu (te)
@@ -14159,6 +14252,8 @@ const LocalizedStrings kStringsTelugu = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"ఆటో - మద్దతు ఉన్న భాషలకు లోకల్, మిగిలినవాటికి క్లౌడ్",
 };
 // 40. Marathi (mr)
@@ -14474,6 +14569,8 @@ const LocalizedStrings kStringsMarathi = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"ऑटो - सपोर्टेड भाषांसाठी लोकल, बाकीसाठी क्लाउड",
 };
 // 41. Tamil (ta)
@@ -14789,6 +14886,8 @@ const LocalizedStrings kStringsTamil = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"ஆட்டோ - ஆதரிக்கப்படும் மொழிகளுக்கு லோக்கல், மீதமுள்ளவற்றுக்கு கிளவுட்",
 };
 // 42. Tibetan (bo)
@@ -15104,6 +15203,8 @@ const LocalizedStrings kStringsTibetan = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"རང་ཤེས - རྒྱབ་སྐྱོར་སྐད་ནང་ཐོག ལྷག་མ་སྦག",
 };
 // 43. Kazakh (kk)
@@ -15418,6 +15519,8 @@ const LocalizedStrings kStringsKazakh = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"Авто - қолдау бар тілдерге жергілікті, қалғандарына бұлт",
 };
 // 44. Mongolian (mn)
@@ -15733,6 +15836,8 @@ const LocalizedStrings kStringsMongolian = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"Авто - дэмжигддэг хэлд локал, үлдсэнд үүл",
 };
 // 45. Uyghur (ug)
@@ -16048,6 +16153,8 @@ const LocalizedStrings kStringsUyghur = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"ئاپتوماتىك - قوللانىدىغان تىللاردا يەرلىك، قالغىنىدا بۇلۇت",
 };
 // 46. Cantonese (yue)
@@ -16363,6 +16470,8 @@ const LocalizedStrings kStringsCantonese = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"自動 - 支援嘅語言用本機，其餘用雲端",
 };
 // 47. Bosnian (bs)
@@ -16678,6 +16787,8 @@ const LocalizedStrings kStringsBosnian = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"Auto - lokalno za podržane jezike, oblak za ostale",
 };
 // 48. Serbian (sr)
@@ -16993,6 +17104,8 @@ const LocalizedStrings kStringsSerbian = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"Ауто - локално за подржане језике, облак за остале",
 };
 // 49. Croatian (hr)
@@ -17308,6 +17421,8 @@ const LocalizedStrings kStringsCroatian = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"Auto - lokalno za podržane jezike, oblak za ostale",
 };
 // 50. Slovenian (sl)
@@ -17623,6 +17738,8 @@ const LocalizedStrings kStringsSlovenian = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"Samodejno - lokalno za podprte jezike, oblak za ostale",
 };
 // 51. Slovak (sk)
@@ -17938,6 +18055,8 @@ const LocalizedStrings kStringsSlovak = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"Automaticky: lokálne pre podporované jazyky, cloud pre ostatné",
 };
 // 52. Bulgarian (bg)
@@ -18253,6 +18372,8 @@ const LocalizedStrings kStringsBulgarian = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"Автоматично: локално за поддържаните езици, облак за останалите",
 };
 // 53. Lithuanian (lt)
@@ -18568,6 +18689,8 @@ const LocalizedStrings kStringsLithuanian = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"Automatiškai: vietinis palaikomoms kalboms, debesis kitoms",
 };
 // 54. Latvian (lv)
@@ -18883,6 +19006,8 @@ const LocalizedStrings kStringsLatvian = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"Automātiski: vietēji atbalstītajām valodām, mākonis pārējām",
 };
 // 55. Estonian (et)
@@ -19198,6 +19323,8 @@ const LocalizedStrings kStringsEstonian = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"Automaatne: toetatud keeltele kohalik, ülejäänutele pilv",
 };
 // 56. Afrikaans (af)
@@ -19513,6 +19640,8 @@ const LocalizedStrings kStringsAfrikaans = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"Outomaties: plaaslik vir ondersteunde tale, wolk vir die res",
 };
 // 57. Catalan (ca)
@@ -19828,6 +19957,8 @@ const LocalizedStrings kStringsCatalan = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"Automàtic: local per a les llengües compatibles, núvol per a la resta",
 };
 // 58. Icelandic (is)
@@ -20143,6 +20274,8 @@ const LocalizedStrings kStringsIcelandic = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"Sjálfvirkt: staðbundið fyrir studd tungumál, ský fyrir hin",
 };
 // 59. Albanian (sq)
@@ -20458,6 +20591,8 @@ const LocalizedStrings kStringsAlbanian = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"Automatike: lokale për gjuhët e mbështetura, re për të tjerat",
 };
 // 60. Macedonian (mk)
@@ -20773,6 +20908,8 @@ const LocalizedStrings kStringsMacedonian = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"Автоматски: локално за поддржаните јазици, облак за останатите",
 };
 // 61. Welsh (cy)
@@ -21088,6 +21225,8 @@ const LocalizedStrings kStringsWelsh = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"Awtomatig: lleol ar gyfer ieithoedd â chefnogaeth, cwmwl ar gyfer y gweddill",
 };
 // 62. Irish (ga)
@@ -21403,6 +21542,8 @@ const LocalizedStrings kStringsIrish = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"Uathoibríoch: áitiúil do na teangacha tacaithe, néal don chuid eile",
 };
 // 63. Basque (eu)
@@ -21718,6 +21859,8 @@ const LocalizedStrings kStringsBasque = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"Automatikoa: onartutako hizkuntzetarako tokikoa, gainerakoetarako hodeia",
 };
 // 261119_0001 phase-3 batch 3: UI-language-89 locale table (MT draft + human review pending). Fully designated, 199 fields in struct order.
@@ -22033,6 +22176,8 @@ const LocalizedStrings kStringsGalician = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"Auto: local para as linguas admitidas, nube para as demais",
 };
 // 261119_0001 phase-3 batch 3: UI-language-89 locale table (MT draft + human review pending). Fully designated, 199 fields in struct order.
@@ -22348,6 +22493,8 @@ const LocalizedStrings kStringsSwahili = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"Otomatiki: ndani kwa lugha zinazotumika, wingu kwa zilizobaki",
 };
 // 261119_0001 phase-3 batch 3: UI-language-89 locale table (MT draft + human review pending). Fully designated, 199 fields in struct order.
@@ -22663,6 +22810,8 @@ const LocalizedStrings kStringsHaitianCreole = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"Otomatik: lokal pou lang ki sipòte yo, nwaj pou rès yo",
 };
 // 261119_0001 phase-3 batch 3: UI-language-89 locale table (MT draft + human review pending). Fully designated, 199 fields in struct order.
@@ -22978,6 +23127,8 @@ const LocalizedStrings kStringsUzbek = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"Avto: qoʻllab-quvvatlanadigan tillarda mahalliy, qolganlarida bulut",
 };
 // 261119_0001 phase-3 batch 3: UI-language-89 locale table (MT draft + human review pending). Fully designated, 199 fields in struct order.
@@ -23293,6 +23444,8 @@ const LocalizedStrings kStringsAzerbaijani = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"Avto: dəstəklənən dillərdə yerli, qalanlarda bulud",
 };
 // 261119_0001 phase-3 batch 3: UI-language-89 locale table (MT draft + human review pending). Fully designated, 199 fields in struct order.
@@ -23608,6 +23761,8 @@ const LocalizedStrings kStringsBelarusian = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"Аўта: лакальны для падтрымліваных моў, воблака для астатніх",
 };
 // 261119_0001 phase-3 batch 3: UI-language-89 locale table (MT draft + human review pending). Fully designated, 199 fields in struct order.
@@ -23923,6 +24078,8 @@ const LocalizedStrings kStringsKyrgyz = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"Авто: колдоого алынган тилдерде жергиликтүү, калгандарында булут",
 };
 // 261119_0001 phase-3 batch 3: UI-language-89 locale table (MT draft + human review pending). Fully designated, 199 fields in struct order.
@@ -24238,6 +24395,8 @@ const LocalizedStrings kStringsTajik = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"Авто: маҳаллӣ барои забонҳои дастгиршуда, абр барои боқимонда",
 };
 // 261119_0001 phase-3 batch 3: UI-language-89 locale table (MT draft + human review pending). Fully designated, 199 fields in struct order.
@@ -24553,6 +24712,8 @@ const LocalizedStrings kStringsEsperanto = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"Aŭto: loka por subtenataj lingvoj, nubo por la ceteraj",
 };
 // 261119_0001 phase-3 batch 3: UI-language-89 locale table (MT draft + human review pending). Fully designated, 199 fields in struct order.
@@ -24868,6 +25029,8 @@ const LocalizedStrings kStringsArmenian = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"Ինքնավար՝ տեղային աջակցվող լեզուների համար, ամպ՝ մնացածի համար",
 };
 // 261119_0001 phase-3 batch 3: UI-language-89 locale table (MT draft + human review pending). Fully designated, 199 fields in struct order.
@@ -25183,6 +25346,8 @@ const LocalizedStrings kStringsGeorgian = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"ავტო: მხარდაჭერილი ენებისთვის ლოკალური, დანარჩენისთვის ღრუბელი",
 };
 // 261119_0001 phase-3 batch 3: UI-language-89 locale table (MT draft + human review pending). Fully designated, 199 fields in struct order.
@@ -25498,6 +25663,8 @@ const LocalizedStrings kStringsSinhala = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"ස්වයං: සහාය වන භාෂාවලදී දේශීය, අනෙකුත්වලදී වලාකුළු",
 };
 // 261119_0001 phase-3 batch 3: UI-language-89 locale table (MT draft + human review pending). Fully designated, 199 fields in struct order.
@@ -25813,6 +25980,8 @@ const LocalizedStrings kStringsMalayalam = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"ഓട്ടോ: പിന്തുണയ്ക്കുന്ന ഭാഷകൾക്ക് ലോക്കൽ, ബാക്കി ക്ലൗഡ്",
 };
 // 261119_0001 phase-3 batch 4 (FINAL): UI-language-89 Kannada (kn) locale table
@@ -26138,6 +26307,8 @@ const LocalizedStrings kStringsKannada = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"ಸ್ವಯಂ: ಬೆಂಬಲಿತ ಭಾಷೆಗಳಿಗೆ ಸ್ಥಳೀಯ, ಉಳಿದವಕ್ಕೆ ಕ್ಲೌಡ್",
 };
 
@@ -26464,6 +26635,8 @@ const LocalizedStrings kStringsPunjabi = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"ਆਟੋ: ਸਮਰਥਿਤ ਭਾਸ਼ਾਵਾਂ ਲਈ ਸਥਾਨਕ, ਬਾਕੀ ਲਈ ਕਲਾਊਡ",
 };
 
@@ -26790,6 +26963,8 @@ const LocalizedStrings kStringsOdia = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"ସ୍ୱଚାଳିତ: ସମର୍ଥିତ ଭାଷା ପାଇଁ ସ୍ଥାନୀୟ, ଅନ୍ୟ ପାଇଁ କ୍ଲାଉଡ୍",
 };
 
@@ -27116,6 +27291,8 @@ const LocalizedStrings kStringsAmharic = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"ራስ-ሰር: ለሚደገፉ ቋንቋዎች በአካባቢ, ለቀሪዎቹ በደመና",
 };
 
@@ -27442,6 +27619,8 @@ const LocalizedStrings kStringsTigrinya = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"ብኡንብኡ: ንዝድገፉ ቋንቋታት ከባቢ, ንተረፍቲ ደመና",
 };
 
@@ -27768,6 +27947,8 @@ const LocalizedStrings kStringsPashto = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"اتومات: د ملاتړ شوو ژبو لپاره ځایي، د نورو لپاره کلاوډ",
 };
 
@@ -28094,6 +28275,8 @@ const LocalizedStrings kStringsSindhi = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"خودڪار: حمايتي ٻولين لاءِ مقامي، باقي لاءِ ڪلائوڊ",
 };
 
@@ -28420,6 +28603,8 @@ const LocalizedStrings kStringsNepali = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"स्वतः: समर्थित भाषाका लागि स्थानीय, बाँकीका लागि क्लाउड",
 };
 
@@ -28746,6 +28931,8 @@ const LocalizedStrings kStringsAssamese = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"চালিত: সমৰ্থিত ভাষাৰ বাবে স্থানীয়, বাকীৰ বাবে ক্লাউড",
 };
 
@@ -29072,6 +29259,8 @@ const LocalizedStrings kStringsDzongkha = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"རང་བཞིན: རྒྱབ་སྐྱོར་ཡོད་པའི་སྐད་ཡིག་ལ་ས་གནས། ལྷག་མ་ལ་སྤྲིན",
 };
 
@@ -29398,6 +29587,8 @@ const LocalizedStrings kStringsSanskrit = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"स्वयम्: समर्थितासु भाषासु स्थानीयम्, शेषासु मेघः",
 };
 
@@ -29724,6 +29915,8 @@ const LocalizedStrings kStringsMaithili = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"स्वतः: समर्थित भाषाक लेल स्थानीय, बाँकीक लेल क्लाउड",
 };
 
@@ -30050,6 +30243,8 @@ const LocalizedStrings kStringsKonkaniGoan = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .openai_system_prompt_label = L"System prompt",
+    .openai_system_prompt_hint = L"Leave empty to use the built-in prompt. {source} and {target} are replaced with the language names.",
     .language_search_auto_chip = L"स्वयंचलित: आदार दिल्ल्या भासांक थळावें, उरिल्ल्यांक क्लाउड",
 };
 
@@ -30793,6 +30988,8 @@ std::wstring I18n::Get(StringId id) {
         case StringId::SettingsResetScope:      return s.settings_reset_scope;
         case StringId::SettingsUserLangEmpty:   return s.settings_user_lang_empty;
         case StringId::SettingsUserLangManage:  return s.settings_user_lang_manage;
+        case StringId::OpenAiSystemPromptLabel: return s.openai_system_prompt_label;
+        case StringId::OpenAiSystemPromptHint:  return s.openai_system_prompt_hint;
 
         case StringId::EnumCount:
         default: return L""; // empty by design - the completeness test skips it

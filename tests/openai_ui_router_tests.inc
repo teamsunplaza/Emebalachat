@@ -131,10 +131,10 @@ void TestOpenAiUiRouter() {
                            "tb.AddItem(COMBO_LIST, 130, 99, 160, 64, IDC_TEMP_MODE, "
                            "COMBO_CLS, L\"\");") != std::string::npos,
                        "T14: the template carries the Auto/Custom mode combo");
-            TEST_CHECK(dlg_src.find("tb.Begin(title, 492, 236, /*itemCount=*/24);") !=
+            TEST_CHECK(dlg_src.find("tb.Begin(title, 492, 304, /*itemCount=*/27);") !=
                            std::string::npos,
-                       "T14: the shell grew to 492x236 with 24 items (the "
-                       "temperature row)");
+                       "T14: the shell grew to 492x304 with 27 items (the "
+                       "temperature and system prompt rows)");
             TEST_CHECK(dlg_src.find("ApplyTemperatureFormToConfig(out, ReadTemperatureForm(dlg));") !=
                            std::string::npos,
                        "T14: IDOK writes the form pair into the returned cfg");

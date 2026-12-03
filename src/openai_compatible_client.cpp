@@ -5,6 +5,7 @@
 #include "translation_chunker.hpp" // §3.2: the shared 4-tier source splitter
 #include "unicode_utils.hpp" // ToUtf8 / ToUtf16
 
+#include <algorithm>
 #include <atomic>
 #include <cctype>
 #include <cmath>   // 261128_0001 T16: std::isfinite in ClampOpenAiClientTemperature
@@ -1277,6 +1278,47 @@ std::string BuildOpenAiSystemPrompt(std::string_view source_lang,
            ". " + std::string(kLiteralGuard) + " Output only the translation.";
 }
 
+std::string BuildOpenAiSystemPrompt(std::string_view source_lang,
+                                    std::string_view target_lang,
+                                    std::string_view custom_template) {
+    const bool has_content =
+        std::any_of(custom_template.begin(), custom_template.end(),
+                    [](char c) { return static_cast<unsigned char>(c) > 0x20; });
+    if (!has_content) {
+        return BuildOpenAiSystemPrompt(source_lang, target_lang);
+    }
+    auto name_of = [](std::string_view code_or_name) -> std::string {
+        std::string norm = NormalizeLanguageCode(code_or_name);
+        if (const auto* l = FindLanguageByCode(norm)) return l->name_en;
+        return std::string(code_or_name);
+    };
+    const std::string src_norm = NormalizeLanguageCode(source_lang);
+    const std::string src_name = (src_norm.empty() || src_norm == "AUTO")
+                                     ? std::string("the detected language")
+                                     : name_of(source_lang);
+    const std::string tgt_name = name_of(target_lang);
+
+    static constexpr std::string_view kSourceToken = "{source}";
+    static constexpr std::string_view kTargetToken = "{target}";
+    std::string out;
+    out.reserve(custom_template.size() + 32);
+    std::size_t pos = 0;
+    while (pos < custom_template.size()) {
+        const std::string_view rest = custom_template.substr(pos);
+        if (rest.starts_with(kSourceToken)) {
+            out += src_name;
+            pos += kSourceToken.size();
+        } else if (rest.starts_with(kTargetToken)) {
+            out += tgt_name;
+            pos += kTargetToken.size();
+        } else {
+            out += custom_template[pos];
+            ++pos;
+        }
+    }
+    return out;
+}
+
 bool JoinOpenAiChunkTranslations(const std::vector<TranslationChunk>& chunks,
                                 const std::vector<std::string>& translations,
                                 std::string& out) {
@@ -2094,8 +2136,10 @@ std::wstring OpenAiCompatibleClient::ChatCompletion(const OpenAiConfig& cfg,
     bool https = false;
     if (!DecomposeBaseUrl(cfg.base_url, host, port, https, prefix)) return {};
 
-    // 2A-5: the system prompt (both branches carry the literal-text guard).
-    const std::string system = BuildOpenAiSystemPrompt(source_lang, target_lang);
+    // 2A-5: the system prompt. The built-in prompt carries the literal-text
+    // guard on both branches; a user template in cfg.system_prompt replaces it.
+    const std::string system =
+        BuildOpenAiSystemPrompt(source_lang, target_lang, cfg.system_prompt);
 
     // REQ-050: same join rule as ListModels — append onto the base path;
     // "/v1" is assumed only when the base carries no path prefix.

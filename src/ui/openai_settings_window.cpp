@@ -687,7 +687,17 @@ enum : WORD {
     IDC_TEMP_MODE,
     IDC_TEMP_VALUE,
     IDC_TEMP_WARN,
+    // The system prompt row: a label, a multi-line template edit, and the
+    // placeholder hint under it. Appended AFTER the existing ids so every
+    // pinned numeric id stays untouched.
+    IDC_PROMPT_LABEL,
+    IDC_PROMPT_EDIT,
+    IDC_PROMPT_HINT,
 };
+
+// The prompt edit's character limit (UTF-16 units). The UTF-8 form stays below
+// the config load cap (16 KiB) even for 3-byte characters.
+constexpr int kMaxOpenAiSystemPromptEditChars = 4000;
 
 // 261121_0001 U-H (contract C4): the by-value payload of the model fetch — the
 // ids the endpoint lists PLUS, per model, the reasoning efforts it advertises.
@@ -838,6 +848,30 @@ void SetCtrlText(HWND dlg, int id, std::wstring_view text) {
     if (HWND c = ::GetDlgItem(dlg, id)) {
         ::SetWindowTextW(c, std::wstring(text).c_str());
     }
+}
+
+// The system prompt edit shows the stored template with CRLF line breaks (a
+// multi-line EDIT needs them) and the stored form uses LF.
+void SetSystemPromptText(HWND dlg, std::string_view prompt_utf8) {
+    const std::wstring lf = ToUtf16(prompt_utf8);
+    std::wstring crlf;
+    crlf.reserve(lf.size() + 16);
+    for (const wchar_t ch : lf) {
+        if (ch == L'\r') continue;
+        if (ch == L'\n') crlf += L'\r';
+        crlf += ch;
+    }
+    SetCtrlText(dlg, IDC_PROMPT_EDIT, crlf);
+}
+
+std::string ReadSystemPromptText(HWND dlg) {
+    const std::wstring raw = GetCtrlText(dlg, IDC_PROMPT_EDIT);
+    std::wstring lf;
+    lf.reserve(raw.size());
+    for (const wchar_t ch : raw) {
+        if (ch != L'\r') lf += ch;
+    }
+    return ToUtf8(lf);
 }
 
 // 261128_0001 (T14): the temperature row's control state. `form.send`
@@ -1300,6 +1334,7 @@ void ApplyOpenAiProfileSelection(HWND dlg, OpenAiDialogState* st) {
     // 261128_0001 (T14): activation refill carries the profile's persisted
     // temperature pair into the form (the per-profile store T13 built).
     SyncTemperatureControls(dlg, TemperatureFormFromProfile(profile));
+    SetSystemPromptText(dlg, profile.cfg.system_prompt);
 }
 
 // V10F BUG-05 (261122_0002 P1-U3): the ONE consent gate every path that sends
@@ -1557,6 +1592,11 @@ INT_PTR CALLBACK OpenAiSettingsProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
                            reinterpret_cast<LPARAM>(custom_text.c_str()));
         }
         SyncTemperatureControls(dlg, TemperatureFormFromConfig(*st->cfg));
+        if (HWND prompt_edit = ::GetDlgItem(dlg, IDC_PROMPT_EDIT)) {
+            ::SendMessageW(prompt_edit, EM_LIMITTEXT,
+                           static_cast<WPARAM>(kMaxOpenAiSystemPromptEditChars), 0);
+        }
+        SetSystemPromptText(dlg, st->cfg->system_prompt);
         // REQ-050 (corrupt-pair recovery): upgraders from the pre-REQ-050
         // build carry api_key_sha256 = SHA-256 of a ZEROED buffer (the old
         // dialog hashed after ProtectOpenAiApiKey scrubbed the cleartext), so
@@ -1801,6 +1841,7 @@ INT_PTR CALLBACK OpenAiSettingsProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
             // Auto stores the edit's value too, so a later mode flip never
             // loses the user's number.
             ApplyTemperatureFormToConfig(out, ReadTemperatureForm(dlg));
+            out.system_prompt = ReadSystemPromptText(dlg);
             // 261122_0001 fix-C (R1-04 / SR5 F1): same named-pair scrub as
             // DoFetchModels — the wide control copy is wiped right after the
             // conversion, and the guard wipes the UTF-8 copy on EVERY return
@@ -2008,6 +2049,7 @@ INT_PTR CALLBACK OpenAiSettingsProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
             if (st->reasoning_effort_pending) {
                 candidate.reasoning_effort = st->reasoning_effort;
             }
+            candidate.system_prompt = ReadSystemPromptText(dlg);
             // V10F BUG-05 (261122_0002 P1-U3): the shared origin-scoped consent
             // gate (ResolveHttpConsent), NOT a silent flag copy — [저장] used to
             // stage whatever consent the dialog carried, so an http profile
@@ -2243,6 +2285,7 @@ void ClearOpenAiSettings(OpenAiConfig& cfg) {
     cfg.base_url.clear();
     cfg.model.clear();
     cfg.reasoning_effort.clear();
+    cfg.system_prompt.clear();
     cfg.api_key_dpapi.clear();
     cfg.api_key_sha256.clear();
     cfg.http_consent_given = false;
@@ -2509,16 +2552,28 @@ void BuildOpenAiTemplate(TemplateBuilder& tb) {
     tb.AddItem(EDT | ES_AUTOHSCROLL, 296, 98, 60, 12, IDC_TEMP_VALUE, EDIT_CLS, L"");
     tb.AddItem(LBL, 8, 113, 476, 9, IDC_TEMP_WARN, STATIC_CLS, L"");
 
+    // The system prompt row: label, a multi-line template edit (ES_WANTRETURN
+    // so Enter inserts a line break instead of pressing OK; vertical scroll
+    // for long templates), and the two-line placeholder hint under the edit.
+    // The row spans y=126..190 DLU; the declaration section starts at 194.
+    const DWORD MULTI_EDT = EDT | ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN |
+                            WS_VSCROLL;
+    tb.AddItem(LBL, 8, 127, 114, 9, IDC_PROMPT_LABEL, STATIC_CLS,
+               I18n::Get(StringId::OpenAiSystemPromptLabel));
+    tb.AddItem(MULTI_EDT, 130, 126, 354, 44, IDC_PROMPT_EDIT, EDIT_CLS, L"");
+    tb.AddItem(LBL, 130, 172, 354, 18, IDC_PROMPT_HINT, STATIC_CLS,
+               I18n::Get(StringId::OpenAiSystemPromptHint));
+
     // B1 row 7: the 언어 선언 섹션 (261116_0003 P9c-1b) — the title, ONE
     // multi-select LISTBOX of every OpenAI-capable language (display name),
     // and the fail-open hint line. The hint wraps to at most two lines in
     // every locale (offline-measured; worst ta fills 616 DLU, so the grown
     // 476-DLU static holds it in two lines with room to spare) and two lines
     // fit cy=18.
-    tb.AddItem(LBL, 8, 126, 476, 9, IDC_DECLARE_TITLE, STATIC_CLS,
+    tb.AddItem(LBL, 8, 194, 476, 9, IDC_DECLARE_TITLE, STATIC_CLS,
                I18n::Get(StringId::OpenAiDeclaredTitle));
-    tb.AddItem(LIST, 8, 137, 476, 52, IDC_DECLARE_LIST, LISTBOX_CLS, L"");
-    tb.AddItem(LBL, 8, 192, 476, 18, IDC_DECLARE_HINT, STATIC_CLS,
+    tb.AddItem(LIST, 8, 205, 476, 52, IDC_DECLARE_LIST, LISTBOX_CLS, L"");
+    tb.AddItem(LBL, 8, 260, 476, 18, IDC_DECLARE_HINT, STATIC_CLS,
                I18n::Get(StringId::OpenAiDeclaredHint));
 
     // B1 row 8: the 액션 행. REQ-051 (Symptom D): the [설정 삭제] button owns
@@ -2526,14 +2581,14 @@ void BuildOpenAiTemplate(TemplateBuilder& tb) {
     // its own corner so it cannot be hit by muscle memory aiming at OK.
     // w=142 = the widest locale (ml 134) + 8; OK/Cancel are right-aligned
     // (Cancel w=70 = si 61 + 8; OK keeps 64).
-    tb.AddItem(BTN, 8, 214, 142, 13, IDC_DELETE_BTN, BTN_CLS,
+    tb.AddItem(BTN, 8, 282, 142, 13, IDC_DELETE_BTN, BTN_CLS,
                I18n::Get(StringId::OpenAiDeleteSettings));
     // REQ-050: OK/Cancel are real i18n strings (StringId::DialogOk /
     // DialogCancel), not hardcoded English — the locale tables carry the
     // conventional native button label for each locale.
-    tb.AddItem(BTN | BS_DEFPUSHBUTTON, 346, 214, 64, 13, IDOK, BTN_CLS,
+    tb.AddItem(BTN | BS_DEFPUSHBUTTON, 346, 282, 64, 13, IDOK, BTN_CLS,
                I18n::Get(StringId::DialogOk));
-    tb.AddItem(BTN, 414, 214, 70, 13, IDCANCEL, BTN_CLS,
+    tb.AddItem(BTN, 414, 282, 70, 13, IDCANCEL, BTN_CLS,
                I18n::Get(StringId::DialogCancel));
 }
 
@@ -2576,8 +2631,9 @@ OpenAiSettingsOutcome ShowOpenAiSettingsDialogEx(HWND parent, OpenAiConfig& cfg,
     // measured minimum, so the shell grows 396 -> 492 DLU and the profile
     // combo takes 204 DLU; every other row re-anchors to the new content
     // right edge (484). See BuildOpenAiTemplate for the full measurement
-    // trail.
-    tb.Begin(title, 492, 236, /*itemCount=*/24);
+    // trail. With the 3-control system prompt row the template holds 27 items
+    // in a 492x304 DLU shell.
+    tb.Begin(title, 492, 304, /*itemCount=*/27);
     BuildOpenAiTemplate(tb);
 
     const INT_PTR rc = ::DialogBoxIndirectParamW(
