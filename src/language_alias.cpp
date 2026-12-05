@@ -34,8 +34,8 @@
 //                                    pairs (binary-searched by the matcher)
 //   5. kLanguageAlias              - the table header the matcher reads
 //
-// Registry rows: 89 targets + AUTO, in kAllLanguages order (the
-// order is cycle-pin load-bearing). Aliases per language: 6066 total.
+// Registry rows: 107 targets + AUTO, in kAllLanguages order (the
+// order is cycle-pin load-bearing). Aliases per language: 7327 total.
 // ===========================================================================
 
 #include "language_alias.hpp"
@@ -482,6 +482,7 @@ const LanguageAliasAtom kLanguageAliasAtoms[] = {
     {"hanzi", AliasTier::Script, kAliasNoLocale},
     // ---- ZH-TW (Chinese Traditional) ----
     {"ZH-TW", AliasTier::Code, kAliasNoLocale},
+    {"zh-TR", AliasTier::Code, kAliasNoLocale},
     {"繁體中文", AliasTier::Native, kAliasNoLocale},
     {"Chinese Traditional", AliasTier::English, kAliasNoLocale},
     {"Traditional Chinese", AliasTier::English, 1}, // en
@@ -2687,6 +2688,7 @@ const LanguageAliasAtom kLanguageAliasAtoms[] = {
     {"ཕི་ནིཤ་ཁ", AliasTier::Exonym, 85}, // dz
     // ---- NO (Norwegian) ----
     {"NO", AliasTier::Code, kAliasNoLocale},
+    {"nb", AliasTier::Code, kAliasNoLocale},
     {"Norsk", AliasTier::Native, kAliasNoLocale},
     {"Norwegian", AliasTier::English, kAliasNoLocale},
     {"노르웨이어", AliasTier::Exonym, 0}, // ko
@@ -3133,6 +3135,7 @@ const LanguageAliasAtom kLanguageAliasAtoms[] = {
     {"tibetan script", AliasTier::Script, kAliasNoLocale},
     // ---- KK (Kazakh) ----
     {"KK", AliasTier::Code, kAliasNoLocale},
+    {"kk-Cyrl", AliasTier::Code, kAliasNoLocale},
     {"Қазақ тілі", AliasTier::Native, kAliasNoLocale},
     {"Kazakh", AliasTier::English, kAliasNoLocale},
     {"카자흐어", AliasTier::Exonym, 0}, // ko
@@ -3206,6 +3209,7 @@ const LanguageAliasAtom kLanguageAliasAtoms[] = {
     {"cyrillic", AliasTier::Script, kAliasNoLocale},
     // ---- MN (Mongolian) ----
     {"MN", AliasTier::Code, kAliasNoLocale},
+    {"mn-Cyrl", AliasTier::Code, kAliasNoLocale},
     {"Монгол", AliasTier::Native, kAliasNoLocale},
     {"Mongolian", AliasTier::English, kAliasNoLocale},
     {"몽골어", AliasTier::Exonym, 0}, // ko
@@ -6321,6 +6325,1281 @@ const LanguageAliasAtom kLanguageAliasAtoms[] = {
     {"কোংকণী", AliasTier::Exonym, 84}, // as
     {"devanagari", AliasTier::Script, kAliasNoLocale},
     {"देवनागरी", AliasTier::Script, kAliasNoLocale},
+    // ---- NN (Norwegian Nynorsk) ----
+    {"NN", AliasTier::Code, kAliasNoLocale},
+    {"Nynorsk", AliasTier::Native, kAliasNoLocale},
+    {"Norwegian Nynorsk", AliasTier::English, kAliasNoLocale},
+    {"노르웨이어(니노르스크)", AliasTier::Exonym, 0}, // ko
+    {"Tiếng Na Uy (Nynorsk)", AliasTier::Exonym, 2}, // vi
+    {"挪威尼诺斯克语", AliasTier::Exonym, 3}, // zh
+    {"新挪威文", AliasTier::Exonym, 4}, // zh-Hant
+    {"ノルウェー語 (ニーノシュク)", AliasTier::Exonym, 5}, // ja
+    {"noruego nynorsk", AliasTier::Exonym, 6}, // es
+    {"norvégien nynorsk", AliasTier::Exonym, 7}, // fr
+    {"Norwegisch (Nynorsk)", AliasTier::Exonym, 8}, // de
+    {"нюнорск", AliasTier::Exonym, 9}, // ru
+    {"นอร์เวย์นีนอสก์", AliasTier::Exonym, 10}, // th
+    {"النرويجية نينورسك", AliasTier::Exonym, 11}, // ar
+    {"nynorsk norueguês", AliasTier::Exonym, 12}, // pt
+    {"norvegese nynorsk", AliasTier::Exonym, 13}, // it
+    {"Nynorsk Norwegia", AliasTier::Exonym, 14}, // id
+    {"Nynorsk Norway", AliasTier::Exonym, 15}, // ms
+    {"ន័រវែស នីនូស", AliasTier::Exonym, 17}, // km
+    {"ນໍເວຈຽນ ນີນອກ", AliasTier::Exonym, 18}, // lo
+    {"नॉर्वेजियाई नॉयनॉर्स्क", AliasTier::Exonym, 19}, // hi
+    {"নরওয়েজিয়ান নিনর্স্ক", AliasTier::Exonym, 20}, // bn
+    {"Norveççe Nynorsk", AliasTier::Exonym, 21}, // tr
+    {"norweski (nynorsk)", AliasTier::Exonym, 22}, // pl
+    {"Noors - Nynorsk", AliasTier::Exonym, 23}, // nl
+    {"норвезька (нюношк)", AliasTier::Exonym, 24}, // uk
+    {"نروژی نی‌نُشک", AliasTier::Exonym, 25}, // fa
+    {"نارویجین نینورسک", AliasTier::Exonym, 26}, // ur
+    {"נורווגית חדשה", AliasTier::Exonym, 27}, // he
+    {"norština (nynorsk)", AliasTier::Exonym, 28}, // cs
+    {"norvég (nynorsk)", AliasTier::Exonym, 29}, // hu
+    {"nynorska", AliasTier::Exonym, 30}, // sv
+    {"Νορβηγικά Νινόρσκ", AliasTier::Exonym, 31}, // el
+    {"norvegiană nynorsk", AliasTier::Exonym, 32}, // ro
+    {"norjan nynorsk", AliasTier::Exonym, 34}, // fi
+    {"norsk nynorsk", AliasTier::Exonym, 35}, // no
+    {"နော်ဝေ နီးနောစ်", AliasTier::Exonym, 36}, // my
+    {"નોર્વેજિયન નાયનૉર્સ્ક", AliasTier::Exonym, 37}, // gu
+    {"నార్వేజియాన్ న్యోర్స్క్", AliasTier::Exonym, 38}, // te
+    {"नॉर्वेजियन न्योर्स्क", AliasTier::Exonym, 39}, // mr
+    {"நார்வேஜியன் நியூநார்ஸ்க்", AliasTier::Exonym, 40}, // ta
+    {"норвегиялық нюнорск тілі", AliasTier::Exonym, 42}, // kk
+    {"норвегийн нинорск", AliasTier::Exonym, 43}, // mn
+    {"يېڭى نورۋېگچە", AliasTier::Exonym, 44}, // ug
+    {"耐諾斯克挪威文", AliasTier::Exonym, 45}, // yue
+    {"norveški (Nynorsk)", AliasTier::Exonym, 46}, // bs
+    {"норвешки нинорск", AliasTier::Exonym, 47}, // sr
+    {"norveški nynorsk", AliasTier::Exonym, 48}, // hr
+    {"novonorveščina", AliasTier::Exonym, 49}, // sl
+    {"nórčina (nynorsk)", AliasTier::Exonym, 50}, // sk
+    {"норвежки (нюношк)", AliasTier::Exonym, 51}, // bg
+    {"naujoji norvegų", AliasTier::Exonym, 52}, // lt
+    {"jaunnorvēģu", AliasTier::Exonym, 53}, // lv
+    {"uusnorra", AliasTier::Exonym, 54}, // et
+    {"Nuwe Noors", AliasTier::Exonym, 55}, // af
+    {"noruec nynorsk", AliasTier::Exonym, 56}, // ca
+    {"norvegjishte nynorsk", AliasTier::Exonym, 58}, // sq
+    {"Norwyeg Nynorsk", AliasTier::Exonym, 60}, // cy
+    {"Nua-Ioruais", AliasTier::Exonym, 61}, // ga
+    {"nynorsk (norvegiera)", AliasTier::Exonym, 62}, // eu
+    {"noruegués nynorsk", AliasTier::Exonym, 63}, // gl
+    {"Kinorwe cha Nynorsk", AliasTier::Exonym, 64}, // sw
+    {"norveg-nyunorsk", AliasTier::Exonym, 66}, // uz
+    {"nünorsk norveç", AliasTier::Exonym, 67}, // az
+    {"нарвежская (нюношк)", AliasTier::Exonym, 68}, // be
+    {"норвежче (нинорск)", AliasTier::Exonym, 69}, // ky
+    {"novnorvega", AliasTier::Exonym, 71}, // eo
+    {"նոր նորվեգերեն", AliasTier::Exonym, 72}, // hy
+    {"ნორვეგიული ნიუნორსკი", AliasTier::Exonym, 73}, // ka
+    {"නෝර්වීජියානු නයිනෝර්ස්ක්", AliasTier::Exonym, 74}, // si
+    {"നോർവീജിയൻ നൈനോർക്‌സ്", AliasTier::Exonym, 75}, // ml
+    {"ನಾರ್ವೇಜಿಯನ್ ನೈನಾರ್ಸ್ಕ್", AliasTier::Exonym, 76}, // kn
+    {"ਨਾਰਵੇਜਿਆਈ ਨਿਓਨੌਰਸਕ", AliasTier::Exonym, 77}, // pa
+    {"ନରୱେଜିଆନ୍ ନିନର୍ସ୍କ୍‌", AliasTier::Exonym, 78}, // or
+    {"የኖርዌይ ናይኖርስክ", AliasTier::Exonym, 79}, // am
+    {"ኖርወያዊ ናይኖርስክ", AliasTier::Exonym, 80}, // ti
+    {"ناروېئي (نائنورسک)", AliasTier::Exonym, 81}, // ps
+    {"نارويائي نيوناسڪ", AliasTier::Exonym, 82}, // sd
+    {"नर्वेली नाइनोर्स्क", AliasTier::Exonym, 83}, // ne
+    {"নৰৱেজিয়ান নায়নোৰ্স্ক", AliasTier::Exonym, 84}, // as
+    {"ནོར་ཝེ་ཇི་ཡཱན་ནོརསཀ་ཁ", AliasTier::Exonym, 85}, // dz
+    {"नार्वेजियन निनोरेस्क", AliasTier::Exonym, 87}, // mai
+    // ---- GD (Scottish Gaelic) ----
+    {"GD", AliasTier::Code, kAliasNoLocale},
+    {"Gàidhlig", AliasTier::Native, kAliasNoLocale},
+    {"Scottish Gaelic", AliasTier::English, kAliasNoLocale},
+    {"스코틀랜드 게일어", AliasTier::Exonym, 0}, // ko
+    {"Tiếng Gael Scotland", AliasTier::Exonym, 2}, // vi
+    {"苏格兰盖尔语", AliasTier::Exonym, 3}, // zh
+    {"蘇格蘭蓋爾文", AliasTier::Exonym, 4}, // zh-Hant
+    {"スコットランド・ゲール語", AliasTier::Exonym, 5}, // ja
+    {"gaélico escocés", AliasTier::Exonym, 6}, // es
+    {"gaélique écossais", AliasTier::Exonym, 7}, // fr
+    {"Gälisch (Schottland)", AliasTier::Exonym, 8}, // de
+    {"гэльский", AliasTier::Exonym, 9}, // ru
+    {"เกลิกสกอต", AliasTier::Exonym, 10}, // th
+    {"الغيلية الأسكتلندية", AliasTier::Exonym, 11}, // ar
+    {"gaelico scozzese", AliasTier::Exonym, 13}, // it
+    {"Gaelik Skotlandia", AliasTier::Exonym, 14}, // id
+    {"Scots Gaelic", AliasTier::Exonym, 15}, // ms
+    {"ស្កុតហ្កែលិគ", AliasTier::Exonym, 17}, // km
+    {"ສະກັອດເກລິກ", AliasTier::Exonym, 18}, // lo
+    {"स्कॉटिश गाएलिक", AliasTier::Exonym, 19}, // hi
+    {"স্কটিশ-গ্যেলিক", AliasTier::Exonym, 20}, // bn
+    {"İskoç Gaelcesi", AliasTier::Exonym, 21}, // tr
+    {"szkocki gaelicki", AliasTier::Exonym, 22}, // pl
+    {"Schots-Gaelisch", AliasTier::Exonym, 23}, // nl
+    {"шотландська гельська", AliasTier::Exonym, 24}, // uk
+    {"گیلی اسکاتلندی", AliasTier::Exonym, 25}, // fa
+    {"سکاٹش گیلک", AliasTier::Exonym, 26}, // ur
+    {"גאלית סקוטית", AliasTier::Exonym, 27}, // he
+    {"skotská gaelština", AliasTier::Exonym, 28}, // cs
+    {"skóciai kelta", AliasTier::Exonym, 29}, // hu
+    {"skotsk gaeliska", AliasTier::Exonym, 30}, // sv
+    {"Σκωτικά Κελτικά", AliasTier::Exonym, 31}, // el
+    {"gaelică scoțiană", AliasTier::Exonym, 32}, // ro
+    {"skotsk gælisk", AliasTier::Exonym, 33}, // da
+    {"gaeli", AliasTier::Exonym, 34}, // fi
+    {"skotsk-gælisk", AliasTier::Exonym, 35}, // no
+    {"စကော့တစ်ရှ် ဂေးလစ်ခ်", AliasTier::Exonym, 36}, // my
+    {"સ્કોટીસ ગેલિક", AliasTier::Exonym, 37}, // gu
+    {"స్కాటిష్ గేలిక్", AliasTier::Exonym, 38}, // te
+    {"स्कॉटिश गेलिक", AliasTier::Exonym, 39}, // mr
+    {"ஸ்காட்ஸ் கேலிக்", AliasTier::Exonym, 40}, // ta
+    {"шотландиялық гэль тілі", AliasTier::Exonym, 42}, // kk
+    {"шотландын гел", AliasTier::Exonym, 43}, // mn
+    {"شوتلاندىيە گايلچىسى", AliasTier::Exonym, 44}, // ug
+    {"škotski galski", AliasTier::Exonym, 46}, // bs
+    {"шкотски гелски", AliasTier::Exonym, 47}, // sr
+    {"škotski gaelski", AliasTier::Exonym, 48}, // hr
+    {"škotska gelščina", AliasTier::Exonym, 49}, // sl
+    {"škótska gaelčina", AliasTier::Exonym, 50}, // sk
+    {"шотландски келтски", AliasTier::Exonym, 51}, // bg
+    {"škotų (gėlų)", AliasTier::Exonym, 52}, // lt
+    {"skotu gēlu", AliasTier::Exonym, 53}, // lv
+    {"Skotse Gallies", AliasTier::Exonym, 55}, // af
+    {"gaèlic escocès", AliasTier::Exonym, 56}, // ca
+    {"skosk gelíska", AliasTier::Exonym, 57}, // is
+    {"galishte skoceze", AliasTier::Exonym, 58}, // sq
+    {"Gaeleg yr Alban", AliasTier::Exonym, 60}, // cy
+    {"Gaeilge na hAlban", AliasTier::Exonym, 61}, // ga
+    {"Eskoziako gaelikoa", AliasTier::Exonym, 62}, // eu
+    {"Kigaeli cha Uskoti", AliasTier::Exonym, 64}, // sw
+    {"shotland-gel", AliasTier::Exonym, 66}, // uz
+    {"Şotlandiya keltcəsi", AliasTier::Exonym, 67}, // az
+    {"шатландская гэльская", AliasTier::Exonym, 68}, // be
+    {"шотладиялык гелча", AliasTier::Exonym, 69}, // ky
+    {"шотландии гэлӣ", AliasTier::Exonym, 70}, // tg
+    {"skot-gaela", AliasTier::Exonym, 71}, // eo
+    {"շոտլանդական գաելերեն", AliasTier::Exonym, 72}, // hy
+    {"შოტლანდიური გელური", AliasTier::Exonym, 73}, // ka
+    {"ස්කොට්ටිශ් ගෙලික්", AliasTier::Exonym, 74}, // si
+    {"സ്കോട്ടിഷ് ഗൈലിക്", AliasTier::Exonym, 75}, // ml
+    {"ಸ್ಕಾಟಿಶ್ ಗೆಲಿಕ್", AliasTier::Exonym, 76}, // kn
+    {"ਸਕਾਟਿਸ਼ ਗੇਲਿਕ", AliasTier::Exonym, 77}, // pa
+    {"ସ୍କଟିସ୍ ଗାଏଲିକ୍", AliasTier::Exonym, 78}, // or
+    {"የስኮትላንድ ጌይሊክ", AliasTier::Exonym, 79}, // am
+    {"ስኮትላንዳዊ ጋኤሊክኛ", AliasTier::Exonym, 80}, // ti
+    {"سکاټلېنډي ګېلک", AliasTier::Exonym, 81}, // ps
+    {"اسڪاٽش گيلڪ", AliasTier::Exonym, 82}, // sd
+    {"स्कटिस गाएलिक", AliasTier::Exonym, 83}, // ne
+    {"স্কটিচ গেইলিক", AliasTier::Exonym, 84}, // as
+    {"स्काउटिस गेलिक", AliasTier::Exonym, 87}, // mai
+    // ---- LB (Luxembourgish) ----
+    {"LB", AliasTier::Code, kAliasNoLocale},
+    {"Lëtzebuergesch", AliasTier::Native, kAliasNoLocale},
+    {"Luxembourgish", AliasTier::English, kAliasNoLocale},
+    {"룩셈부르크어", AliasTier::Exonym, 0}, // ko
+    {"Tiếng Luxembourg", AliasTier::Exonym, 2}, // vi
+    {"卢森堡语", AliasTier::Exonym, 3}, // zh
+    {"盧森堡文", AliasTier::Exonym, 4}, // zh-Hant
+    {"ルクセンブルク語", AliasTier::Exonym, 5}, // ja
+    {"luxemburgués", AliasTier::Exonym, 6}, // es
+    {"luxembourgeois", AliasTier::Exonym, 7}, // fr
+    {"Luxemburgisch", AliasTier::Exonym, 8}, // de
+    {"люксембургский", AliasTier::Exonym, 9}, // ru
+    {"ลักเซมเบิร์ก", AliasTier::Exonym, 10}, // th
+    {"اللكسمبورغية", AliasTier::Exonym, 11}, // ar
+    {"lussemburghese", AliasTier::Exonym, 13}, // it
+    {"Luksemburg", AliasTier::Exonym, 14}, // id
+    {"Luxembourg", AliasTier::Exonym, 15}, // ms
+    {"លុចសំបួ", AliasTier::Exonym, 17}, // km
+    {"ລັກເຊມບວກກິຊ", AliasTier::Exonym, 18}, // lo
+    {"लग्ज़मबर्गी", AliasTier::Exonym, 19}, // hi
+    {"লুক্সেমবার্গীয়", AliasTier::Exonym, 20}, // bn
+    {"Lüksemburgca", AliasTier::Exonym, 21}, // tr
+    {"luksemburski", AliasTier::Exonym, 22}, // pl
+    {"Luxemburgs", AliasTier::Exonym, 23}, // nl
+    {"люксембурзька", AliasTier::Exonym, 24}, // uk
+    {"لوگزامبورگی", AliasTier::Exonym, 25}, // fa
+    {"لکسمبرگیش", AliasTier::Exonym, 26}, // ur
+    {"לוקסמבורגית", AliasTier::Exonym, 27}, // he
+    {"lucemburština", AliasTier::Exonym, 28}, // cs
+    {"luxemburgi", AliasTier::Exonym, 29}, // hu
+    {"luxemburgiska", AliasTier::Exonym, 30}, // sv
+    {"Λουξεμβουργιανά", AliasTier::Exonym, 31}, // el
+    {"luxemburgheză", AliasTier::Exonym, 32}, // ro
+    {"luxembourgsk", AliasTier::Exonym, 33}, // da
+    {"luxemburg", AliasTier::Exonym, 34}, // fi
+    {"luxemburgsk", AliasTier::Exonym, 35}, // no
+    {"လူဇင်ဘတ်", AliasTier::Exonym, 36}, // my
+    {"લક્ઝેમબર્ગિશ", AliasTier::Exonym, 37}, // gu
+    {"లక్సెంబర్గిష్", AliasTier::Exonym, 38}, // te
+    {"लक्झेंबर्गिश", AliasTier::Exonym, 39}, // mr
+    {"லக்ஸம்போர்கிஷ்", AliasTier::Exonym, 40}, // ta
+    {"люксембург тілі", AliasTier::Exonym, 42}, // kk
+    {"люксембург", AliasTier::Exonym, 43}, // mn
+    {"لىيۇكسېمبۇرگچە", AliasTier::Exonym, 44}, // ug
+    {"луксембуршки", AliasTier::Exonym, 47}, // sr
+    {"luksemburščina", AliasTier::Exonym, 49}, // sl
+    {"luxemburčina", AliasTier::Exonym, 50}, // sk
+    {"люксембургски", AliasTier::Exonym, 51}, // bg
+    {"liuksemburgiečių", AliasTier::Exonym, 52}, // lt
+    {"luksemburgiešu", AliasTier::Exonym, 53}, // lv
+    {"letseburgi", AliasTier::Exonym, 54}, // et
+    {"lúxemborgíska", AliasTier::Exonym, 57}, // is
+    {"luksemburgisht", AliasTier::Exonym, 58}, // sq
+    {"Lwcsembwrgeg", AliasTier::Exonym, 60}, // cy
+    {"Lucsambuirgis", AliasTier::Exonym, 61}, // ga
+    {"luxenburgera", AliasTier::Exonym, 62}, // eu
+    {"Kilasembagi", AliasTier::Exonym, 64}, // sw
+    {"lyuksemburgcha", AliasTier::Exonym, 66}, // uz
+    {"lüksemburq", AliasTier::Exonym, 67}, // az
+    {"люксембургская", AliasTier::Exonym, 68}, // be
+    {"люксембургча", AliasTier::Exonym, 69}, // ky
+    {"люксембургӣ", AliasTier::Exonym, 70}, // tg
+    {"luksemburga", AliasTier::Exonym, 71}, // eo
+    {"լյուքսեմբուրգերեն", AliasTier::Exonym, 72}, // hy
+    {"ლუქსემბურგული", AliasTier::Exonym, 73}, // ka
+    {"ලක්සැම්බර්ග්", AliasTier::Exonym, 74}, // si
+    {"ലക്‌സംബർഗിഷ്", AliasTier::Exonym, 75}, // ml
+    {"ಲಕ್ಸಂಬರ್ಗಿಷ್", AliasTier::Exonym, 76}, // kn
+    {"ਲਕਜ਼ਮਬਰਗਿਸ਼", AliasTier::Exonym, 77}, // pa
+    {"ଲକ୍ସେମବର୍ଗିସ୍", AliasTier::Exonym, 78}, // or
+    {"ሉክሰምበርግኛ", AliasTier::Exonym, 79}, // am
+    {"لوګزامبورګي", AliasTier::Exonym, 81}, // ps
+    {"لگزمبرگ", AliasTier::Exonym, 82}, // sd
+    {"लक्जेम्बर्गी", AliasTier::Exonym, 83}, // ne
+    {"লাক্সেমবাৰ্গিচ", AliasTier::Exonym, 84}, // as
+    {"ལག་ཛམ་བོརྒ་ཁ", AliasTier::Exonym, 85}, // dz
+    {"लगजमबर्गी", AliasTier::Exonym, 87}, // mai
+    // ---- MT (Maltese) ----
+    {"MT", AliasTier::Code, kAliasNoLocale},
+    {"Malti", AliasTier::Native, kAliasNoLocale},
+    {"Maltese", AliasTier::English, kAliasNoLocale},
+    {"몰타어", AliasTier::Exonym, 0}, // ko
+    {"Tiếng Malta", AliasTier::Exonym, 2}, // vi
+    {"马耳他语", AliasTier::Exonym, 3}, // zh
+    {"馬爾他文", AliasTier::Exonym, 4}, // zh-Hant
+    {"マルタ語", AliasTier::Exonym, 5}, // ja
+    {"maltés", AliasTier::Exonym, 6}, // es
+    {"maltais", AliasTier::Exonym, 7}, // fr
+    {"Maltesisch", AliasTier::Exonym, 8}, // de
+    {"мальтийский", AliasTier::Exonym, 9}, // ru
+    {"มอลตา", AliasTier::Exonym, 10}, // th
+    {"المالطية", AliasTier::Exonym, 11}, // ar
+    {"Malta", AliasTier::Exonym, 14}, // id
+    {"ម៉ាល់តា", AliasTier::Exonym, 17}, // km
+    {"ມອລທີສ", AliasTier::Exonym, 18}, // lo
+    {"माल्टीज़", AliasTier::Exonym, 19}, // hi
+    {"মল্টীয়", AliasTier::Exonym, 20}, // bn
+    {"Maltaca", AliasTier::Exonym, 21}, // tr
+    {"maltański", AliasTier::Exonym, 22}, // pl
+    {"Maltees", AliasTier::Exonym, 23}, // nl
+    {"мальтійська", AliasTier::Exonym, 24}, // uk
+    {"مالتی", AliasTier::Exonym, 25}, // fa
+    {"مالٹی", AliasTier::Exonym, 26}, // ur
+    {"מלטית", AliasTier::Exonym, 27}, // he
+    {"maltština", AliasTier::Exonym, 28}, // cs
+    {"máltai", AliasTier::Exonym, 29}, // hu
+    {"maltesiska", AliasTier::Exonym, 30}, // sv
+    {"Μαλτεζικά", AliasTier::Exonym, 31}, // el
+    {"malteză", AliasTier::Exonym, 32}, // ro
+    {"maltesisk", AliasTier::Exonym, 33}, // da
+    {"မော်လ်တာ", AliasTier::Exonym, 36}, // my
+    {"માલ્ટિઝ", AliasTier::Exonym, 37}, // gu
+    {"మాల్టీస్", AliasTier::Exonym, 38}, // te
+    {"माल्टिज्", AliasTier::Exonym, 39}, // mr
+    {"மால்டிஸ்", AliasTier::Exonym, 40}, // ta
+    {"мальта тілі", AliasTier::Exonym, 42}, // kk
+    {"مالتاچە", AliasTier::Exonym, 44}, // ug
+    {"malteški", AliasTier::Exonym, 46}, // bs
+    {"малтешки", AliasTier::Exonym, 47}, // sr
+    {"malteščina", AliasTier::Exonym, 49}, // sl
+    {"maltčina", AliasTier::Exonym, 50}, // sk
+    {"малтийски", AliasTier::Exonym, 51}, // bg
+    {"maltiečių", AliasTier::Exonym, 52}, // lt
+    {"maltiešu", AliasTier::Exonym, 53}, // lv
+    {"maltneska", AliasTier::Exonym, 57}, // is
+    {"maltisht", AliasTier::Exonym, 58}, // sq
+    {"Malteg", AliasTier::Exonym, 60}, // cy
+    {"maltera", AliasTier::Exonym, 62}, // eu
+    {"Kimalta", AliasTier::Exonym, 64}, // sw
+    {"maltiy", AliasTier::Exonym, 66}, // uz
+    {"мальтыйская", AliasTier::Exonym, 68}, // be
+    {"малтизче", AliasTier::Exonym, 69}, // ky
+    {"մալթայերեն", AliasTier::Exonym, 72}, // hy
+    {"მალტური", AliasTier::Exonym, 73}, // ka
+    {"මොල්ටිස්", AliasTier::Exonym, 74}, // si
+    {"മാൾട്ടീസ്", AliasTier::Exonym, 75}, // ml
+    {"ಮಾಲ್ಟೀಸ್", AliasTier::Exonym, 76}, // kn
+    {"ਮਾਲਟੀਜ਼", AliasTier::Exonym, 77}, // pa
+    {"ମାଲଟୀଜ୍", AliasTier::Exonym, 78}, // or
+    {"ማልቲዝኛ", AliasTier::Exonym, 79}, // am
+    {"ማልትኛ", AliasTier::Exonym, 80}, // ti
+    {"مالټايي", AliasTier::Exonym, 81}, // ps
+    {"مالٽي", AliasTier::Exonym, 82}, // sd
+    {"माल्टिज", AliasTier::Exonym, 83}, // ne
+    {"মাল্টিজ", AliasTier::Exonym, 84}, // as
+    {"མཱལ་ཊ་ཁ", AliasTier::Exonym, 85}, // dz
+    {"मलटीज", AliasTier::Exonym, 87}, // mai
+    // ---- YI (Yiddish) ----
+    {"YI", AliasTier::Code, kAliasNoLocale},
+    {"ייִדיש", AliasTier::Native, kAliasNoLocale},
+    {"Yiddish", AliasTier::English, kAliasNoLocale},
+    {"이디시어", AliasTier::Exonym, 0}, // ko
+    {"Tiếng Yiddish", AliasTier::Exonym, 2}, // vi
+    {"意第绪语", AliasTier::Exonym, 3}, // zh
+    {"意第緒文", AliasTier::Exonym, 4}, // zh-Hant
+    {"イディッシュ語", AliasTier::Exonym, 5}, // ja
+    {"yidis", AliasTier::Exonym, 6}, // es
+    {"Jiddisch", AliasTier::Exonym, 8}, // de
+    {"идиш", AliasTier::Exonym, 9}, // ru
+    {"ยิดดิช", AliasTier::Exonym, 10}, // th
+    {"اليديشية", AliasTier::Exonym, 11}, // ar
+    {"iídiche", AliasTier::Exonym, 12}, // pt
+    {"យ៉ីឌីស", AliasTier::Exonym, 17}, // km
+    {"ຢິວ", AliasTier::Exonym, 18}, // lo
+    {"यहूदी", AliasTier::Exonym, 19}, // hi
+    {"ইদ্দিশ", AliasTier::Exonym, 20}, // bn
+    {"jidysz", AliasTier::Exonym, 22}, // pl
+    {"їдиш", AliasTier::Exonym, 24}, // uk
+    {"یدی", AliasTier::Exonym, 25}, // fa
+    {"یدش", AliasTier::Exonym, 26}, // ur
+    {"יידיש", AliasTier::Exonym, 27}, // he
+    {"jidiš", AliasTier::Exonym, 28}, // cs
+    {"jiddis", AliasTier::Exonym, 29}, // hu
+    {"Γίντις", AliasTier::Exonym, 31}, // el
+    {"idiș", AliasTier::Exonym, 32}, // ro
+    {"jiddisk", AliasTier::Exonym, 35}, // no
+    {"ရဟူဒီ", AliasTier::Exonym, 36}, // my
+    {"યિદ્દિશ", AliasTier::Exonym, 37}, // gu
+    {"ఇడ్డిష్", AliasTier::Exonym, 38}, // te
+    {"यिद्दिश", AliasTier::Exonym, 39}, // mr
+    {"யெட்டிஷ்", AliasTier::Exonym, 40}, // ta
+    {"идиш тілі", AliasTier::Exonym, 42}, // kk
+    {"иддиш", AliasTier::Exonym, 43}, // mn
+    {"يىددىشچە", AliasTier::Exonym, 44}, // ug
+    {"jidišs", AliasTier::Exonym, 53}, // lv
+    {"jidiši", AliasTier::Exonym, 54}, // et
+    {"Jiddisj", AliasTier::Exonym, 55}, // af
+    {"ídix", AliasTier::Exonym, 56}, // ca
+    {"jiddíska", AliasTier::Exonym, 57}, // is
+    {"jidisht", AliasTier::Exonym, 58}, // sq
+    {"Iddew-Almaeneg", AliasTier::Exonym, 60}, // cy
+    {"Giúdais", AliasTier::Exonym, 61}, // ga
+    {"yiddisha", AliasTier::Exonym, 62}, // eu
+    {"Kiyiddi", AliasTier::Exonym, 64}, // sw
+    {"ідыш", AliasTier::Exonym, 68}, // be
+    {"идишче", AliasTier::Exonym, 69}, // ky
+    {"judgermana", AliasTier::Exonym, 71}, // eo
+    {"իդիշ", AliasTier::Exonym, 72}, // hy
+    {"იდიში", AliasTier::Exonym, 73}, // ka
+    {"යිඩිශ්", AliasTier::Exonym, 74}, // si
+    {"യിദ്ദിഷ്", AliasTier::Exonym, 75}, // ml
+    {"ಯಿಡ್ಡಿಶ್", AliasTier::Exonym, 76}, // kn
+    {"ਯਿਦਿਸ਼", AliasTier::Exonym, 77}, // pa
+    {"ୟିଡିସ୍", AliasTier::Exonym, 78}, // or
+    {"ይዲሽኛ", AliasTier::Exonym, 79}, // am
+    {"ይሁድኛ", AliasTier::Exonym, 80}, // ti
+    {"يديش", AliasTier::Exonym, 81}, // ps
+    {"يدش", AliasTier::Exonym, 82}, // sd
+    {"यिद्दिस", AliasTier::Exonym, 83}, // ne
+    {"ইদ্দিছ", AliasTier::Exonym, 84}, // as
+    {"ईडिश", AliasTier::Exonym, 87}, // mai
+    {"hebrew script", AliasTier::Script, kAliasNoLocale},
+    {"hebrew alphabet", AliasTier::Script, kAliasNoLocale},
+    {"כתב עברי", AliasTier::Script, kAliasNoLocale},
+    // ---- TK (Turkmen) ----
+    {"TK", AliasTier::Code, kAliasNoLocale},
+    {"Türkmen", AliasTier::Native, kAliasNoLocale},
+    {"투르크멘어", AliasTier::Exonym, 0}, // ko
+    {"Tiếng Turkmen", AliasTier::Exonym, 2}, // vi
+    {"土库曼语", AliasTier::Exonym, 3}, // zh
+    {"土庫曼文", AliasTier::Exonym, 4}, // zh-Hant
+    {"トルクメン語", AliasTier::Exonym, 5}, // ja
+    {"turcomano", AliasTier::Exonym, 6}, // es
+    {"turkmène", AliasTier::Exonym, 7}, // fr
+    {"Turkmenisch", AliasTier::Exonym, 8}, // de
+    {"туркменский", AliasTier::Exonym, 9}, // ru
+    {"เติร์กเมน", AliasTier::Exonym, 10}, // th
+    {"التركمانية", AliasTier::Exonym, 11}, // ar
+    {"turcomeno", AliasTier::Exonym, 12}, // pt
+    {"turcomanno", AliasTier::Exonym, 13}, // it
+    {"តួកម៉េន", AliasTier::Exonym, 17}, // km
+    {"ເທີກເມັນ", AliasTier::Exonym, 18}, // lo
+    {"तुर्कमेन", AliasTier::Exonym, 19}, // hi
+    {"তুর্কমেনী", AliasTier::Exonym, 20}, // bn
+    {"Türkmence", AliasTier::Exonym, 21}, // tr
+    {"turkmeński", AliasTier::Exonym, 22}, // pl
+    {"Turkmeens", AliasTier::Exonym, 23}, // nl
+    {"туркменська", AliasTier::Exonym, 24}, // uk
+    {"ترکمنی", AliasTier::Exonym, 25}, // fa
+    {"ترکمان", AliasTier::Exonym, 26}, // ur
+    {"טורקמנית", AliasTier::Exonym, 27}, // he
+    {"turkmenština", AliasTier::Exonym, 28}, // cs
+    {"turkmeniska", AliasTier::Exonym, 30}, // sv
+    {"Τουρκμενικά", AliasTier::Exonym, 31}, // el
+    {"turkmenă", AliasTier::Exonym, 32}, // ro
+    {"turkmensk", AliasTier::Exonym, 33}, // da
+    {"turkmeeni", AliasTier::Exonym, 34}, // fi
+    {"တာ့ခ်မင်နစ္စတန်", AliasTier::Exonym, 36}, // my
+    {"તુર્કમેન", AliasTier::Exonym, 37}, // gu
+    {"తుర్క్‌మెన్", AliasTier::Exonym, 38}, // te
+    {"துருக்மென்", AliasTier::Exonym, 40}, // ta
+    {"түрікмен тілі", AliasTier::Exonym, 42}, // kk
+    {"تۈركمەنچە", AliasTier::Exonym, 44}, // ug
+    {"turkmenščina", AliasTier::Exonym, 49}, // sl
+    {"turkménčina", AliasTier::Exonym, 50}, // sk
+    {"turkmėnų", AliasTier::Exonym, 52}, // lt
+    {"turcman", AliasTier::Exonym, 56}, // ca
+    {"turkmenisht", AliasTier::Exonym, 58}, // sq
+    {"Tyrcmeneg", AliasTier::Exonym, 60}, // cy
+    {"Tuircméinis", AliasTier::Exonym, 61}, // ga
+    {"turkmenera", AliasTier::Exonym, 62}, // eu
+    {"turkmeno", AliasTier::Exonym, 63}, // gl
+    {"Kiturukimeni", AliasTier::Exonym, 64}, // sw
+    {"turkman", AliasTier::Exonym, 66}, // uz
+    {"türkmən", AliasTier::Exonym, 67}, // az
+    {"туркменская", AliasTier::Exonym, 68}, // be
+    {"түркмөнчө", AliasTier::Exonym, 69}, // ky
+    {"туркманӣ", AliasTier::Exonym, 70}, // tg
+    {"թուրքմեներեն", AliasTier::Exonym, 72}, // hy
+    {"თურქმენული", AliasTier::Exonym, 73}, // ka
+    {"ටර්ක්මෙන්", AliasTier::Exonym, 74}, // si
+    {"തുർക്‌മെൻ", AliasTier::Exonym, 75}, // ml
+    {"ಟರ್ಕ್‌ಮೆನ್", AliasTier::Exonym, 76}, // kn
+    {"ਤੁਰਕਮੇਨ", AliasTier::Exonym, 77}, // pa
+    {"ତୁର୍କମେନ୍", AliasTier::Exonym, 78}, // or
+    {"ቱርክሜን", AliasTier::Exonym, 79}, // am
+    {"ቱርክመንኛ", AliasTier::Exonym, 80}, // ti
+    {"ترکمني", AliasTier::Exonym, 81}, // ps
+    {"ترڪمين", AliasTier::Exonym, 82}, // sd
+    {"टर्कमेन", AliasTier::Exonym, 83}, // ne
+    {"তুৰ্কমেন", AliasTier::Exonym, 84}, // as
+    {"ཊཱརཀ་མེན་ཁ", AliasTier::Exonym, 85}, // dz
+    {"तुर्कमैन", AliasTier::Exonym, 87}, // mai
+    // ---- TT (Tatar) ----
+    {"TT", AliasTier::Code, kAliasNoLocale},
+    {"Татар", AliasTier::Native, kAliasNoLocale},
+    {"타타르어", AliasTier::Exonym, 0}, // ko
+    {"Tiếng Tatar", AliasTier::Exonym, 2}, // vi
+    {"鞑靼语", AliasTier::Exonym, 3}, // zh
+    {"韃靼文", AliasTier::Exonym, 4}, // zh-Hant
+    {"タタール語", AliasTier::Exonym, 5}, // ja
+    {"tártaro", AliasTier::Exonym, 6}, // es
+    {"Tatarisch", AliasTier::Exonym, 8}, // de
+    {"татарский", AliasTier::Exonym, 9}, // ru
+    {"ตาตาร์", AliasTier::Exonym, 10}, // th
+    {"التترية", AliasTier::Exonym, 11}, // ar
+    {"tataro", AliasTier::Exonym, 13}, // it
+    {"តាតា", AliasTier::Exonym, 17}, // km
+    {"ທາທາ", AliasTier::Exonym, 18}, // lo
+    {"तातार", AliasTier::Exonym, 19}, // hi
+    {"তাতার", AliasTier::Exonym, 20}, // bn
+    {"Tatarca", AliasTier::Exonym, 21}, // tr
+    {"tatarski", AliasTier::Exonym, 22}, // pl
+    {"Tataars", AliasTier::Exonym, 23}, // nl
+    {"татарська", AliasTier::Exonym, 24}, // uk
+    {"تاتاری", AliasTier::Exonym, 25}, // fa
+    {"تاتار", AliasTier::Exonym, 26}, // ur
+    {"טטרית", AliasTier::Exonym, 27}, // he
+    {"tatarština", AliasTier::Exonym, 28}, // cs
+    {"tatariska", AliasTier::Exonym, 30}, // sv
+    {"Ταταρικά", AliasTier::Exonym, 31}, // el
+    {"tătară", AliasTier::Exonym, 32}, // ro
+    {"tatarisk", AliasTier::Exonym, 33}, // da
+    {"tataari", AliasTier::Exonym, 34}, // fi
+    {"တာတာ", AliasTier::Exonym, 36}, // my
+    {"તતાર", AliasTier::Exonym, 37}, // gu
+    {"టాటర్", AliasTier::Exonym, 38}, // te
+    {"तातर", AliasTier::Exonym, 39}, // mr
+    {"டாடர்", AliasTier::Exonym, 40}, // ta
+    {"татар тілі", AliasTier::Exonym, 42}, // kk
+    {"تاتارچە", AliasTier::Exonym, 44}, // ug
+    {"tatarščina", AliasTier::Exonym, 49}, // sl
+    {"tatárčina", AliasTier::Exonym, 50}, // sk
+    {"totorių", AliasTier::Exonym, 52}, // lt
+    {"tatāru", AliasTier::Exonym, 53}, // lv
+    {"tatari", AliasTier::Exonym, 54}, // et
+    {"tatarisht", AliasTier::Exonym, 58}, // sq
+    {"Tatareg", AliasTier::Exonym, 60}, // cy
+    {"Tatairis", AliasTier::Exonym, 61}, // ga
+    {"tatarera", AliasTier::Exonym, 62}, // eu
+    {"Kitatari", AliasTier::Exonym, 64}, // sw
+    {"татарская", AliasTier::Exonym, 68}, // be
+    {"татарча", AliasTier::Exonym, 69}, // ky
+    {"тоторӣ", AliasTier::Exonym, 70}, // tg
+    {"թաթարերեն", AliasTier::Exonym, 72}, // hy
+    {"თათრული", AliasTier::Exonym, 73}, // ka
+    {"ටාටර්", AliasTier::Exonym, 74}, // si
+    {"ടാട്ടർ", AliasTier::Exonym, 75}, // ml
+    {"ಟಾಟರ್", AliasTier::Exonym, 76}, // kn
+    {"ਤਤਾਰ", AliasTier::Exonym, 77}, // pa
+    {"ତାତାର୍", AliasTier::Exonym, 78}, // or
+    {"ታታር", AliasTier::Exonym, 79}, // am
+    {"তাতাৰ", AliasTier::Exonym, 84}, // as
+    {"ཊ་ཊར་ཁ", AliasTier::Exonym, 85}, // dz
+    {"ततार", AliasTier::Exonym, 87}, // mai
+    {"cyrillic", AliasTier::Script, kAliasNoLocale},
+    {"кириллица", AliasTier::Script, kAliasNoLocale},
+    // ---- BA (Bashkir) ----
+    {"BA", AliasTier::Code, kAliasNoLocale},
+    {"Башҡорт", AliasTier::Native, kAliasNoLocale},
+    {"Bashkir", AliasTier::English, kAliasNoLocale},
+    {"바슈키르어", AliasTier::Exonym, 0}, // ko
+    {"Tiếng Bashkir", AliasTier::Exonym, 2}, // vi
+    {"巴什基尔语", AliasTier::Exonym, 3}, // zh
+    {"巴什喀爾文", AliasTier::Exonym, 4}, // zh-Hant
+    {"バシキール語", AliasTier::Exonym, 5}, // ja
+    {"baskir", AliasTier::Exonym, 6}, // es
+    {"bachkir", AliasTier::Exonym, 7}, // fr
+    {"Baschkirisch", AliasTier::Exonym, 8}, // de
+    {"башкирский", AliasTier::Exonym, 9}, // ru
+    {"บัชคีร์", AliasTier::Exonym, 10}, // th
+    {"الباشكيرية", AliasTier::Exonym, 11}, // ar
+    {"baschiro", AliasTier::Exonym, 13}, // it
+    {"បាស្គៀ", AliasTier::Exonym, 17}, // km
+    {"ບາຣກີ", AliasTier::Exonym, 18}, // lo
+    {"बशख़िर", AliasTier::Exonym, 19}, // hi
+    {"বাশকির", AliasTier::Exonym, 20}, // bn
+    {"Başkırtça", AliasTier::Exonym, 21}, // tr
+    {"baszkirski", AliasTier::Exonym, 22}, // pl
+    {"Basjkiers", AliasTier::Exonym, 23}, // nl
+    {"башкирська", AliasTier::Exonym, 24}, // uk
+    {"باشقیری", AliasTier::Exonym, 25}, // fa
+    {"باشکیر", AliasTier::Exonym, 26}, // ur
+    {"בשקירית", AliasTier::Exonym, 27}, // he
+    {"baškirština", AliasTier::Exonym, 28}, // cs
+    {"basjkiriska", AliasTier::Exonym, 30}, // sv
+    {"Μπασκίρ", AliasTier::Exonym, 31}, // el
+    {"bașkiră", AliasTier::Exonym, 32}, // ro
+    {"baškiiri", AliasTier::Exonym, 34}, // fi
+    {"basjkirsk", AliasTier::Exonym, 35}, // no
+    {"ဘက်ရှ်ကာ", AliasTier::Exonym, 36}, // my
+    {"બશ્કીર", AliasTier::Exonym, 37}, // gu
+    {"బాష్కిర్", AliasTier::Exonym, 38}, // te
+    {"बष्किर", AliasTier::Exonym, 39}, // mr
+    {"பஷ்கிர்", AliasTier::Exonym, 40}, // ta
+    {"башқұрт тілі", AliasTier::Exonym, 42}, // kk
+    {"باشقىرتچە", AliasTier::Exonym, 44}, // ug
+    {"巴什客爾文", AliasTier::Exonym, 45}, // yue
+    {"baškirski", AliasTier::Exonym, 46}, // bs
+    {"башкирски", AliasTier::Exonym, 47}, // sr
+    {"baškirščina", AliasTier::Exonym, 49}, // sl
+    {"baškirčina", AliasTier::Exonym, 50}, // sk
+    {"baškirų", AliasTier::Exonym, 52}, // lt
+    {"baixkir", AliasTier::Exonym, 56}, // ca
+    {"bashkirisht", AliasTier::Exonym, 58}, // sq
+    {"Bashcorteg", AliasTier::Exonym, 60}, // cy
+    {"Baiscíris", AliasTier::Exonym, 61}, // ga
+    {"baxkirera", AliasTier::Exonym, 62}, // eu
+    {"baxkir", AliasTier::Exonym, 63}, // gl
+    {"Kibashkiri", AliasTier::Exonym, 64}, // sw
+    {"boshqird", AliasTier::Exonym, 66}, // uz
+    {"başqırd", AliasTier::Exonym, 67}, // az
+    {"башкірская", AliasTier::Exonym, 68}, // be
+    {"башкырча", AliasTier::Exonym, 69}, // ky
+    {"бошқирдӣ", AliasTier::Exonym, 70}, // tg
+    {"բաշկիրերեն", AliasTier::Exonym, 72}, // hy
+    {"ბაშკირული", AliasTier::Exonym, 73}, // ka
+    {"බාෂ්කිර්", AliasTier::Exonym, 74}, // si
+    {"ബഷ്ഖിർ", AliasTier::Exonym, 75}, // ml
+    {"ಬಶ್ಕಿರ್", AliasTier::Exonym, 76}, // kn
+    {"ਬਸ਼ਕੀਰ", AliasTier::Exonym, 77}, // pa
+    {"ବାଶକିର୍", AliasTier::Exonym, 78}, // or
+    {"ባስኪርኛ", AliasTier::Exonym, 79}, // am
+    {"ባሽኪር", AliasTier::Exonym, 80}, // ti
+    {"باشکير", AliasTier::Exonym, 81}, // ps
+    {"ڪينيڊا", AliasTier::Exonym, 82}, // sd
+    {"बास्किर", AliasTier::Exonym, 83}, // ne
+    {"বাছখিৰ", AliasTier::Exonym, 84}, // as
+    {"बशकीर", AliasTier::Exonym, 87}, // mai
+    {"cyrillic", AliasTier::Script, kAliasNoLocale},
+    {"кириллица", AliasTier::Script, kAliasNoLocale},
+    // ---- JV (Javanese) ----
+    {"JV", AliasTier::Code, kAliasNoLocale},
+    {"Basa Jawa", AliasTier::Native, kAliasNoLocale},
+    {"Javanese", AliasTier::English, kAliasNoLocale},
+    {"자바어", AliasTier::Exonym, 0}, // ko
+    {"Tiếng Java", AliasTier::Exonym, 2}, // vi
+    {"爪哇语", AliasTier::Exonym, 3}, // zh
+    {"爪哇文", AliasTier::Exonym, 4}, // zh-Hant
+    {"ジャワ語", AliasTier::Exonym, 5}, // ja
+    {"javanés", AliasTier::Exonym, 6}, // es
+    {"javanais", AliasTier::Exonym, 7}, // fr
+    {"Javanisch", AliasTier::Exonym, 8}, // de
+    {"яванский", AliasTier::Exonym, 9}, // ru
+    {"ชวา", AliasTier::Exonym, 10}, // th
+    {"الجاوية", AliasTier::Exonym, 11}, // ar
+    {"giavanese", AliasTier::Exonym, 13}, // it
+    {"Jawa", AliasTier::Exonym, 14}, // id
+    {"ជ្វា", AliasTier::Exonym, 17}, // km
+    {"ຈາແວນີສ", AliasTier::Exonym, 18}, // lo
+    {"जावानीज़", AliasTier::Exonym, 19}, // hi
+    {"জাভানিজ", AliasTier::Exonym, 20}, // bn
+    {"Cava dili", AliasTier::Exonym, 21}, // tr
+    {"jawajski", AliasTier::Exonym, 22}, // pl
+    {"Javaans", AliasTier::Exonym, 23}, // nl
+    {"яванська", AliasTier::Exonym, 24}, // uk
+    {"جاوه‌ای", AliasTier::Exonym, 25}, // fa
+    {"جاوی", AliasTier::Exonym, 26}, // ur
+    {"יאוואית", AliasTier::Exonym, 27}, // he
+    {"javánština", AliasTier::Exonym, 28}, // cs
+    {"jávai", AliasTier::Exonym, 29}, // hu
+    {"javanesiska", AliasTier::Exonym, 30}, // sv
+    {"Ιαβανικά", AliasTier::Exonym, 31}, // el
+    {"javaneză", AliasTier::Exonym, 32}, // ro
+    {"javanesisk", AliasTier::Exonym, 33}, // da
+    {"jaava", AliasTier::Exonym, 34}, // fi
+    {"ဂျာဗား", AliasTier::Exonym, 36}, // my
+    {"જાવાનીસ", AliasTier::Exonym, 37}, // gu
+    {"జావనీస్", AliasTier::Exonym, 38}, // te
+    {"जावानीज", AliasTier::Exonym, 39}, // mr
+    {"ஜாவனீஸ்", AliasTier::Exonym, 40}, // ta
+    {"ява тілі", AliasTier::Exonym, 42}, // kk
+    {"ява", AliasTier::Exonym, 43}, // mn
+    {"ياۋاچە", AliasTier::Exonym, 44}, // ug
+    {"javanski", AliasTier::Exonym, 46}, // bs
+    {"javanščina", AliasTier::Exonym, 49}, // sl
+    {"jávčina", AliasTier::Exonym, 50}, // sk
+    {"javiečių", AliasTier::Exonym, 52}, // lt
+    {"javiešu", AliasTier::Exonym, 53}, // lv
+    {"javanisht", AliasTier::Exonym, 58}, // sq
+    {"Jafanaeg", AliasTier::Exonym, 60}, // cy
+    {"Iáivis", AliasTier::Exonym, 61}, // ga
+    {"javera", AliasTier::Exonym, 62}, // eu
+    {"xavanés", AliasTier::Exonym, 63}, // gl
+    {"Kijava", AliasTier::Exonym, 64}, // sw
+    {"yavan", AliasTier::Exonym, 66}, // uz
+    {"yava", AliasTier::Exonym, 67}, // az
+    {"яванская", AliasTier::Exonym, 68}, // be
+    {"жаванизче", AliasTier::Exonym, 69}, // ky
+    {"ճավայերեն", AliasTier::Exonym, 72}, // hy
+    {"იავური", AliasTier::Exonym, 73}, // ka
+    {"ජාවා", AliasTier::Exonym, 74}, // si
+    {"ജാവനീസ്", AliasTier::Exonym, 75}, // ml
+    {"ಜಾವಾನೀಸ್", AliasTier::Exonym, 76}, // kn
+    {"ਜਾਵਾਨੀਜ਼", AliasTier::Exonym, 77}, // pa
+    {"ଜାଭାନିଜ୍‌", AliasTier::Exonym, 78}, // or
+    {"ጃቫኛ", AliasTier::Exonym, 79}, // am
+    {"ጃቫንኛ", AliasTier::Exonym, 80}, // ti
+    {"جاوايي", AliasTier::Exonym, 81}, // ps
+    {"جاونيز", AliasTier::Exonym, 82}, // sd
+    {"जाभानी", AliasTier::Exonym, 83}, // ne
+    {"জাভানী", AliasTier::Exonym, 84}, // as
+    {"ཇཱ་བ་ནིས་ཁ", AliasTier::Exonym, 85}, // dz
+    {"जावानी", AliasTier::Exonym, 87}, // mai
+    // ---- SU (Sundanese) ----
+    {"SU", AliasTier::Code, kAliasNoLocale},
+    {"Basa Sunda", AliasTier::Native, kAliasNoLocale},
+    {"Sundanese", AliasTier::English, kAliasNoLocale},
+    {"순다어", AliasTier::Exonym, 0}, // ko
+    {"Tiếng Sunda", AliasTier::Exonym, 2}, // vi
+    {"巽他语", AliasTier::Exonym, 3}, // zh
+    {"巽他文", AliasTier::Exonym, 4}, // zh-Hant
+    {"スンダ語", AliasTier::Exonym, 5}, // ja
+    {"sundanés", AliasTier::Exonym, 6}, // es
+    {"soundanais", AliasTier::Exonym, 7}, // fr
+    {"Sundanesisch", AliasTier::Exonym, 8}, // de
+    {"сунданский", AliasTier::Exonym, 9}, // ru
+    {"ซุนดา", AliasTier::Exonym, 10}, // th
+    {"السوندانية", AliasTier::Exonym, 11}, // ar
+    {"Sunda", AliasTier::Exonym, 14}, // id
+    {"ស៊ូដង់", AliasTier::Exonym, 17}, // km
+    {"ຊຸນແດນນີສ", AliasTier::Exonym, 18}, // lo
+    {"सुंडानी", AliasTier::Exonym, 19}, // hi
+    {"সুদানী", AliasTier::Exonym, 20}, // bn
+    {"Sunda dili", AliasTier::Exonym, 21}, // tr
+    {"sundajski", AliasTier::Exonym, 22}, // pl
+    {"Soendanees", AliasTier::Exonym, 23}, // nl
+    {"сунданська", AliasTier::Exonym, 24}, // uk
+    {"سوندایی", AliasTier::Exonym, 25}, // fa
+    {"سنڈانیز", AliasTier::Exonym, 26}, // ur
+    {"סונדנזית", AliasTier::Exonym, 27}, // he
+    {"sundština", AliasTier::Exonym, 28}, // cs
+    {"szundanéz", AliasTier::Exonym, 29}, // hu
+    {"sundanesiska", AliasTier::Exonym, 30}, // sv
+    {"Σουνδανικά", AliasTier::Exonym, 31}, // el
+    {"sundaneză", AliasTier::Exonym, 32}, // ro
+    {"sundanesisk", AliasTier::Exonym, 33}, // da
+    {"ဆူဒန်", AliasTier::Exonym, 36}, // my
+    {"સંડેનીઝ", AliasTier::Exonym, 37}, // gu
+    {"సండానీస్", AliasTier::Exonym, 38}, // te
+    {"सुंदानीज", AliasTier::Exonym, 39}, // mr
+    {"சுண்டானீஸ்", AliasTier::Exonym, 40}, // ta
+    {"сундан тілі", AliasTier::Exonym, 42}, // kk
+    {"сундан", AliasTier::Exonym, 43}, // mn
+    {"سۇنداچە", AliasTier::Exonym, 44}, // ug
+    {"sundanski", AliasTier::Exonym, 46}, // bs
+    {"сундски", AliasTier::Exonym, 47}, // sr
+    {"sundanščina", AliasTier::Exonym, 49}, // sl
+    {"sundčina", AliasTier::Exonym, 50}, // sk
+    {"sundų", AliasTier::Exonym, 52}, // lt
+    {"zundu", AliasTier::Exonym, 53}, // lv
+    {"Sundanees", AliasTier::Exonym, 55}, // af
+    {"sondanès", AliasTier::Exonym, 56}, // ca
+    {"sundanisht", AliasTier::Exonym, 58}, // sq
+    {"Swndaneg", AliasTier::Exonym, 60}, // cy
+    {"Sundais", AliasTier::Exonym, 61}, // ga
+    {"sundanera", AliasTier::Exonym, 62}, // eu
+    {"Kisunda", AliasTier::Exonym, 64}, // sw
+    {"сунданча", AliasTier::Exonym, 69}, // ky
+    {"սունդաներեն", AliasTier::Exonym, 72}, // hy
+    {"სუნდური", AliasTier::Exonym, 73}, // ka
+    {"සන්ඩනීසියානු", AliasTier::Exonym, 74}, // si
+    {"സുണ്ടാനീസ്", AliasTier::Exonym, 75}, // ml
+    {"ಸುಂಡಾನೀಸ್", AliasTier::Exonym, 76}, // kn
+    {"ਸੂੰਡਾਨੀ", AliasTier::Exonym, 77}, // pa
+    {"ସୁଦାନୀଜ୍", AliasTier::Exonym, 78}, // or
+    {"ሱዳንኛ", AliasTier::Exonym, 79}, // am
+    {"سوډاني", AliasTier::Exonym, 81}, // ps
+    {"سوڊاني", AliasTier::Exonym, 82}, // sd
+    {"सुडानी", AliasTier::Exonym, 83}, // ne
+    {"ছুণ্ডানীজ", AliasTier::Exonym, 84}, // as
+    {"སཱུན་ད་ནིས་ཁ", AliasTier::Exonym, 85}, // dz
+    {"सुंदनेजे", AliasTier::Exonym, 87}, // mai
+    // ---- CEB (Cebuano) ----
+    {"CEB", AliasTier::Code, kAliasNoLocale},
+    {"Binisaya", AliasTier::Native, kAliasNoLocale},
+    {"Cebuano", AliasTier::English, kAliasNoLocale},
+    {"세부아노어", AliasTier::Exonym, 0}, // ko
+    {"Tiếng Cebuano", AliasTier::Exonym, 2}, // vi
+    {"宿务语", AliasTier::Exonym, 3}, // zh
+    {"宿霧文", AliasTier::Exonym, 4}, // zh-Hant
+    {"セブアノ語", AliasTier::Exonym, 5}, // ja
+    {"себуано", AliasTier::Exonym, 9}, // ru
+    {"เซบู", AliasTier::Exonym, 10}, // th
+    {"السيبيوانية", AliasTier::Exonym, 11}, // ar
+    {"ស៊ីប៊ូអាណូ", AliasTier::Exonym, 17}, // km
+    {"ຊີບູໂນ", AliasTier::Exonym, 18}, // lo
+    {"सिबुआनो", AliasTier::Exonym, 19}, // hi
+    {"চেবুয়ানো", AliasTier::Exonym, 20}, // bn
+    {"Sebuano dili", AliasTier::Exonym, 21}, // tr
+    {"cebuański", AliasTier::Exonym, 22}, // pl
+    {"себуанська", AliasTier::Exonym, 24}, // uk
+    {"سبویی", AliasTier::Exonym, 25}, // fa
+    {"سیبوآنو", AliasTier::Exonym, 26}, // ur
+    {"סבואנו", AliasTier::Exonym, 27}, // he
+    {"cebuánština", AliasTier::Exonym, 28}, // cs
+    {"szebuano", AliasTier::Exonym, 29}, // hu
+    {"Σεμπουάνο", AliasTier::Exonym, 31}, // el
+    {"cebuană", AliasTier::Exonym, 32}, // ro
+    {"စီဗူအာနို", AliasTier::Exonym, 36}, // my
+    {"સિબુઆનો", AliasTier::Exonym, 37}, // gu
+    {"సెబువానో", AliasTier::Exonym, 38}, // te
+    {"செபுவானோ", AliasTier::Exonym, 40}, // ta
+    {"себуано тілі", AliasTier::Exonym, 42}, // kk
+    {"سېبۇچە", AliasTier::Exonym, 44}, // ug
+    {"себуански", AliasTier::Exonym, 47}, // sr
+    {"sebuanščina", AliasTier::Exonym, 49}, // sl
+    {"cebuánčina", AliasTier::Exonym, 50}, // sk
+    {"sebuanų", AliasTier::Exonym, 52}, // lt
+    {"sebu", AliasTier::Exonym, 54}, // et
+    {"cebuà", AliasTier::Exonym, 56}, // ca
+    {"kebúanó", AliasTier::Exonym, 57}, // is
+    {"sebuanisht", AliasTier::Exonym, 58}, // sq
+    {"Seabúáinis", AliasTier::Exonym, 61}, // ga
+    {"cebuanoera", AliasTier::Exonym, 62}, // eu
+    {"Kichebuano", AliasTier::Exonym, 64}, // sw
+    {"sebuan", AliasTier::Exonym, 66}, // uz
+    {"себуана", AliasTier::Exonym, 68}, // be
+    {"себуанча", AliasTier::Exonym, 69}, // ky
+    {"սեբուերեն", AliasTier::Exonym, 72}, // hy
+    {"სებუანო", AliasTier::Exonym, 73}, // ka
+    {"සෙබුඅනො", AliasTier::Exonym, 74}, // si
+    {"സെബുവാനോ", AliasTier::Exonym, 75}, // ml
+    {"ಸೆಬುವಾನೊ", AliasTier::Exonym, 76}, // kn
+    {"ਸੀਬੂਆਨੋ", AliasTier::Exonym, 77}, // pa
+    {"ସୀବୁଆନୋ", AliasTier::Exonym, 78}, // or
+    {"ሴብዋኖ", AliasTier::Exonym, 79}, // am
+    {"ሰብዋኖ", AliasTier::Exonym, 80}, // ti
+    {"سیبوانوي", AliasTier::Exonym, 81}, // ps
+    {"سبوانو", AliasTier::Exonym, 82}, // sd
+    {"सेबुआनो", AliasTier::Exonym, 83}, // ne
+    {"চিবুৱানো", AliasTier::Exonym, 84}, // as
+    {"सेबुयानो", AliasTier::Exonym, 87}, // mai
+    // ---- WAR (Waray) ----
+    {"WAR", AliasTier::Code, kAliasNoLocale},
+    {"Winaray", AliasTier::Native, kAliasNoLocale},
+    {"Waray", AliasTier::English, kAliasNoLocale},
+    {"와라이어", AliasTier::Exonym, 0}, // ko
+    {"Tiếng Waray", AliasTier::Exonym, 2}, // vi
+    {"瓦瑞语", AliasTier::Exonym, 3}, // zh
+    {"瓦瑞文", AliasTier::Exonym, 4}, // zh-Hant
+    {"ワライ語", AliasTier::Exonym, 5}, // ja
+    {"варай", AliasTier::Exonym, 9}, // ru
+    {"วาเรย์", AliasTier::Exonym, 10}, // th
+    {"الواراي", AliasTier::Exonym, 11}, // ar
+    {"Warai", AliasTier::Exonym, 14}, // id
+    {"វ៉ារេយ", AliasTier::Exonym, 17}, // km
+    {"ວາເລ", AliasTier::Exonym, 18}, // lo
+    {"वारै", AliasTier::Exonym, 19}, // hi
+    {"ওয়ারে", AliasTier::Exonym, 20}, // bn
+    {"Varay", AliasTier::Exonym, 21}, // tr
+    {"waraj", AliasTier::Exonym, 22}, // pl
+    {"وارایی", AliasTier::Exonym, 25}, // fa
+    {"وارے", AliasTier::Exonym, 26}, // ur
+    {"ווראי", AliasTier::Exonym, 27}, // he
+    {"warajština", AliasTier::Exonym, 28}, // cs
+    {"varaó", AliasTier::Exonym, 29}, // hu
+    {"Γουάραϊ", AliasTier::Exonym, 31}, // el
+    {"waray-waray", AliasTier::Exonym, 35}, // no
+    {"ဝါရေး", AliasTier::Exonym, 36}, // my
+    {"વારેય", AliasTier::Exonym, 37}, // gu
+    {"వారే", AliasTier::Exonym, 38}, // te
+    {"वारे", AliasTier::Exonym, 39}, // mr
+    {"வாரே", AliasTier::Exonym, 40}, // ta
+    {"варай тілі", AliasTier::Exonym, 42}, // kk
+    {"ۋارايچە", AliasTier::Exonym, 44}, // ug
+    {"varej", AliasTier::Exonym, 46}, // bs
+    {"варајски", AliasTier::Exonym, 47}, // sr
+    {"varajščina", AliasTier::Exonym, 49}, // sl
+    {"varai", AliasTier::Exonym, 52}, // lt
+    {"varaju", AliasTier::Exonym, 53}, // lv
+    {"uarajisht", AliasTier::Exonym, 58}, // sq
+    {"Winarayeg", AliasTier::Exonym, 60}, // cy
+    {"Uairéis", AliasTier::Exonym, 61}, // ga
+    {"warayera", AliasTier::Exonym, 62}, // eu
+    {"Kiwaray", AliasTier::Exonym, 64}, // sw
+    {"варайча", AliasTier::Exonym, 69}, // ky
+    {"varaja", AliasTier::Exonym, 71}, // eo
+    {"վարայերեն", AliasTier::Exonym, 72}, // hy
+    {"ვარაი", AliasTier::Exonym, 73}, // ka
+    {"වොරෙය්", AliasTier::Exonym, 74}, // si
+    {"വാരേയ്", AliasTier::Exonym, 75}, // ml
+    {"ವರಾಯ್", AliasTier::Exonym, 76}, // kn
+    {"ਵੈਰੇ", AliasTier::Exonym, 77}, // pa
+    {"ୱାରୈ", AliasTier::Exonym, 78}, // or
+    {"ዋራይ", AliasTier::Exonym, 79}, // am
+    {"وارۍ", AliasTier::Exonym, 81}, // ps
+    {"واري", AliasTier::Exonym, 82}, // sd
+    {"ৱাৰে", AliasTier::Exonym, 84}, // as
+    {"बरय", AliasTier::Exonym, 87}, // mai
+    // ---- SO (Somali) ----
+    {"SO", AliasTier::Code, kAliasNoLocale},
+    {"Soomaali", AliasTier::Native, kAliasNoLocale},
+    {"Somali", AliasTier::English, kAliasNoLocale},
+    {"소말리아어", AliasTier::Exonym, 0}, // ko
+    {"Tiếng Somali", AliasTier::Exonym, 2}, // vi
+    {"索马里语", AliasTier::Exonym, 3}, // zh
+    {"索馬利文", AliasTier::Exonym, 4}, // zh-Hant
+    {"ソマリ語", AliasTier::Exonym, 5}, // ja
+    {"โซมาลี", AliasTier::Exonym, 10}, // th
+    {"الصومالية", AliasTier::Exonym, 11}, // ar
+    {"somalo", AliasTier::Exonym, 13}, // it
+    {"Somalia", AliasTier::Exonym, 14}, // id
+    {"សូម៉ាលី", AliasTier::Exonym, 17}, // km
+    {"ໂຊມາລີ", AliasTier::Exonym, 18}, // lo
+    {"सोमाली", AliasTier::Exonym, 19}, // hi
+    {"সোমালি", AliasTier::Exonym, 20}, // bn
+    {"Somalice", AliasTier::Exonym, 21}, // tr
+    {"somalijski", AliasTier::Exonym, 22}, // pl
+    {"Somalisch", AliasTier::Exonym, 23}, // nl
+    {"سومالیایی", AliasTier::Exonym, 25}, // fa
+    {"صومالی", AliasTier::Exonym, 26}, // ur
+    {"סומלית", AliasTier::Exonym, 27}, // he
+    {"somálština", AliasTier::Exonym, 28}, // cs
+    {"szomáli", AliasTier::Exonym, 29}, // hu
+    {"somaliska", AliasTier::Exonym, 30}, // sv
+    {"Σομαλικά", AliasTier::Exonym, 31}, // el
+    {"somaleză", AliasTier::Exonym, 32}, // ro
+    {"ဆိုမာလီ", AliasTier::Exonym, 36}, // my
+    {"સોમાલી", AliasTier::Exonym, 37}, // gu
+    {"సోమాలి", AliasTier::Exonym, 38}, // te
+    {"சோமாலி", AliasTier::Exonym, 40}, // ta
+    {"сомали тілі", AliasTier::Exonym, 42}, // kk
+    {"سومالىچە", AliasTier::Exonym, 44}, // ug
+    {"somalski", AliasTier::Exonym, 46}, // bs
+    {"somalščina", AliasTier::Exonym, 49}, // sl
+    {"somálčina", AliasTier::Exonym, 50}, // sk
+    {"somaliečių", AliasTier::Exonym, 52}, // lt
+    {"somāļu", AliasTier::Exonym, 53}, // lv
+    {"somaali", AliasTier::Exonym, 54}, // et
+    {"Somalies", AliasTier::Exonym, 55}, // af
+    {"sómalska", AliasTier::Exonym, 57}, // is
+    {"somalisht", AliasTier::Exonym, 58}, // sq
+    {"сомалиски", AliasTier::Exonym, 59}, // mk
+    {"Somaleg", AliasTier::Exonym, 60}, // cy
+    {"Somáilis", AliasTier::Exonym, 61}, // ga
+    {"somaliera", AliasTier::Exonym, 62}, // eu
+    {"Kisomali", AliasTier::Exonym, 64}, // sw
+    {"somalicha", AliasTier::Exonym, 66}, // uz
+    {"самалі", AliasTier::Exonym, 68}, // be
+    {"сомаличе", AliasTier::Exonym, 69}, // ky
+    {"somala", AliasTier::Exonym, 71}, // eo
+    {"սոմալիերեն", AliasTier::Exonym, 72}, // hy
+    {"სომალიური", AliasTier::Exonym, 73}, // ka
+    {"සෝමාලි", AliasTier::Exonym, 74}, // si
+    {"സോമാലി", AliasTier::Exonym, 75}, // ml
+    {"ಸೊಮಾಲಿ", AliasTier::Exonym, 76}, // kn
+    {"ਸੋਮਾਲੀ", AliasTier::Exonym, 77}, // pa
+    {"ସୋମାଲିଆ", AliasTier::Exonym, 78}, // or
+    {"ሱማልኛ", AliasTier::Exonym, 79}, // am
+    {"ሶማሊ", AliasTier::Exonym, 80}, // ti
+    {"سومالي", AliasTier::Exonym, 81}, // ps
+    {"ছোমালি", AliasTier::Exonym, 84}, // as
+    {"སོ་མ་ལི་ཁ", AliasTier::Exonym, 85}, // dz
+    // ---- MG (Malagasy) ----
+    {"MG", AliasTier::Code, kAliasNoLocale},
+    {"Malagasy", AliasTier::Native, kAliasNoLocale},
+    {"말라가시어", AliasTier::Exonym, 0}, // ko
+    {"Tiếng Malagasy", AliasTier::Exonym, 2}, // vi
+    {"马拉加斯语", AliasTier::Exonym, 3}, // zh
+    {"馬達加斯加文", AliasTier::Exonym, 4}, // zh-Hant
+    {"マダガスカル語", AliasTier::Exonym, 5}, // ja
+    {"malgache", AliasTier::Exonym, 6}, // es
+    {"малагасийский", AliasTier::Exonym, 9}, // ru
+    {"มาลากาซี", AliasTier::Exonym, 10}, // th
+    {"الملغاشي", AliasTier::Exonym, 11}, // ar
+    {"malgaxe", AliasTier::Exonym, 12}, // pt
+    {"malgascio", AliasTier::Exonym, 13}, // it
+    {"Malagasi", AliasTier::Exonym, 14}, // id
+    {"ម៉ាឡាហ្គាស៊ី", AliasTier::Exonym, 17}, // km
+    {"ມາລາກາສຊີ", AliasTier::Exonym, 18}, // lo
+    {"मालागासी", AliasTier::Exonym, 19}, // hi
+    {"মালাগাসি", AliasTier::Exonym, 20}, // bn
+    {"Malgaşça", AliasTier::Exonym, 21}, // tr
+    {"malgaski", AliasTier::Exonym, 22}, // pl
+    {"Malagassisch", AliasTier::Exonym, 23}, // nl
+    {"малагасійська", AliasTier::Exonym, 24}, // uk
+    {"مالاگاسی", AliasTier::Exonym, 25}, // fa
+    {"ملاگاسی", AliasTier::Exonym, 26}, // ur
+    {"מלגשית", AliasTier::Exonym, 27}, // he
+    {"malgaština", AliasTier::Exonym, 28}, // cs
+    {"malgas", AliasTier::Exonym, 29}, // hu
+    {"malagassiska", AliasTier::Exonym, 30}, // sv
+    {"Μαλγασικά", AliasTier::Exonym, 31}, // el
+    {"malgașă", AliasTier::Exonym, 32}, // ro
+    {"malagassisk", AliasTier::Exonym, 33}, // da
+    {"malagassi", AliasTier::Exonym, 34}, // fi
+    {"gassisk", AliasTier::Exonym, 35}, // no
+    {"မာလဂက်စီ", AliasTier::Exonym, 36}, // my
+    {"મલાગસી", AliasTier::Exonym, 37}, // gu
+    {"మలగాసి", AliasTier::Exonym, 38}, // te
+    {"मलागसी", AliasTier::Exonym, 39}, // mr
+    {"மலகாஸி", AliasTier::Exonym, 40}, // ta
+    {"малагаси тілі", AliasTier::Exonym, 42}, // kk
+    {"مالاگاسچە", AliasTier::Exonym, 44}, // ug
+    {"馬拉加什文", AliasTier::Exonym, 45}, // yue
+    {"малгашки", AliasTier::Exonym, 47}, // sr
+    {"malgaščina", AliasTier::Exonym, 49}, // sl
+    {"malagasų", AliasTier::Exonym, 52}, // lt
+    {"Malgassies", AliasTier::Exonym, 55}, // af
+    {"malgaix", AliasTier::Exonym, 56}, // ca
+    {"malagasíska", AliasTier::Exonym, 57}, // is
+    {"madagaskarisht", AliasTier::Exonym, 58}, // sq
+    {"Malagaseg", AliasTier::Exonym, 60}, // cy
+    {"Malagáisis", AliasTier::Exonym, 61}, // ga
+    {"malgaxea", AliasTier::Exonym, 62}, // eu
+    {"Kimalagasi", AliasTier::Exonym, 64}, // sw
+    {"malagasiy", AliasTier::Exonym, 66}, // uz
+    {"malaqas", AliasTier::Exonym, 67}, // az
+    {"малагасійская", AliasTier::Exonym, 68}, // be
+    {"малагасча", AliasTier::Exonym, 69}, // ky
+    {"malagasa", AliasTier::Exonym, 71}, // eo
+    {"մալգաշերեն", AliasTier::Exonym, 72}, // hy
+    {"მალაგასიური", AliasTier::Exonym, 73}, // ka
+    {"මලගාසි", AliasTier::Exonym, 74}, // si
+    {"മലഗാസി", AliasTier::Exonym, 75}, // ml
+    {"ಮಲಗಾಸಿ", AliasTier::Exonym, 76}, // kn
+    {"ਮਾਲਾਗੈਸੀ", AliasTier::Exonym, 77}, // pa
+    {"ମାଲାଗାସୀ", AliasTier::Exonym, 78}, // or
+    {"ማላጋስይ", AliasTier::Exonym, 79}, // am
+    {"ማላጋሲ", AliasTier::Exonym, 80}, // ti
+    {"ملغاسي", AliasTier::Exonym, 81}, // ps
+    {"ملاگاسي", AliasTier::Exonym, 82}, // sd
+    {"मलागासी", AliasTier::Exonym, 83}, // ne
+    {"মালাগাছী", AliasTier::Exonym, 84}, // as
+    {"མ་ལ་ག་སི་ཁ", AliasTier::Exonym, 85}, // dz
+    {"मलगासी", AliasTier::Exonym, 87}, // mai
+    // ---- KU (Kurdish) ----
+    {"KU", AliasTier::Code, kAliasNoLocale},
+    {"Kurdî", AliasTier::Native, kAliasNoLocale},
+    {"Kurdish", AliasTier::English, kAliasNoLocale},
+    {"쿠르드어", AliasTier::Exonym, 0}, // ko
+    {"Tiếng Kurd", AliasTier::Exonym, 2}, // vi
+    {"库尔德语", AliasTier::Exonym, 3}, // zh
+    {"庫德文", AliasTier::Exonym, 4}, // zh-Hant
+    {"クルド語", AliasTier::Exonym, 5}, // ja
+    {"kurdo", AliasTier::Exonym, 6}, // es
+    {"kurde", AliasTier::Exonym, 7}, // fr
+    {"Kurdisch", AliasTier::Exonym, 8}, // de
+    {"курдский", AliasTier::Exonym, 9}, // ru
+    {"เคิร์ด", AliasTier::Exonym, 10}, // th
+    {"الكردية", AliasTier::Exonym, 11}, // ar
+    {"curdo", AliasTier::Exonym, 12}, // pt
+    {"ឃឺដ", AliasTier::Exonym, 17}, // km
+    {"ເຄີດິສ", AliasTier::Exonym, 18}, // lo
+    {"कुर्दिश", AliasTier::Exonym, 19}, // hi
+    {"কুর্দিশ", AliasTier::Exonym, 20}, // bn
+    {"Kürtçe", AliasTier::Exonym, 21}, // tr
+    {"kurdyjski", AliasTier::Exonym, 22}, // pl
+    {"Koerdisch", AliasTier::Exonym, 23}, // nl
+    {"курдська", AliasTier::Exonym, 24}, // uk
+    {"کردی", AliasTier::Exonym, 25}, // fa
+    {"כורדית", AliasTier::Exonym, 27}, // he
+    {"kurdština", AliasTier::Exonym, 28}, // cs
+    {"kurd", AliasTier::Exonym, 29}, // hu
+    {"kurdiska", AliasTier::Exonym, 30}, // sv
+    {"Κουρδικά", AliasTier::Exonym, 31}, // el
+    {"kurdă", AliasTier::Exonym, 32}, // ro
+    {"kurdisk", AliasTier::Exonym, 33}, // da
+    {"ကဒ်", AliasTier::Exonym, 36}, // my
+    {"કુર્દિશ", AliasTier::Exonym, 37}, // gu
+    {"కుర్దిష్", AliasTier::Exonym, 38}, // te
+    {"குர்திஷ்", AliasTier::Exonym, 40}, // ta
+    {"күрд тілі", AliasTier::Exonym, 42}, // kk
+    {"كۇردچە", AliasTier::Exonym, 44}, // ug
+    {"kurdski", AliasTier::Exonym, 46}, // bs
+    {"kurdščina", AliasTier::Exonym, 49}, // sl
+    {"kurdčina", AliasTier::Exonym, 50}, // sk
+    {"кюрдски", AliasTier::Exonym, 51}, // bg
+    {"kurdų", AliasTier::Exonym, 52}, // lt
+    {"Koerdies", AliasTier::Exonym, 55}, // af
+    {"kurdisht", AliasTier::Exonym, 58}, // sq
+    {"Cwrdeg", AliasTier::Exonym, 60}, // cy
+    {"Coirdis", AliasTier::Exonym, 61}, // ga
+    {"kurduera", AliasTier::Exonym, 62}, // eu
+    {"Kikurdi", AliasTier::Exonym, 64}, // sw
+    {"kurdcha", AliasTier::Exonym, 66}, // uz
+    {"курдская", AliasTier::Exonym, 68}, // be
+    {"քրդերեն", AliasTier::Exonym, 72}, // hy
+    {"ქურთული", AliasTier::Exonym, 73}, // ka
+    {"කුර්දි", AliasTier::Exonym, 74}, // si
+    {"കുർദ്ദിഷ്", AliasTier::Exonym, 75}, // ml
+    {"ಕುರ್ದಿಷ್", AliasTier::Exonym, 76}, // kn
+    {"ਕੁਰਦਿਸ਼", AliasTier::Exonym, 77}, // pa
+    {"କୁର୍ଦ୍ଦିଶ୍", AliasTier::Exonym, 78}, // or
+    {"ኩርድሽ", AliasTier::Exonym, 79}, // am
+    {"ኩርዲሽ", AliasTier::Exonym, 80}, // ti
+    {"کردي", AliasTier::Exonym, 81}, // ps
+    {"ڪردي", AliasTier::Exonym, 82}, // sd
+    {"कुर्दी", AliasTier::Exonym, 83}, // ne
+    {"কুৰ্ডিচ", AliasTier::Exonym, 84}, // as
+    {"ཀར་ཌིཤ་ཁ", AliasTier::Exonym, 85}, // dz
+    // ---- CKB (Central Kurdish) ----
+    {"CKB", AliasTier::Code, kAliasNoLocale},
+    {"کوردیی ناوەندی", AliasTier::Native, kAliasNoLocale},
+    {"Central Kurdish", AliasTier::English, kAliasNoLocale},
+    {"소라니 쿠르드어", AliasTier::Exonym, 0}, // ko
+    {"Tiếng Kurd Miền Trung", AliasTier::Exonym, 2}, // vi
+    {"中库尔德语", AliasTier::Exonym, 3}, // zh
+    {"中庫德文", AliasTier::Exonym, 4}, // zh-Hant
+    {"中央クルド語", AliasTier::Exonym, 5}, // ja
+    {"kurdo sorani", AliasTier::Exonym, 6}, // es
+    {"sorani", AliasTier::Exonym, 7}, // fr
+    {"Zentralkurdisch", AliasTier::Exonym, 8}, // de
+    {"центральнокурдский", AliasTier::Exonym, 9}, // ru
+    {"เคิร์ดตอนกลาง", AliasTier::Exonym, 10}, // th
+    {"السورانية الكردية", AliasTier::Exonym, 11}, // ar
+    {"curdo central", AliasTier::Exonym, 12}, // pt
+    {"curdo centrale", AliasTier::Exonym, 13}, // it
+    {"Kurdi Sorani", AliasTier::Exonym, 14}, // id
+    {"Kurdi Tengah", AliasTier::Exonym, 15}, // ms
+    {"ឃើដភាគកណ្តាល", AliasTier::Exonym, 17}, // km
+    {"ໂຊຣານິ ເຄີດິຊ", AliasTier::Exonym, 18}, // lo
+    {"सोरानी कुर्दिश", AliasTier::Exonym, 19}, // hi
+    {"মধ্য কুর্দিশ", AliasTier::Exonym, 20}, // bn
+    {"Orta Kürtçe", AliasTier::Exonym, 21}, // tr
+    {"центральнокурдська", AliasTier::Exonym, 24}, // uk
+    {"کردی مرکزی", AliasTier::Exonym, 25}, // fa
+    {"سینٹرل کردش", AliasTier::Exonym, 26}, // ur
+    {"כורדית סוראנית", AliasTier::Exonym, 27}, // he
+    {"kurdština (sorání)", AliasTier::Exonym, 28}, // cs
+    {"közép-ázsiai kurd", AliasTier::Exonym, 29}, // hu
+    {"centralkurdiska", AliasTier::Exonym, 30}, // sv
+    {"Κεντρικά Κουρδικά", AliasTier::Exonym, 31}, // el
+    {"kurdă centrală", AliasTier::Exonym, 32}, // ro
+    {"sentralkurdisk", AliasTier::Exonym, 35}, // no
+    {"ဗဟိုဒေသသုံး ကဒ်ဘာသာ", AliasTier::Exonym, 36}, // my
+    {"સેન્ટ્રલ કુર્દિશ", AliasTier::Exonym, 37}, // gu
+    {"సెంట్రల్ కర్డిష్", AliasTier::Exonym, 38}, // te
+    {"मध्य कुर्दिश", AliasTier::Exonym, 39}, // mr
+    {"மத்திய குர்திஷ்", AliasTier::Exonym, 40}, // ta
+    {"сорани тілі", AliasTier::Exonym, 42}, // kk
+    {"төв курд", AliasTier::Exonym, 43}, // mn
+    {"مەركىزىي كۇردچە", AliasTier::Exonym, 44}, // ug
+    {"索拉尼庫爾德文", AliasTier::Exonym, 45}, // yue
+    {"centralnokurdski", AliasTier::Exonym, 46}, // bs
+    {"централни курдски", AliasTier::Exonym, 47}, // sr
+    {"soranski kurdski", AliasTier::Exonym, 48}, // hr
+    {"osrednja kurdščina", AliasTier::Exonym, 49}, // sl
+    {"kurdčina (sorání)", AliasTier::Exonym, 50}, // sk
+    {"кюрдски (централен)", AliasTier::Exonym, 51}, // bg
+    {"soranių kurdų", AliasTier::Exonym, 52}, // lt
+    {"centrālkurdu", AliasTier::Exonym, 53}, // lv
+    {"kurd central", AliasTier::Exonym, 56}, // ca
+    {"miðkúrdíska", AliasTier::Exonym, 57}, // is
+    {"kurdishte qendrore", AliasTier::Exonym, 58}, // sq
+    {"Cwrdeg Sorani", AliasTier::Exonym, 60}, // cy
+    {"Coirdis Lárnach", AliasTier::Exonym, 61}, // ga
+    {"erdialdeko kurduera", AliasTier::Exonym, 62}, // eu
+    {"kurdo central", AliasTier::Exonym, 63}, // gl
+    {"Kikurdi cha Sorani", AliasTier::Exonym, 64}, // sw
+    {"sorani-kurd", AliasTier::Exonym, 66}, // uz
+    {"Mərkəzi kürdcə", AliasTier::Exonym, 67}, // az
+    {"цэнтральнакурдская", AliasTier::Exonym, 68}, // be
+    {"борбордук курдча", AliasTier::Exonym, 69}, // ky
+    {"курдии марказӣ", AliasTier::Exonym, 70}, // tg
+    {"kurda centra", AliasTier::Exonym, 71}, // eo
+    {"սորանի քրդերեն", AliasTier::Exonym, 72}, // hy
+    {"ცენტრალური ქურთული", AliasTier::Exonym, 73}, // ka
+    {"සොරානි කුර්දිෂ්", AliasTier::Exonym, 74}, // si
+    {"സെൻട്രൽ കുർദിഷ്", AliasTier::Exonym, 75}, // ml
+    {"ಮಧ್ಯ ಕುರ್ದಿಶ್", AliasTier::Exonym, 76}, // kn
+    {"ਕੇਂਦਰੀ ਕੁਰਦਿਸ਼", AliasTier::Exonym, 77}, // pa
+    {"କେନ୍ଦ୍ରୀୟ କୁରଡିସ୍", AliasTier::Exonym, 78}, // or
+    {"የሶራኒ ኩርድኛ", AliasTier::Exonym, 79}, // am
+    {"ኩርዲሽ ሶራኒ", AliasTier::Exonym, 80}, // ti
+    {"منځنۍ کوردي", AliasTier::Exonym, 81}, // ps
+    {"مرڪزي ڪردش", AliasTier::Exonym, 82}, // sd
+    {"मध्यवर्ती कुर्दिस", AliasTier::Exonym, 83}, // ne
+    {"চেণ্ট্ৰেল কুৰ্ডিচ", AliasTier::Exonym, 84}, // as
+    {"सेंट्रल कुर्दी", AliasTier::Exonym, 87}, // mai
+    {"arabic script", AliasTier::Script, kAliasNoLocale},
+    {"arabic alphabet", AliasTier::Script, kAliasNoLocale},
+    // ---- KK-ARAB (Kazakh (Arabic)) ----
+    {"KK-ARAB", AliasTier::Code, kAliasNoLocale},
+    {"قازاقشا", AliasTier::Native, kAliasNoLocale},
+    {"Kazakh (Arabic)", AliasTier::English, kAliasNoLocale},
+    {"Kazakh", AliasTier::English, 1}, // en
+    {"카자흐어", AliasTier::Exonym, 0}, // ko
+    {"Tiếng Kazakh", AliasTier::Exonym, 2}, // vi
+    {"哈萨克语", AliasTier::Exonym, 3}, // zh
+    {"哈薩克文", AliasTier::Exonym, 4}, // zh-Hant
+    {"カザフ語", AliasTier::Exonym, 5}, // ja
+    {"kazajo", AliasTier::Exonym, 6}, // es
+    {"Kasachisch", AliasTier::Exonym, 8}, // de
+    {"казахский", AliasTier::Exonym, 9}, // ru
+    {"คาซัค", AliasTier::Exonym, 10}, // th
+    {"الكازاخستانية", AliasTier::Exonym, 11}, // ar
+    {"cazaque", AliasTier::Exonym, 12}, // pt
+    {"kazako", AliasTier::Exonym, 13}, // it
+    {"Kazakhstan", AliasTier::Exonym, 15}, // ms
+    {"កាហ្សាក់", AliasTier::Exonym, 17}, // km
+    {"ຄາຊັກ", AliasTier::Exonym, 18}, // lo
+    {"कज़ाख़", AliasTier::Exonym, 19}, // hi
+    {"কাজাখ", AliasTier::Exonym, 20}, // bn
+    {"Kazakça", AliasTier::Exonym, 21}, // tr
+    {"kazachski", AliasTier::Exonym, 22}, // pl
+    {"Kazachs", AliasTier::Exonym, 23}, // nl
+    {"казахська", AliasTier::Exonym, 24}, // uk
+    {"قزاقی", AliasTier::Exonym, 25}, // fa
+    {"قازق", AliasTier::Exonym, 26}, // ur
+    {"קזחית", AliasTier::Exonym, 27}, // he
+    {"kazaština", AliasTier::Exonym, 28}, // cs
+    {"kazah", AliasTier::Exonym, 29}, // hu
+    {"kazakiska", AliasTier::Exonym, 30}, // sv
+    {"Καζακικά", AliasTier::Exonym, 31}, // el
+    {"kazahă", AliasTier::Exonym, 32}, // ro
+    {"kasakhisk", AliasTier::Exonym, 33}, // da
+    {"kazakki", AliasTier::Exonym, 34}, // fi
+    {"ကာဇာချ", AliasTier::Exonym, 36}, // my
+    {"કઝાખ", AliasTier::Exonym, 37}, // gu
+    {"కజఖ్", AliasTier::Exonym, 38}, // te
+    {"कझाक", AliasTier::Exonym, 39}, // mr
+    {"கசாக்", AliasTier::Exonym, 40}, // ta
+    {"қазақ тілі", AliasTier::Exonym, 42}, // kk
+    {"قازاقچە", AliasTier::Exonym, 44}, // ug
+    {"kazaški", AliasTier::Exonym, 46}, // bs
+    {"казашки", AliasTier::Exonym, 47}, // sr
+    {"kazaščina", AliasTier::Exonym, 49}, // sl
+    {"казахски", AliasTier::Exonym, 51}, // bg
+    {"kazachų", AliasTier::Exonym, 52}, // lt
+    {"kazahu", AliasTier::Exonym, 53}, // lv
+    {"kasahhi", AliasTier::Exonym, 54}, // et
+    {"Kazaks", AliasTier::Exonym, 55}, // af
+    {"kasakska", AliasTier::Exonym, 57}, // is
+    {"kazakisht", AliasTier::Exonym, 58}, // sq
+    {"Casacheg", AliasTier::Exonym, 60}, // cy
+    {"Casaicis", AliasTier::Exonym, 61}, // ga
+    {"kazakhera", AliasTier::Exonym, 62}, // eu
+    {"Kikazakh", AliasTier::Exonym, 64}, // sw
+    {"qozoqcha", AliasTier::Exonym, 66}, // uz
+    {"qazax", AliasTier::Exonym, 67}, // az
+    {"казахская", AliasTier::Exonym, 68}, // be
+    {"казакча", AliasTier::Exonym, 69}, // ky
+    {"қазоқӣ", AliasTier::Exonym, 70}, // tg
+    {"ղազախերեն", AliasTier::Exonym, 72}, // hy
+    {"ყაზახური", AliasTier::Exonym, 73}, // ka
+    {"කසාඛ්", AliasTier::Exonym, 74}, // si
+    {"കസാഖ്", AliasTier::Exonym, 75}, // ml
+    {"ಕಝಕ್", AliasTier::Exonym, 76}, // kn
+    {"ਕਜ਼ਾਖ਼", AliasTier::Exonym, 77}, // pa
+    {"କାଜାଖ୍‌", AliasTier::Exonym, 78}, // or
+    {"ካዛክኛ", AliasTier::Exonym, 79}, // am
+    {"ካዛክ", AliasTier::Exonym, 80}, // ti
+    {"काजाख", AliasTier::Exonym, 83}, // ne
+    {"ཀ་ཛགས་ཁ", AliasTier::Exonym, 85}, // dz
+    {"कजाक", AliasTier::Exonym, 87}, // mai
+    {"arabic script", AliasTier::Script, kAliasNoLocale},
+    {"arabic alphabet", AliasTier::Script, kAliasNoLocale},
+    {"arabic kazakh", AliasTier::Script, kAliasNoLocale},
+    // ---- MN-MONG (Mongolian (Traditional)) ----
+    {"MN-MONG", AliasTier::Code, kAliasNoLocale},
+    {"ᠮᠣᠩᠭᠣᠯ", AliasTier::Native, kAliasNoLocale},
+    {"Mongolian (Traditional)", AliasTier::English, kAliasNoLocale},
+    {"Mongolian", AliasTier::English, 1}, // en
+    {"몽골어", AliasTier::Exonym, 0}, // ko
+    {"Tiếng Mông Cổ", AliasTier::Exonym, 2}, // vi
+    {"蒙古语", AliasTier::Exonym, 3}, // zh
+    {"蒙古文", AliasTier::Exonym, 4}, // zh-Hant
+    {"モンゴル語", AliasTier::Exonym, 5}, // ja
+    {"mongol", AliasTier::Exonym, 6}, // es
+    {"Mongolisch", AliasTier::Exonym, 8}, // de
+    {"монгольский", AliasTier::Exonym, 9}, // ru
+    {"มองโกเลีย", AliasTier::Exonym, 10}, // th
+    {"المنغولية", AliasTier::Exonym, 11}, // ar
+    {"mongolo", AliasTier::Exonym, 13}, // it
+    {"Mongolia", AliasTier::Exonym, 14}, // id
+    {"ម៉ុងហ្គោលី", AliasTier::Exonym, 17}, // km
+    {"ມອງໂກເລຍ", AliasTier::Exonym, 18}, // lo
+    {"मंगोलियाई", AliasTier::Exonym, 19}, // hi
+    {"মোঙ্গোলীয়", AliasTier::Exonym, 20}, // bn
+    {"Moğolca", AliasTier::Exonym, 21}, // tr
+    {"mongolski", AliasTier::Exonym, 22}, // pl
+    {"Mongools", AliasTier::Exonym, 23}, // nl
+    {"монгольська", AliasTier::Exonym, 24}, // uk
+    {"مغولی", AliasTier::Exonym, 25}, // fa
+    {"منگولین", AliasTier::Exonym, 26}, // ur
+    {"מונגולית", AliasTier::Exonym, 27}, // he
+    {"mongolština", AliasTier::Exonym, 28}, // cs
+    {"mongoliska", AliasTier::Exonym, 30}, // sv
+    {"Μογγολικά", AliasTier::Exonym, 31}, // el
+    {"mongolă", AliasTier::Exonym, 32}, // ro
+    {"mongolsk", AliasTier::Exonym, 33}, // da
+    {"mongoli", AliasTier::Exonym, 34}, // fi
+    {"မွန်ဂိုလီးယား", AliasTier::Exonym, 36}, // my
+    {"મોંગોલિયન", AliasTier::Exonym, 37}, // gu
+    {"మంగోలియన్", AliasTier::Exonym, 38}, // te
+    {"मंगोलियन", AliasTier::Exonym, 39}, // mr
+    {"மங்கோலியன்", AliasTier::Exonym, 40}, // ta
+    {"моңғол тілі", AliasTier::Exonym, 42}, // kk
+    {"موڭغۇلچە", AliasTier::Exonym, 44}, // ug
+    {"mongolščina", AliasTier::Exonym, 49}, // sl
+    {"mongolčina", AliasTier::Exonym, 50}, // sk
+    {"mongolų", AliasTier::Exonym, 52}, // lt
+    {"mongolisht", AliasTier::Exonym, 58}, // sq
+    {"Mongoleg", AliasTier::Exonym, 60}, // cy
+    {"Mongóilis", AliasTier::Exonym, 61}, // ga
+    {"mongoliera", AliasTier::Exonym, 62}, // eu
+    {"Kimongolia", AliasTier::Exonym, 64}, // sw
+    {"monqol", AliasTier::Exonym, 67}, // az
+    {"мангольская", AliasTier::Exonym, 68}, // be
+    {"монголчо", AliasTier::Exonym, 69}, // ky
+    {"муғулӣ", AliasTier::Exonym, 70}, // tg
+    {"մոնղոլերեն", AliasTier::Exonym, 72}, // hy
+    {"მონღოლური", AliasTier::Exonym, 73}, // ka
+    {"මොංගෝලියානු", AliasTier::Exonym, 74}, // si
+    {"മംഗോളിയൻ", AliasTier::Exonym, 75}, // ml
+    {"ಮಂಗೋಲಿಯನ್", AliasTier::Exonym, 76}, // kn
+    {"ਮੰਗੋਲੀ", AliasTier::Exonym, 77}, // pa
+    {"ମଙ୍ଗୋଲୀୟ", AliasTier::Exonym, 78}, // or
+    {"ሞንጎሊያኛ", AliasTier::Exonym, 79}, // am
+    {"ሞንጎልኛ", AliasTier::Exonym, 80}, // ti
+    {"منګولیایی", AliasTier::Exonym, 81}, // ps
+    {"منگولي", AliasTier::Exonym, 82}, // sd
+    {"मङ्गोलियाली", AliasTier::Exonym, 83}, // ne
+    {"মংগোলীয়", AliasTier::Exonym, 84}, // as
+    {"मोंगोलियाई", AliasTier::Exonym, 87}, // mai
+    {"mongolian script", AliasTier::Script, kAliasNoLocale},
+    {"traditional mongolian script", AliasTier::Script, kAliasNoLocale},
+    {"ᠮᠣᠩᠭᠣᠯ ᠪᠢᠴᠢᠭ", AliasTier::Script, kAliasNoLocale},
 };
 
 constexpr std::size_t kLanguageAliasAtomCount =
@@ -6337,91 +7616,109 @@ const LanguageAliasGroup kLanguageAliasGroups[] = {
     {"KO", 84, 73},
     {"VI", 157, 70},
     {"ZH-CN", 227, 83},
-    {"ZH-TW", 310, 86},
-    {"JA", 396, 80},
-    {"ES", 476, 76},
-    {"FR", 552, 73},
-    {"DE", 625, 72},
-    {"RU", 697, 74},
-    {"TH", 771, 63},
-    {"AR", 834, 63},
-    {"PT", 897, 67},
-    {"IT", 964, 72},
-    {"ID", 1036, 73},
-    {"MS", 1109, 70},
-    {"FIL", 1179, 65},
-    {"KM", 1244, 62},
-    {"LO", 1306, 64},
-    {"HI", 1370, 53},
-    {"BN", 1423, 63},
-    {"TR", 1486, 65},
-    {"PL", 1551, 69},
-    {"NL", 1620, 72},
-    {"UK", 1692, 73},
-    {"FA", 1765, 75},
-    {"UR", 1840, 50},
-    {"HE", 1890, 74},
-    {"CS", 1964, 74},
-    {"HU", 2038, 77},
-    {"SV", 2115, 74},
-    {"EL", 2189, 77},
-    {"RO", 2266, 77},
-    {"DA", 2343, 71},
-    {"FI", 2414, 70},
-    {"NO", 2484, 75},
-    {"MY", 2559, 72},
-    {"GU", 2631, 63},
-    {"TE", 2694, 51},
-    {"MR", 2745, 52},
-    {"TA", 2797, 54},
-    {"BO", 2851, 72},
-    {"KK", 2923, 72},
-    {"MN", 2995, 65},
-    {"UG", 3060, 71},
-    {"YUE", 3131, 69},
-    {"BS", 3200, 72},
-    {"SR", 3272, 73},
-    {"HR", 3345, 73},
-    {"SL", 3418, 71},
-    {"SK", 3489, 69},
-    {"BG", 3558, 71},
-    {"LT", 3629, 75},
-    {"LV", 3704, 77},
-    {"ET", 3781, 72},
-    {"AF", 3853, 55},
-    {"CA", 3908, 69},
-    {"IS", 3977, 72},
-    {"SQ", 4049, 64},
-    {"MK", 4113, 74},
-    {"CY", 4187, 74},
-    {"GA", 4261, 71},
-    {"EU", 4332, 62},
-    {"GL", 4394, 78},
-    {"SW", 4472, 55},
-    {"HT", 4527, 80},
-    {"UZ", 4607, 74},
-    {"AZ", 4681, 78},
-    {"BE", 4759, 77},
-    {"KY", 4836, 75},
-    {"TG", 4911, 74},
-    {"EO", 4985, 40},
-    {"HY", 5025, 77},
-    {"KA", 5102, 73},
-    {"SI", 5175, 70},
-    {"ML", 5245, 57},
-    {"KN", 5302, 55},
-    {"PA", 5357, 65},
-    {"OR", 5422, 57},
-    {"AM", 5479, 69},
-    {"TI", 5548, 56},
-    {"PS", 5604, 62},
-    {"SD", 5666, 54},
-    {"NE", 5720, 67},
-    {"AS", 5787, 66},
-    {"DZ", 5853, 55},
-    {"SA", 5908, 57},
-    {"MAI", 5965, 48},
-    {"GOM", 6013, 53},
+    {"ZH-TW", 310, 87},
+    {"JA", 397, 80},
+    {"ES", 477, 76},
+    {"FR", 553, 73},
+    {"DE", 626, 72},
+    {"RU", 698, 74},
+    {"TH", 772, 63},
+    {"AR", 835, 63},
+    {"PT", 898, 67},
+    {"IT", 965, 72},
+    {"ID", 1037, 73},
+    {"MS", 1110, 70},
+    {"FIL", 1180, 65},
+    {"KM", 1245, 62},
+    {"LO", 1307, 64},
+    {"HI", 1371, 53},
+    {"BN", 1424, 63},
+    {"TR", 1487, 65},
+    {"PL", 1552, 69},
+    {"NL", 1621, 72},
+    {"UK", 1693, 73},
+    {"FA", 1766, 75},
+    {"UR", 1841, 50},
+    {"HE", 1891, 74},
+    {"CS", 1965, 74},
+    {"HU", 2039, 77},
+    {"SV", 2116, 74},
+    {"EL", 2190, 77},
+    {"RO", 2267, 77},
+    {"DA", 2344, 71},
+    {"FI", 2415, 70},
+    {"NO", 2485, 76},
+    {"MY", 2561, 72},
+    {"GU", 2633, 63},
+    {"TE", 2696, 51},
+    {"MR", 2747, 52},
+    {"TA", 2799, 54},
+    {"BO", 2853, 72},
+    {"KK", 2925, 73},
+    {"MN", 2998, 66},
+    {"UG", 3064, 71},
+    {"YUE", 3135, 69},
+    {"BS", 3204, 72},
+    {"SR", 3276, 73},
+    {"HR", 3349, 73},
+    {"SL", 3422, 71},
+    {"SK", 3493, 69},
+    {"BG", 3562, 71},
+    {"LT", 3633, 75},
+    {"LV", 3708, 77},
+    {"ET", 3785, 72},
+    {"AF", 3857, 55},
+    {"CA", 3912, 69},
+    {"IS", 3981, 72},
+    {"SQ", 4053, 64},
+    {"MK", 4117, 74},
+    {"CY", 4191, 74},
+    {"GA", 4265, 71},
+    {"EU", 4336, 62},
+    {"GL", 4398, 78},
+    {"SW", 4476, 55},
+    {"HT", 4531, 80},
+    {"UZ", 4611, 74},
+    {"AZ", 4685, 78},
+    {"BE", 4763, 77},
+    {"KY", 4840, 75},
+    {"TG", 4915, 74},
+    {"EO", 4989, 40},
+    {"HY", 5029, 77},
+    {"KA", 5106, 73},
+    {"SI", 5179, 70},
+    {"ML", 5249, 57},
+    {"KN", 5306, 55},
+    {"PA", 5361, 65},
+    {"OR", 5426, 57},
+    {"AM", 5483, 69},
+    {"TI", 5552, 56},
+    {"PS", 5608, 62},
+    {"SD", 5670, 54},
+    {"NE", 5724, 67},
+    {"AS", 5791, 66},
+    {"DZ", 5857, 55},
+    {"SA", 5912, 57},
+    {"MAI", 5969, 48},
+    {"GOM", 6017, 53},
+    {"NN", 6070, 82},
+    {"GD", 6152, 80},
+    {"LB", 6232, 77},
+    {"MT", 6309, 69},
+    {"YI", 6378, 66},
+    {"TK", 6444, 68},
+    {"TT", 6512, 63},
+    {"BA", 6575, 73},
+    {"JV", 6648, 72},
+    {"SU", 6720, 68},
+    {"CEB", 6788, 59},
+    {"WAR", 6847, 56},
+    {"SO", 6903, 63},
+    {"MG", 6966, 72},
+    {"KU", 7038, 64},
+    {"CKB", 7102, 80},
+    {"KK-ARAB", 7182, 76},
+    {"MN-MONG", 7258, 69},
 };
 
 constexpr std::size_t kLanguageAliasGroupCount =

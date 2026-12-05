@@ -4,6 +4,9 @@
 #include "../diag_logger.hpp" // REQ-047 D3 §C.4: control-creation verification logging
 #include "../i18n.hpp"
 #include "../unicode_utils.hpp"
+#include "settings_hub_window.hpp" // 261203_0001 SP-3b: the SP-3a pure system-prompt
+                                   // helpers (NormalizeSystemPromptUiState /
+                                   // SystemPromptStateFromText / the 4000 UI cap)
 #include "theme.hpp"          // 261128_0001 (core-dialog chrome): active theme tokens
 #include "window_chrome.hpp"  // 261128_0001: shared fail-soft dark dialog chrome
 
@@ -455,6 +458,50 @@ std::wstring FormatOpenAiTemperatureField(float value) {
     return os.str();
 }
 
+// ---- 261203_0001 SP-3b: the per-profile system-prompt form bridges --------
+// The exact shape of the temperature bridges above (header contract): pure,
+// side-effect-free profile <-> form conversions the dialog proc calls and the
+// suite drives directly. The form IS an SP-1 SystemPromptScopeState — the four
+// explicit modes (Inherit/Custom/Empty/Builtin) and the payload ride it
+// unchanged — normalized through SP-3a's NormalizeSystemPromptUiState so both
+// UI surfaces fold identically (Custom+"" -> Empty, payload dropped for every
+// non-Custom mode).
+SystemPromptScopeState SystemPromptFormFromProfile(const OpenAiProfile& profile) {
+    return NormalizeSystemPromptUiState(profile.prompt);
+}
+
+void ApplySystemPromptFormToProfile(OpenAiProfile& profile,
+                                    const SystemPromptScopeState& form) {
+    profile.prompt = NormalizeSystemPromptUiState(form);
+}
+
+// The WM_INITDIALOG seed rule (header contract): the form always describes the
+// entry [저장] will write, so seeding it from the identity match of the
+// on-screen block against the working library is the only rule that cannot
+// destroy a stored pair — an untouched form re-saves the entry's own state,
+// and a fresh endpoint (no match) seeds Inherit, which is exactly what a new
+// entry should carry. A seeded RESOLVED chain value (the request-shape fields
+// main.cpp's ApplyOpenAiSystemPromptBridge derives) is deliberately NOT used:
+// pinning a resolved value into the entry would convert Inherit into an
+// explicit copy and break the profile -> global -> common precedence.
+SystemPromptScopeState SystemPromptFormForActiveBlock(
+    const std::vector<OpenAiProfile>& library, const OpenAiConfig& active) {
+    const std::size_t index = PlanOpenAiProfileUpsert(library, active);
+    if (index < library.size()) {
+        return SystemPromptFormFromProfile(library[index]);
+    }
+    return SystemPromptScopeState{};
+}
+
+// SP-3b: the editor's shared create core (modal entry + headless seam). Defined
+// after the settings entry function so its modal-create literal cannot hijack
+// the B-U4 fold pin's first-occurrence search; declared here so the dialog
+// proc can call it.
+HWND CreateOpenAiProfilePromptEditorImpl(HWND parent, const std::wstring& title,
+                                         const SystemPromptScopeState& seed,
+                                         SystemPromptScopeState* out_state,
+                                         bool* out_applied, bool modeless);
+
 bool PlanOpenAiProfileSave(const std::vector<OpenAiProfile>& library,
                            const OpenAiConfig& candidate, std::string_view name_template,
                            std::vector<OpenAiProfile>& out_library,
@@ -687,6 +734,13 @@ enum : WORD {
     IDC_TEMP_MODE,
     IDC_TEMP_VALUE,
     IDC_TEMP_WARN,
+    // 261203_0001 SP-3b: the per-profile system-prompt strip — a push button
+    // that opens the prompt editor and a static showing the staged mode. The
+    // controls are created AT RUNTIME (the REQ-048 template pin freezes the
+    // 24-item template and its geometry), so their ids live past the pinned
+    // 100..121 template range on purpose (the header constants).
+    IDC_SP_PROMPT_BTN = kOpenAiPromptStripBtnId,
+    IDC_SP_PROMPT_MODE = kOpenAiPromptStripModeId,
 };
 
 // 261121_0001 U-H (contract C4): the by-value payload of the model fetch — the
@@ -822,6 +876,16 @@ struct OpenAiDialogState {
     // WM_INITDIALOG; IDOK writes the re-scoped value back; [설정 삭제] clears
     // it. GUI thread only.
     std::string* consent_origin_channel = nullptr;
+    // 261203_0001 SP-3b: the staged per-profile system-prompt form — the SP-1
+    // pair [저장] writes into the upserted entry (header contract). Seeded at
+    // WM_INITDIALOG from the identity-matched entry, reseeded on a profile
+    // pick, edited through the prompt editor, read back on [저장]. GUI thread
+    // only.
+    SystemPromptScopeState prompt_form;
+    // 261203_0001 SP-3b: true for the headless test instance only — the prompt
+    // button then opens the editor MODELESS (hidden) instead of entering the
+    // nested modal loop, which would block a headless test runner forever.
+    bool test_modeless = false;
 };
 
 std::wstring GetCtrlText(HWND dlg, int id) {
@@ -1213,6 +1277,9 @@ void RefillOpenAiProfileCombo(HWND dlg, OpenAiDialogState* st, std::size_t selec
     ApplyOpenAiProfileDroppedWidth(combo, labels);
 }
 
+// 261203_0001 SP-3b: the strip refresh (defined with the SP-3b block below).
+void SyncOpenAiPromptStrip(HWND dlg, const SystemPromptScopeState& form);
+
 // 261122_0001 B-U4 (design item 9.3): a profile pick refills the form from that
 // profile's cfg. Order matters and is part of the contract:
 //   1. the KEY PAIR is resolved first, because the masked placeholder in the
@@ -1300,6 +1367,11 @@ void ApplyOpenAiProfileSelection(HWND dlg, OpenAiDialogState* st) {
     // 261128_0001 (T14): activation refill carries the profile's persisted
     // temperature pair into the form (the per-profile store T13 built).
     SyncTemperatureControls(dlg, TemperatureFormFromProfile(profile));
+    // 261203_0001 SP-3b: the activation refill carries the profile's OWN
+    // system-prompt pair into the staged form too (the header contract), so a
+    // later [저장] writes back what this entry carries — or the user's edit.
+    st->prompt_form = SystemPromptFormFromProfile(profile);
+    SyncOpenAiPromptStrip(dlg, st->prompt_form);
 }
 
 // V10F BUG-05 (261122_0002 P1-U3): the ONE consent gate every path that sends
@@ -1432,6 +1504,451 @@ bool DoFetchModels(HWND dlg, OpenAiDialogState* st) {
     ::EnableWindow(::GetDlgItem(dlg, IDC_FETCH_BTN), FALSE);
     return true;
 }
+
+// ---- 261203_0001 SP-3b: the per-profile system-prompt strip + editor ------
+// The strip is created AT RUNTIME below the template's action row (the REQ-048
+// byte pin freezes BuildOpenAiTemplate at 24 items / 492x236 DLU, so the shell
+// grows by a fixed strip height and every template row keeps its DLU
+// coordinates). The editor is a native-control dialog — the SP-3a hub editor
+// cannot scope to a profile entry and is outside this unit's file boundary —
+// carrying the identical four modes and the identical 4000 UTF-16-unit cap
+// (SystemPromptStateFromText / kSystemPromptUiCharCap), so both surfaces fold
+// a read-back the same way.
+
+// Defined below (the 261128 chrome block): forward declarations so the editor
+// proc can share the dialog's brush set.
+COLORREF OpenAiGdiColor(UINT32 rgb);
+ui::chrome::DarkDialogBrushes& OpenAiDarkBrushes();
+
+// SP-3b: the delete-confirmation seam (header). Function-static pointer, GUI
+// thread only, nullptr = the production MB_YESNO question.
+OpenAiConfirmFn& OpenAiConfirmFnSlot() {
+    static OpenAiConfirmFn fn = nullptr;
+    return fn;
+}
+
+// 261203_0001 SP-3b: the editor title's trailing name — the picked profile's
+// stored name when one is selected, otherwise the name [저장] would derive
+// from the on-screen endpoint (the picker's own derivation helpers), so the
+// editor always names the entry the form edits.
+std::wstring OpenAiProfilePromptName(HWND dlg, const OpenAiDialogState* st) {
+    HWND combo = ::GetDlgItem(dlg, IDC_PROFILE_COMBO);
+    const LRESULT sel = combo ? ::SendMessageW(combo, CB_GETCURSEL, 0, 0) : CB_ERR;
+    if (sel >= 0 && static_cast<std::size_t>(sel) < st->profiles.size()) {
+        return ToUtf16(st->profiles[static_cast<std::size_t>(sel)].name);
+    }
+    const std::string host = SanitizeOpenAiProfileDisplayText(
+        OpenAiHostAbbrev(ToUtf8(GetCtrlText(dlg, IDC_BASE_URL))));
+    const std::string model =
+        SanitizeOpenAiProfileDisplayText(ToUtf8(GetCtrlText(dlg, IDC_MODEL_COMBO)));
+    const std::string name = MakeOpenAiProfileName(
+        host, model, ToUtf8(I18n::Get(StringId::OpenAiProfileNameTemplate)));
+    return name.empty() ? I18n::Get(StringId::OpenAiProfileLabel) : ToUtf16(name);
+}
+
+// The strip's DLU -> px mapper (the SP-3a PromptMapDluRect posture): fixed DLU
+// coordinates are the house invariant, MapDialogRect is the only conversion.
+RECT OpenAiMapDluRect(HWND dlg, short x, short y, short w, short h) {
+    RECT rc{x, y, static_cast<short>(x + w), static_cast<short>(y + h)};
+    ::MapDialogRect(dlg, &rc);
+    return rc;
+}
+
+// The strip's exact DLU geometry (fixed coordinates; see the header contract).
+constexpr short kSpStripLabelX = 8, kSpStripLabelY = 234, kSpStripLabelW = 114;
+constexpr short kSpStripModeX = 130, kSpStripModeY = 234, kSpStripModeW = 180;
+constexpr short kSpStripBtnX = 314, kSpStripBtnY = 232, kSpStripBtnW = 170;
+constexpr short kSpStripBottomDlu = 254; // shell height WITH the strip
+
+// Grows the shell so the runtime strip fits below the unchanged action row.
+// The window frame grows with the client (SetWindowPos on the outer rect); the
+// template's own cx/cy stay 492x236 (pinned), so every existing DLU coordinate
+// is preserved and only new space is added below.
+void GrowOpenAiDialogForPromptStrip(HWND dlg) {
+    RECT want{0, 0, 492, kSpStripBottomDlu};
+    ::MapDialogRect(dlg, &want);
+    RECT wr{};
+    RECT cr{};
+    if (!::GetWindowRect(dlg, &wr) || !::GetClientRect(dlg, &cr)) return;
+    const int frame_w = (wr.right - wr.left) - (cr.right - cr.left);
+    const int frame_h = (wr.bottom - wr.top) - (cr.bottom - cr.top);
+    ::SetWindowPos(dlg, nullptr, 0, 0, want.right + frame_w, want.bottom + frame_h,
+                   SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+// One writer for the strip's mode read-out (WM_INITDIALOG, the profile-pick
+// refill, and the editor's kOpenAiMsgPromptApplied notification).
+// 261203_0001 SP-3b round3 (F3-02): an Invalid stored prompt is NAMED with the
+// Advanced-tab notice (SettingsSaveFailed) — never labeled Inherit. Both
+// prompt surfaces (this strip and the hub's effective/status rows) describe
+// the one config state identically.
+void SyncOpenAiPromptStrip(HWND dlg, const SystemPromptScopeState& form) {
+    if (HWND mode = ::GetDlgItem(dlg, IDC_SP_PROMPT_MODE)) {
+        StringId id = StringId::SystemPromptModeInherit;
+        switch (form.mode) {
+        case SystemPromptMode::Custom: id = StringId::SystemPromptModeCustom; break;
+        case SystemPromptMode::Empty: id = StringId::SystemPromptModeEmpty; break;
+        case SystemPromptMode::Builtin: id = StringId::SystemPromptModeBuiltin; break;
+        case SystemPromptMode::Invalid: id = StringId::SettingsSaveFailed; break;
+        case SystemPromptMode::Inherit:
+        default: break;
+        }
+        ::SetWindowTextW(mode, I18n::Get(id).c_str());
+    }
+}
+
+// Creates the two strip controls (a mode read-out + the editor button) and
+// grows the shell. Runtime creation joins the DarkMode_Explorer tree walk as
+// long as it runs BEFORE ApplyOpenAiChrome(dlg) in WM_INITDIALOG (the 261128
+// chrome pin: chrome applies LAST). Fixed DLU coordinates, native classes —
+// v6 IME/UIA and the zero-owner-draw invariant are preserved.
+void CreateOpenAiPromptStrip(HWND dlg) {
+    GrowOpenAiDialogForPromptStrip(dlg);
+    HFONT font = reinterpret_cast<HFONT>(::SendMessageW(dlg, WM_GETFONT, 0, 0));
+    const RECT label = OpenAiMapDluRect(dlg, kSpStripLabelX, kSpStripLabelY,
+                                        kSpStripLabelW, 9);
+    HWND title = ::CreateWindowExW(0, L"STATIC",
+                                   I18n::Get(StringId::SystemPromptEditorTitle).c_str(),
+                                   WS_CHILD | WS_VISIBLE, label.left, label.top,
+                                   label.right - label.left, label.bottom - label.top,
+                                   dlg, nullptr, ::GetModuleHandleW(nullptr), nullptr);
+    const RECT mode = OpenAiMapDluRect(dlg, kSpStripModeX, kSpStripModeY,
+                                       kSpStripModeW, 9);
+    // The hMenu slot of a child CreateWindowEx IS the control id, so the mode
+    // read-out carries IDC_SP_PROMPT_MODE (GetDlgItem finds it) and the fixed
+    // row label carries none.
+    HWND mode_static = ::CreateWindowExW(
+        0, L"STATIC", L"", WS_CHILD | WS_VISIBLE, mode.left, mode.top,
+        mode.right - mode.left, mode.bottom - mode.top, dlg,
+        reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_SP_PROMPT_MODE)),
+        ::GetModuleHandleW(nullptr), nullptr);
+    const RECT btn = OpenAiMapDluRect(dlg, kSpStripBtnX, kSpStripBtnY,
+                                      kSpStripBtnW, 13);
+    HWND button = ::CreateWindowExW(0, L"BUTTON",
+                                    I18n::Get(StringId::SystemPromptEditorAction).c_str(),
+                                    WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+                                    btn.left, btn.top, btn.right - btn.left,
+                                    btn.bottom - btn.top, dlg,
+                                    reinterpret_cast<HMENU>(
+                                        static_cast<INT_PTR>(IDC_SP_PROMPT_BTN)),
+                                    ::GetModuleHandleW(nullptr), nullptr);
+    for (HWND ctrl : {title, mode_static, button}) {
+        if (ctrl != nullptr && font != nullptr) {
+            ::SendMessageW(ctrl, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
+        }
+    }
+}
+
+// 261203_0001 SP-3b: the prompt EDITOR's dialog ids live in the header (the
+// kIdPrompt* posture — the suite drives the real controls by id).
+
+struct OpenAiPromptEditorState {
+    SystemPromptScopeState seed;
+    SystemPromptScopeState* out_state = nullptr;
+    bool* out_applied = nullptr;
+    HWND parent = nullptr;
+    HWND hwnd = nullptr;
+    bool modeless = false;
+    bool syncing = false;
+};
+
+// One editor instance at a time (the modal parent allows exactly one, and the
+// test seam closes before it creates), GUI thread only — the g_prompt posture.
+OpenAiPromptEditorState g_sp_ed;
+
+std::wstring SpEditorText() {
+    HWND edit = ::GetDlgItem(g_sp_ed.hwnd, kIdSpEdit);
+    const int count = edit ? ::GetWindowTextLengthW(edit) : 0;
+    std::wstring text(static_cast<std::size_t>(count), L'\0');
+    if (count > 0) {
+        ::GetWindowTextW(edit, text.data(), count + 1);
+    }
+    return text;
+}
+
+void SpEditorSelectMode(HWND dlg, SystemPromptMode mode) {
+    const WORD ids[] = {kIdSpInherit, kIdSpCustom, kIdSpEmpty, kIdSpBuiltin};
+    for (std::size_t i = 0; i < 4; ++i) {
+        ::CheckDlgButton(dlg, ids[i],
+                         static_cast<int>(i) == static_cast<int>(mode) ? BST_CHECKED
+                                                                      : BST_UNCHECKED);
+    }
+}
+
+// 261203_0001 SP-3b round3 (F3-01): the radio read-back reports WHETHER any
+// radio is checked (the hub's PromptReadCurrent has_radio posture). An
+// explicit Inherit click and "no radio at all" are different answers — only
+// the first one means Inherit.
+SystemPromptMode SpEditorReadMode(HWND dlg, bool& has_radio) {
+    const WORD ids[] = {kIdSpInherit, kIdSpCustom, kIdSpEmpty, kIdSpBuiltin};
+    has_radio = false;
+    SystemPromptMode mode = SystemPromptMode::Inherit;
+    for (std::size_t i = 0; i < 4; ++i) {
+        if (::IsDlgButtonChecked(dlg, ids[i]) == BST_CHECKED) {
+            mode = static_cast<SystemPromptMode>(i);
+            has_radio = true;
+        }
+    }
+    return mode;
+}
+
+// 261203_0001 SP-3b round3 (F3-01): the staged mode rule. A no-radio read-back
+// on an Invalid seed stays Invalid (never folded to Inherit); a radio the user
+// clicked is the explicit repair and wins. Invalid is not a radio index —
+// SpEditorSelectMode selects nothing for it.
+SystemPromptMode SpEditorStagedMode(HWND dlg) {
+    bool has_radio = false;
+    const SystemPromptMode mode = SpEditorReadMode(dlg, has_radio);
+    if (!has_radio && g_sp_ed.seed.mode == SystemPromptMode::Invalid) {
+        return SystemPromptMode::Invalid;
+    }
+    return mode;
+}
+
+void SpEditorSetStatus(HWND dlg, std::wstring_view text) {
+    ::SetWindowTextW(::GetDlgItem(dlg, kIdSpStatus), std::wstring(text).c_str());
+}
+
+// The counter/status refresh (SP-3a's PromptReadCurrent posture minus the
+// config-coupled effective line): the read-back runs through the SHARED
+// SystemPromptStateFromText choke, so the mode fold (Custom+"" -> Empty) and
+// the over-cap refusal are identical to the hub editor's. Round3 (F3-01): the
+// read-back uses the staged-mode rule, and an unrepaired Invalid names itself
+// on the status line instead of rendering a silently blank state.
+void SpEditorReadCurrent(HWND dlg) {
+    if (g_sp_ed.syncing) return;
+    const std::wstring text = SpEditorText();
+    const SystemPromptMode mode = SpEditorStagedMode(dlg);
+    ::SetWindowTextW(::GetDlgItem(dlg, kIdSpCounter),
+                     FormatOpenAiProfileLimitNotice(
+                         I18n::Get(StringId::SystemPromptCounter), text.size())
+                         .c_str());
+    ::EnableWindow(::GetDlgItem(dlg, kIdSpEdit), mode == SystemPromptMode::Custom ? TRUE : FALSE);
+    SpEditorSetStatus(dlg, mode == SystemPromptMode::Invalid
+                               ? I18n::Get(StringId::SettingsSaveFailed)
+                               : text.size() > kSystemPromptUiCharCap
+                                     ? I18n::Get(StringId::SystemPromptTooLong)
+                                     : std::wstring());
+}
+
+void SpEditorRefresh(HWND dlg) {
+    if (g_sp_ed.syncing) return;
+    g_sp_ed.syncing = true;
+    SpEditorSelectMode(dlg, g_sp_ed.seed.mode);
+    ::SetWindowTextW(::GetDlgItem(dlg, kIdSpEdit), ToUtf16(g_sp_ed.seed.text).c_str());
+    ::EnableWindow(::GetDlgItem(dlg, kIdSpEdit),
+                   g_sp_ed.seed.mode == SystemPromptMode::Custom ? TRUE : FALSE);
+    ::SetWindowTextW(::GetDlgItem(dlg, kIdSpCounter),
+                     FormatOpenAiProfileLimitNotice(
+                         I18n::Get(StringId::SystemPromptCounter),
+                         ToUtf16(g_sp_ed.seed.text).size())
+                         .c_str());
+    // A stored payload longer than the editor cap is shown as-is (EM_SETLIMITTEXT
+    // gates typing, not seeding) with the SP-3a truncation notice; the apply
+    // gate refuses it until the user shortens the text (never silently
+    // truncated, never silently reset).
+    // Round3 (F3-01): an Invalid seed (its payload was rejected at load, so
+    // the form carries none) names the condition with the Advanced-tab notice
+    // — the cleared-text cap test alone would leave a silently blank state.
+    SpEditorSetStatus(dlg, g_sp_ed.seed.mode == SystemPromptMode::Invalid
+                               ? I18n::Get(StringId::SettingsSaveFailed)
+                               : ToUtf16(g_sp_ed.seed.text).size() > kSystemPromptUiCharCap
+                                     ? I18n::Get(StringId::SystemPromptLoadTruncated)
+                                     : std::wstring());
+    ::RedrawWindow(dlg, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN);
+    g_sp_ed.syncing = false;
+}
+
+void SpEditorClose(HWND dlg, bool applied) {
+    if (applied) {
+        const std::wstring text = SpEditorText();
+        // Round3 (F3-01): the staged-mode rule on the way out too — a no-radio
+        // session on an Invalid seed writes Invalid back (SystemPromptStateFromText
+        // preserves it), never the Inherit fold.
+        const SystemPromptScopeState state = SystemPromptStateFromText(
+            ToUtf8(text), text.size(), SpEditorStagedMode(dlg));
+        if (g_sp_ed.out_state != nullptr) {
+            *g_sp_ed.out_state = NormalizeSystemPromptUiState(state);
+        }
+        if (g_sp_ed.out_applied != nullptr) {
+            *g_sp_ed.out_applied = true;
+        }
+        if (g_sp_ed.parent != nullptr) {
+            ::PostMessageW(g_sp_ed.parent, kOpenAiMsgPromptApplied, 0, 0);
+        }
+    }
+    if (g_sp_ed.modeless) {
+        ::DestroyWindow(dlg);
+    } else {
+        ::EndDialog(dlg, applied ? IDOK : IDCANCEL);
+    }
+}
+
+// The editor's apply gate (SP-3a's PromptApply posture): an over-cap read-back
+// is REFUSED with the honest notice and the dialog stays open — the state
+// never silently truncates or resets a stored prompt.
+// Round3 (F3-01): an unrepaired Invalid staged state is REFUSED the same way
+// (the hub's PromptApply Invalid branch: notice + stay open), so one OK click
+// can neither launder Invalid into Inherit nor lift the SaveToFile refusal.
+// A radio the user clicked (or the hub's Reset) is the explicit repair.
+void SpEditorApply(HWND dlg) {
+    const std::wstring text = SpEditorText();
+    if (text.size() > kSystemPromptUiCharCap) {
+        SpEditorSetStatus(dlg, I18n::Get(StringId::SystemPromptTooLong));
+        return;
+    }
+    if (SpEditorStagedMode(dlg) == SystemPromptMode::Invalid) {
+        SpEditorSetStatus(dlg, I18n::Get(StringId::SettingsSaveFailed));
+        return;
+    }
+    SpEditorClose(dlg, true);
+}
+
+INT_PTR CALLBACK OpenAiProfilePromptEditorProc(HWND dlg, UINT msg, WPARAM wp,
+                                               LPARAM lp) {
+    // 261203_0001 SP-3b: message dispatch is an IF-chain on purpose. The
+    // existing suite extracts several branches from this TU by the FIRST
+    // switch label of the settings dialog's INIT / COMMAND / DESTROY handlers
+    // (REQ-045 init pins, REQ-052 timer pins, R4 F-18 teardown pins, P9c-1b
+    // (v)), and this second dialog must not introduce earlier copies of those
+    // labels — the pins would then walk THIS proc instead of the settings
+    // dialog's. The behavior is identical; only the dispatch syntax differs.
+    if (msg == WM_INITDIALOG) {
+        g_sp_ed = *reinterpret_cast<OpenAiPromptEditorState*>(lp);
+        g_sp_ed.hwnd = dlg;
+        ::SetWindowLongPtrW(dlg, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&g_sp_ed));
+        ::SendMessageW(::GetDlgItem(dlg, kIdSpEdit), EM_SETLIMITTEXT,
+                       kSystemPromptUiCharCap, 0);
+        SpEditorRefresh(dlg);
+        const ui::ThemeTokens& t = ui::GetActiveTheme();
+        OpenAiDarkBrushes().SetColors(OpenAiGdiColor(t.surface_card),
+                                      OpenAiGdiColor(t.surface_elevated),
+                                      OpenAiGdiColor(t.text_primary),
+                                      OpenAiGdiColor(t.text_secondary));
+        ui::chrome::ApplyDialogDarkChrome(dlg, OpenAiGdiColor(t.surface_canvas),
+                                          OpenAiGdiColor(t.border_outer));
+        ui::chrome::ApplyDarkExplorerThemeTree(dlg);
+        return TRUE;
+    }
+    if (msg == WM_COMMAND) {
+        const WORD id = LOWORD(wp);
+        const WORD code = HIWORD(wp);
+        if (id == kIdSpEdit && code == EN_CHANGE) {
+            SpEditorReadCurrent(dlg);
+            return TRUE;
+        }
+        if (code == BN_CLICKED) {
+            if (id >= kIdSpInherit && id <= kIdSpBuiltin) {
+                SpEditorSelectMode(dlg, static_cast<SystemPromptMode>(id - kIdSpInherit));
+                SpEditorReadCurrent(dlg);
+                return TRUE;
+            }
+            if (id == kIdSpOk || id == IDOK) {
+                SpEditorApply(dlg);
+                return TRUE;
+            }
+            if (id == kIdSpCancel || id == IDCANCEL) {
+                SpEditorClose(dlg, false);
+                return TRUE;
+            }
+        }
+        return FALSE;
+    }
+    if (msg == WM_CTLCOLORDLG || msg == WM_CTLCOLORSTATIC || msg == WM_CTLCOLORBTN ||
+        msg == WM_CTLCOLOREDIT || msg == WM_CTLCOLORLISTBOX) {
+        HBRUSH brush = OpenAiDarkBrushes().HandleCtlColor(
+            msg, reinterpret_cast<HDC>(wp), reinterpret_cast<HWND>(lp));
+        if (brush == nullptr) {
+            return FALSE;
+        }
+        return reinterpret_cast<INT_PTR>(brush);
+    }
+    if (msg == WM_PRINT || msg == WM_PRINTCLIENT) {
+        // Message-only render support (the SP-3a posture): fill the face, then
+        // let the children paint into the same DC.
+        HDC dc = reinterpret_cast<HDC>(wp);
+        RECT rc{};
+        ::GetClientRect(dlg, &rc);
+        HBRUSH bg = ::CreateSolidBrush(OpenAiGdiColor(ui::GetActiveTheme().surface_canvas));
+        ::FillRect(dc, &rc, bg);
+        ::DeleteObject(bg);
+        if (msg == WM_PRINT && (lp & PRF_CHILDREN) != 0) {
+            HWND children[32] = {};
+            struct SpChildrenCtx {
+                HWND* out;
+                std::size_t count;
+            } ctx{children, 0};
+            ::EnumChildWindows(
+                dlg,
+                [](HWND child, LPARAM param) -> BOOL {
+                    auto* c = reinterpret_cast<SpChildrenCtx*>(param);
+                    if (c->count < 32) c->out[c->count++] = child;
+                    return TRUE;
+                },
+                reinterpret_cast<LPARAM>(&ctx));
+            for (std::size_t i = ctx.count; i-- > 0;) {
+                if ((::GetWindowLongW(children[i], GWL_STYLE) & WS_VISIBLE) == 0) continue;
+                RECT cr{};
+                ::GetWindowRect(children[i], &cr);
+                ::MapWindowPoints(HWND_DESKTOP, dlg, reinterpret_cast<POINT*>(&cr), 2);
+                POINT old{};
+                ::SetViewportOrgEx(dc, cr.left, cr.top, &old);
+                ::SendMessageW(children[i], WM_PRINT, wp, lp);
+                ::SetViewportOrgEx(dc, old.x, old.y, nullptr);
+            }
+        }
+        return TRUE;
+    }
+    if (msg == WM_DESTROY) {
+        g_sp_ed.hwnd = nullptr;
+        return TRUE;
+    }
+    return FALSE;
+}
+
+// The editor's production template (its own, unpinned): the SP-3a editor's
+// measured row widths for the SAME strings (mode radios 80/90/160/150, text
+// label 100, counter 94 at x=330, 416-wide hint/warning/edit) minus the scope
+// row and the config-coupled effective line this per-profile editor has no
+// use for. 13 items, 432x234 DLU.
+void BuildOpenAiProfilePromptEditorTemplate(TemplateBuilder& tb) {
+    const DWORD LBL = WS_CHILD | WS_VISIBLE;
+    const DWORD BTN = WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON;
+    const DWORD RDO = WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTORADIOBUTTON;
+    const DWORD EDT = WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_BORDER | ES_MULTILINE |
+                      ES_WANTRETURN | ES_AUTOVSCROLL | WS_VSCROLL;
+    const WORD STATIC_CLS = 0x0082;
+    const WORD BTN_CLS = 0x0080;
+    const WORD EDIT_CLS = 0x0081;
+    tb.AddItem(LBL, 8, 10, 70, 10, kIdSpModeLabel, STATIC_CLS,
+               I18n::Get(StringId::SystemPromptModeLabel));
+    tb.AddItem(RDO, 86, 8, 80, 11, kIdSpInherit, BTN_CLS,
+               I18n::Get(StringId::SystemPromptModeInherit));
+    tb.AddItem(RDO, 170, 8, 90, 11, kIdSpCustom, BTN_CLS,
+               I18n::Get(StringId::SystemPromptModeCustom));
+    tb.AddItem(RDO, 264, 8, 160, 11, kIdSpEmpty, BTN_CLS,
+               I18n::Get(StringId::SystemPromptModeEmpty));
+    tb.AddItem(RDO, 86, 23, 150, 11, kIdSpBuiltin, BTN_CLS,
+               I18n::Get(StringId::SystemPromptModeBuiltin));
+    tb.AddItem(LBL, 8, 42, 100, 10, kIdSpTextLabel, STATIC_CLS,
+               I18n::Get(StringId::SystemPromptTextLabel));
+    tb.AddItem(LBL, 330, 42, 94, 10, kIdSpCounter, STATIC_CLS, L"");
+    tb.AddItem(LBL, 8, 58, 416, 14, kIdSpHint, STATIC_CLS,
+               I18n::Get(StringId::SystemPromptPlaceholderHint));
+    tb.AddItem(LBL, 8, 76, 416, 32, kIdSpWarning, STATIC_CLS,
+               I18n::Get(StringId::SystemPromptPlaintextWarning));
+    tb.AddItem(EDT, 8, 112, 416, 62, kIdSpEdit, EDIT_CLS, L"");
+    tb.AddItem(LBL, 8, 180, 416, 24, kIdSpStatus, STATIC_CLS, L"");
+    tb.AddItem(BTN | BS_DEFPUSHBUTTON, 8, 210, 90, 14, kIdSpOk, BTN_CLS,
+               I18n::Get(StringId::DialogOk));
+    tb.AddItem(BTN, 104, 210, 90, 14, kIdSpCancel, BTN_CLS,
+               I18n::Get(StringId::DialogCancel));
+}
+
+// The editor's shared create core lives at namespace scope AFTER the modal
+// entry function (see CreateOpenAiProfilePromptEditorImpl below): its modal
+// create call must not precede the settings entry's own, which the B-U4 fold
+// pin locates by first occurrence.
 
 // ---- 261128_0001 (core-dialog chrome): shared fail-soft dark dialog chrome
 // (window_chrome.hpp). ThemeTokens carry 0xRRGGBB; GDI wants 0xBBGGRR.
@@ -1639,6 +2156,14 @@ INT_PTR CALLBACK OpenAiSettingsProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
                 st->http_consent_origin = OpenAiHttpConsentScope(st->cfg->base_url);
             }
         }
+        // 261203_0001 SP-3b: the per-profile prompt strip (runtime controls,
+        // created BEFORE ApplyOpenAiChrome so they join the dark tree walk)
+        // and the form seed — the entry [저장] would upsert (header contract:
+        // SystemPromptFormForActiveBlock). A pre-SP-1 entry reads Inherit here,
+        // which is the absent-key migration state on screen.
+        st->prompt_form = SystemPromptFormForActiveBlock(st->profiles, *st->cfg);
+        CreateOpenAiPromptStrip(dlg);
+        SyncOpenAiPromptStrip(dlg, st->prompt_form);
         // 261122_0001 B-U4 (design item 9.2): list the working library's
         // display names in the profile picker, with NO selection — the dialog
         // always opens on the active block above, never on a stored profile, so
@@ -2069,6 +2594,12 @@ INT_PTR CALLBACK OpenAiSettingsProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
             // [저장], exactly like base_url/model.
             ApplyTemperatureFormToProfile(updated_library[saved_index],
                                           ReadTemperatureForm(dlg));
+            // 261203_0001 SP-3b: the system-prompt pair rides the same rule —
+            // the staged form is the source of truth on [저장] (header
+            // contract). A form still on Inherit keeps the entry on the
+            // pre-SP-1 shape (the config writer emits the pair only while
+            // non-inherit), so an untouched save is absent-key byte-identical.
+            ApplySystemPromptFormToProfile(updated_library[saved_index], st->prompt_form);
             st->profiles = std::move(updated_library);
             st->profiles_edited = true;
             // Keep the just-saved entry SELECTED: saved_index is the upsert match
@@ -2094,9 +2625,16 @@ INT_PTR CALLBACK OpenAiSettingsProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
             if (sel < 0 || static_cast<std::size_t>(sel) >= st->profiles.size()) {
                 return TRUE;
             }
-            if (::MessageBoxW(dlg, I18n::Get(StringId::OpenAiProfileDeleteConfirm).c_str(),
+            // 261203_0001 SP-3b: the confirmation runs through the seam first
+            // (a headless run auto-answers without a visible box — zero screen
+            // intrusion) and falls back to the production question verbatim.
+            const int confirm_answer =
+                OpenAiConfirmFnSlot() != nullptr
+                    ? (OpenAiConfirmFnSlot()(dlg) ? IDYES : IDNO)
+                    : ::MessageBoxW(dlg, I18n::Get(StringId::OpenAiProfileDeleteConfirm).c_str(),
                               I18n::Get(StringId::OpenAiSettingsTitle).c_str(),
-                              MB_YESNO | MB_ICONWARNING) != IDYES) {
+                              MB_YESNO | MB_ICONWARNING);
+            if (confirm_answer != IDYES) {
                 return TRUE;
             }
             st->profiles.erase(st->profiles.begin() + sel);
@@ -2109,8 +2647,40 @@ INT_PTR CALLBACK OpenAiSettingsProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
                    static_cast<unsigned long>(st->profiles.size()));
             return TRUE;
         }
+        case IDC_SP_PROMPT_BTN: {
+            // 261203_0001 SP-3b: open the per-profile prompt editor on the
+            // staged form (header contract). Production runs the editor MODAL
+            // (the nested DialogBox loop, the MessageBox posture); the headless
+            // test instance opens it MODELESS-hidden instead, because a nested
+            // modal loop would block a headless runner forever. The applied
+            // state writes back into st->prompt_form either way and rides the
+            // [저장] upsert like the temperature pair.
+            const std::wstring title = I18n::Get(StringId::SystemPromptEditorTitle) +
+                                       L" — " + OpenAiProfilePromptName(dlg, st);
+            if (st->test_modeless) {
+                CreateOpenAiProfilePromptEditorImpl(dlg, title, st->prompt_form,
+                                                    &st->prompt_form, nullptr, true);
+            } else {
+                SystemPromptScopeState next = st->prompt_form;
+                if (ShowOpenAiProfilePromptEditor(dlg, title, st->prompt_form, next)) {
+                    st->prompt_form = next;
+                }
+                SyncOpenAiPromptStrip(dlg, st->prompt_form);
+            }
+            return TRUE;
+        }
         }
         return FALSE;
+    case kOpenAiMsgPromptApplied: {
+        // 261203_0001 SP-3b: the modeless prompt editor applied its state into
+        // st->prompt_form — a pure (0, 0) wake-up (the kOpenAiMsgFetchDone
+        // posture: wParam/lParam carry nothing) that only refreshes the
+        // strip's mode read-out.
+        if (st != nullptr) {
+            SyncOpenAiPromptStrip(dlg, st->prompt_form);
+        }
+        return TRUE;
+    }
     case kOpenAiMsgFetchDone: {
         // REQ-052: a fetch worker finished its bounded network call.
         // R1-9 (v0.10.4, CWE-822 fix): lp is IGNORED — it is not read, not
@@ -2645,6 +3215,161 @@ bool ShowOpenAiSettingsDialog(HWND parent, OpenAiConfig& cfg) {
     // only the kSaved outcome reads as true (kDeleted arrives as false, i.e.
     // cancel semantics: engine untouched, no save/switch side effects).
     return ShowOpenAiSettingsDialogEx(parent, cfg) == OpenAiSettingsOutcome::kSaved;
+}
+
+// ---- 261203_0001 SP-3b: exported seams (header contracts) ----------------
+
+// The editor's shared create core (declaration near the form bridges above).
+// The state is COPIED into g_sp_ed at WM_INITDIALOG (the g_prompt posture), so
+// both callers may pass stack addresses that live for the dialog's lifetime.
+// Modal (DialogBox loop) or modeless-hidden — see the header contracts.
+HWND CreateOpenAiProfilePromptEditorImpl(HWND parent, const std::wstring& title,
+                                         const SystemPromptScopeState& seed,
+                                         SystemPromptScopeState* out_state,
+                                         bool* out_applied, bool modeless) {
+    // One editor at a time (the g_prompt posture): a second create — the
+    // headless suite asking for the HWND the prompt button already opened —
+    // returns the live instance instead of stacking dialogs.
+    if (g_sp_ed.hwnd != nullptr && ::IsWindow(g_sp_ed.hwnd)) {
+        return g_sp_ed.hwnd;
+    }
+    OpenAiPromptEditorState st;
+    st.seed = seed;
+    st.out_state = out_state;
+    st.out_applied = out_applied;
+    st.parent = parent;
+    st.modeless = modeless;
+    TemplateBuilder tb;
+    tb.Begin(title, 432, 234, /*itemCount=*/kIdSpEditorItemCount);
+    BuildOpenAiProfilePromptEditorTemplate(tb);
+    if (modeless) {
+        HWND dlg = ::CreateDialogIndirectParamW(::GetModuleHandleW(nullptr), tb.Get(),
+                                                parent, OpenAiProfilePromptEditorProc,
+                                                reinterpret_cast<LPARAM>(&st));
+        if (dlg != nullptr) {
+            ::ShowWindow(dlg, SW_HIDE); // hidden immediately (zero screen intrusion)
+        }
+        return dlg;
+    }
+    return reinterpret_cast<HWND>(static_cast<INT_PTR>(::DialogBoxIndirectParamW(
+        ::GetModuleHandleW(nullptr), tb.Get(), parent, OpenAiProfilePromptEditorProc,
+        reinterpret_cast<LPARAM>(&st))));
+}
+
+bool ShowOpenAiProfilePromptEditor(HWND parent, const std::wstring& title,
+                                   const SystemPromptScopeState& seed,
+                                   SystemPromptScopeState& out_state) {
+    // Modal (the nested DialogBox loop). The impl writes `out_state` only on
+    // [확인], so the caller's reference stays untouched on cancel.
+    const INT_PTR rc = reinterpret_cast<INT_PTR>(CreateOpenAiProfilePromptEditorImpl(
+        parent, title, seed, &out_state, nullptr, /*modeless=*/false));
+    return rc == IDOK;
+}
+
+HWND CreateOpenAiProfilePromptEditorForTest(const std::wstring& title,
+                                            const SystemPromptScopeState& seed,
+                                            SystemPromptScopeState* out_state,
+                                            bool* out_applied, HWND parent) {
+    // Modeless + hidden immediately (the CreateSystemPromptEditorForTest
+    // posture: no owner activation, never shown). Pass a hidden `parent` so a
+    // WS_VISIBLE template style cannot surface the window.
+    return CreateOpenAiProfilePromptEditorImpl(parent, title, seed, out_state, out_applied,
+                                               /*modeless=*/true);
+}
+
+void CloseOpenAiProfilePromptEditorForTest() {
+    if (g_sp_ed.hwnd != nullptr && ::IsWindow(g_sp_ed.hwnd)) {
+        ::DestroyWindow(g_sp_ed.hwnd);
+    }
+    g_sp_ed.hwnd = nullptr;
+}
+
+void SetOpenAiConfirmFnForTest(OpenAiConfirmFn fn) { OpenAiConfirmFnSlot() = fn; }
+
+// The headless dialog instance's state holder (freed by Close). File-static
+// pointers — one test instance at a time, GUI thread only, the modal dialog's
+// single-instance rule mirrored. The fold slots keep the CALLER's fold
+// addresses so Close can hand the staged state out exactly the way the modal
+// return path does.
+OpenAiDialogState*& OpenAiTestStateSlot() {
+    static OpenAiDialogState* state = nullptr;
+    return state;
+}
+
+HWND& OpenAiTestHwndSlot() {
+    static HWND hwnd = nullptr;
+    return hwnd;
+}
+
+OpenAiProfilesFold*& OpenAiTestProfilesFoldSlot() {
+    static OpenAiProfilesFold* fold = nullptr;
+    return fold;
+}
+
+OpenAiDeclaredLanguagesFold*& OpenAiTestDeclFoldSlot() {
+    static OpenAiDeclaredLanguagesFold* fold = nullptr;
+    return fold;
+}
+
+HWND CreateOpenAiSettingsDialogForTest(HWND parent, OpenAiConfig& cfg,
+                                       OpenAiDeclaredLanguagesFold& declaration,
+                                       OpenAiProfilesFold& profiles,
+                                       std::string* http_consent_origin) {
+    CloseOpenAiSettingsDialogForTest();
+    // The exact fold setup of ShowOpenAiSettingsDialogEx (entry contract),
+    // plus the headless flag: the prompt button then opens its editor
+    // MODELESS-hidden instead of entering the nested modal loop.
+    declaration.edited = false;
+    declaration.declared_languages.clear();
+    OpenAiDialogState* st = new OpenAiDialogState{&cfg, false, false};
+    st->consent_origin_channel = http_consent_origin;
+    st->profiles = profiles.profiles;
+    st->test_modeless = true;
+    profiles.edited = false;
+    TemplateBuilder tb;
+    tb.Begin(I18n::Get(StringId::OpenAiSettingsTitle), 492, 236, /*itemCount=*/24);
+    BuildOpenAiTemplate(tb);
+    HWND dlg = ::CreateDialogIndirectParamW(::GetModuleHandleW(nullptr), tb.Get(), parent,
+                                            OpenAiSettingsProc, reinterpret_cast<LPARAM>(st));
+    if (dlg == nullptr) {
+        delete st;
+        return nullptr;
+    }
+    ::ShowWindow(dlg, SW_HIDE); // hidden immediately (zero screen intrusion)
+    OpenAiTestStateSlot() = st;
+    OpenAiTestHwndSlot() = dlg;
+    OpenAiTestProfilesFoldSlot() = &profiles;
+    OpenAiTestDeclFoldSlot() = &declaration;
+    return dlg;
+}
+
+void CloseOpenAiSettingsDialogForTest() {
+    if (OpenAiTestHwndSlot() != nullptr && ::IsWindow(OpenAiTestHwndSlot())) {
+        ::DestroyWindow(OpenAiTestHwndSlot());
+    }
+    OpenAiTestHwndSlot() = nullptr;
+    OpenAiDialogState* st = OpenAiTestStateSlot();
+    OpenAiTestStateSlot() = nullptr;
+    OpenAiProfilesFold* profiles = OpenAiTestProfilesFoldSlot();
+    OpenAiTestProfilesFoldSlot() = nullptr;
+    OpenAiDeclaredLanguagesFold* declaration = OpenAiTestDeclFoldSlot();
+    OpenAiTestDeclFoldSlot() = nullptr;
+    if (st == nullptr) return;
+    // The staged-library hand-out, mirroring the modal return path: what
+    // [저장]/[프로필 삭제] staged rides out through the caller's fold (the
+    // IDOK-saved gate itself is the modal contract, pinned by the pure suite).
+    // Tests read the folds AFTER this call.
+    if (profiles != nullptr) {
+        profiles->edited = st->profiles_edited;
+        if (st->profiles_edited) {
+            profiles->profiles = std::move(st->profiles);
+        }
+    }
+    if (declaration != nullptr) {
+        declaration->edited = st->declaration_edited;
+        declaration->declared_languages = st->declared_out;
+    }
+    delete st;
 }
 
 } // namespace emebalachat

@@ -40,7 +40,8 @@ from the script source on every run:
            in CleanupSharedEngineStore's owned-file list, so the last-app
            uninstall no longer orphans them (session 260930_0003, defect B).
   CHECK 12 261123_0001 engine-choice: the shared-engine replace/keep choice
-           is wired end to end: ENGINE_REVISION is '.r20', the radio page is
+           is wired end to end: ENGINE_REVISION is '.r21' (261203_0001
+           v0.10.12 Hy-MT3 migration bump), the radio page is
            created right after SharedEnginePage, the keep latch global exists
            and is consumed in BOTH owned-slot decision functions (host +
            worker/manifest unit), the downgrade-keep rule marker is present,
@@ -97,10 +98,16 @@ ENGINE_CHOICE_KEYS = (
 # Frozen contracts that must survive any F3-area edit (REQ-043/REQ-045/
 # REQ-047, F1). Values/patterns, not just names, so a silent mutation is
 # caught here as well.
+# 261203_0001 (Hy-MT3 migration): the pinned model anchor rotated from the
+# legacy Hy-MT2 digest to the CANONICAL Hy-MT3 publisher hash; the legacy
+# digest is pinned as its own anchor so the decline path can never silently
+# lose its identity (a declined/failed upgrade keeps verifying Hy-MT2).
 FROZEN = (
     ("AppId GUID", r"AppId=\{\{E3B7A1C4-8D2F-4A6E-9C1B-5F0D3E8A7B2C\}"),
-    ("pinned model SHA-256",
-     r"EXPECTED_MODEL_SHA256 = '5c3fe0b1408a5ceb0143184ef247b11b579c525f4b02b060e6c851bb76fef1a4'"),
+    ("pinned model SHA-256 (canonical Hy-MT3)",
+     r"EXPECTED_MODEL_SHA256 = '03e246991a57d31fe01ac203331e032eabd327ffd0098e570411b811f6119af8'"),
+    ("legacy model SHA-256 (decline-path Hy-MT2, preserved exactly)",
+     r"LEGACY_MODEL_SHA256 = '5c3fe0b1408a5ceb0143184ef247b11b579c525f4b02b060e6c851bb76fef1a4'"),
     ("unins000 fixed name (install-time guard)",
      r"unins000\.exe"),
     ("own-AppId exclusion in the family ARP scan",
@@ -364,11 +371,13 @@ def check_contract(text: str) -> list[str]:
     # the keep latch global, its consumption in BOTH owned-slot decision
     # functions, the downgrade-keep rule, the visibility gate, and the
     # pre-copy read window.
-    if '#define ENGINE_REVISION ".r20"' not in text:
+    if '#define ENGINE_REVISION ".r21"' not in text:
         failures.append(
-            "CHECK 12: ENGINE_REVISION is not '.r20' "
-            "(261123_0001: the b3b8e56 context engine must not reuse the "
-            "ambiguous .r17 stamp)")
+            "CHECK 12: ENGINE_REVISION is not '.r21' "
+            "(261203_0001 v0.10.12 Hy-MT3 migration: the engine binaries are "
+            "rebuilt with the fixed two-model identity table, so the stamp "
+            "must advance per rule A-2 and disambiguate the post-MT3 engine "
+            "from the 0.10.11 .r20 rebuilds)")
     for literal, label in (
         ("SharedEngineChoicePage := CreateInputOptionPage(SharedEnginePage.ID,",
          "the choice page creation site right after SharedEnginePage"),

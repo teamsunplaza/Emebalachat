@@ -13,7 +13,7 @@
 //     own entry; untouched sections are preserved byte-for-byte.
 //
 // CURRENT STATE (shape b, reported in the B-T8 code report): Chat's installer
-// ships NO GGUF [Files] entry — the default MT model (Hy-MT2-1.8B-Q8_0.gguf) is
+// ships NO GGUF [Files] entry — the default MT model (Hy-MT3-1.8B-Q8_0.gguf) is
 // DOWNLOADED at install time into the Common models store, and the installer
 // seeds the registry.json bundled slot through the M7 A-2 atomic merge
 // (WriteRegistryFile). So B-T8 = (1) retrofit the A1 original-user path
@@ -58,16 +58,23 @@ void TestBt8InstallerModelBundling() {
     namespace ehr = emebalachat::engine_host_registry;
 
     // The EXACT canonical Chat bundled item (setup.iss REGISTRY_BUNDLED_ITEM_PREFIX
-    // + MODEL_FILENAME + REGISTRY_BUNDLED_ITEM_SUFFIX), byte-identical to the M7
+    // + MODEL_FILENAME + REGISTRY_BUNDLED_ITEM_SUFFIX + EXPECTED_MODEL_SHA256 +
+    // REGISTRY_BUNDLED_ITEM_SUFFIX_TAIL), byte-identical to the M7
     // A-2 pin constant (both installers converge on the same ggml-translate slot).
+    // 261203_0001 (issue 4 / F2): carries the CONTRACT-C10 identity pair
+    // (bare-integer "size_bytes" + quoted 64-hex "sha256") exactly as the
+    // installer emits it - see the m7 suite for the parser/round-trip pins.
     static const char* kBt8ChatBundledItem =
-        "{\"id\": \"hy-mt2-1.8b-q8\", \"family\": \"ggml-translate\", "
-        "\"files\": [\"Hy-MT2-1.8B-Q8_0.gguf\"], \"capabilities\": "
-        "[\"translate\"], \"origin\": \"bundled\", \"resource\": {\"vram_mb\": "
-        "2400, \"ctx\": 4096, \"max_sessions\": 1, \"residency\": \"ondemand\", "
-        "\"eviction\": \"evict\", \"priority\": 9}, \"profiles\": "
-        "{\"default\": {\"temperature\": 0.0, \"top_p\": 0.6, \"top_k\": 20, "
-        "\"rep_pen\": 1.0, \"prompt_template_ref\": \"hymt2-official\"}}, "
+        "{\"id\": \"hy-mt3-1.8b-q8\", \"family\": \"ggml-translate\", "
+        "\"files\": [\"Hy-MT3-1.8B-Q8_0.gguf\"], \"capabilities\": "
+        "[\"translate\"], \"origin\": \"bundled\", \"size_bytes\": 1908528448, "
+        "\"sha256\": "
+        "\"03e246991a57d31fe01ac203331e032eabd327ffd0098e570411b811f6119af8\", "
+        "\"resource\": {\"vram_mb\": 2400, \"ctx\": 4096, \"max_sessions\": 1, "
+        "\"residency\": \"ondemand\", \"eviction\": \"evict\", \"priority\": 9}, "
+        "\"profiles\": {\"default\": {\"temperature\": 0.0, \"top_p\": 0.6, "
+        "\"top_k\": 20, \"rep_pen\": 1.0, "
+        "\"prompt_template_ref\": \"hymt2-official\"}}, "
         "\"lang_pairs\": [\"*\"]}";
 
     const auto read_src = [](const wchar_t* rel, std::string& out) {
@@ -83,6 +90,20 @@ void TestBt8InstallerModelBundling() {
 
     std::string iss;
     TEST_CHECK(read_src(L"installer\\setup.iss", iss), "pin: setup.iss readable");
+
+    // 261203_0001 (issue 4 / F2): the canonical item is byte-identical to the
+    // M7 A-2 pin constant and carries the exact identity pair.
+    TEST_CHECK(std::string(kBt8ChatBundledItem) == kM7A2BundledItem,
+               "pin (261203_0001): bt8 fixture is byte-identical to the m7 canonical item");
+    {
+        const auto pc0 = ehr::ParseRegistryJson(
+            std::string("{\"schema_version\": 1, \"models\": [") + kBt8ChatBundledItem + "]}");
+        TEST_CHECK(pc0.status == ehr::LoadStatus::Ok && pc0.registry.models.size() == 1 &&
+                       pc0.registry.models[0].size_bytes == 1908528448ull &&
+                       pc0.registry.models[0].sha256 ==
+                           std::string(emebalachat::engine_host::kExpectedModelSha256),
+                   "pin (261203_0001): canonical item parses with the exact size/SHA identity");
+    }
 
     // Banned tokens are assembled at RUNTIME from split pieces (the B-T7
     // runtime-token-assembly idiom): the banned program-data store constant and
@@ -325,10 +346,19 @@ void TestBt8InstallerModelBundling() {
         TEST_CHECK(iss.find("function WriteTextFileAtomic") != std::string::npos,
                    "pin (3): the registry merge uses the atomic tmp+rename writer "
                    "(invariant #3 read-merge-own-entry-tmp-rename)");
-        // The bundled slot is Chat's own (hy-mt2-1.8b-q8); other families'
+        // The bundled slot is Chat's own (hy-mt3-1.8b-q8); other families'
         // entries pass through verbatim (G3 / non-owner guard).
-        TEST_CHECK(iss.find("REGISTRY_BUNDLED_ID = 'hy-mt2-1.8b-q8'") != std::string::npos,
-                   "pin (G3): Chat owns exactly the hy-mt2-1.8b-q8 translate slot");
+        TEST_CHECK(iss.find("REGISTRY_BUNDLED_ID = 'hy-mt3-1.8b-q8'") != std::string::npos,
+                   "pin (G3): Chat owns exactly the hy-mt3-1.8b-q8 translate slot");
+        // 261203_0001 (issue 4 / F2): the bundled item carries the exact
+        // identity pair and reuses EXPECTED_MODEL_SHA256 (no duplicated digest).
+        TEST_CHECK(iss.find("\"size_bytes\": 1908528448, \"sha256\": \"") != std::string::npos,
+                   "pin (261203_0001): bundled item carries bare-integer size_bytes "
+                   "+ quoted sha256 (Registry/101 backfill)");
+        TEST_CHECK(iss.find("REGISTRY_BUNDLED_ITEM_SUFFIX + EXPECTED_MODEL_SHA256 +") !=
+                       std::string::npos,
+                   "pin (261203_0001): WriteRegistryFile splices EXPECTED_MODEL_SHA256 "
+                   "(single source of truth for the digest)");
         TEST_CHECK(iss.find("copied VERBATIM") != std::string::npos ||
                        iss.find("verbatim passthrough") != std::string::npos,
                    "pin (G3): non-owned entries (Listener asr / user models) pass "
@@ -468,17 +498,411 @@ void TestBt8InstallerModelBundling() {
                        "scenario (2): the Listener asr entry survives the Chat merge "
                        "with its id/family/origin untouched (G3 non-owner guard)");
             // Chat gains its bundled translate entry.
-            const ehr::ModelEntry* mt = re.registry.FindModel("hy-mt2-1.8b-q8");
+            const ehr::ModelEntry* mt = re.registry.FindModel("hy-mt3-1.8b-q8");
             TEST_CHECK(mt != nullptr && mt->origin == "bundled" &&
                            mt->files.size() == 1 &&
-                           mt->files[0] == "Hy-MT2-1.8B-Q8_0.gguf",
+                           mt->files[0] == "Hy-MT3-1.8B-Q8_0.gguf",
                        "scenario (1/2): the store gains Chat's bundled mt entry "
                        "(fresh install creates it; install-over-Listener gains it)");
+            // 261203_0001: the identity pair rides along the merged entry.
+            TEST_CHECK(mt != nullptr && mt->size_bytes == 1908528448ull &&
+                           mt->sha256 ==
+                               std::string(emebalachat::engine_host::kExpectedModelSha256),
+                       "scenario (2): the merged mt entry carries the exact "
+                       "size_bytes/sha256 identity (261203_0001)");
         }
         // No torn residue.
         TEST_CHECK(!std::filesystem::exists(stage / L"registry.json.tmp", sec),
                    "scenario (2): no .tmp residue after the atomic merge write");
         std::filesystem::remove_all(stage, sec);
+    }
+
+    // ---- 261203_0001 MT3 installer migration: state-matrix structural pins ---
+    // The full upgrade contract as SOURCE-TEXT pins (the Pascal runtime is the
+    // physical-install domain; the pins keep every state-matrix row wired).
+    // State matrix (architect-pick "single outcome-gated bundled slot"):
+    //   fresh install            -> ConsentPage; accept downloads MT3 through
+    //                               the UNCHANGED flow; registry gains exactly
+    //                               one canonical MT3 bundled row.
+    //   legacy present, MT3 absent -> ModelUpgradePage replaces ConsentPage;
+    //                               REPLACE (index 0) downloads/verifies/places
+    //                               MT3 and migrates the legacy bundled row IN
+    //                               PLACE; the legacy FILE is never deleted.
+    //   upgrade decline/failure  -> no download; the legacy row + file stay
+    //                               BYTE-VERBATIM; config keeps engine_type
+    //                               auto (NO demotion to google); never two
+    //                               bundled translate rows.
+    //   valid MT3 already present -> no page, no duplicate download (F2
+    //                               already-exists path); re-runs re-evaluate.
+    //   silent upgrade           -> documented KEEP default; /MT3REPLACE=1 is
+    //                               the only silent path that downloads.
+    if (!iss.empty()) {
+        // (1) Dual identity constants: canonical MT3 + EXACT legacy MT2 set.
+        TEST_CHECK(iss.find("MODEL_URL = 'https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF/resolve/02969629feae5b30a9c084179517a5de188f8862/Hy-MT3-1.8B-Q8_0.gguf'") !=
+                       std::string::npos,
+                   "pin (MT3/1): the canonical download URL pins the attested revision "
+                   "(a future 'main' re-upload can never break this installer)");
+        TEST_CHECK(iss.find("MODEL_FILENAME = 'Hy-MT3-1.8B-Q8_0.gguf'") != std::string::npos,
+                   "pin (MT3/1): the canonical bundled filename is Hy-MT3-1.8B-Q8_0.gguf");
+        TEST_CHECK(iss.find("EXPECTED_MODEL_SHA256 = '03e246991a57d31fe01ac203331e032eabd327ffd0098e570411b811f6119af8'") !=
+                       std::string::npos,
+                   "pin (MT3/1): the canonical pin is the verified publisher SHA-256 "
+                   "(phase-0: size 1908528448, dual-tool hash, 9/9 translations)");
+        TEST_CHECK(iss.find("MODEL_URL = 'https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF/resolve/main/") ==
+                       std::string::npos,
+                   "pin (MT3/1): the canonical URL NEVER uses the floating /resolve/main/ ref");
+        TEST_CHECK(iss.find("LEGACY_MODEL_URL = 'https://huggingface.co/tencent/Hy-MT2-1.8B-GGUF/resolve/main/Hy-MT2-1.8B-Q8_0.gguf'") !=
+                       std::string::npos &&
+                       iss.find("LEGACY_MODEL_FILENAME = 'Hy-MT2-1.8B-Q8_0.gguf'") !=
+                           std::string::npos &&
+                       iss.find("LEGACY_MODEL_SHA256 = '5c3fe0b1408a5ceb0143184ef247b11b579c525f4b02b060e6c851bb76fef1a4'") !=
+                           std::string::npos,
+                   "pin (MT3/1): the legacy MT2 URL/filename/SHA set is preserved EXACTLY "
+                   "(decline-path contract, engine kModelIdentities[1] mirror)");
+        TEST_CHECK(iss.find("REGISTRY_BUNDLED_ID = 'hy-mt3-1.8b-q8'") != std::string::npos &&
+                       iss.find("REGISTRY_LEGACY_BUNDLED_ID = 'hy-mt2-1.8b-q8'") !=
+                           std::string::npos,
+                   "pin (MT3/1): canonical + legacy bundled ids both live (one owned slot)");
+        TEST_CHECK(iss.find("\"size_bytes\": 1908528448, \"sha256\": \"") != std::string::npos,
+                   "pin (MT3/1): the emitted bundled item carries the MT3 bare-integer size");
+
+        // (2) The upgrade predicate + page: shown ONLY when legacy present and
+        //     MT3 absent; the consent page is hidden then; default KEEP.
+        TEST_CHECK(iss.find("function ModelUpgradeOfferPending(): Boolean;") != std::string::npos &&
+                       iss.find("FileExists(StoreDir + '\\' + LEGACY_MODEL_FILENAME) and") !=
+                           std::string::npos,
+                   "pin (MT3/2): the upgrade predicate probes the original-user store "
+                   "(legacy file present AND canonical MT3 absent)");
+        TEST_CHECK(iss.find("ModelUpgradePage := CreateInputOptionPage(ConsentPage.ID,") !=
+                       std::string::npos,
+                   "pin (MT3/2): the ModelUpgradePage uses the existing option-page pattern "
+                   "(created right after the B-2 ConsentPage)");
+        TEST_CHECK(iss.find("ModelUpgradePage.Add(CustomMessage('ModelUpgradeReplace'));") !=
+                       std::string::npos &&
+                       iss.find("ModelUpgradePage.Add(CustomMessage('ModelUpgradeKeep'));") !=
+                           std::string::npos &&
+                       iss.find("ModelUpgradePage.SelectedValueIndex := 1;") != std::string::npos,
+                   "pin (MT3/2): replace is index 0, keep is index 1 and the PAGE DEFAULT "
+                   "(a visible default never triggers a surprise download)");
+        TEST_CHECK(iss.find("Result := ModelUpgradeOfferPending()\n") != std::string::npos ||
+                       iss.find("else if PageID = ConsentPage.ID then") != std::string::npos,
+                   "pin (MT3/2): ShouldSkipPage swaps Consent/ModelUpgrade (exactly one is shown)");
+        TEST_CHECK(iss.find("Result := not ModelUpgradeOfferPending();") != std::string::npos,
+                   "pin (MT3/2): the upgrade page is hidden whenever no upgrade is pending");
+
+        // (3) The choice latch + silent default + explicit replace flag.
+        TEST_CHECK(iss.find("procedure ReadModelUpgradeChoice();") != std::string::npos &&
+                       iss.find("ReadModelUpgradeChoice();") != std::string::npos,
+                   "pin (MT3/3): the replace/keep choice is latched at ssInstall");
+        TEST_CHECK(iss.find("if ExpandConstant('{param:MT3REPLACE|0}') = '1' then") !=
+                       std::string::npos,
+                   "pin (MT3/3): the documented /MT3REPLACE=1 flag is the explicit silent "
+                   "replace opt-in");
+        const size_t read_up = iss.find("ReadModelUpgradeChoice();");
+        TEST_CHECK(read_up != std::string::npos &&
+                       read_up < iss.find("if CurStep = ssPostInstall"),
+                   "pin (MT3/3): the latch lands in the pre-copy window (before ssPostInstall)");
+        TEST_CHECK(iss.find("silent install - the replace page was never shown; default = KEEP") !=
+                       std::string::npos,
+                   "pin (MT3/3): the SILENT upgrade default is KEEP (documented)");
+
+        // (4) DownloadModel: KEEP exits before any transfer; the migration
+        //     latch fires only after the verified placement.
+        const size_t keep_gate = iss.find("if ModelUpgradeOfferPending() and (not ModelUpgradeAccepted) then");
+        TEST_CHECK(keep_gate != std::string::npos,
+                   "pin (MT3/4): the keep gate exists (decline -> no download at all)");
+        if (keep_gate != std::string::npos) {
+            TEST_CHECK(keep_gate < iss.find("ModelDestPath := ModelDestDir + '\\' + MODEL_FILENAME;"),
+                       "pin (MT3/4): the keep gate runs BEFORE the destination assembly");
+            TEST_CHECK(keep_gate < iss.find("DownloadPage.Add(MODEL_URL, MODEL_FILENAME, EXPECTED_MODEL_SHA256);"),
+                       "pin (MT3/4): the keep gate runs BEFORE any download-page transfer");
+        }
+        TEST_CHECK(iss.find("ModelUpgradeMigrated := True;") != std::string::npos &&
+                       iss.find("if ModelUpgradeOfferPending() then") != std::string::npos,
+                   "pin (MT3/4): the migration latch fires ONLY on a completed placement");
+        const size_t mig_latch = iss.find("ModelUpgradeMigrated := True;");
+        TEST_CHECK(mig_latch != std::string::npos &&
+                       mig_latch > iss.find("RenameFile(ModelTmpPath, ModelDestPath)") &&
+                       mig_latch < iss.find("procedure InstallBundledModelLicense"),
+                   "pin (MT3/4): the latch sits after the atomic rename/copy place step");
+
+        // (5) Outcome-gated registry merge (see the m7 suite for the merge-rule
+        //     pins): migrated -> one canonical row; anything else -> legacy row
+        //     byte-verbatim; kept runs never append/seed an MT3 slot.
+        TEST_CHECK(iss.find("function ModelUpgradeKeptLegacy(): Boolean;") != std::string::npos,
+                   "pin (MT3/5): the kept-legacy outcome helper exists (decline/failure/skip)");
+        TEST_CHECK(iss.find("if ModelSkipped and (not ModelUpgradeKeptLegacy()) then") !=
+                       std::string::npos,
+                   "pin (MT3/5): ModelSkipped on a kept upgrade does NOT demote the config "
+                   "to google (Hy-MT2 keeps working)");
+        TEST_CHECK(iss.find("ModelPath := ModelTargetDir + '\\' + LEGACY_MODEL_FILENAME") !=
+                       std::string::npos,
+                   "pin (MT3/5): the kept-upgrade model_path passthrough names the legacy file");
+        TEST_CHECK(iss.find("upgrade kept the legacy model; the registry carries no bundled row and none is appended.") !=
+                       std::string::npos,
+                   "pin (MT3/5): a kept run never ADDS an MT3 bundled row to a registry "
+                   "that has none (never two bundled translate rows)");
+        TEST_CHECK(iss.find("nothing seeded (no MT3 slot without MT3 bytes)") != std::string::npos,
+                   "pin (MT3/5): the fresh-create path is gated the same way");
+
+        // (6) No silent old-file deletion: the shared-store legacy GGUF is
+        //     never a DeleteFile target anywhere in this installer; the
+        //     per-app legacy cleanup covers BOTH bundled filenames.
+        TEST_CHECK(iss.find("DeleteLegacyModelFile(LegacyDir + '\\' + MODEL_FILENAME);") !=
+                       std::string::npos &&
+                       iss.find("DeleteLegacyModelFile(LegacyDir + '\\' + LEGACY_MODEL_FILENAME);") !=
+                           std::string::npos,
+                   "pin (MT3/6): the per-app legacy cleanup covers BOTH bundled filenames");
+        {
+            bool shared_legacy_delete = false;
+            std::istringstream stream(iss);
+            std::string line;
+            while (std::getline(stream, line)) {
+                if (line.find("DeleteFile") != std::string::npos &&
+                    line.find("Hy-MT2-1.8B-Q8_0.gguf") != std::string::npos &&
+                    line.find("{app}\\models") == std::string::npos &&
+                    line.find("LegacyModel") == std::string::npos) {
+                    shared_legacy_delete = true;
+                    break;
+                }
+            }
+            TEST_CHECK(!shared_legacy_delete,
+                       "pin (MT3/6): the shared-store legacy Hy-MT2 GGUF is never a raw "
+                       "DeleteFile target (no silent old-file deletion)");
+        }
+
+        // (7) License/attribution: the Apache-2.0 payload ships to
+        //     {app}\licenses and beside the model under the app-downloader
+        //     sidecar name; the About memo attribution flows through the
+        //     existing MessageLines()/ToRtf() path.
+        TEST_CHECK(iss.find("Source: \"assets\\Hy-MT3-1.8B-LICENSE.txt\"; DestDir: \"{app}\\licenses\";") !=
+                       std::string::npos,
+                   "pin (MT3/7): the Hy-MT3 Apache-2.0 license ships to {app}\\licenses");
+        TEST_CHECK(iss.find("MODEL_LICENSE_ASSET_FILENAME = 'Hy-MT3-1.8B-LICENSE.txt';") !=
+                       std::string::npos &&
+                       iss.find("MODEL_LICENSE_FILENAME = 'LICENSE_Hy-MT3.txt';") !=
+                           std::string::npos,
+                   "pin (MT3/7): beside-model copy uses the app-downloader sidecar name");
+        TEST_CHECK(iss.find("procedure InstallBundledModelLicense();") != std::string::npos &&
+                       iss.find("InstallBundledModelLicense();") != std::string::npos,
+                   "pin (MT3/7): the beside-model license copy runs at ssPostInstall");
+        TEST_CHECK(iss.find("if not FileExists(ModelTargetDir + '\\' + MODEL_FILENAME) then") !=
+                       std::string::npos,
+                   "pin (MT3/7): the license lands ONLY when the canonical MT3 model is "
+                   "present (a kept legacy state gets no MT3 sidecar)");
+        TEST_CHECK(iss.find("MessageLines('AboutBody')") != std::string::npos &&
+                       iss.find("english.AboutBody=") != std::string::npos &&
+                       iss.find("Open-source attribution: the built-in local AI model is Tencent Hy-MT3 1.8B, licensed under Apache-2.0") !=
+                           std::string::npos,
+                   "pin (MT3/7): the About memo carries the Hy-MT3 Apache-2.0 attribution "
+                   "through the RTF-safe MessageLines()/ToRtf() path");
+        TEST_CHECK(iss.find("Source: \"..\\LICENSE\"; DestDir: \"{app}\";") != std::string::npos,
+                   "pin (MT3/7): the app MIT LICENSE entry is untouched");
+
+        // (8) Version/revision: 0.10.12 + .r21 with the rule-A-2 rationale.
+        TEST_CHECK(iss.find("AppVersion=0.10.12") != std::string::npos &&
+                       iss.find("OutputBaseFilename=Emebalachat_Setup_0.10.12") !=
+                           std::string::npos,
+                   "pin (MT3/8): AppVersion/OutputBaseFilename are 0.10.12");
+        TEST_CHECK(iss.find("#define ENGINE_REVISION \".r21\"") != std::string::npos,
+                   "pin (MT3/8): ENGINE_REVISION is .r21 (the engine binaries are rebuilt "
+                   "with the two-model identity table, rule A-2 must replace the store copy)");
+
+        // (9) The 11-language ModelUpgrade message family exists for every
+        //     F1-policy language (the consent/choice families' coverage rule).
+        const char* kMt3UpgradeKeys[] = {"ModelUpgradeTitle", "ModelUpgradeDesc",
+                                         "ModelUpgradeReplace", "ModelUpgradeKeep"};
+        const char* kMt3UpgradeLangs[] = {"english", "korean", "japanese",
+                                          "chinesesimplified", "chinesetraditional",
+                                          "spanish", "portuguese", "brazilianportuguese",
+                                          "french", "german", "italian"};
+        for (const char* lang : kMt3UpgradeLangs) {
+            for (const char* key : kMt3UpgradeKeys) {
+                TEST_CHECK(iss.find(std::string(lang) + "." + key + "=") != std::string::npos,
+                           "pin (MT3/9): the ModelUpgrade message family covers every "
+                           "F1-policy language");
+            }
+        }
+
+        // (10) Existing vram/ctx/prompt/sampling values are UNCHANGED by the
+        //      MT3 rotation (architect-pick: sampling presets and n_ctx stay).
+        TEST_CHECK(iss.find("\"vram_mb\": 2400, \"ctx\": 4096, \"max_sessions\": 1, \"residency\": \"ondemand\", \"eviction\": \"evict\", \"priority\": 9}") !=
+                       std::string::npos,
+                   "pin (MT3/10): the bundled resource block is unchanged (2400/4096/.../9)");
+        TEST_CHECK(iss.find("\"temperature\": 0.0, \"top_p\": 0.6, \"top_k\": 20, \"rep_pen\": 1.0, \"prompt_template_ref\": \"hymt2-official\"") !=
+                       std::string::npos,
+                   "pin (MT3/10): the bundled sampling quad + hymt2-official ref are unchanged");
+    }
+
+    // ---- 261205_0001 FP1: external stdcall marshalling pins -----------------
+    // Int64 external parameters AV and Int64 returns produce garbage handles in
+    // Inno Pascal Script. Rule: handle/pointer-carrying parameters and returns
+    // use Integer (keeping the -1 INVALID_HANDLE_VALUE sentinel); 64-bit values
+    // (sizes, offsets, timestamps) use Int64. Pin every external declaration,
+    // not only the five known file APIs, so a future import cannot regress
+    // registry publication. 261205_0001 test-close: the scanner and the Int64
+    // probe are self-tested (FP1/S1-S3) against injected mutations and comment
+    // decoys, so the Int64 rule bites on its own and never relies on the count
+    // pin alone.
+    if (!iss.empty()) {
+        // Comment stripping mirrors the Python authority
+        // (tools/check_installer_mt3_state.py scan_external_declarations):
+        // '//...' to end of line, '(* ... *)' spans, '{ ... }' greedy to the
+        // last '}' on its line - one pass, leftmost match, same alternation.
+        auto strip_pascal_comments = [](std::string s) {
+            static const std::regex kPascalComment(
+                R"(//[^\n]*|\(\*[\s\S]*?\*\)|\{[^\n]*\})");
+            return std::regex_replace(s, kPascalComment, "");
+        };
+        auto external_declarations = [&strip_pascal_comments](
+                                         const std::string& script) {
+            std::vector<std::string> decls;
+            std::istringstream lines(strip_pascal_comments(script));
+            std::string line, pending;
+            bool in_routine = false;
+            while (std::getline(lines, line)) {
+                const auto t = line.find_first_not_of(" \t\r");
+                if (t == std::string::npos) continue;
+                if (!in_routine && (line.compare(t, 8, "function") == 0 ||
+                                    line.compare(t, 9, "procedure") == 0)) {
+                    pending.clear();
+                    in_routine = true;
+                }
+                if (in_routine) {
+                    pending += line;
+                    pending += '\n';
+                    if (line.find("external '") != std::string::npos ||
+                        line.find("external \"") != std::string::npos) {
+                        decls.push_back(pending);
+                        in_routine = false;
+                    }
+                }
+            }
+            return decls;
+        };
+        // Boundary-safe 'int64' token probe: '_' counts as an identifier
+        // character in the Python authority's token rule
+        // ((?<![A-Za-z0-9_])Int64(?![A-Za-z0-9_])), so both twins agree on
+        // identifiers like my_int64.
+        auto declares_int64 = [](const std::string& decl) {
+            const std::string kToken = "int64";
+            std::string lower = decl;
+            std::transform(lower.begin(), lower.end(), lower.begin(),
+                           [](unsigned char c) {
+                               return static_cast<char>(std::tolower(c));
+                           });
+            for (size_t p = lower.find(kToken); p != std::string::npos;
+                 p = lower.find(kToken, p + 1)) {
+                const bool left_ok =
+                    p == 0 ||
+                    !(std::isalnum(static_cast<unsigned char>(lower[p - 1])) ||
+                      lower[p - 1] == '_');
+                const size_t end = p + kToken.size();
+                const bool right_ok =
+                    end >= lower.size() ||
+                    !(std::isalnum(static_cast<unsigned char>(lower[end])) ||
+                      lower[end] == '_');
+                if (left_ok && right_ok) return true;
+            }
+            return false;
+        };
+
+        // (FP1/S1) Scanner self-test, mirroring the Python gate's own
+        // self-test: a bad signature is rejected, a good one accepted, and
+        // comment decoys in all three Pascal comment forms never reach the scan.
+        {
+            const std::string kBad =
+                "function CloseHandle(hObject: Int64): Boolean;\n"
+                "  external 'CloseHandle@kernel32.dll stdcall';\n";
+            const std::string kGood =
+                "function CloseHandle(hObject: Integer): Boolean;\n"
+                "  external 'CloseHandle@kernel32.dll stdcall';\n";
+            const std::string kDecoys =
+                "// function Bad(h: Int64): Int64; external 'decoy1';\n"
+                "(* function Bad(h: Int64): Int64; external 'decoy2'; *)\n"
+                "{ function Bad(h: Int64): Int64; external 'decoy3'; }\n";
+            const auto bad = external_declarations(kBad);
+            TEST_CHECK(bad.size() == 1 && declares_int64(bad[0]),
+                       "pin (FP1/S1): the scanner rejects a bad Int64 signature");
+            const auto good = external_declarations(kGood);
+            TEST_CHECK(good.size() == 1 && !declares_int64(good[0]),
+                       "pin (FP1/S1): the scanner accepts a good Integer signature");
+            const auto decoy = external_declarations(kDecoys + kGood);
+            TEST_CHECK(decoy.size() == 1 && !declares_int64(decoy[0]),
+                       "pin (FP1/S1): //, (* *) and { } comment decoys are stripped");
+        }
+
+        // (FP1/S2) Biting mutation self-test on the LIVE script: an injected
+        // Int64 declaration must be rejected even while the count pin below is
+        // satisfied (in-place mutation keeps 11 declarations), so the Int64
+        // rule never relies on the count alone. An appended 12th import must
+        // be rejected beyond the count pin as well.
+        {
+            std::string mutated = iss;
+            const auto hit = mutated.find("hTemplateFile: Integer");
+            TEST_CHECK(hit != std::string::npos,
+                       "pin (FP1/S2): the CreateFileW HANDLE slot is locatable");
+            if (hit != std::string::npos) {
+                mutated.replace(hit, std::string("hTemplateFile: Integer").size(),
+                                "hTemplateFile: Int64");
+            }
+            const auto mutated_exts = external_declarations(mutated);
+            bool mutated_hit = false;
+            for (const auto& d : mutated_exts)
+                mutated_hit = mutated_hit || declares_int64(d);
+            TEST_CHECK(mutated_exts.size() == 11 && mutated_hit,
+                       "pin (FP1/S2): an in-place Int64 injection is rejected at "
+                       "count == 11");
+            const std::string appended =
+                iss + "\nfunction Bt8Injected(h: Int64): Integer;\n"
+                      "  external 'Bt8Injected@bt8.dll stdcall';\n";
+            const auto appended_exts = external_declarations(appended);
+            bool appended_hit = false;
+            for (const auto& d : appended_exts)
+                appended_hit = appended_hit || declares_int64(d);
+            TEST_CHECK(appended_exts.size() == 12 && appended_hit,
+                       "pin (FP1/S2): an appended Int64 import is rejected beyond "
+                       "the count pin");
+        }
+
+        const auto exts = external_declarations(iss);
+        // (FP1/S3) Scan-completeness cross-check: every uncommented external
+        // token in the script must land in a captured declaration, so a
+        // declaration form the routine walker cannot see fails loudly instead
+        // of shrinking the scan silently while the count pin still passes.
+        {
+            const std::string stripped = strip_pascal_comments(iss);
+            static const std::regex kExternalToken(R"(\bexternal\s+['\"])");
+            size_t tokens = 0;
+            for (std::sregex_iterator it(stripped.begin(), stripped.end(),
+                                         kExternalToken),
+                                     end;
+                 it != end; ++it)
+                ++tokens;
+            TEST_CHECK(tokens == exts.size(),
+                       "pin (FP1/S3): every external token is captured by the scanner");
+        }
+        TEST_CHECK(exts.size() == 11,
+                   "pin (FP1): all 11 external declarations are scanned (coverage "
+                   "pin; FP1/S1-S2 prove the Int64 rule independent of this count)");
+        bool any_int64 = false;
+        for (const auto& decl : exts) any_int64 = any_int64 || declares_int64(decl);
+        TEST_CHECK(!any_int64,
+                   "pin (FP1): no external declaration uses Int64 parameters/returns");
+        TEST_CHECK(iss.find("hTemplateFile: Integer): Integer;") != std::string::npos &&
+                   iss.find("function CloseHandle(hObject: Integer): Boolean;") != std::string::npos &&
+                   iss.find("function FlushFileBuffers(hFile: Integer): Boolean;") != std::string::npos &&
+                   iss.find("function GetFileInformationByHandle(hFile: Integer;") != std::string::npos &&
+                   iss.find("function WriteFile(hFile: Integer;") != std::string::npos,
+                   "pin (FP1): all five file HANDLE slots use Integer without changing other types");
+        TEST_CHECK(iss.find("RegistryGateHandle: Integer;") != std::string::npos &&
+                   iss.find("RegistryGateHandle <> -1") != std::string::npos &&
+                   iss.find("RegistryGateHandle := -1;") != std::string::npos &&
+                   iss.find("if H <> -1 then") != std::string::npos &&
+                   iss.find("if H = -1 then") != std::string::npos,
+                   "pin (FP1): Integer handle storage preserves the -1 fail-closed sentinel");
+        TEST_CHECK(iss.find("const Progress, ProgressMax: Int64): Boolean;") != std::string::npos,
+                   "pin (FP1): non-external download progress keeps Int64");
     }
 
     // ---- Policy seed unchanged (design §6.2): chat model_id stays "" ----------

@@ -223,12 +223,12 @@ void TestReq055LiveUserModelPin() {
         std::ifstream in(setup_iss, std::ios::binary);
         const std::string src((std::istreambuf_iterator<char>(in)),
                               std::istreambuf_iterator<char>());
-        TEST_CHECK(src.find("#define ENGINE_REVISION \".r20\"") != std::string::npos,
-                   "REQ-059: ENGINE_REVISION pinned to .r20 (v0.10.10 rebuild-7 engine "
-                   "binaries carry the vendored-jinja chat-template path for user GGUF "
-                   "models, llama.cpp v1.0.0 / b12359, model pin unchanged — the pin "
-                   "must track the CURRENT revision or a "
-                   "same-version rebuild keeps a stale store copy");
+        TEST_CHECK(src.find("#define ENGINE_REVISION \".r21\"") != std::string::npos,
+                   "REQ-059: ENGINE_REVISION pinned to .r21 (v0.10.12 Hy-MT3 migration: "
+                   "the engine binaries are rebuilt with the fixed two-model identity "
+                   "table, llama.cpp v1.0.0 / b12359, model pin rotated to Hy-MT3 - the "
+                   "pin must track the CURRENT revision or a same-version rebuild keeps "
+                   "a stale store copy");
     }
 
     if (g_failed_count == failures_before) {

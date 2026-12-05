@@ -22,6 +22,7 @@
 #include "translation_context.hpp"
 // REQ-057: served-vs-expected model-id diagnosis at the local-host seam.
 #include "engine_host_registry.hpp"      // ResolveBundledModelId (the bundled registry id)
+#include "engine_host_protocol.hpp"      // 261203_0001 U5: shared built-in identity decision
 #include "engine_host_config_reader.hpp" // LoadUserModelIdFromConfigLive (the C1-gated live user pin)
 // REQ-060: the live engine_type=="user_gguf" discriminator read reuses the
 // shared store file readers (whole-file read + BOM skip, no new JSON surface).
@@ -439,13 +440,41 @@ void TranslationManager::SetOpenAiConfig(const OpenAiConfig& cfg) {
 }
 
 // REQ-051 U-2: pushes the user-model (.gguf) display stem ("" clears the
-// route back to the pinned Hy-MT2 naming). Same GUI-thread-only startup/
-// runtime discipline as SetEngineType; re-evaluates the active name so the
-// tooltip/log surface flips immediately.
+// route back to the resolved built-in Hy-MT family name). Same GUI-thread-only
+// startup/runtime discipline as SetEngineType; re-evaluates the active name so
+// the tooltip/log surface flips immediately.
 void TranslationManager::SetUserModelDisplayStem(std::string_view stem) {
     std::lock_guard<std::mutex> lock(mutex_);
     user_model_stem_ = std::string(stem);
     RefreshActiveEngine();
+}
+
+void TranslationManager::SetLocalSystemPrompts(
+    const SystemPromptScopeState& common,
+    const SystemPromptScopeState& local,
+    const SystemPromptScopeState& user_gguf) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    common_system_prompt_ = common;
+    local_system_prompt_ = local;
+    user_gguf_system_prompt_ = user_gguf;
+}
+
+void ResolveLocalRequestSystemPrompt(const SystemPromptScopeState& scope,
+                                     const SystemPromptScopeState& common,
+                                     std::string_view src_code_or_name,
+                                     std::string_view tgt_code_or_name,
+                                     SystemPromptScopeState& out_system,
+                                     bool& system_prompt_custom_nonempty) {
+    out_system = ResolveLocalSystemPrompt(scope, common);
+    system_prompt_custom_nonempty = false;
+    if (out_system.mode != SystemPromptMode::Custom || out_system.text.empty()) {
+        out_system = {};
+        return;
+    }
+    out_system.text =
+        RenderSystemPromptPlaceholders(out_system.text, src_code_or_name, tgt_code_or_name);
+    system_prompt_custom_nonempty = !out_system.text.empty();
+    if (!system_prompt_custom_nonempty) out_system = {};
 }
 
 // REQ-R16: shutdown latch — deliberately NOT taking translate_mutex_ (the
@@ -509,6 +538,20 @@ namespace {
 bool HostCouldServeFor(const EngineHostConfig& cfg) {
     return cfg.enabled && engine_host::IsHostBinaryPresent();
 }
+
+enginehost::BuiltinModelChoice ResolveBuiltinModelChoiceFrom(
+    const std::string& bundled_file, bool bundled_on_disk,
+    bool canonical_on_disk, bool legacy_on_disk) {
+    return enginehost::ChooseServedBuiltinModel(
+        bundled_file, bundled_on_disk, canonical_on_disk, legacy_on_disk);
+}
+
+bool BuiltinFileExists(const std::filesystem::path& path) {
+    std::error_code ec;
+    return std::filesystem::is_regular_file(path, ec);
+}
+
+enginehost::BuiltinModelChoice ResolveBuiltinModelChoiceFromCachedRegistry();
 } // namespace
 
 // REQ-043 (M6 T5): the host is the ONLY local source. Availability =
@@ -524,6 +567,15 @@ bool TranslationManager::HostCouldServeLocked() const {
 
 void TranslationManager::RefreshActiveEngine() {
     std::error_code ec;
+    // 261205_0002: publish the shared served-model decision before any menu or
+    // routing consumer reads the local capability view. The resolver is the
+    // same one used for the display name; unknown/absent keeps the 102 maximum.
+    const auto builtin_choice = ResolveBuiltinModelChoiceFromCachedRegistry();
+    PublishBuiltinLanguageModel(builtin_choice == enginehost::BuiltinModelChoice::Legacy
+                                    ? BuiltinLanguageModel::Mt2
+                                    : BuiltinLanguageModel::Mt3);
+    const std::string builtin_display_stem =
+        std::string(enginehost::BuiltinModelDisplayName(builtin_choice));
     // REQ-043 (M6 T5) SEMANTIC SHIFT: local_model_available_ no longer probes
     // a model FILE — it mirrors HostCouldServeLocked() ("the local source,
     // the shared host, can serve"). RefreshActiveEngine's file-existence
@@ -549,11 +601,14 @@ void TranslationManager::RefreshActiveEngine() {
             // REQ-051 U-2: the user-model (.gguf) route gets a DISTINCT,
             // config-derived display name (the model file stem — active_name_
             // is UI-visible through the tooltip and the pipeline/translate
-            // diagnostic lines, so the pinned Hy-MT2 name must not masquerade
-            // as the user's model). No new hardcoded English + no i18n
-            // strings: the bare stem reads correctly in every locale.
-            active_name_ = user_model_stem_.empty() ? "Hy-MT2-1.8B (Shared Host)"
-                                                    : user_model_stem_;
+            // diagnostic lines, so a built-in Hy-MT family name must not
+            // masquerade as the user's model). No new hardcoded English + no
+            // i18n strings: the bare stem reads correctly in every locale.
+            // 261203_0001 U5: an empty stem uses the registry/file-resolved
+            // built-in identity, truthful for both canonical MT3 and legacy MT2.
+            active_name_ = user_model_stem_.empty()
+                               ? builtin_display_stem + " (Shared Host)"
+                               : user_model_stem_;
         } else {
             // REQ-029-B honesty preserved: a strict-local pick with NO local
             // source stays honest — active_type_ remains LocalLlama
@@ -569,12 +624,13 @@ void TranslationManager::RefreshActiveEngine() {
         if (host_available) {
             // REQ-043: under Auto a deployed host keeps local-first routing
             // — otherwise every translation would silently go to Google.
-            // The pinned Hy-MT2 name stays UNCONDITIONAL here: the host's C1
-            // gate serves the pinned model for engine_type=auto, so the
-            // user-model stem (a LocalLlama-route display input) must not
-            // leak into the Auto leg.
+            // The built-in name stays UNCONDITIONAL here: the host's C1 gate
+            // serves the pinned model for engine_type=auto, so the user-model
+            // stem (a LocalLlama-route display input) must not leak into the
+            // Auto leg. 261203_0001 U5: the name itself is resolved, so an
+            // accepted MT3 and a declined legacy MT2 display truthfully.
             active_type_ = EngineType::LocalLlama;
-            active_name_ = "Hy-MT2-1.8B (Shared Host)";
+            active_name_ = builtin_display_stem + " (Shared Host)";
         } else {
             active_type_ = EngineType::GoogleTranslate;
             active_name_ = "Google Translate (Zero-Install)";
@@ -594,12 +650,10 @@ void TranslationManager::RefreshActiveEngine() {
                                 active_type_ == EngineType::LocalLlama);
 }
 
-// R6 Phase 4 (B2, architect plan §4.1 item 3): pure routing seam - the header
-// (src/engine.hpp) carries the full contract. No state, no I/O: the whole
-// (source x target x engine x consent) matrix is pinned headlessly by
-// TestR6P4LanguageRouting, so the shipped decision can never drift from the
-// tested one. REQ-043 (M6 T5): the enum VALUES are unchanged — LocalLlama
-// now means "serve through the shared host" — so this seam is untouched.
+// R6 Phase 4 (B2, architect plan §4.1 item 3): routing seam - the header
+// (src/engine.hpp) carries the full contract. No I/O; the served-model language
+// snapshot is the only state read, and the whole (source x target x engine x
+// consent) matrix is pinned headlessly by TestR6P4LanguageRouting.
 EngineType PlanTranslationRouting(std::string_view src_code,
                                   std::string_view tgt_code,
                                   EngineType engine_type,
@@ -610,7 +664,7 @@ EngineType PlanTranslationRouting(std::string_view src_code,
     if (LocalPairReliable(src_code, tgt_code)) {
         return EngineType::LocalLlama; // supported pair: the pin is honored
     }
-    // Unsupported pair for Hy-MT2 (user bug: JA -> ZH-CN degraded to English).
+    // Unsupported pair for the Hy-MT family (user bug: JA -> ZH-CN degraded to English).
     if (engine_type == EngineType::Auto) {
         // REQ-R02 Auto contract: choosing auto IS the consent to the seamless
         // cloud fallback, so google_consent does not gate this path (plan §4.1).
@@ -636,7 +690,7 @@ std::wstring TranslationManager::Translate(
 // ---- REQ-057: served-vs-expected model-id diagnosis -------------------------
 //
 // Background: this session's host bug served a user-registered model
-// (MiLM-4B) for requests meant for the built-in Hy-MT2 — the output
+// (MiLM-4B) for requests meant for the built-in Hy-MT family — the output
 // "explained instead of translating" — and the app could not detect it: the
 // v1 result carried no model identity (the welcome SHA pin compares the
 // host's HARD-CODED expectation, not the loaded model). The worker now
@@ -650,33 +704,111 @@ std::wstring TranslationManager::Translate(
 // only, never user content.
 namespace {
 
-// The bundled registry id resolved ONCE per process: the bundled entry is
-// installer-managed and its id is stable for the session, and the value only
-// feeds this diagnostic comparison — a session-scoped cache keeps the
-// per-translate cost at zero.
+// The bundled registry id and first filename resolved through an
+// (mtime,size)-keyed cache: the bundled entry is installer-managed and stable
+// for the session, and the values feed request pins, served-model diagnosis,
+// display identity, and language capability publication — so the steady state
+// must stay at zero per-refresh or per-translate re-parses.
 // V10F (E3, 261122_0002 P1-U4): cache ONLY a non-empty id. The first call
 // used to latch "" forever when registry.json was absent (or the installer
 // had not written it yet), pinning the /057 diagnosis to "expected empty"
 // for the whole session even after the registry appeared — and the local
 // leg's request pin (ResolveLocalRequestModelId) lost its bundled fallback
-// in the same way. The empty case now re-reads on every call: the read is
-// a cheap local JSON probe, thread safety rides on the function-local
-// static's init guard for the cached (non-empty) path, and the re-read path
-// is itself stateless (LoadDefaultRegistry builds a fresh value each time).
+// in the same way. The empty case still re-reads on every call: the read is
+// a cheap local JSON probe, the re-read path is itself stateless
+// (LoadDefaultRegistry builds a fresh value each time), and thread safety
+// rides on the explicit cache mutex below.
+// M1R2-11 (261203_0001 fix round 2): a NON-empty id used to be latched for
+// the WHOLE process with no invalidation path, so after an accepted MT3
+// migration (the M1-09 transaction rewrites registry.json mid-session) the
+// /057 diagnosis compared the host's MT3 echo against the latched MT2 id —
+// one false mismatch line per translate until app restart. 261205_0002 R3-04:
+// the same snapshot also carries the bundled filename so display/language
+// refresh reuses the cached parse rather than parsing once more per refresh.
+// The cache key is
+// now the store root plus the registry document's (present, mtime, size)
+// signature, so a test seam or environment switch cannot reuse an identity
+// from another store. The document signature remains the same invalidation
+// source the host refresh (StatRegistryFileSig) and the REQ-055 live pin use,
+// so the accepted migration's mtime bump still invalidates the latched id
+// immediately. The steady state is one GetFileAttributesExW per
+// check and zero re-parses; the signature orders nothing (a same-signature
+// restore is still the disk truth, exactly as on the host).
+struct BundledRegistrySnapshot {
+    std::string id;
+    std::string file;
+};
+
+std::mutex bundled_registry_cache_mu;
+BundledRegistrySnapshot bundled_registry_cache;
+bool bundled_registry_cache_present = false;
+unsigned long long bundled_registry_cache_mtime = 0;
+unsigned long long bundled_registry_cache_size = 0;
+std::wstring bundled_registry_cache_store_root;
+
 std::string BundledModelIdCached() {
-    static const std::string id = [] {
-        const auto lr = engine_host_registry::LoadDefaultRegistry();
-        return lr.status == engine_host_registry::LoadStatus::Ok
-                   ? engine_host_registry::ResolveBundledModelId(lr.registry)
-                   : std::string{};
-    }();
-    if (!id.empty()) {
-        return id;
+    const std::filesystem::path store_root = engine_host_registry::DefaultModelsDir();
+    const std::filesystem::path doc = store_root / L"registry.json";
+    bool present = false;
+    unsigned long long mtime = 0, fsize = 0;
+    if (!doc.empty()) {
+        WIN32_FILE_ATTRIBUTE_DATA fad;
+        if (::GetFileAttributesExW(doc.c_str(), GetFileExInfoStandard, &fad) &&
+            !(fad.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+            ULARGE_INTEGER mt, sz;
+            mt.LowPart = fad.ftLastWriteTime.dwLowDateTime;
+            mt.HighPart = fad.ftLastWriteTime.dwHighDateTime;
+            sz.LowPart = fad.nFileSizeLow;
+            sz.HighPart = fad.nFileSizeHigh;
+            mtime = mt.QuadPart;
+            fsize = sz.QuadPart;
+            present = true;
+        }
+    }
+    std::lock_guard<std::mutex> lk(bundled_registry_cache_mu);
+    const bool cached_present = bundled_registry_cache_present;
+    const auto cached_mtime = bundled_registry_cache_mtime;
+    const auto cached_size = bundled_registry_cache_size;
+    const auto cached_store_root = bundled_registry_cache_store_root;
+    const std::string cached_id = bundled_registry_cache.id;
+    if (!cached_id.empty() && cached_store_root == store_root.wstring() &&
+        cached_present == present && cached_mtime == mtime && cached_size == fsize) {
+        return cached_id; // hot path: same document, known non-empty id
     }
     const auto lr = engine_host_registry::LoadDefaultRegistry();
-    return lr.status == engine_host_registry::LoadStatus::Ok
-               ? engine_host_registry::ResolveBundledModelId(lr.registry)
-               : std::string{};
+    bundled_registry_cache = {};
+    if (lr.status == engine_host_registry::LoadStatus::Ok) {
+        bundled_registry_cache.id = engine_host_registry::ResolveBundledModelId(lr.registry);
+        if (const auto* entry = lr.registry.FindModel(bundled_registry_cache.id);
+            entry && !entry->files.empty()) {
+            bundled_registry_cache.file = entry->files[0];
+        }
+    }
+    bundled_registry_cache_present = present;
+    bundled_registry_cache_mtime = mtime;
+    bundled_registry_cache_size = fsize;
+    bundled_registry_cache_store_root = store_root.wstring();
+    return bundled_registry_cache.id;
+}
+
+std::string BundledFileCached() {
+    (void)BundledModelIdCached();
+    std::lock_guard<std::mutex> lk(bundled_registry_cache_mu);
+    return bundled_registry_cache.file;
+}
+
+enginehost::BuiltinModelChoice ResolveBuiltinModelChoiceFromCachedRegistry() {
+    const auto dir = engine_host_registry::DefaultModelsDir();
+    if (dir.empty()) return enginehost::BuiltinModelChoice::Absent;
+    const std::string bundled_file = BundledFileCached();
+    const bool bare_filename = bundled_file.find('/') == std::string::npos &&
+                               bundled_file.find('\\') == std::string::npos;
+    const bool bundled_on_disk = bare_filename &&
+        BuiltinFileExists(dir / std::filesystem::u8path(bundled_file));
+    return ResolveBuiltinModelChoiceFrom(
+        bare_filename ? bundled_file : std::string{}, bundled_on_disk,
+        BuiltinFileExists(dir / enginehost::kBuiltinCanonicalFilename),
+        BuiltinFileExists(dir / enginehost::kBuiltinLegacyFilename));
 }
 
 // REQ-060: defined below (kept with the resolver it feeds); forward-declared
@@ -872,7 +1004,8 @@ LocalFrameOutcome TranslateLocalFrames(const EngineHostConfig& host_cfg,
                                        const std::string& request_model_id,
                                        EngineType preferred,
                                        const TranslationTaskContext& req_ctx,
-                                       std::wstring_view context_fragment) {
+                                       std::wstring_view context_fragment,
+                                       const SystemPromptScopeState& system_prompt) {
     LocalFrameOutcome out;
 
     // One forwarder for the whole run: it watches the user token AND the
@@ -920,7 +1053,9 @@ LocalFrameOutcome TranslateLocalFrames(const EngineHostConfig& host_cfg,
             const bool frame_ok = engine_host::TryTranslate(
                 engine_host::kChatEngineHostIdentity, host_cfg, std::string(src_code), tgt_name,
                 ToUtf8(source_chunk), request_model_id, frame_out, frame_err, frame_served,
-                frame_id_slot, context_fragment, &frame_err_detail);
+                frame_id_slot, context_fragment, &frame_err_detail,
+                system_prompt.mode == SystemPromptMode::Custom ? std::string_view(system_prompt.text)
+                                                               : std::string_view());
             if (frame_id_slot) {
                 // The attempt has fully returned: retire its published id so a
                 // cancel can never fire a stale frame during the backoff.
@@ -1097,6 +1232,9 @@ std::wstring TranslationManager::Translate(
     bool cloud_consent;
     EngineHostConfig host_cfg;
     OpenAiConfig openai_cfg;
+    SystemPromptScopeState common_system_prompt;
+    SystemPromptScopeState local_system_prompt;
+    SystemPromptScopeState user_gguf_system_prompt;
     std::string legacy_model_path;
     {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -1110,6 +1248,9 @@ std::wstring TranslationManager::Translate(
         // the R1-11 snapshot-scan tokens on purpose — that pin greps this
         // region for blocking-call names.)
         openai_cfg = openai_config_;
+        common_system_prompt = common_system_prompt_;
+        local_system_prompt = local_system_prompt_;
+        user_gguf_system_prompt = user_gguf_system_prompt_;
         legacy_model_path = model_path_;
     }
     // ---- R1-11 snapshot-end ---------------------------------------------------
@@ -1151,27 +1292,82 @@ std::wstring TranslationManager::Translate(
     // serve the request. Meaningful only while the local source is active;
     // availability itself stays RefreshActiveEngine's job.
     //
-    // 261116_0003 P2 fix round 2 (PR2-01, SEC-P2-01): the Hy-MT2 pair gate is a
-    // property of the BUILT-IN model only. engine_type="user_gguf" rides
+    // 261116_0003 P2 fix round 2 (PR2-01, SEC-P2-01): the Hy-MT family pair gate
+    // is a property of the BUILT-IN model only. engine_type="user_gguf" rides
     // EngineType::LocalLlama (main.cpp maps it that way), so without this split
     // the gate pre-routed the user's OWN .gguf model's requests to Google for
-    // every pair outside Hy-MT2's training set — even though cloud_fallback is
-    // documented as "fallback AFTER local failure" and the user's model may
-    // well serve that target. On the live user_gguf route the request is
-    // therefore attempted on-device FIRST and the post-failure chain below
-    // (Auto -> cloud; explicit-local + consent -> cloud) still decides about
-    // the cloud, so the documented semantics hold. The gate stays fully in
-    // force for the built-in Hy-MT2 engine (the `else` leg of the ternary).
+    // every pair outside the built-in model's training set — even though
+    // cloud_fallback is documented as "fallback AFTER local failure" and the
+    // user's model may well serve that target. On the live user_gguf route the
+    // request is therefore attempted on-device FIRST and the post-failure chain
+    // below (Auto -> cloud; explicit-local + consent -> cloud) still decides
+    // about the cloud, so the documented semantics hold. The gate stays fully
+    // in force for the built-in Hy-MT engine (the `else` leg of the ternary).
     // user_gguf_route is only meaningful under active==LocalLlama and feeds the
     // /042 degradation diagnostic below.
     EngineType served_engine = active;
     bool user_gguf_route = false;
     if (active == EngineType::LocalLlama) {
+        // 261205_0002: re-read identity at the routing point so a completed
+        // MT3 migration cannot wait for the next engine/settings refresh.
+        const auto builtin_choice = ResolveBuiltinModelChoiceFromCachedRegistry();
+        PublishBuiltinLanguageModel(builtin_choice == enginehost::BuiltinModelChoice::Legacy
+                                        ? BuiltinLanguageModel::Mt2
+                                        : BuiltinLanguageModel::Mt3);
         user_gguf_route = LocalUserGgufRouteActiveLive();
         served_engine = user_gguf_route
                             ? EngineType::LocalLlama
                             : PlanTranslationRouting(src_code_or_name, tgt_code_or_name,
                                                      preferred, cloud_consent);
+    }
+
+    // 261203_0001 SP-4c: render the selected route's prompt ONCE per request,
+    // after routing has fixed the scope. The same resolved text is reused by
+    // the retry and every coordinator frame. Empty/Builtin/Inherit all map to
+    // the frozen no-system member. The engine client alone checks the peer's
+    // system_prompt_v1 capability and drops an unsupported custom prompt.
+    SystemPromptScopeState request_system_prompt;
+    bool system_prompt_custom_nonempty = false;
+    if (served_engine == EngineType::LocalLlama) {
+        ResolveLocalRequestSystemPrompt(
+            user_gguf_route ? user_gguf_system_prompt : local_system_prompt,
+            common_system_prompt, src_code_or_name, tgt_code_or_name,
+            request_system_prompt, system_prompt_custom_nonempty);
+    }
+    const std::string_view system_prompt =
+        system_prompt_custom_nonempty ? std::string_view(request_system_prompt.text)
+                                      : std::string_view();
+
+    // 261204 SP1-07 (fix-list-sp-round1.md, qwen security "unbounded placeholder
+    // expansion"): {source}/{target} expansion multiplies the STORED template
+    // (already capped at kMaxSystemPromptConfigBytes by the config contract),
+    // so the bound that matters is the RENDERED length. Before this gate the
+    // overrun was silently truncated by the receiving parsers' WireSystemPrompt
+    // (engine_host_protocol.hpp, code-point boundary) — honest bytes, wrong
+    // prompt. REFUSE instead of truncate: no partial prompt is ever sent and
+    // no route ships an unbounded body. The well-formed check is the "no
+    // malformed UTF8" half: an undecodable render is refused, never forwarded.
+    // This is a PRE-FLIGHT gate like InputEmpty/Canceled above — it returns
+    // before any pipe request AND before the cloud seams (a local-prompt
+    // misconfiguration must not transmit the user's text to another engine),
+    // and it reports the existing EngineFailed status plus the honest cause on
+    // the same out_error_detail carrier the OpenAI leg uses (drag/double-Ctrl+C
+    // failure notices append it under TooltipTranslateFailed).
+    if (system_prompt_custom_nonempty) {
+        const bool over_cap = system_prompt.size() > kMaxSystemPromptConfigBytes;
+        const bool invalid_utf8 = !enginehost::IsWellFormedUtf8(system_prompt);
+        if (over_cap || invalid_utf8) {
+            DIAG_F("ENGINE/Translate/041: rendered system prompt refused (len=%zu over_cap=%d invalid_utf8=%d)\n",
+                   system_prompt.size(), over_cap ? 1 : 0, invalid_utf8 ? 1 : 0);
+            if (req_ctx.out_error_detail != nullptr) {
+                *req_ctx.out_error_detail =
+                    over_cap
+                        ? "system_prompt_over_cap (shorten the system prompt in Settings)"
+                        : "system_prompt_invalid_utf8 (the system prompt is not valid UTF-8 text)";
+            }
+            set_status(TranslationStatus::EngineFailed);
+            return {};
+        }
     }
 
     // R5 observability (R6-p4: now also names the resolved source and reflects
@@ -1384,10 +1580,10 @@ std::wstring TranslationManager::Translate(
             // Plan §4.1: explicit local pin + no cloud consent keeps the
             // request on-device; warn that the output language may degrade.
             // 261116_0003 P2 fix round 2 (PR2-01): the user_gguf route is
-            // exempt; the Hy-MT2 reliable set says nothing about a
+            // exempt; the built-in Hy-MT reliable set says nothing about a
             // user-supplied model.
             DIAG_F(
-                    "ENGINE/Translate/042: pair (%s -> %s) outside the Hy-MT2 reliable set but strict-local pin without cloud consent; staying local (output may degrade)\n",
+                    "ENGINE/Translate/042: pair (%s -> %s) outside the built-in Hy-MT reliable set but strict-local pin without cloud consent; staying local (output may degrade)\n",
                     norm_src.c_str(), norm_tgt.c_str());
         }
         std::string host_out;
@@ -1417,7 +1613,7 @@ std::wstring TranslationManager::Translate(
         // The USER half of the gate is the per-request flag PLUS the route: the
         // user_gguf route (a user-supplied .gguf served by this same local
         // host) is EXCLUDED by product decision. A user model carries an
-        // arbitrary chat template, so the built-in Hy-MT2 <context> block
+        // arbitrary chat template, so the built-in Hy-MT <context> block
         // contract says nothing about it; the pilot stays scoped to the
         // bundled engine. The CAPABILITY half of the gate lives inside the
         // client, which is the only place that knows the current connection's
@@ -1530,7 +1726,7 @@ std::wstring TranslationManager::Translate(
         if (!coordinator_frames.empty()) {
             const LocalFrameOutcome frame_run = TranslateLocalFrames(
                 host_cfg, src_code_or_name, tgt_name, coordinator_frames, request_model_id,
-                preferred, req_ctx, context_fragment);
+                preferred, req_ctx, context_fragment, request_system_prompt);
             DIAG_F("ENGINE/Translate/048: local frame coordinator finished (frames=%zu completed=%zu failed=%zu canceled=%d partial=%d host_failed=%d code=%s)\n",
                    frame_run.run.total_frames, frame_run.run.completed_frames,
                    frame_run.run.failed_index == kCoordinatorNoFrame
@@ -1650,7 +1846,7 @@ std::wstring TranslationManager::Translate(
                                       ToUtf8(text), request_model_id,
                                       host_out, host_err, served_model,
                                       cancel_id_slot, context_fragment,
-                                      &host_error_detail)) {
+                                      &host_error_detail, system_prompt)) {
             // 261121_0002: the user token outranks a completed pipe response
             // — a cancel posted while the request was in flight DISCARDS
             // host_out and reports Canceled BEFORE NoteHostSuccess / the
@@ -1769,7 +1965,7 @@ std::wstring TranslationManager::Translate(
                                           ToUtf8(text), request_model_id,
                                           host_out, host_err, served_model,
                                           cancel_id_slot, context_fragment,
-                                          &host_error_detail)) {
+                                          &host_error_detail, system_prompt)) {
                 // 261121_0002: same discard rule as the first attempt — a
                 // user cancel posted while the retry was in flight discards
                 // the result BEFORE NoteHostSuccess / the REQ-057 diagnosis.
@@ -1836,7 +2032,7 @@ std::wstring TranslationManager::Translate(
             return cloud_call();
         }
         // V10F (261122_0002 P3-C4, E2 Option B): truthful strict-local status.
-        // A host that answered "model_missing" (the pinned Hy-MT2 file absent, or
+        // A host that answered "model_missing" (the pinned built-in Hy-MT file absent, or
         // a user_gguf pick with no live binding) converges to LocalModelMissing —
         // the model-install / repair guidance — instead of the consent-gate
         // status that blamed the H2 privacy gate for a missing model. Every other

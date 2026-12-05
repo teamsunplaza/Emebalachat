@@ -880,6 +880,74 @@ enum class StringId {
     SettingsUserLangEmpty,        // "등록된 언어가 없습니다. \"내 언어 추가…\"로 언어를 등록하세요" / "No languages added yet. Use \"Add my language…\" to add one"
     SettingsUserLangManage,       // "내 언어 관리…" / "Manage my languages…"
 
+    // 261203_0001 MT3 phase 5b (U5b-i18n): the legacy-upgrade consent pair for
+    // the on-demand model download dialog. When the shared store still holds
+    // the legacy Hy-MT2 bundled file and the canonical Hy-MT3 file is absent,
+    // the EXISTING offer dialog must ask the replacement question (old name ->
+    // new name) instead of the "not installed" consent — DoD 2. Decline keeps
+    // the legacy model and the legacy wording paths stay untouched.
+    // ModelDlUpgradeBody's {o}/{n} are the legacy and canonical model stems
+    // (Hy-MT2-1.8B-Q8_0 / Hy-MT3-1.8B-Q8_0, extension stripped) and {s} is
+    // the human size from update-checker FormatSizeMb (the same ~1820 MB /
+    // ~1.91 GB payload the no-model flow shows).
+    // ModelDlUpgradeNote takes the dialog's privacy-line slot and adds the
+    // Apache-2.0 license note plus the network disclosure; ModelDlPrivacy's
+    // no-model wording is retained verbatim (DoD 2: valid-MT3/no-model flows
+    // keep their existing copy).
+    // Appended at the enum tail, immediately before EnumCount, so every landed
+    // StringId keeps its value; the P5 sentinel arithmetic is documented at
+    // the tail block below (the single authoritative note).
+    // STRUCT slots take the positions right AFTER settings_user_lang_manage
+    // and right BEFORE language_search_auto_chip (the AUTO chip stays the
+    // struct-tail closer per the P9b-3 U5 pin), so the enum order and the
+    // struct order differ on purpose; the Get() switch is the mapping.
+    // Per-locale fill: Korean and English authored; the other 87 designated
+    // tables carry the English draft verbatim (the documented 261119 policy).
+    ModelDlUpgradeBody,   // "설치된 내장 모델 {o}을(를) {n}(으)로 교체하시겠습니까? (네트워크 다운로드 약 {s})" / "Replace the installed built-in model {o} with {n}? (about {s} network download)"
+    ModelDlUpgradeNote,   // "다운로드 시 huggingface.co에 연결됩니다. Hy-MT3는 Apache-2.0 라이선스로 제공됩니다." / "Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license."
+
+    // 261203_0001 SP-3a: dedicated system-prompt editor. Appended so every
+    // landed StringId keeps its value. KO/EN authored, other locales use the
+    // documented English draft. {source}/{target} are prompt placeholders and
+    // must remain verbatim in the hint.
+    SystemPromptEditorTitle,
+    SystemPromptEditorAction,
+    SystemPromptScopeLabel,
+    SystemPromptScopeCommon,
+    SystemPromptScopeOpenAi,
+    SystemPromptScopeLocal,
+    SystemPromptScopeUserGguf,
+    SystemPromptModeLabel,
+    SystemPromptModeInherit,
+    SystemPromptModeCustom,
+    SystemPromptModeEmpty,
+    SystemPromptModeBuiltin,
+    SystemPromptTextLabel,
+    SystemPromptPlaceholderHint,
+    SystemPromptPlaintextWarning,
+    SystemPromptCounter,
+    SystemPromptReset,
+    SystemPromptApply,
+    SystemPromptEffective,
+    SystemPromptTooLong,
+    SystemPromptSaved,
+    SystemPromptSaveFailed,
+    SystemPromptLoadTruncated,
+    // 261204 SP1-09 (fix-list-sp-round1.md, k3d1/glm security disclosure): the
+    // once-per-session legacy/no-capability host notice body, shown beside the
+    // existing SystemPromptEditorTitle on the tooltip hint seam
+    // (main.cpp MaybeWarnLocalSystemPromptUnsupported). Appended at the enum
+    // tail immediately before EnumCount so every landed StringId keeps its
+    // numeric value and EnumCount absorbs +1 (303 -> 304); the P5 sentinel
+    // (EnumCount - 92 == LanguageSearchNoMatch) therefore becomes
+    // EnumCount - 93. The STRUCT slot is a trailing default in src/i18n.cpp
+    // ahead of language_search_auto_chip (the AUTO chip stays the struct-tail
+    // closer per the P9b-3 U5 pin); the enum order and the struct order differ
+    // on purpose, same as P9c-1b/Phase-2/Phase-3, and the Get() switch is the
+    // mapping. Per-locale fill: Korean and English authored; the other
+    // locales take the English trailing default (the SP-3a pattern).
+    SystemPromptHostUnsupported,
+
     // R6 Phase 5: sentinel for the table-completeness unit test
     // (every StringId below it must return a non-empty value in all locales
     // exposed by GetSupportedUiLocales() - 89 since UI-language-89 phase 3,

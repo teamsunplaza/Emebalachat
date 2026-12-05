@@ -138,6 +138,7 @@ void TestP9aUserLanguages() {
             kScriptMaskArmenian,   kScriptMaskGeorgian,  kScriptMaskSinhala,
             kScriptMaskMalayalam,  kScriptMaskKannada,   kScriptMaskGurmukhi,
             kScriptMaskOdia,       kScriptMaskEthiopic,
+            kScriptMaskMongolian,
         };
         bool all_round_trip = true;
         bool all_named = true;
@@ -151,7 +152,7 @@ void TestP9aUserLanguages() {
                 all_round_trip = false;
             }
         }
-        TEST_CHECK(all_named, "P9a (1): all 26 script bits have a config token");
+        TEST_CHECK(all_named, "P9a (1): all 27 script bits have a config token");
         TEST_CHECK(all_round_trip, "P9a (1): every script token round-trips to its bit");
         TEST_CHECK(UserLanguageScriptToken(kScriptMaskHan | kScriptMaskKana) == "han+kana",
                    "P9a (1): a composite mask emits ascending-bit tokens joined by '+'");
@@ -165,6 +166,54 @@ void TestP9aUserLanguages() {
                    "P9a (1): an unknown token fails open to mask 0");
         TEST_CHECK(UserLanguageScriptMaskFromToken("han+garbage") == kScriptMaskHan,
                    "P9a (1): a partially unknown composite keeps the known bits");
+    }
+
+    // ---- (1b) 261203_0001 U2e: the 27th bit (MN-MONG), positive + negative --
+    // Not count churn: the token schema, the name inference, and the code/name
+    // parity must all move together for a Traditional Mongolian user language.
+    {
+        // Positive: the new token is exactly "mongolian" and round-trips.
+        TEST_CHECK(UserLanguageScriptToken(kScriptMaskMongolian) == "mongolian",
+                   "P9a (1b): the Mongolian bit's config token is exactly \"mongolian\"");
+        TEST_CHECK(UserLanguageScriptMaskFromToken("mongolian") == kScriptMaskMongolian,
+                   "P9a (1b): \"mongolian\" parses back to the Mongolian bit");
+        TEST_CHECK(UserLanguageScriptMaskFromToken("MONGOLIAN") == kScriptMaskMongolian,
+                   "P9a (1b): the \"mongolian\" token folds case like every other token");
+        // Negative: the exact-match / fail-open contract is unchanged, and the
+        // Cyrillic MN identity never claims the new bit's token.
+        TEST_CHECK(UserLanguageScriptMaskFromToken("mongol") == 0,
+                   "P9a (1b): a near-miss token is still unknown (exact match preserved)");
+        TEST_CHECK(UserLanguageScriptMaskFromToken("mn") == 0,
+                   "P9a (1b): a language CODE is not a script token (\"mn\" stays unknown)");
+        TEST_CHECK(UserLanguageScriptToken(kScriptMaskCyrillic) != "mongolian",
+                   "P9a (1b): the Cyrillic bit's token did not move when the 27th row landed");
+        // Name inference (config InferUserLanguageScript through win32_input's
+        // ScriptMaskOfText): a Traditional Mongolian native name computes the
+        // new bit, and the code mapping agrees with the name inference. The
+        // samples are wchar_t code-point arrays on purpose - exact code points
+        // with no literal-encoding ambiguity. mn_name is the registry
+        // name_native of the MN-MONG row (U+182E U+1823 U+1829 U+182D U+1823
+        // U+182F).
+        const wchar_t mn_name[] = {0x182E, 0x1823, 0x1829, 0x182D, 0x1823, 0x182F, 0};
+        const wchar_t syl_classic[] = {0x1401, 0x1404, 0x1405, 0x1406, 0x140A, 0x140D, 0};
+        const wchar_t syl_extended[] = {0x18B0, 0x18B1, 0x18B2, 0x18F5, 0};
+        TEST_CHECK(InferUserLanguageScript(ToUtf8(std::wstring_view(mn_name))) == kScriptMaskMongolian,
+                   "P9a (1b): a Traditional Mongolian native name infers the mongolian script");
+        TEST_CHECK(ScriptMaskForLanguageCode("MN-MONG") == kScriptMaskMongolian,
+                   "P9a (1b): MN-MONG's code mask is the mongolian bit (name/code agreement)");
+        TEST_CHECK(InferUserLanguageScript(ToUtf8(std::wstring_view(mn_name))) ==
+                       ScriptMaskForLanguageCode("MN-MONG"),
+                   "P9a (1b): name inference equals code inference for the MN-MONG row (parity)");
+        // Negative: Canadian Syllabics text is never claimed as Mongolian -
+        // U+18B0-U+18F5 is Syllabics Extended and would flip under the naive
+        // whole-U+1800-block range; classic Syllabics (U+1400-U+167F) must
+        // stay unclassified too.
+        TEST_CHECK(InferUserLanguageScript(ToUtf8(std::wstring_view(syl_classic))) !=
+                       kScriptMaskMongolian,
+                   "P9a (1b): classic Canadian Syllabics infers NO Mongolian bit (no overclaim)");
+        TEST_CHECK(InferUserLanguageScript(ToUtf8(std::wstring_view(syl_extended))) !=
+                       kScriptMaskMongolian,
+                   "P9a (1b): Syllabics Extended infers NO Mongolian bit (no overclaim)");
     }
 
     // ---- (2) D5 code resolution: alias -> locale -> no code ----------------
@@ -1178,7 +1227,7 @@ void TestP9aUserLanguages() {
                    "PR10-01: ... the version is re-emitted quoted and escaped");
         AppConfig fabrication_reload;
         TEST_CHECK(fabrication_reload.FromJsonString(fabricated_rewrite) &&
-                       fabrication_reload.model_path == "models/Hy-MT2-1.8B-Q8_0.gguf" &&
+                       fabrication_reload.model_path == "models/Hy-MT3-1.8B-Q8_0.gguf" &&
                        fabrication_reload.ui_language == "auto" &&
                        fabrication_reload.user_languages.empty(),
                    "PR10-01: ... so the next load fabricates no sibling key");

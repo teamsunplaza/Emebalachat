@@ -19,14 +19,10 @@ namespace {
 // std::tolower mapped only 'A'-'Z' there, exactly the +32 fold set; high bytes
 // compared verbatim in both implementations.
 
-// The closed RTL language-code set (design §2-Q1 verdict A / P2 §A2): exactly
-// 7 of the 89 registry targets are right-to-left. 261116_0003 P2: UG joins
-// the set — Uyghur is written in the Arabic script (registry row native name
-// ئۇيغۇرچە; engine kLanguageScriptTable UG→Arabic), so rendering it LTR is
-// incorrect (architect-report.md: "Uyghur joins the RTL set ... rejected as
-// incorrect" to keep 4). 261116_0003 P3: PS (Pashto, پښتو) and SD (Sindhi,
-// سنڌي) join — both tranche-B rows are Arabic-script (engine table PS→Arabic,
-// SD→Arabic), the UG precedent.
+// The closed RTL language-code set (design §2-Q1 verdict A / P2 §A2): the
+// 261203_0001 U7a registry has 10 of 107 targets right-to-left. The original
+// seven were AR/FA/UR/HE/UG/PS/SD (UG Arabic, PS/SD Arabic); YI uses Hebrew,
+// CKB and KK-ARAB use Arabic. MN-MONG is vertical Mongolian and is NOT RTL.
 // 261116_0003 P3 fix round 3 (PR3-03): the drift guard for this set is
 // DATA-DRIVEN, not the literal-code pins — TestBidiUtils' B1 block loops the
 // registry and requires every row whose engine TargetScriptClasses mask
@@ -39,14 +35,17 @@ namespace {
 // registry-first), so no pin can fire on it — by design, not by omission.
 // 261116_0003 P3 fix round 3b: reworded per mimov26pro F-01 (the previous
 // wording claimed the literal pins catch a no-registry-row set entry).
-constexpr std::array<std::string_view, 7> kRtlLanguageCodes = {
-    "AR",  // Arabic
-    "FA",  // Persian
-    "UR",  // Urdu
-    "HE",  // Hebrew
-    "UG",  // Uyghur (261116_0003 P2: Arabic-script)
-    "PS",  // Pashto (261116_0003 P3: Arabic-script)
-    "SD",  // Sindhi (261116_0003 P3: Arabic-script)
+constexpr std::array<std::string_view, 10> kRtlLanguageCodes = {
+    "AR",     // Arabic
+    "FA",     // Persian
+    "UR",     // Urdu
+    "HE",     // Hebrew
+    "UG",     // Uyghur
+    "PS",     // Pashto
+    "SD",     // Sindhi
+    "YI",     // Yiddish (261203_0001 U7a: Hebrew script)
+    "CKB",    // Central Kurdish (261203_0001 U7a: Arabic script)
+    "KK-ARAB", // Arabic Kazakh (261203_0001 U7a)
 };
 
 bool MatchesRtlCodeSet(std::string_view code) {
@@ -232,20 +231,15 @@ constexpr CodeRange kStrongRAstral[] = {
 
 bool IsRtlLanguageCode(std::string_view code) {
     if (code.empty()) return false;
-    // Resolve through the 90-row kAllLanguages registry so BOTH canonical
-    // ISO codes ("AR") and English/native names ("Arabic" / design §1.3.1)
-    // work: the tooltip's target_lang_ carries name_en ([tooltip.cpp L643]),
-    // which needs no payload format change. Registry lookup is exact-match
-    // (case-insensitive), so partial tokens like "A" or "AR " never hit.
-    // 261116_0003 P2 fix round 2: 38 -> 47 entries after the registry growth.
-    // 261116_0003 P3 fix round 3: 47 -> 90 (tranche A+B).
+    // Resolve through the kAllLanguages registry so BOTH canonical ISO codes
+    // ("AR") and English/native names ("Arabic" / design §1.3.1) work.
+    // 261203_0001 U7a: the registry now has 108 rows (AUTO + 107 targets).
     if (const LanguageInfo* by_code = FindLanguageByCode(code)) {
         return MatchesRtlCodeSet(by_code->code);
     }
     if (const LanguageInfo* by_name = FindLanguageByName(code)) {
         return MatchesRtlCodeSet(by_name->code);
     }
-    // Unknown token: NormalizeLanguageCode yields "AUTO" (config.cpp L331) -> LTR.
     return false;
 }
 

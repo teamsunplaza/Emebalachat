@@ -252,4 +252,114 @@ std::string OpenAiHttpConsentScope(std::string_view base_url);
 bool OpenAiHttpConsentCarries(std::string_view base_url, bool current_consent,
                               std::string_view consent_origin);
 
+// ---- 261203_0001 SP-3b (architect-report-system-prompt.md §3.5 "OpenAI
+// settings window"): the per-profile system-prompt pair (SP-1's
+// OpenAiProfile::prompt) on the staged profile form ----
+//
+// The exact shape of the temperature pair above: a pure form model + profile
+// bridges, so the suite roundtrips profile <-> form without a window and the
+// dialog proc only reads/writes controls around these helpers. The pair is
+// staged with the working library ([저장] upsert / [삭제] erase), never written
+// to the config file by the dialog (single-writer: the caller persists the
+// folded library through SetOpenAiProfiles + its own SaveToFile).
+//
+// Form contract (mirrors the temperature row's "the form is the source of
+// truth on [저장]"):
+//   * WM_INITDIALOG seeds from the entry [저장] would upsert — the identity
+//     match of the on-screen block against the working library
+//     (SystemPromptFormForActiveBlock); a fresh endpoint seeds Inherit.
+//   * a profile pick reseeds from that entry (SystemPromptFormFromProfile).
+//   * [저장] writes the form into the upserted entry
+//     (ApplySystemPromptFormToProfile). A pre-SP-1 entry reads as Inherit and
+//     re-saves without the pair keys, keeping the absent-key migration
+//     byte-identical.
+//   * 261203_0001 SP-3b round3 (F3-01/F3-02): an Invalid stored prompt (the
+//     parser rejected it) is not a radio index and is preserved as a refusal
+//     state — the strip NAMES it with the Advanced-tab notice, a no-radio
+//     editor read-back keeps it (never folds to Inherit), OK/apply refuses
+//     while it is staged, and [저장] therefore never upserts an Inherit that
+//     would lift the SaveToFile refusal. Its raw payload is never exposed as
+//     editable text. A radio the user clicks is the explicit repair.
+SystemPromptScopeState SystemPromptFormFromProfile(const OpenAiProfile& profile);
+void ApplySystemPromptFormToProfile(OpenAiProfile& profile,
+                                    const SystemPromptScopeState& form);
+SystemPromptScopeState SystemPromptFormForActiveBlock(
+    const std::vector<OpenAiProfile>& library, const OpenAiConfig& active);
+
+// SP-3b: the runtime strip's control ids (the template's pinned ids stay
+// 100..121; these live past them on purpose). Published for the headless suite.
+inline constexpr WORD kOpenAiPromptStripBtnId = 130;
+inline constexpr WORD kOpenAiPromptStripModeId = 131;
+
+// SP-3b: the per-profile prompt EDITOR's dialog ids (its own template; the
+// pinned OpenAI template ids stay 100..121, the SP-3a editor's stay 5000+).
+// Published so the headless suite drives the real controls by id (the
+// kIdPrompt* posture).
+enum : WORD {
+    kIdSpModeLabel = 6100,
+    kIdSpInherit,
+    kIdSpCustom,
+    kIdSpEmpty,
+    kIdSpBuiltin,
+    kIdSpTextLabel,
+    kIdSpEdit,
+    kIdSpCounter,
+    kIdSpHint,
+    kIdSpWarning,
+    kIdSpStatus,
+    kIdSpOk,
+    kIdSpCancel,
+    kIdSpEditorItemCount = 13,
+};
+
+// SP-3b: the per-profile prompt EDITOR (native controls; the SP-3a hub editor
+// cannot scope to a profile entry and is outside this unit's file boundary).
+// Modal in production: [확인] writes the edited state to `out_state` and
+// returns true, [취소]/close returns false and leaves `out_state` untouched.
+// The 4000 UTF-16-unit cap, the four explicit modes (Inherit / Custom / Empty
+// / Builtin) and the over-cap refusal semantics are the SP-3a editor's exactly
+// (SystemPromptStateFromText / NormalizeSystemPromptUiState).
+// 261203_0001 SP-3b round3 (F3-01): while the seeded state is Invalid and the
+// user has clicked no radio, [확인] REFUSES (the dialog stays open with the
+// Advanced-tab notice) exactly like the over-cap gate — one OK click can never
+// launder Invalid into Inherit or lift the config's SaveToFile refusal. An
+// explicit radio click (Inherit / Custom / Empty / Builtin) repairs the state
+// and then applies normally.
+bool ShowOpenAiProfilePromptEditor(HWND parent, const std::wstring& title,
+                                   const SystemPromptScopeState& seed,
+                                   SystemPromptScopeState& out_state);
+
+// SP-3b headless seams (the CreateSystemPromptEditorForTest posture): the
+// editor created modeless and hidden for message-only inspection — no owner
+// activation, no ShowWindow/SetForegroundWindow. Apply writes through
+// `out_state`/`out_applied` and posts kOpenAiMsgPromptApplied to `parent`
+// (the main dialog refreshes its strip from it). Close destroys the window.
+inline constexpr UINT kOpenAiMsgPromptApplied = WM_APP + 0x21;
+HWND CreateOpenAiProfilePromptEditorForTest(const std::wstring& title,
+                                            const SystemPromptScopeState& seed,
+                                            SystemPromptScopeState* out_state,
+                                            bool* out_applied,
+                                            HWND parent = nullptr);
+void CloseOpenAiProfilePromptEditorForTest();
+
+// SP-3b headless seam for the OpenAI settings dialog itself: the production
+// template + dialog proc created modeless and hidden (the modal
+// DialogBoxIndirectParamW loop would block a headless runner). The state lives
+// until Close, so tests may drive the staged profile row ([저장]/[삭제]/pick)
+// through the real message handlers. NEVER drive [설정 삭제] or anything that
+// persists from tests — that button performs config file I/O by design.
+HWND CreateOpenAiSettingsDialogForTest(HWND parent, OpenAiConfig& cfg,
+                                       OpenAiDeclaredLanguagesFold& declaration,
+                                       OpenAiProfilesFold& profiles,
+                                       std::string* http_consent_origin = nullptr);
+void CloseOpenAiSettingsDialogForTest();
+
+// SP-3b: the [프로필 삭제] confirmation seam (the HubActions precedent). The
+// dialog proc calls through this hook so a headless run can auto-answer
+// without a visible MessageBox (which would both block the runner and violate
+// the zero-screen-intrusion rule). nullptr (the default) restores the
+// production MB_YESNO question verbatim.
+using OpenAiConfirmFn = bool (*)(HWND owner);
+void SetOpenAiConfirmFnForTest(OpenAiConfirmFn fn);
+
 } // namespace emebalachat

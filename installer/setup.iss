@@ -51,13 +51,16 @@ AppName=Emebala Chat
 ; see CHANGELOG "v0.10.6"); promoted along 0.10.7 - 0.10.10 (engine-repo split,
 ; language-menu redesign, phased fixes; see CHANGELOG); promoted to 0.10.11 on
 ; 2026-11-28 (session 261128_0001, sampling authority + native chrome; the
-; bundled engine binaries are UNCHANGED, so ENGINE_REVISION stays ".r20").
-AppVersion=0.10.11
+; bundled engine binaries are UNCHANGED, so ENGINE_REVISION stays ".r20");
+; promoted to 0.10.12 on 2026-12-03 (session 261203_0001, Hy-MT3 migration -
+; the bundled engine binaries ARE rebuilt with the fixed two-model identity
+; table, so ENGINE_REVISION bumps to ".r21"; see CHANGELOG).
+AppVersion=0.10.12
 AppPublisher=Team Sunplaza
 DefaultDirName={autopf}\Emebalachat
 DefaultGroupName=Emebalachat
 OutputDir=output
-OutputBaseFilename=Emebalachat_Setup_0.10.11
+OutputBaseFilename=Emebalachat_Setup_0.10.12
 WizardStyle=modern
 WizardSizePercent=110
 Compression=lzma2/ultra64
@@ -382,6 +385,57 @@ french.ConsentNo=Passer - utiliser Google Traduction (gratuit, nécessite intern
 german.ConsentNo=Überspringen - Google Übersetzer verwenden (kostenlos, Internet erforderlich)
 italian.ConsentNo=Ignora - usa Google Traduttore (gratis, richiede internet)
 
+; 261203_0001 (MT3 migration): legacy upgrade replace/keep consent page. The
+; same 11-language policy as the B-2 consent / F1 / engine-choice families
+; (the remaining installer languages fall back to english on Inno 6.4+).
+english.ModelUpgradeTitle=Update the Local AI Translation Model
+korean.ModelUpgradeTitle=로컬 AI 번역 모델 업데이트
+japanese.ModelUpgradeTitle=ローカルAI翻訳モデルの更新
+chinesesimplified.ModelUpgradeTitle=更新本地AI翻译模型
+chinesetraditional.ModelUpgradeTitle=更新本機AI翻譯模型
+spanish.ModelUpgradeTitle=Actualización del modelo local de traducción IA
+portuguese.ModelUpgradeTitle=Atualização do modelo local de tradução por IA
+brazilianportuguese.ModelUpgradeTitle=Atualização do modelo local de tradução de IA
+french.ModelUpgradeTitle=Mise à jour du modèle local de traduction IA
+german.ModelUpgradeTitle=Aktualisierung des lokalen KI-Übersetzungsmodells
+italian.ModelUpgradeTitle=Aggiornamento del modello locale di traduzione IA
+
+english.ModelUpgradeDesc=This PC already has the previous local AI translation model (Tencent Hy-MT2 1.8B). You can replace it with the newer Hy-MT3 1.8B model (download about 1.9 GB, better translation quality), or keep the current model and continue translating fully offline. The old model file is never deleted; if you keep it, everything keeps working as before.
+korean.ModelUpgradeDesc=이 PC에 이전 로컬 AI 번역 모델(텐센트 Hy-MT2 1.8B)이 이미 설치되어 있습니다. 더 새로운 Hy-MT3 1.8B 모델로 교체할 수 있습니다(다운로드 약 1.9GB, 번역 품질 향상). 현재 모델을 유지하면 완전 오프라인 번역을 계속 사용할 수 있습니다. 이전 모델 파일은 절대 삭제되지 않으며, 유지하면 모든 기능이 이전과 동일하게 동작합니다.
+japanese.ModelUpgradeDesc=このPCには以前のローカルAI翻訳モデル（Tencent Hy-MT2 1.8B）が既にインストールされています。新しいHy-MT3 1.8Bモデルに置き換えることもできます（ダウンロード約1.9GB、翻訳品質が向上）。現在のモデルを維持する場合、引き続き完全オフラインで翻訳できます。古いモデルファイルは削除されず、維持すればすべて従来どおり動作します。
+chinesesimplified.ModelUpgradeDesc=这台电脑上已经安装了旧版本的本地AI翻译模型（腾讯 Hy-MT2 1.8B）。您可以将其替换为更新的 Hy-MT3 1.8B 模型（下载约1.9GB，翻译质量更好），也可以保留当前模型，继续完全离线翻译。旧模型文件不会被删除；保留后一切功能照常工作。
+chinesetraditional.ModelUpgradeDesc=這台電腦已安裝舊版本的本機AI翻譯模型（騰訊 Hy-MT2 1.8B）。您可以將其替換為更新的 Hy-MT3 1.8B 模型（下載約1.9GB，翻譯品質更好），也可以保留目前模型，繼續完全離線翻譯。舊模型檔案不會被刪除；保留後一切功能照常運作。
+spanish.ModelUpgradeDesc=Este PC ya tiene el modelo local de traducción IA anterior (Tencent Hy-MT2 1.8B). Puede sustituirlo por el nuevo modelo Hy-MT3 1.8B (descarga de unos 1,9 GB, mejor calidad de traducción), o conservar el modelo actual y seguir traduciendo totalmente sin conexión. El archivo del modelo antiguo nunca se elimina; si lo conserva, todo sigue funcionando como antes.
+portuguese.ModelUpgradeDesc=Este PC já tem o modelo local de tradução por IA anterior (Tencent Hy-MT2 1.8B). Pode substituí-lo pelo novo modelo Hy-MT3 1.8B (transferência de cerca de 1,9 GB, melhor qualidade de tradução), ou manter o modelo atual e continuar a traduzir totalmente offline. O ficheiro do modelo antigo nunca é eliminado; se o mantiver, tudo continua a funcionar como antes.
+brazilianportuguese.ModelUpgradeDesc=Este PC já tem o modelo local de tradução de IA anterior (Tencent Hy-MT2 1.8B). Você pode substituí-lo pelo novo modelo Hy-MT3 1.8B (download de cerca de 1,9 GB, melhor qualidade de tradução), ou manter o modelo atual e continuar traduzindo totalmente offline. O arquivo do modelo antigo nunca é excluído; se você o mantiver, tudo continua funcionando como antes.
+french.ModelUpgradeDesc=Ce PC possède déjà le modèle local de traduction IA précédent (Tencent Hy-MT2 1.8B). Vous pouvez le remplacer par le nouveau modèle Hy-MT3 1.8B (téléchargement d'environ 1,9 Go, meilleure qualité de traduction), ou conserver le modèle actuel et continuer à traduire entièrement hors ligne. L'ancien fichier du modèle n'est jamais supprimé ; si vous le conservez, tout fonctionne comme avant.
+german.ModelUpgradeDesc=Auf diesem PC ist bereits das frühere lokale KI-Übersetzungsmodell (Tencent Hy-MT2 1.8B) installiert. Sie können es durch das neuere Hy-MT3-1.8B-Modell ersetzen (Download ca. 1,9 GB, bessere Übersetzungsqualität) oder das aktuelle Modell behalten und weiterhin vollständig offline übersetzen. Die alte Modelldatei wird niemals gelöscht; wenn Sie sie behalten, funktioniert alles wie bisher.
+italian.ModelUpgradeDesc=Questo PC dispone già del modello locale di traduzione IA precedente (Tencent Hy-MT2 1.8B). Può sostituirlo con il nuovo modello Hy-MT3 1.8B (download di circa 1,9 GB, migliore qualità di traduzione), oppure mantenere il modello attuale e continuare a tradurre completamente offline. Il file del vecchio modello non viene mai eliminato; se lo mantiene, tutto continua a funzionare come prima.
+
+english.ModelUpgradeReplace=Replace with the new Hy-MT3 model (download about 1.9 GB)
+korean.ModelUpgradeReplace=새 Hy-MT3 모델로 교체 (다운로드 약 1.9GB)
+japanese.ModelUpgradeReplace=新しいHy-MT3モデルに置き換える（ダウンロード約1.9GB）
+chinesesimplified.ModelUpgradeReplace=替换为新的 Hy-MT3 模型（下载约1.9GB）
+chinesetraditional.ModelUpgradeReplace=替換為新的 Hy-MT3 模型（下載約1.9GB）
+spanish.ModelUpgradeReplace=Sustituir por el nuevo modelo Hy-MT3 (descarga de unos 1,9 GB)
+portuguese.ModelUpgradeReplace=Substituir pelo novo modelo Hy-MT3 (transferência de cerca de 1,9 GB)
+brazilianportuguese.ModelUpgradeReplace=Substituir pelo novo modelo Hy-MT3 (download de cerca de 1,9 GB)
+french.ModelUpgradeReplace=Remplacer par le nouveau modèle Hy-MT3 (téléchargement d'environ 1,9 Go)
+german.ModelUpgradeReplace=Durch das neue Hy-MT3-Modell ersetzen (Download ca. 1,9 GB)
+italian.ModelUpgradeReplace=Sostituisci con il nuovo modello Hy-MT3 (download di circa 1,9 GB)
+
+english.ModelUpgradeKeep=Keep the current model (no download)
+korean.ModelUpgradeKeep=현재 모델 유지 (다운로드 없음)
+japanese.ModelUpgradeKeep=現在のモデルを維持（ダウンロードなし）
+chinesesimplified.ModelUpgradeKeep=保留当前模型（不下载）
+chinesetraditional.ModelUpgradeKeep=保留目前模型（不下載）
+spanish.ModelUpgradeKeep=Conservar el modelo actual (sin descarga)
+portuguese.ModelUpgradeKeep=Manter o modelo atual (sem transferência)
+brazilianportuguese.ModelUpgradeKeep=Manter o modelo atual (sem download)
+french.ModelUpgradeKeep=Conserver le modèle actuel (sans téléchargement)
+german.ModelUpgradeKeep=Aktuelles Modell behalten (kein Download)
+italian.ModelUpgradeKeep=Mantieni il modello attuale (nessun download)
+
 ; B-3 (session 260910_0002, architect plan 1.4): About page (shown right after
 ; Welcome, every install) and Usage Guide page (shown right after wpInstalling,
 ; before Finish, every install). %n = line separator: the [Code] helper
@@ -404,17 +458,17 @@ french.AboutTitle=À propos d'Emebala Chat
 german.AboutTitle=Über Emebala Chat
 italian.AboutTitle=Informazioni su Emebala Chat
 
-english.AboutBody=Emebala Chat — real-time AI translation that works everywhere you type.%n%nKey features:%n  •  Works in any text box: games, chats, browsers, documents%n  •  Local AI model — your text never leaves your PC (offline mode)%n  •  38 languages on the built-in local model, 88 on Google, 89 with OpenAI-compatible or your own model; the source language is auto-detected%n  •  Drag-select text to translate it instantly%n  •  Floating badge with quick controls in your system tray
-korean.AboutBody=에메발라 챗 — 텍스트를 입력하는 모든 곳에서 동작하는 실시간 AI 번역입니다.%n%n핵심 기능:%n  •  모든 텍스트 상자에서 사용 가능: 게임, 채팅, 브라우저, 문서%n  •  로컬 AI 모델 — 텍스트가 PC를 떠나지 않음 (오프라인 모드)%n  •  로컬 모델 38개, Google 88개, OpenAI 호환/사용자 모델 89개 언어 지원, 원본 언어 자동 감지%n  •  텍스트를 드래그 선택하면 즉시 번역%n  •  시스템 트레이의 플로팅 배지에서 빠른 제어
-japanese.AboutBody=エメバラチャット — テキストを入力するあらゆる場所で動くリアルタイムAI翻訳です。%n%n主な機能：%n  •  あらゆるテキストボックスで使用可能：ゲーム、チャット、ブラウザ、文書%n  •  ローカルAIモデル — テキストがPCから外部に送信されません（オフラインモード）%n  •  ローカルモデル38言語、Google 88言語、OpenAI互換/独自モデル89言語に対応、原文言語を自動検出%n  •  テキストをドラッグ選択すると即座に翻訳%n  •  システムトレイのフローティングバッジでクイック操作
-chinesesimplified.AboutBody=埃梅巴拉 翻译——在您输入的任何地方都能使用的实时AI翻译。%n%n主要功能：%n  •  适用于任何文本框：游戏、聊天、浏览器、文档%n  •  本地AI模型——文本永远不会离开您的电脑（离线模式）%n  •  本地模型支持38种语言、Google 88种、OpenAI兼容/自有模型89种，自动检测源语言%n  •  拖动选择文本即可立即翻译%n  •  系统托盘中的浮动徽章提供快捷控制
-chinesetraditional.AboutBody=埃梅巴拉 翻譯——在您輸入的任何地方都能使用的即時AI翻譯。%n%n主要功能：%n  •  適用於任何文字方塊：遊戲、聊天、瀏覽器、文件%n  •  本地AI模型——文字永遠不會離開您的電腦（離線模式）%n  •  本機模型支援38種語言、Google 88種、OpenAI相容/自有模型89種，自動偵測來源語言%n  •  拖曳選取文字即可即時翻譯%n  •  系統匣中的浮動徽章提供快速控制
-spanish.AboutBody=Emebala Chat — traducción por IA en tiempo real que funciona dondequiera que escriba.%n%nFunciones principales:%n  •  Funciona en cualquier cuadro de texto: juegos, chats, navegadores, documentos%n  •  Modelo de IA local — su texto nunca sale de su PC (modo sin conexión)%n  •  38 idiomas en el modelo local, 88 en Google y 89 con OpenAI compatible o su propio modelo; el idioma de origen se detecta automáticamente%n  •  Seleccione texto arrastrando para traducirlo al instante%n  •  Insignia flotante con controles rápidos en la bandeja del sistema
-portuguese.AboutBody=O Emebala Chat — tradução por IA em tempo real que funciona em qualquer lugar onde escreva.%n%nFuncionalidades principais:%n  •  Funciona em qualquer caixa de texto: jogos, chats, navegadores, documentos%n  •  Modelo de IA local — o seu texto nunca sai do PC (modo offline)%n  •  38 idiomas no modelo local, 88 no Google e 89 com OpenAI compatível ou o seu próprio modelo; deteta automaticamente o idioma de origem%n  •  Selecione texto arrastando para o traduzir instantaneamente%n  •  Ícone flutuante com controlos rápidos na bandeja do sistema
-brazilianportuguese.AboutBody=O Emebala Chat — tradução de IA em tempo real que funciona em qualquer lugar onde você digita.%n%nPrincipais recursos:%n  •  Funciona em qualquer caixa de texto: jogos, chats, navegadores, documentos%n  •  Modelo de IA local — seu texto nunca sai do PC (modo offline)%n  •  38 idiomas no modelo local, 88 no Google e 89 com OpenAI compatível ou seu próprio modelo; detecta automaticamente o idioma de origem%n  •  Selecione texto arrastando para traduzi-lo instantaneamente%n  •  Selo flutuante com controles rápidos na bandeja do sistema
-french.AboutBody=Emebala Chat — la traduction IA en temps réel qui fonctionne partout où vous tapez.%n%nFonctionnalités clés :%n  •  Fonctionne dans n'importe quelle zone de texte : jeux, chats, navigateurs, documents%n  •  Modèle IA local — votre texte ne quitte jamais votre PC (mode hors ligne)%n  •  38 langues avec le modèle local, 88 avec Google, 89 avec OpenAI compatible ou votre propre modèle ; détection automatique de la langue source%n  •  Sélectionnez du texte en le faisant glisser pour le traduire instantanément%n  •  Badge flottant avec commandes rapides dans la barre d'état système
-german.AboutBody=Emebala Chat — Echtzeit-KI-Übersetzung, die überall funktioniert, wo Sie Text eingeben.%n%nHauptfunktionen:%n  •  Funktioniert in jedem Textfeld: Spiele, Chats, Browser, Dokumente%n  •  Lokales KI-Modell — Ihr Text verlässt nie Ihren PC (Offline-Modus)%n  •  38 Sprachen mit dem lokalen Modell, 88 mit Google, 89 mit OpenAI-kompatibel oder Ihrem eigenen Modell; Quellensprache wird automatisch erkannt%n  •  Text per Ziehen auswählen und sofort übersetzen%n  •  Schwebendes Badge mit Schnellsteuerung im Systemtray
-italian.AboutBody=Emebala Chat — traduzione IA in tempo reale che funziona ovunque scriva.%n%nFunzionalità principali:%n  •  Funziona in qualsiasi casella di testo: giochi, chat, browser, documenti%n  •  Modello IA locale — il suo testo non lascia mai il PC (modalità offline)%n  •  38 lingue con il modello locale, 88 con Google, 89 con OpenAI compatibile o il suo modello; rilevamento automatico della lingua di origine%n  •  Selezioni il testo trascinandolo per tradurlo all'istante%n  •  Badge fluttuante con controlli rapidi nell'area di notifica
+english.AboutBody=Emebala Chat — real-time AI translation that works everywhere you type.%n%nKey features:%n  •  Works in any text box: games, chats, browsers, documents%n  •  Local AI model — your text never leaves your PC (offline mode)%n  •  102 target languages with the built-in local model, 102 with Google, and 107 with OpenAI-compatible or your own GGUF model; the source language is auto-detected%n  •  Drag-select text to translate it instantly%n  •  Floating badge with quick controls in your system tray%n%nOpen-source attribution: the built-in local AI model is Tencent Hy-MT3 1.8B, licensed under Apache-2.0 (full license copy in the licenses folder).%n%nLanguage counts show supported translation targets, not a guarantee that every source-target pair has the same translation quality.
+korean.AboutBody=에메발라 챗 — 텍스트를 입력하는 모든 곳에서 동작하는 실시간 AI 번역입니다.%n%n핵심 기능:%n  •  모든 텍스트 상자에서 사용 가능: 게임, 채팅, 브라우저, 문서%n  •  로컬 AI 모델 — 텍스트가 PC를 떠나지 않음 (오프라인 모드)%n  •  기본 로컬 모델 102개, Google 102개, OpenAI 호환/사용자 GGUF 모델 107개 목표 언어 지원, 원본 언어 자동 감지%n  •  텍스트를 드래그 선택하면 즉시 번역%n  •  시스템 트레이의 플로팅 배지에서 빠른 제어%n%n오픈 소스 출처: 기본 로컬 AI 모델은 텐센트 Hy-MT3 1.8B이며 Apache-2.0 라이선스입니다(전체 라이선스는 licenses 폴더).%n%n언어 개수는 지원하는 번역 목표 언어 수이며, 모든 원본-목표 언어 조합의 번역 품질이 동일함을 보장하지 않습니다.
+japanese.AboutBody=エメバラチャット — テキストを入力するあらゆる場所で動くリアルタイムAI翻訳です。%n%n主な機能：%n  •  あらゆるテキストボックスで使用可能：ゲーム、チャット、ブラウザ、文書%n  •  ローカルAIモデル — テキストがPCから外部に送信されません（オフラインモード）%n  •  内蔵ローカルモデル102言語、Google 102言語、OpenAI互換/独自GGUFモデル107言語の翻訳先に対応、原文言語を自動検出%n  •  テキストをドラッグ選択すると即座に翻訳%n  •  システムトレイのフローティングバッジでクイック操作%n%nオープンソース帰属：内蔵ローカルAIモデルはTencent Hy-MT3 1.8Bで、Apache-2.0ライセンスです（全文は licenses フォルダー）。%n%n言語数は対応する翻訳先の数であり、すべての原文・翻訳先の組み合わせで翻訳品質が同じであることを保証するものではありません。
+chinesesimplified.AboutBody=埃梅巴拉 翻译——在您输入的任何地方都能使用的实时AI翻译。%n%n主要功能：%n  •  适用于任何文本框：游戏、聊天、浏览器、文档%n  •  本地AI模型——文本永远不会离开您的电脑（离线模式）%n  •  内置本地模型支持102种目标语言，Google支持102种，OpenAI兼容/自有GGUF模型支持107种；自动检测源语言%n  •  拖动选择文本即可立即翻译%n  •  系统托盘中的浮动徽章提供快捷控制%n%n开源声明：内置本地AI模型为腾讯 Hy-MT3 1.8B，采用 Apache-2.0 许可证（完整许可证见 licenses 文件夹）。%n%n语言数量表示支持的翻译目标语言，不代表所有源语言与目标语言的组合都具有相同的翻译质量。
+chinesetraditional.AboutBody=埃梅巴拉 翻譯——在您輸入的任何地方都能使用的即時AI翻譯。%n%n主要功能：%n  •  適用於任何文字方塊：遊戲、聊天、瀏覽器、文件%n  •  本地AI模型——文字永遠不會離開您的電腦（離線模式）%n  •  內建本機模型支援102種目標語言，Google支援102種，OpenAI相容/自有GGUF模型支援107種；自動偵測來源語言%n  •  拖曳選取文字即可即時翻譯%n  •  系統匣中的浮動徽章提供快速控制%n%n開源聲明：內建本機AI模型為騰訊 Hy-MT3 1.8B，採用 Apache-2.0 授權條款（完整授權條款見 licenses 資料夾）。%n%n語言數量表示支援的翻譯目標語言，不代表所有來源語言與目標語言的組合都具有相同的翻譯品質。
+spanish.AboutBody=Emebala Chat — traducción por IA en tiempo real que funciona dondequiera que escriba.%n%nFunciones principales:%n  •  Funciona en cualquier cuadro de texto: juegos, chats, navegadores, documentos%n  •  Modelo de IA local — su texto nunca sale de su PC (modo sin conexión)%n  •  102 idiomas de destino con el modelo local integrado, 102 con Google y 107 con OpenAI compatible o su propio modelo GGUF; el idioma de origen se detecta automáticamente%n  •  Seleccione texto arrastrando para traducirlo al instante%n  •  Insignia flotante con controles rápidos en la bandeja del sistema%n%nAtribución de código abierto: el modelo de IA local integrado es Tencent Hy-MT3 1.8B, bajo licencia Apache-2.0 (copia completa en la carpeta licenses).%n%nLas cifras de idiomas indican los destinos de traducción admitidos, no garantizan la misma calidad en todas las combinaciones de idioma de origen y destino.
+portuguese.AboutBody=O Emebala Chat — tradução por IA em tempo real que funciona em qualquer lugar onde escreva.%n%nFuncionalidades principais:%n  •  Funciona em qualquer caixa de texto: jogos, chats, navegadores, documentos%n  •  Modelo de IA local — o seu texto nunca sai do PC (modo offline)%n  •  102 idiomas de destino com o modelo local integrado, 102 com o Google e 107 com OpenAI compatível ou o seu próprio modelo GGUF; deteta automaticamente o idioma de origem%n  •  Selecione texto arrastando para o traduzir instantaneamente%n  •  Ícone flutuante com controlos rápidos na bandeja do sistema%n%nAtribuição de código aberto: o modelo de IA local integrado é o Tencent Hy-MT3 1.8B, sob licença Apache-2.0 (cópia completa na pasta licenses).%n%nOs números de idiomas indicam os destinos de tradução suportados e não garantem a mesma qualidade em todas as combinações de idioma de origem e destino.
+brazilianportuguese.AboutBody=O Emebala Chat — tradução de IA em tempo real que funciona em qualquer lugar onde você digita.%n%nPrincipais recursos:%n  •  Funciona em qualquer caixa de texto: jogos, chats, navegadores, documentos%n  •  Modelo de IA local — seu texto nunca sai do PC (modo offline)%n  •  102 idiomas de destino com o modelo local integrado, 102 com o Google e 107 com OpenAI compatível ou seu próprio modelo GGUF; detecta automaticamente o idioma de origem%n  •  Selecione texto arrastando para traduzi-lo instantaneamente%n  •  Selo flutuante com controles rápidos na bandeja do sistema%n%nAtribuição de código aberto: o modelo de IA local integrado é o Tencent Hy-MT3 1.8B, sob licença Apache-2.0 (cópia completa na pasta licenses).%n%nOs números de idiomas indicam os destinos de tradução suportados e não garantem a mesma qualidade em todas as combinações de idioma de origem e destino.
+french.AboutBody=Emebala Chat — la traduction IA en temps réel qui fonctionne partout où vous tapez.%n%nFonctionnalités clés :%n  •  Fonctionne dans n'importe quelle zone de texte : jeux, chats, navigateurs, documents%n  •  Modèle IA local — votre texte ne quitte jamais votre PC (mode hors ligne)%n  •  102 langues cibles avec le modèle local intégré, 102 avec Google et 107 avec OpenAI compatible ou votre propre modèle GGUF ; détection automatique de la langue source%n  •  Sélectionnez du texte en le faisant glisser pour le traduire instantanément%n  •  Badge flottant avec commandes rapides dans la barre d'état système%n%nAttribution open source : le modèle IA local intégré est Tencent Hy-MT3 1.8B, sous licence Apache-2.0 (copie complète dans le dossier licenses).%n%nLes nombres de langues indiquent les cibles de traduction prises en charge, sans garantir la même qualité pour toutes les combinaisons de langue source et cible.
+german.AboutBody=Emebala Chat — Echtzeit-KI-Übersetzung, die überall funktioniert, wo Sie Text eingeben.%n%nHauptfunktionen:%n  •  Funktioniert in jedem Textfeld: Spiele, Chats, Browser, Dokumente%n  •  Lokales KI-Modell — Ihr Text verlässt nie Ihren PC (Offline-Modus)%n  •  102 Zielsprachen mit dem integrierten lokalen Modell, 102 mit Google und 107 mit OpenAI-kompatiblem oder Ihrem eigenen GGUF-Modell; Quellensprache wird automatisch erkannt%n  •  Text per Ziehen auswählen und sofort übersetzen%n  •  Schwebendes Badge mit Schnellsteuerung im Systemtray%n%nOpen-Source-Hinweis: Das integrierte lokale KI-Modell ist Tencent Hy-MT3 1.8B, lizenziert unter Apache-2.0 (vollständige Kopie im Ordner licenses).%n%nDie Sprachzahlen nennen die unterstützten Übersetzungszielsprachen und garantieren nicht die gleiche Qualität für alle Kombinationen aus Quell- und Zielsprache.
+italian.AboutBody=Emebala Chat — traduzione IA in tempo reale che funziona ovunque scriva.%n%nFunzionalità principali:%n  •  Funziona in qualsiasi casella di testo: giochi, chat, browser, documenti%n  •  Modello IA locale — il suo testo non lascia mai il PC (modalità offline)%n  •  102 lingue di destinazione con il modello locale integrato, 102 con Google e 107 con OpenAI compatibile o il suo modello GGUF; rilevamento automatico della lingua di origine%n  •  Selezioni il testo trascinandolo per tradurlo all'istante%n  •  Badge fluttuante con controlli rapidi nell'area di notifica%n%nAttribuzione open source: il modello IA locale integrato è Tencent Hy-MT3 1.8B, con licenza Apache-2.0 (copia completa nella cartella licenses).%n%nI numeri delle lingue indicano le destinazioni di traduzione supportate e non garantiscono la stessa qualità per tutte le combinazioni di lingua di origine e destinazione.
 
 english.GuideTitle=Quick Start — Hotkeys & Tips
 korean.GuideTitle=빠른 시작 — 단축키 및 팁
@@ -720,12 +774,30 @@ Source: "..\build\worker.ggml-translate.manifest"; DestDir: "{localappdata}\Emeb
 ; installs nothing it does not carry. uninsneveruninstall matches the other
 ; engine entries: the M7 A-3 registry-aware last-app cleanup owns removal (the
 ; asr pair was added to its owned list by P2-3).
-Source: "bundled\engine\Emebala.Engine.ggml-asr.exe"; DestDir: "{localappdata}\Emebala\Common\engine"; Flags: ignoreversion uninsneveruninstall skipifsourcedoesntexist; Check: ShouldInstallEngineWorkerAsr
-Source: "bundled\engine\worker.ggml-asr.manifest"; DestDir: "{localappdata}\Emebala\Common\engine"; Flags: ignoreversion uninsneveruninstall skipifsourcedoesntexist; Check: ShouldInstallEngineWorkerAsr
-Source: "bundled\engine\cublas64_13.dll"; DestDir: "{localappdata}\Emebala\Common\engine"; Flags: ignoreversion uninsneveruninstall skipifsourcedoesntexist; Check: ShouldInstallEngineWorkerAsr
-Source: "bundled\engine\cublasLt64_13.dll"; DestDir: "{localappdata}\Emebala\Common\engine"; Flags: ignoreversion uninsneveruninstall skipifsourcedoesntexist; Check: ShouldInstallEngineWorkerAsr
-Source: "bundled\engine\cudart64_13.dll"; DestDir: "{localappdata}\Emebala\Common\engine"; Flags: ignoreversion uninsneveruninstall skipifsourcedoesntexist; Check: ShouldInstallEngineWorkerAsr
+; M-3 (261205_0002, final security review): these five first-install copies
+; land in the SAME shared engine store as the three translate-owned entries
+; above, so they carry the same write-time leaf re-check
+; (RefuseIfEngineLeafReparse, 261108_0002 R1-10). Before this, a reparse point
+; planted at one of these fixed file names was never tested at write time (the
+; shared ShouldInstallEngineWorkerAsr Check only walks the chain to the
+; '\engine' directory). The hook is name-generic and runs only when an entry is
+; actually copied (first-install of an absent leaf), so the G3 never-replace
+; decision for an existing Listener-owned store file is untouched - no new
+; predicate, the same guard the translate siblings use.
+Source: "bundled\engine\Emebala.Engine.ggml-asr.exe"; DestDir: "{localappdata}\Emebala\Common\engine"; Flags: ignoreversion uninsneveruninstall skipifsourcedoesntexist; Check: ShouldInstallEngineWorkerAsr; BeforeInstall: RefuseIfEngineLeafReparse('Emebala.Engine.ggml-asr.exe')
+Source: "bundled\engine\worker.ggml-asr.manifest"; DestDir: "{localappdata}\Emebala\Common\engine"; Flags: ignoreversion uninsneveruninstall skipifsourcedoesntexist; Check: ShouldInstallEngineWorkerAsr; BeforeInstall: RefuseIfEngineLeafReparse('worker.ggml-asr.manifest')
+Source: "bundled\engine\cublas64_13.dll"; DestDir: "{localappdata}\Emebala\Common\engine"; Flags: ignoreversion uninsneveruninstall skipifsourcedoesntexist; Check: ShouldInstallEngineWorkerAsr; BeforeInstall: RefuseIfEngineLeafReparse('cublas64_13.dll')
+Source: "bundled\engine\cublasLt64_13.dll"; DestDir: "{localappdata}\Emebala\Common\engine"; Flags: ignoreversion uninsneveruninstall skipifsourcedoesntexist; Check: ShouldInstallEngineWorkerAsr; BeforeInstall: RefuseIfEngineLeafReparse('cublasLt64_13.dll')
+Source: "bundled\engine\cudart64_13.dll"; DestDir: "{localappdata}\Emebala\Common\engine"; Flags: ignoreversion uninsneveruninstall skipifsourcedoesntexist; Check: ShouldInstallEngineWorkerAsr; BeforeInstall: RefuseIfEngineLeafReparse('cudart64_13.dll')
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
+; 261203_0001 (MT3 migration, architect-pick "Apache-2.0 license/attribution
+; ships in installer and app download paths"): the verified upstream Tencent
+; Hy-MT3 LICENSE_Hy-MT3.txt (Apache-2.0) ships in the installer payload (the
+; model itself stays a runtime download per B-T8). The app MIT LICENSE above
+; is untouched. The same text is copied BESIDE the downloaded model at
+; ssPostInstall by InstallBundledModelLicense (under the app-downloader
+; sidecar name LICENSE_Hy-MT3.txt).
+Source: "assets\Hy-MT3-1.8B-LICENSE.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
 ; REQ-207/208 (session 260911_0002 T6, design 144800 §2.3): bundle the README so
 ; the first-run privacy notice's "re-read this anytime in the README file"
 ; guidance is actionable on a clean machine. Full privacy spec lives in
@@ -827,21 +899,41 @@ Filename: "{app}\Emebala_chat.exe"; Description: "{cm:LaunchProgram,{cm:Shortcut
 [Code]
 
 const
-  MODEL_URL = 'https://huggingface.co/tencent/Hy-MT2-1.8B-GGUF/resolve/main/Hy-MT2-1.8B-Q8_0.gguf';
-  MODEL_FILENAME = 'Hy-MT2-1.8B-Q8_0.gguf';
+  // 261203_0001 (MT3 migration, architect-pick): the canonical bundled model
+  // rotated from Hy-MT2 to Hy-MT3-1.8B-Q8_0. The download URL pins the
+  // ATTESTED Hugging Face revision 02969629feae5b30a9c084179517a5de188f8862
+  // (a legitimate future 'main' re-upload can never break this installer);
+  // the full-file SHA-256 below is the actual integrity gate. The publisher
+  // artifact identity (size 1908528448 + SHA-256 03e24699...19af8) was proven
+  // in session 261203_0001 phase-0 (dual-tool hash, current-engine load +
+  // 9/9 translations) - the CDN Xet ETag is a DIFFERENT hash and must never
+  // be used (deep-research-report).
+  MODEL_URL = 'https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF/resolve/02969629feae5b30a9c084179517a5de188f8862/Hy-MT3-1.8B-Q8_0.gguf';
+  MODEL_FILENAME = 'Hy-MT3-1.8B-Q8_0.gguf';
   MIN_DISK_SPACE_MB = 3072; // 3 GB in MB
 
   // M2 (security): Pinned SHA-256 of the model file above. Empty string =
   // verification skipped (development builds). RELEASE PROCEDURE: before
   // shipping, compute the hash of the exact file hosted at MODEL_URL and
   // paste it here (hex only, no separators), e.g. on Windows:
-  //   certutil -hashfile "Hy-MT2-1.8B-Q8_0.gguf" SHA256
+  //   certutil -hashfile "Hy-MT3-1.8B-Q8_0.gguf" SHA256
   //   (or PowerShell: (Get-FileHash model.gguf -Algorithm SHA256).Hash)
   // When non-empty, the download page fails the download on mismatch and
   // VerifyDownloadedModel() re-checks the temp file before it is copied to
   // the models directory, so an attacker-influenced GGUF is never handed
   // to the llama.cpp parser.
-  EXPECTED_MODEL_SHA256 = '5c3fe0b1408a5ceb0143184ef247b11b579c525f4b02b060e6c851bb76fef1a4';
+  EXPECTED_MODEL_SHA256 = '03e246991a57d31fe01ac203331e032eabd327ffd0098e570411b811f6119af8';
+
+  // 261203_0001 (MT3 migration): the LEGACY Hy-MT2 identity, preserved
+  // EXACTLY (mirrors the engine-side fixed two-row known-model identity table,
+  // engine_core_helpers kModelIdentities[1], and the app downloader legacy
+  // set). A DECLINED or FAILED upgrade keeps this model serving: the file on
+  // disk, the registry row (hy-mt2-1.8b-q8) and the config engine_type all
+  // stay valid. These literals are the decline-path contract - never reuse
+  // the canonical URL/filename constants for them.
+  LEGACY_MODEL_URL = 'https://huggingface.co/tencent/Hy-MT2-1.8B-GGUF/resolve/main/Hy-MT2-1.8B-Q8_0.gguf';
+  LEGACY_MODEL_FILENAME = 'Hy-MT2-1.8B-Q8_0.gguf';
+  LEGACY_MODEL_SHA256 = '5c3fe0b1408a5ceb0143184ef247b11b579c525f4b02b060e6c851bb76fef1a4';
 
   // REQ-043 (shared inference host, plan §7.1/§7.2): fixed common-store paths.
   // All Emebala apps resolve these single locations for the host binary, the
@@ -903,7 +995,13 @@ const
 // under the very same .r17 stamp), so the stamp alone could not tell a stale
 // store from a current one and only the R1-11 byte check could. The new
 // shared-engine choice page makes that distinction visible to the user.
-#define ENGINE_REVISION ".r20"
+// 261203_0001 (v0.10.12, Hy-MT3 migration): the shared engine repo sources
+// changed again (fixed two-model known-identity table - canonical Hy-MT3 +
+// legacy Hy-MT2 publisher hashes - and the resolved/truthful welcome identity
+// per MT3 phases 1a/1b), so the shipped orchestrator + worker binaries are
+// rebuilt and the revision bumps to .r21. The stamp also disambiguates the
+// post-MT3 engine from every 0.10.11 .r20 rebuild in the field.
+#define ENGINE_REVISION ".r21"
   ENGINE_BUNDLED_VERSION = '{#SetupSetting("AppVersion")}{#ENGINE_REVISION}';
 
   // REQ-006/M6 (engine-host v2, plan §V2-8.1/§V2-8.2, design 235200 §3.3/§6):
@@ -1006,8 +1104,37 @@ const
   // as-is (same values the pre-A-2 15-line document produced, incl. the
   // already-clamped priority 9). The model filename is interpolated at write
   // time from MODEL_FILENAME so the pin and the registry can never drift.
+  // 261203_0001: the item additionally carries the CONTRACT-C10 identity pair
+  // (bare-integer "size_bytes" + quoted "sha256") - see
+  // REGISTRY_BUNDLED_ITEM_SUFFIX below.
   REGISTRY_FILENAME = 'registry.json';
-  REGISTRY_BUNDLED_ID = 'hy-mt2-1.8b-q8';
+  // 261203_0001 M1-09 A-6: keep this name byte-identical to the engine's
+  // RegistryGateFileName(). A lock file, not FAMILY_SETUP_MUTEX, is the one
+  // cross-process primitive Inno and the app can both WAIT on. Inno mutexes
+  // are check/abort-only and would leave installer-to-app lost updates open.
+  // The family setup mutex remains the outer, whole-run installer gate.
+  REGISTRY_GATE_FILENAME = '.registry.lock';
+  REGISTRY_GATE_WAIT_SLICES = 4;
+  REGISTRY_GATE_SLICE_MS = 750;
+  GENERIC_READ_OR_WRITE = $80000000 or $40000000;
+  GENERIC_WRITE = $40000000;
+  OPEN_ALWAYS = 4;
+  CREATE_NEW = 1;
+  REGISTRY_FILE_ATTRIBUTE_NORMAL = $00000080;
+  FILE_FLAG_OPEN_REPARSE_POINT = $00200000;
+  FILE_FLAG_DELETE_ON_CLOSE = $04000000;
+  ERROR_INVALID_FUNCTION = 1;
+  ERROR_SHARING_VIOLATION = 32;
+  ERROR_LOCK_VIOLATION = 33;
+  MOVEFILE_REPLACE_EXISTING = $00000001;
+  MOVEFILE_WRITE_THROUGH = $00000008;
+  // 261203_0001 (MT3 migration): the canonical bundled slot id rotates to the
+  // Hy-MT3 identity; REGISTRY_LEGACY_BUNDLED_ID preserves the Hy-MT2 id
+  // EXACTLY (decline-path contract - WriteRegistryFile treats BOTH ids as
+  // this installer's ONE owned ggml-translate bundled slot, so the registry
+  // can never carry two active bundled translate rows).
+  REGISTRY_BUNDLED_ID = 'hy-mt3-1.8b-q8';
+  REGISTRY_LEGACY_BUNDLED_ID = 'hy-mt2-1.8b-q8';
   // M7 A-7 (session 260922_0001, DEC-003): family-shared installer mutex name.
   // ALL Emebala-family installers (Chat/Listener/Reader setup.iss) must use
   // this EXACT string so a second family installer can never run concurrently
@@ -1064,8 +1191,33 @@ const
   // per-run name (user_localappdata_<guid>.txt, see ResolveUserLocalAppData).
   PATH_EXCHANGE_FILE = 'user_localappdata.txt';
 
-  REGISTRY_BUNDLED_ITEM_PREFIX = '{"id": "hy-mt2-1.8b-q8", "family": "ggml-translate", "files": ["';
-  REGISTRY_BUNDLED_ITEM_SUFFIX = '"], "capabilities": ["translate"], "origin": "bundled", "resource": {"vram_mb": 2400, "ctx": 4096, "max_sessions": 1, "residency": "ondemand", "eviction": "evict", "priority": 9}, "profiles": {"default": {"temperature": 0.0, "top_p": 0.6, "top_k": 20, "rep_pen": 1.0, "prompt_template_ref": "hymt2-official"}}, "lang_pairs": ["*"]}';
+  REGISTRY_BUNDLED_ITEM_PREFIX = '{"id": "hy-mt3-1.8b-q8", "family": "ggml-translate", "files": ["';
+  // 261203_0001 (issue 4 / F2): the canonical item now carries the structured
+  // identity the C++ registry parser models (CONTRACT-C10,
+  // Emebala_engine/src/engine_host_registry.cpp ParseModelItem): a BARE JSON
+  // integer "size_bytes" (a quoted or fractional value REFUSES the whole item)
+  // and a quoted 64-hex "sha256". With both present, fresh installs and
+  // upgrades stop emitting the compat diagnostic ENGINEHOST/Registry/101.
+  // The digest literal is NOT duplicated in the suffix: EXPECTED_MODEL_SHA256
+  // is spliced at the WriteRegistryFile assembly
+  // (PREFIX + MODEL_FILENAME + SUFFIX + EXPECTED_MODEL_SHA256 + SUFFIX_TAIL),
+  // keeping ONE source of truth for the hash. The size is the measured byte
+  // size of the pinned artifact (mirrors src/model_downloader.hpp
+  // kModelExpectedBytes). The emitted item stays ONE compact line with the
+  // pinned "lang_pairs": ["*"]} tail.
+  REGISTRY_BUNDLED_ITEM_SUFFIX = '"], "capabilities": ["translate"], "origin": "bundled", "size_bytes": 1908528448, "sha256": "';
+  REGISTRY_BUNDLED_ITEM_SUFFIX_TAIL = '", "resource": {"vram_mb": 2400, "ctx": 4096, "max_sessions": 1, "residency": "ondemand", "eviction": "evict", "priority": 9}, "profiles": {"default": {"temperature": 0.0, "top_p": 0.6, "top_k": 20, "rep_pen": 1.0, "prompt_template_ref": "hymt2-official"}}, "lang_pairs": ["*"]}';
+
+  // 261203_0001 (MT3 migration, architect-pick "Apache-2.0 license/attribution
+  // ships in installer and app download paths"): the installer payload keeps
+  // the publisher-style asset name under {app}\licenses; the ssPostInstall
+  // beside-model copy uses the SAME filename the in-app downloader writes
+  // (md::kBundledLicenseFilename), so installer + app never disagree on the
+  // sidecar name. The byte-exact source of truth is the app-embedded copy in
+  // src/model_downloader.cpp; this asset is the verified upstream Tencent
+  // LICENSE_Hy-MT3.txt (Apache-2.0).
+  MODEL_LICENSE_ASSET_FILENAME = 'Hy-MT3-1.8B-LICENSE.txt';
+  MODEL_LICENSE_FILENAME = 'LICENSE_Hy-MT3.txt';
 
 var
   DownloadPage: TDownloadWizardPage;
@@ -1166,12 +1318,57 @@ var
   // WriteRegistryFile -> CreateConfigFile). Announce it at most ONCE per run;
   // every Log line is still written (the log carries the per-site detail).
   ModelTargetDirErrorAnnounced: Boolean;
+  // 261203_0001 M1-09 A-6: non-reentrant per-store registry gate handle.
+  // 261205_0001 FP1: Inno external stdcall handles use Integer; -1 is INVALID_HANDLE_VALUE.
+  RegistryGateHandle: Integer;
+  RegistryTempSequence: Integer;
   // B-2 (session 260910_0002): consent page shown after wpReady, before the
   // ~2 GB model download. ModelDeclined is latched from the user's radio
   // choice in ReadConsentChoice() during ssInstall (before any file copy),
   // and consumed by DownloadModel() in ssPostInstall.
   ConsentPage: TInputOptionWizardPage;
   ModelDeclined: Boolean;
+  // 261203_0001 MT3 upgrade (architect-pick "legacy upgrade asks replace
+  // consent", "single outcome-gated bundled slot"):
+  //   ModelUpgradePage / ModelUpgradePageID - the replace/keep radio page
+  //     created right after the B-2 ConsentPage; ShouldSkipPage shows exactly
+  //     ONE of Consent/ModelUpgrade (the upgrade page replaces the fresh-
+  //     install consent question when an upgrade is pending).
+  //   ModelUpgradePending / ModelUpgradeSettled - the memoized wizard-time
+  //     predicate: ORIGINAL-USER-ONLY Common models store probe (M1-08: no
+  //     elevated/admin-profile fallback), TRUE when the legacy Hy-MT2 file
+  //     is publisher-hash VERIFIED and the canonical Hy-MT3 file is absent.
+  //     An unresolvable/refused chain reads UNKNOWN (ModelUpgradeProbeUnknown)
+  //     - the engine_type demotion is deferred, never guessed.
+  //   ModelUpgradeAccepted - latched at ssInstall by ReadModelUpgradeChoice():
+  //     index 0 = replace. The page default AND the silent default are index 1
+  //     = KEEP; the explicit /MT3REPLACE=1 flag opts in unattended.
+  //   ModelUpgradeMigrated - set ONLY when the MT3 download/verify/atomic-
+  //     place actually completed this run. WriteRegistryFile migrates the
+  //     bundled row on this latch OR on the verified store truth
+  //     (CanonicalModelStoreVerified, M1-04 rerun repair); EVERY other
+  //     outcome (decline/failure/skip/cancel/keep) leaves the legacy row and
+  //     file byte-verbatim, and CreateConfigFile refuses the engine_type
+  //     demotion while the keep latch holds.
+  ModelUpgradePage: TInputOptionWizardPage;
+  ModelUpgradePageID: Integer;
+  ModelUpgradePending: Boolean;
+  ModelUpgradeSettled: Boolean;
+  ModelUpgradeAccepted: Boolean;
+  ModelUpgradeMigrated: Boolean;
+  // 261203_0001 M1-08: TRUE when the original-user store probe could not
+  // run at all (no profile / reparse refusal). Distinct from "no upgrade
+  // pending": a skipped model on an UNKNOWN probe must NOT demote
+  // engine_type to google (CreateConfigFile defers the decision instead).
+  ModelUpgradeProbeUnknown: Boolean;
+  // 261203_0001 M1-04: the memoized VERIFIED STORE TRUTH leg of the
+  // migration latch - the canonical Hy-MT3 bytes publisher-hash verified in
+  // the store, whoever placed them. WriteRegistryFile migrates the legacy
+  // bundled row on this truth even when THIS run placed nothing (rerun
+  // repair of a failed registry write); a kept (declined) upgrade never
+  // sets it, so the decline path cannot migrate.
+  ModelUpgradeStoreVerified: Boolean;
+  ModelUpgradeStoreVerifiedSettled: Boolean;
   // 261123_0001 engine-choice: shared-engine replace/keep choice page state.
   //   SharedEngineChoicePage / SharedEngineChoicePageID - the radio page created
   //     right after the F1 SharedEnginePage and its ID (ShouldSkipPage compares
@@ -1437,6 +1634,49 @@ end;
 // ------------------------------------------------------------------------
 function GetFileAttributesW(lpFileName: String): Integer;
   external 'GetFileAttributesW@kernel32.dll stdcall';
+
+// 261203_0001 M1-09 A-6: the installer half of Option A's shared registry
+// transaction. These imports intentionally match the C++ engine gate's open
+// and replace semantics rather than using mutexes or truncate-in-place saves.
+// 261205_0001 FP1: Pascal Script external stdcall does not marshal Int64
+// parameters or returns (probe_ext: parameter AV, return garbage). Use Integer
+// for HANDLE slots, preserving -1 as INVALID_HANDLE_VALUE and all gate flags.
+function CreateFileW(lpFileName: String; dwDesiredAccess: Cardinal;
+  dwShareMode: Cardinal; lpSecurityAttributes: Integer;
+  dwCreationDisposition: Cardinal; dwFlagsAndAttributes: Cardinal;
+  hTemplateFile: Integer): Integer;
+  external 'CreateFileW@kernel32.dll stdcall';
+
+function CloseHandle(hObject: Integer): Boolean;
+  external 'CloseHandle@kernel32.dll stdcall';
+
+function MoveFileExW(lpExistingFileName, lpNewFileName: String;
+  dwFlags: Cardinal): Boolean;
+  external 'MoveFileExW@kernel32.dll stdcall';
+
+function FlushFileBuffers(hFile: Integer): Boolean;
+  external 'FlushFileBuffers@kernel32.dll stdcall';
+
+function GetFileInformationByHandle(hFile: Integer;
+  lpFileInformation: AnsiString): Boolean;
+  external 'GetFileInformationByHandle@kernel32.dll stdcall';
+
+function WriteFile(hFile: Integer; lpBuffer: AnsiString; nNumberOfBytesToWrite: Cardinal;
+  var lpNumberOfBytesWritten: Cardinal; lpOverlapped: Integer): Boolean;
+  external 'WriteFile@kernel32.dll stdcall';
+
+function GetCurrentProcessId(): Cardinal;
+  external 'GetCurrentProcessId@kernel32.dll stdcall';
+
+function GetTickCount(): Cardinal;
+  external 'GetTickCount@kernel32.dll stdcall';
+
+function DeleteFileW(lpFileName: String): Boolean;
+  external 'DeleteFileW@kernel32.dll stdcall';
+
+function GetLastError(): Cardinal;
+  external 'GetLastError@kernel32.dll stdcall';
+
 
 function ContainsReparsePoint(const Path: String): Boolean;
 var
@@ -1869,7 +2109,9 @@ end;
 
 // ------------------------------------------------------------------------
 // RefuseIfEngineLeafReparse - 261108_0002 (FIX-R2, R1-10): the WRITE-TIME
-// re-check, wired as BeforeInstall on each of the three elevated entries.
+// re-check, wired as BeforeInstall on each elevated engine-store entry (the
+// three translate-owned entries and, since M-3 / 261205_0002, the five staged
+// first-install asr/CUDA entries).
 //
 // It closes the check-then-copy window: the Check: gate above runs when Inno
 // starts processing the entry, and this hook runs immediately before that
@@ -2822,38 +3064,191 @@ begin
   Result := True;
 end;
 
-// WriteTextFileAtomic - the installer-side twin of the app's
-// WriteRegistryAtomically (Emebala_engine/src/engine_host_registry.cpp, config.cpp
-// SaveToFileLocked precedent): complete bytes to <Path>.tmp on the SAME
-// volume first, then rename over the target. A reader ever sees either the
-// complete old document or the complete new one; a crash mid-write leaves
-// the previous file intact with only a stray .tmp behind. RenameFile cannot
-// replace an existing target, so the replace case deletes the old file and
-// renames immediately after (the tiny window is still strictly better than
-// the old truncate-in-place overwrite, and failure keeps the .tmp path).
+// RegistryGateAcquire - 261203_0001 M1-09 A-6: exclusive-share open of the
+// engine's per-store .registry.lock. An attempt now plus four 750 ms waits
+// gives the same 3,000 ms budget as C++. Sharing/lock violations are the only
+// retryable failures; every other open failure refuses immediately. The OS
+// releases the handle on process death. Closing it removes clean residue when
+// DELETE_ON_CLOSE is supported; the fallback may leave a harmless stale leaf
+// whose contents are never read.
+function RegistryGateAcquire(const StoreDir: String): Boolean;
+var
+  GatePath, Tmp: String;
+  H: Integer;
+  Attempt: Integer;
+  Err: Cardinal;
+  UsedFallback: Boolean;
+begin
+  Result := False;
+  UsedFallback := False;
+  if RegistryGateHandle <> -1 then
+  begin
+    Log('261203_0001 M1-09 A-6: registry gate already held; refusing nested acquisition.');
+    Exit;
+  end;
+  if StoreDir = '' then
+    Exit;
+  Tmp := StoreDir;
+  if (Length(Tmp) > 3) and (Tmp[Length(Tmp)] = '\') then
+    Tmp := Copy(Tmp, 1, Length(Tmp) - 1);
+  GatePath := Tmp + '\' + REGISTRY_GATE_FILENAME;
+  for Attempt := 0 to REGISTRY_GATE_WAIT_SLICES do
+  begin
+    H := CreateFileW(GatePath, GENERIC_READ_OR_WRITE, 0, 0, OPEN_ALWAYS,
+                     REGISTRY_FILE_ATTRIBUTE_NORMAL or FILE_FLAG_DELETE_ON_CLOSE, 0);
+    if H <> -1 then
+    begin
+      RegistryGateHandle := H;
+      Result := True;
+      Log('261203_0001 M1-09 A-6: registry gate acquired for ' + StoreDir);
+      Exit;
+    end;
+    Err := GetLastError();
+    // An invalid-function response means DELETE_ON_CLOSE is unavailable.
+    // Retry once with ordinary share-zero semantics; stale residue is safe
+    // because the leaf's contents are never read.
+    if (not UsedFallback) and (Err = ERROR_INVALID_FUNCTION) then
+    begin
+      UsedFallback := True;
+      H := CreateFileW(GatePath, GENERIC_READ_OR_WRITE, 0, 0, OPEN_ALWAYS,
+                       REGISTRY_FILE_ATTRIBUTE_NORMAL, 0);
+      if H <> -1 then
+      begin
+        RegistryGateHandle := H;
+        Result := True;
+        Log('261203_0001 M1-09 A-6: registry gate acquired for ' + StoreDir + ' (fallback open).');
+        Exit;
+      end;
+      Err := GetLastError();
+    end;
+    if (Err <> ERROR_SHARING_VIOLATION) and
+       (Err <> ERROR_LOCK_VIOLATION) then
+    begin
+      Log('261203_0001 M1-09 A-6: registry gate create failed; refusing without retry: ' + StoreDir);
+      Exit;
+    end;
+    if Attempt = REGISTRY_GATE_WAIT_SLICES then
+      Break;
+    Sleep(REGISTRY_GATE_SLICE_MS);
+  end;
+  Log('261203_0001 M1-09 A-6: registry gate unavailable; registry transaction refused (fail-closed): ' + StoreDir);
+end;
+
+procedure RegistryGateRelease();
+var
+  H: Integer;
+begin
+  H := RegistryGateHandle;
+  RegistryGateHandle := -1;
+  if H <> -1 then
+    CloseHandle(H);
+end;
+
+// RegistryTempPath - 261203_0001 M1-09 A-6: a per-process sequence plus
+// tick/random suffix keeps staging leaves unique. CREATE_NEW below provides
+// the actual collision proof; a pre-existing leaf is never overwritten.
+function RegistryTempPath(const Path: String): String;
+begin
+  RegistryTempSequence := RegistryTempSequence + 1;
+  Result := Path + '.tmp.' + IntToStr(GetCurrentProcessId()) + '.' +
+            IntToStr(RegistryTempSequence) + '.' + IntToStr(GetTickCount) + '.' +
+            IntToStr(Random(1000000000));
+end;
+
+// RegistryFileHandleReparse - inspect the opened leaf, not its racy pathname.
+// BY_HANDLE_FILE_INFORMATION's dwFileAttributes is the FIRST member at byte
+// offset 0 (Buf[1..4] in 1-based AnsiString indexing); the record is 52 bytes,
+// so bytes 53..56 are past the attributes (M1R2-01).
+function RegistryFileHandleReparse(H: Integer): Boolean;
+var
+  Buf: AnsiString;
+  Attr: Integer;
+begin
+  Result := True;
+  SetLength(Buf, 64);
+  if not GetFileInformationByHandle(H, Buf) then
+    Exit;
+  Attr := 0;
+  Attr := Ord(Buf[1]) + (Ord(Buf[2]) * 256) +
+          (Ord(Buf[3]) * 65536) + (Ord(Buf[4]) * 16777216);
+  Result := ((Attr and FILE_ATTRIBUTE_REPARSE_POINT) <> 0) or
+            ((Attr and FILE_ATTRIBUTE_DIRECTORY) <> 0);
+end;
+
+// WriteTextFileAtomic - 261203_0001 M1-09 A-6: write a unique SAME-volume
+// temp with CREATE_NEW, reject reparse leaves, flush, close, then replace via
+// MoveFileExW(REPLACE_EXISTING | WRITE_THROUGH). Failure removes only this
+// attempt's temp. The old target is NEVER deleted before publication, and a
+// stale fixed registry.json.tmp is never opened or removed.
+// M1R2-02: the temp must NOT carry FILE_FLAG_DELETE_ON_CLOSE. The handle is
+// closed before MoveFileExW publishes the leaf, so DELETE_ON_CLOSE would
+// remove the temp at that close and fail the rename. The registry gate lock
+// leaf keeps the flag: its handle stays open until RegistryGateRelease.
 function WriteTextFileAtomic(const Path, Content: String): Boolean;
 var
   Tmp: String;
-  A: AnsiString;
+  Data: AnsiString;
+  H: Integer;
+  Written: Cardinal;
+  Attempt: Integer;
 begin
-  Tmp := Path + '.tmp';
-  A := UTF8Encode(Content);
   Result := False;
-  if SaveStringToFile(Tmp, A, False) then
+  Data := UTF8Encode(Content);
+  for Attempt := 1 to 8 do
   begin
-    if RenameFile(Tmp, Path) then
-      Result := True
-    else
-    begin
-      DeleteFile(Path); // replace-existing retry (documented above)
-      if RenameFile(Tmp, Path) then
-        Result := True
-      else
-        Log('M7 A-2: atomic rename failed for ' + Path);
-    end;
+    Tmp := RegistryTempPath(Path);
+    H := CreateFileW(Tmp, GENERIC_WRITE, 0, 0, CREATE_NEW,
+                     REGISTRY_FILE_ATTRIBUTE_NORMAL or FILE_FLAG_OPEN_REPARSE_POINT, 0);
+    if H <> -1 then
+      Break;
   end;
-  if not Result then
-    DeleteFile(Tmp);
+  if H = -1 then
+  begin
+    Log('261203_0001 M1-09 A-6: unique registry temp could not be created: ' + Path);
+    Exit;
+  end;
+  try
+    if RegistryFileHandleReparse(H) then
+    begin
+      Log('261203_0001 M1-09 A-6: reparse/directory temp refused: ' + Tmp);
+      Exit;
+    end;
+    if Length(Data) > 0 then
+    begin
+      Written := 0;
+      if not WriteFile(H, Data, Length(Data), Written, 0) or
+         (Written <> Length(Data)) then
+      begin
+        Log('261203_0001 M1-09 A-6: registry temp write failed: ' + Tmp);
+        Exit;
+      end;
+    end;
+    if not FlushFileBuffers(H) then
+    begin
+      Log('261203_0001 M1-09 A-6: registry temp flush failed: ' + Tmp);
+      Exit;
+    end;
+    if not CloseHandle(H) then
+    begin
+      Log('261203_0001 M1-09 A-6: registry temp close failed: ' + Tmp);
+      Exit;
+    end;
+    H := -1;
+    if not MoveFileExW(Tmp, Path, MOVEFILE_REPLACE_EXISTING or MOVEFILE_WRITE_THROUGH) then
+    begin
+      Log('M7 A-2/261203_0001 M1-09 A-6: atomic replace failed for ' + Path);
+      Exit;
+    end;
+    Result := True;
+  finally
+    if H <> -1 then
+    begin
+      CloseHandle(H);
+      DeleteFileW(Tmp);
+    end
+    else if not Result then
+      DeleteFileW(Tmp);
+  end;
 end;
 
 // ------------------------------------------------------------------------
@@ -5019,20 +5414,212 @@ begin
 end;
 
 // ------------------------------------------------------------------------
+// ModelUpgradeOriginalUserStoreDir - 261203_0001 M1-08: the upgrade DECISION
+// probe resolves ONLY the ORIGINAL user's Common models store. Unlike
+// ResolveCommonStoreDir it NEVER falls back to the elevated-context
+// {localappdata} store: under elevation that is the ADMIN profile, and a
+// keep/decline/demotion decision keyed on the wrong profile's files would
+// strand a serving legacy MT2 or demote a local install to google on a
+// guess. Borrows the 261123_0001 ResolveEngineChoiceStoreDir save/resolve/
+// restore idiom so SetupModelTargetDir stays the single publisher of
+// UserLocalAppDataPath. '' = the original-user chain is unresolvable or
+// carries a reparse point: the caller reads UNKNOWN, never "fresh install".
+// ------------------------------------------------------------------------
+function ModelUpgradeOriginalUserStoreDir(): String;
+var
+  SavedPath: String;
+begin
+  SavedPath := UserLocalAppDataPath;
+  if (SavedPath = '') or (not IsValidUserLocalAppData(SavedPath)) then
+    ResolveUserLocalAppData();
+  if (UserLocalAppDataPath <> '') and IsValidUserLocalAppData(UserLocalAppDataPath) and
+     (not SubtreeReparsePoint(UserLocalAppDataPath, COMMON_MODELS_DIR_SUFFIX)) then
+    Result := UserLocalAppDataPath + COMMON_MODELS_DIR_SUFFIX
+  else
+    Result := '';
+  UserLocalAppDataPath := SavedPath;
+  if Result = '' then
+    Log('261203_0001 M1-08: the ORIGINAL-user Common store is unresolvable/refused; the upgrade probe reads UNKNOWN (no admin-profile fallback).');
+end;
+
+// ------------------------------------------------------------------------
+// VerifyModelFileHash - 261203_0001 M1-08/M1-04: parameterized SHA-256 pin
+// check shared by the legacy upgrade probe and the verified-store-truth
+// convergence. Fail-closed (unlike VerifyDownloadedModel): a hashing
+// exception (locked/read error) yields FALSE so a decision keyed on it can
+// never ride a hashing failure - an unverifiable file is "not present" for
+// keep/decline/migration purposes. Empty pin = dev build skip. Mirrors the
+// VerifyDownloadedModel Inno version guard (GetSHA256OfFile is 6.3+; Inno
+// 6.4+ is a hard requirement of this script, so the #else arm is defense in
+// depth and stays fail-closed instead of deferring True).
+// ------------------------------------------------------------------------
+function VerifyModelFileHash(const FilePath: String; const ExpectedHash: String): Boolean;
+var
+  ActualHash: String;
+begin
+  Result := False;
+  if ExpectedHash = '' then
+  begin
+    Log('VerifyModelFileHash: empty pin - hash verification skipped (dev build).');
+    Result := True;
+    Exit;
+  end;
+#if VER >= 0x06040000
+  try
+    ActualHash := GetSHA256OfFile(FilePath);
+  except
+    Log('VerifyModelFileHash: could not hash ' + FilePath + ' (' + GetExceptionMessage() + '); treated as unverified.');
+    Exit;
+  end;
+  Result := SameText(ActualHash, ExpectedHash);
+  if Result then
+    Log('VerifyModelFileHash: verified ' + ActualHash + ' for ' + FilePath)
+  else
+    Log('VerifyModelFileHash: SHA-256 MISMATCH for ' + FilePath + ' - expected ' + ExpectedHash + ', got ' + ActualHash);
+#else
+  Log('VerifyModelFileHash: explicit hash check not available on this Inno Setup version; treated as unverified (Inno 6.4+ required).');
+#endif
+end;
+
+// ------------------------------------------------------------------------
+// CanonicalModelStoreVerified - 261203_0001 M1-04: TRUE when the canonical
+// MT3 bytes sit publisher-hash VERIFIED in the store, regardless of who
+// placed them (a previous installer run whose registry write failed, or
+// the in-app consent downloader). This is the migration latch's STORE TRUTH
+// leg: WriteRegistryFile migrates the legacy bundled row when this holds,
+// so a rerun repairs a failed registry write instead of preserving the
+// stale legacy row forever while verified MT3 bytes sit orphaned. Memoized
+// once per run (the ~2 GB hash is paid at most once, and only when the
+// file exists).
+// ------------------------------------------------------------------------
+function CanonicalModelStoreVerified(): Boolean;
+var
+  StoreDir: String;
+begin
+  if ModelUpgradeStoreVerifiedSettled then
+  begin
+    Result := ModelUpgradeStoreVerified;
+    Exit;
+  end;
+  Result := False;
+  if ModelTargetDir <> '' then
+    StoreDir := ModelTargetDir
+  else
+    StoreDir := ModelUpgradeOriginalUserStoreDir();
+  if (StoreDir <> '') and FileExists(StoreDir + '\' + MODEL_FILENAME) then
+    Result := VerifyModelFileHash(StoreDir + '\' + MODEL_FILENAME, EXPECTED_MODEL_SHA256);
+  ModelUpgradeStoreVerified := Result;
+  ModelUpgradeStoreVerifiedSettled := True;
+  if Result then
+    Log('261203_0001 M1-04: the canonical Hy-MT3 bytes verify against the publisher pin in the store; the registry bundled slot may converge.');
+end;
+
+// ------------------------------------------------------------------------
+// ModelUpgradeOfferPending - 261203_0001 MT3 upgrade predicate
+// (architect-pick "upgrade prompts only when a legacy model is present and
+// valid MT3 is absent"), hardened by 261203_0001 M1-08:
+//   * The probe reads ONLY the ORIGINAL user's Common models store
+//     (ModelUpgradeOriginalUserStoreDir) - NEVER the elevated-context admin
+//     profile. An unresolvable/refused chain sets ModelUpgradeProbeUnknown:
+//     the run is neither a verified upgrade nor a verified fresh install,
+//     and CreateConfigFile defers the engine_type decision instead of
+//     demoting to google on a wrong-profile guess.
+//   * The legacy leg is a VERIFICATION probe, not an existence probe: the
+//     Hy-MT2 file must hash-match LEGACY_MODEL_SHA256 (the publisher pin).
+//     A corrupt/unreadable legacy file is NOT "present for serving
+//     purposes": the consent flow owns the run, so a decline lands on the
+//     documented consent-gated google semantics instead of falsely claiming
+//     local availability behind engine_type 'auto'.
+//   * Memoized once per run off the ORIGINAL-user resolution only, so the
+//     memo can never cache a wrong-profile result. ShouldSkipPage may ask
+//     on every page transition; the ~2 GB legacy hash is paid at most once
+//     and only in the genuine upgrade-candidate state (legacy present,
+//     MT3 absent).
+// ------------------------------------------------------------------------
+function ModelUpgradeOfferPending(): Boolean;
+var
+  StoreDir: String;
+  LegacyPath: String;
+begin
+  if ModelUpgradeSettled then
+  begin
+    Result := ModelUpgradePending;
+    Exit;
+  end;
+  Result := False;
+  ModelUpgradeProbeUnknown := False;
+  StoreDir := ModelUpgradeOriginalUserStoreDir();
+  if StoreDir = '' then
+  begin
+    ModelUpgradeProbeUnknown := True;
+    ModelUpgradePending := False;
+    ModelUpgradeSettled := True;
+    Log('261203_0001 MT3 upgrade: the upgrade state is UNKNOWN (original-user store unresolvable); no replace/keep page and no google demotion on a skip (M1-08).');
+    Exit;
+  end;
+  LegacyPath := StoreDir + '\' + LEGACY_MODEL_FILENAME;
+  if FileExists(StoreDir + '\' + LEGACY_MODEL_FILENAME) and
+     (not FileExists(StoreDir + '\' + MODEL_FILENAME)) then
+  begin
+    // M1-08: the keep/decline contract keys on the EXACT publisher bytes -
+    // decline keeps MT2 only when the legacy file verifies; anything else
+    // is owned by the consent flow.
+    if VerifyModelFileHash(LegacyPath, LEGACY_MODEL_SHA256) then
+      Result := True
+    else
+      Log('261203_0001 MT3 upgrade: the legacy Hy-MT2 file failed the publisher-hash verification; not an upgrade - the consent flow owns the run (M1-08).');
+  end;
+  ModelUpgradePending := Result;
+  ModelUpgradeSettled := True;
+  if Result then
+    Log('261203_0001 MT3 upgrade: legacy Hy-MT2 model present (publisher-hash verified) and Hy-MT3 absent - the replace/keep page applies.')
+  else
+    Log('261203_0001 MT3 upgrade: not applicable (no verified legacy model, or Hy-MT3 already present).');
+end;
+
+// ------------------------------------------------------------------------
+// ModelUpgradeStoreProbeUnknown - 261203_0001 M1-08: TRUE when the
+// original-user store probe could not run at all (no profile / reparse
+// refusal). Settled on demand so CreateConfigFile can read the memo even on
+// a /SILENT run whose ShouldSkipPage never fired.
+// ------------------------------------------------------------------------
+function ModelUpgradeStoreProbeUnknown(): Boolean;
+begin
+  if not ModelUpgradeSettled then
+    ModelUpgradeOfferPending();
+  Result := ModelUpgradeProbeUnknown;
+end;
+
+// ------------------------------------------------------------------------
+// ModelUpgradeKeptLegacy - 261203_0001: TRUE when this run is an MT3 upgrade
+// whose migration did NOT complete (decline / download failure / skip /
+// cancel / keep) - the legacy Hy-MT2 model remains the serving bundled
+// model. WriteRegistryFile keys on it to leave the legacy registry row
+// byte-verbatim (and to seed nothing when no row exists); CreateConfigFile
+// keys on it to refuse the engine_type = google demotion and to point the
+// legacy model_path passthrough at the file that actually serves.
+// ------------------------------------------------------------------------
+function ModelUpgradeKeptLegacy(): Boolean;
+begin
+  Result := ModelUpgradeOfferPending() and (not ModelUpgradeMigrated);
+end;
+
+// ------------------------------------------------------------------------
 // DeleteLegacyModel - REQ-043 (M1 decision #2, plan §7.2): the model moved
 // from the per-app {app}\models to the per-user common store. The legacy
-// copy is NEVER migrated: it is deleted at install time regardless of the
-// download outcome; the common path is then pin-checked and re-downloaded
+// per-app copy is NEVER migrated: it is deleted at install time regardless
+// of the download outcome; the common path is then pin-checked and re-downloaded
 // when needed. Runs before DownloadModel() at ssPostInstall (covers
 // /SKIPMODEL and consent-decline too).
+// 261203_0001 MT3 migration: the per-app legacy copy can carry EITHER
+// bundled generation's filename (pre-0.10.12 installs staged Hy-MT2), so
+// BOTH names are cleaned. This touches ONLY {app}\models - the SHARED store
+// legacy file (%LOCALAPPDATA%\Emebala\Common\models\Hy-MT2-1.8B-Q8_0.gguf)
+// is NEVER deleted here or anywhere else in this installer (architect-pick:
+// no silent old-file deletion; a kept legacy model keeps serving).
 // ------------------------------------------------------------------------
-procedure DeleteLegacyModel();
-var
-  LegacyDir: String;
-  LegacyModel: String;
+procedure DeleteLegacyModelFile(const LegacyModel: String);
 begin
-  LegacyDir := ExpandConstant('{app}\models');
-  LegacyModel := LegacyDir + '\' + MODEL_FILENAME;
   if FileExists(LegacyModel) then
   begin
     if DeleteFile(LegacyModel) then
@@ -5040,6 +5627,15 @@ begin
     else
       Log('REQ-043: WARNING could not delete legacy model: ' + LegacyModel);
   end;
+end;
+
+procedure DeleteLegacyModel();
+var
+  LegacyDir: String;
+begin
+  LegacyDir := ExpandConstant('{app}\models');
+  DeleteLegacyModelFile(LegacyDir + '\' + MODEL_FILENAME);
+  DeleteLegacyModelFile(LegacyDir + '\' + LEGACY_MODEL_FILENAME);
   // Best-effort: drop the now-empty legacy directory. RemoveDir only succeeds
   // when the directory is empty, so unrelated content can never be harmed.
   if DirExists(LegacyDir) then
@@ -5166,6 +5762,9 @@ end;
 // ------------------------------------------------------------------------
 function InitializeSetup(): Boolean;
 begin
+  // 261203_0001 M1-09 A-6: INVALID_HANDLE_VALUE means no gate is held.
+  RegistryGateHandle := -1;
+  RegistryTempSequence := 0;
   Result := not FamilySetupGateAcquire();
 end;
 
@@ -5177,6 +5776,8 @@ end;
 // ------------------------------------------------------------------------
 function InitializeUninstall(): Boolean;
 begin
+  RegistryGateHandle := -1;
+  RegistryTempSequence := 0;
   Result := not FamilySetupGateAcquire();
 end;
 
@@ -5366,6 +5967,9 @@ begin
     @OnDownloadProgress
   );
   ModelSkipped := False;
+  ModelUpgradeProbeUnknown := False;
+  ModelUpgradeStoreVerified := False;
+  ModelUpgradeStoreVerifiedSettled := False;
 
   // B-2: model download consent page (right after wpReady, before installation).
   // Signature: CreateInputOptionPage(AfterID, ACaption, ADescription, ASubCaption,
@@ -5381,9 +5985,25 @@ begin
   ConsentPage.SelectedValueIndex := 0;
   ModelDeclined := False;
 
+  // 261203_0001 MT3 upgrade: legacy replace/keep consent page, created right
+  // after the B-2 ConsentPage (new creation order: About -> SharedEngine ->
+  // SharedEngineChoice -> Consent -> ModelUpgrade -> Guide). Same option-page
+  // skeleton as the consent / engine-choice pages; ShouldSkipPage shows
+  // EXACTLY ONE of Consent/ModelUpgrade (the upgrade page replaces the fresh-
+  // install consent question when an upgrade is pending). Default index 1 =
+  // KEEP: a silent upgrade keeps the legacy model (documented default; the
+  // explicit /MT3REPLACE=1 flag opts in unattended).
+  ModelUpgradePage := CreateInputOptionPage(ConsentPage.ID,
+    CustomMessage('ModelUpgradeTitle'), '',
+    CustomMessage('ModelUpgradeDesc'), True, False);
+  ModelUpgradePage.Add(CustomMessage('ModelUpgradeReplace'));  // index 0
+  ModelUpgradePage.Add(CustomMessage('ModelUpgradeKeep'));     // index 1
+  ModelUpgradePage.SelectedValueIndex := 1;
+  ModelUpgradePageID := ModelUpgradePage.ID;
+
   // B-3: Usage guide (단축키/사용 안내) — created AFTER ConsentPage so the
   // creation order stays About -> SharedEngine -> SharedEngineChoice ->
-  // Consent -> Guide. Placed after
+  // Consent -> ModelUpgrade -> Guide. Placed after
   // wpInstalling: the wizard reaches it once the install (including the
   // ssPostInstall model download) has finished, right before Finish.
   GuidePage := CreateOutputMsgMemoPage(wpInstalling,
@@ -5397,12 +6017,26 @@ end;
 // comparison can never collide with a built-in page. A skipped page leaves the
 // keep latch at the verdict default, which ReadSharedEngineChoice() re-derives
 // at ssInstall (this function is only the visibility half).
+// 261203_0001 MT3 upgrade: when an upgrade is pending (legacy Hy-MT2 present,
+// Hy-MT3 absent) the fresh-install ConsentPage is hidden and the
+// ModelUpgradePage is shown instead - the user answers the REPLACE question,
+// not the download-consent question. Both pages exist from InitializeWizard;
+// exactly one is visible per run.
 // ------------------------------------------------------------------------
 function ShouldSkipPage(PageID: Integer): Boolean;
 begin
   Result := False;
   if PageID = SharedEngineChoicePageID then
+  begin
     Result := (SharedEngineChoiceVerdict() <> ENGINE_CHOICE_CHANGE);
+    Exit;
+  end;
+  if PageID = ConsentPage.ID then
+    // 261203_0001 MT3 upgrade: a pending upgrade asks the REPLACE question
+    // instead of the fresh-install consent question.
+    Result := ModelUpgradeOfferPending()
+  else if PageID = ModelUpgradePageID then
+    Result := not ModelUpgradeOfferPending();
 end;
 
 // ------------------------------------------------------------------------
@@ -5462,6 +6096,46 @@ begin
 end;
 
 // ------------------------------------------------------------------------
+// ReadModelUpgradeChoice - 261203_0001 MT3 upgrade: latch the replace/keep
+// selection into ModelUpgradeAccepted. Called from CurStepChanged at
+// ssInstall in the same pre-copy window as ReadConsentChoice, so the latch
+// is final before DownloadModel runs at ssPostInstall. Defaults when the
+// page could not decide:
+//   not applicable   -> False (the normal consent flow owns the run)
+//   /MT3REPLACE=1    -> True (documented explicit opt-in for unattended
+//                       upgrades; the ONLY silent path that downloads)
+//   /SILENT, /VERYSILENT -> False (KEEP: a silent upgrade never triggers a
+//                       surprise 1.9 GB download; the legacy model keeps
+//                       serving - the documented silent default)
+//   page shown       -> index 0 = replace, index 1 = keep (page default 1)
+// ------------------------------------------------------------------------
+procedure ReadModelUpgradeChoice();
+begin
+  ModelUpgradeAccepted := False;
+  if not ModelUpgradeOfferPending() then
+  begin
+    Log('261203_0001 MT3 upgrade: no upgrade pending; the replace page was not shown.');
+    Exit;
+  end;
+  if ExpandConstant('{param:MT3REPLACE|0}') = '1' then
+  begin
+    ModelUpgradeAccepted := True;
+    Log('261203_0001 MT3 upgrade: /MT3REPLACE=1 detected - REPLACE accepted without showing the page.');
+    Exit;
+  end;
+  if WizardSilent() then
+  begin
+    Log('261203_0001 MT3 upgrade: silent install - the replace page was never shown; default = KEEP (documented).');
+    Exit;
+  end;
+  ModelUpgradeAccepted := (ModelUpgradePage.SelectedValueIndex = 0);
+  if ModelUpgradeAccepted then
+    Log('261203_0001 MT3 upgrade: the user chose REPLACE - Hy-MT3 will be downloaded and the bundled registry row migrates on success.')
+  else
+    Log('261203_0001 MT3 upgrade: the user chose KEEP - Hy-MT2 keeps serving; no download; registry and file untouched.');
+end;
+
+// ------------------------------------------------------------------------
 // CheckDiskSpace - Warn the user if free space is below 3 GB
 // Returns True if installation should proceed, False to stay on page
 // ------------------------------------------------------------------------
@@ -5509,6 +6183,9 @@ begin
   begin
     Log('/SKIPMODEL parameter detected - skipping model download.');
     ModelSkipped := True;
+    // 261203_0001: on a pending MT3 upgrade /SKIPMODEL resolves to KEEP (the
+    // legacy model keeps serving; ModelUpgradeKeptLegacy() then refuses the
+    // engine_type demotion in CreateConfigFile).
     Exit;
   end;
 
@@ -5519,6 +6196,21 @@ begin
   begin
     Log('Model download skipped: user declined at consent page.');
     ModelSkipped := True;
+    Exit;
+  end;
+
+  // 261203_0001 MT3 upgrade outcome gate (architect-pick: single outcome-
+  // gated bundled slot). An applicable upgrade (legacy Hy-MT2 present, valid
+  // Hy-MT3 absent) whose user did NOT accept - the visible KEEP choice, the
+  // documented silent KEEP default, or a missing /MT3REPLACE=1 - continues
+  // with the legacy model: NO download, NO registry change (WriteRegistryFile
+  // keys on ModelUpgradeMigrated) and NO engine_type demotion (CreateConfigFile
+  // keys on ModelUpgradeKeptLegacy). Everything below (F2 pin check, the
+  // {tmp} temp file, the download loop, the atomic place) is the UNCHANGED
+  // existing flow - the constants above are its only MT3 parameter.
+  if ModelUpgradeOfferPending() and (not ModelUpgradeAccepted) then
+  begin
+    Log('261203_0001 MT3 upgrade: KEEP - the MT3 download was declined; the legacy Hy-MT2 model keeps serving (registry and file untouched).');
     Exit;
   end;
 
@@ -5734,6 +6426,16 @@ begin
         ModelSkipped := True;
         Exit;
       end;
+      // 261203_0001: the placement above ran AFTER the temp-file SHA-256
+      // re-verification, so the canonical MT3 bytes are in the store now.
+      // Latch the migration outcome - WriteRegistryFile migrates the bundled
+      // slot (legacy row -> canonical MT3 row) ONLY on this latch; every
+      // other exit of this procedure leaves the legacy row byte-verbatim.
+      if ModelUpgradeOfferPending() then
+      begin
+        ModelUpgradeMigrated := True;
+        Log('261203_0001 MT3 upgrade: migration completed - the bundled registry slot moves to Hy-MT3 (the legacy file stays on disk by design).');
+      end;
     end
     else
     begin
@@ -5773,6 +6475,46 @@ begin
 end;
 
 // ------------------------------------------------------------------------
+// InstallBundledModelLicense - 261203_0001 MT3 migration (architect-pick:
+// "Apache-2.0 license/attribution ships in installer and app download
+// paths"). Copies the Tencent Hy-MT3 license shipped at
+// {app}\licenses\Hy-MT3-1.8B-LICENSE.txt into the Common models store BESIDE
+// the downloaded model, under the SAME filename the in-app downloader writes
+// (LICENSE_Hy-MT3.txt), so both writers converge on one sidecar name. Runs
+// only when the canonical MT3 model is actually present in the store - the
+// upgrade-KEEP state never installs it (the legacy model has no such
+// sidecar and stays as-is). Best-effort: a failed copy is logged, never
+// fatal (attribution, not code). The store chain is re-validated at the
+// written leaf right before the copy (261029_0001 R2-1/R3 idiom).
+// ------------------------------------------------------------------------
+procedure InstallBundledModelLicense();
+var
+  LicenseSrc: String;
+  LicenseDest: String;
+begin
+  if ModelTargetDir = '' then
+    Exit;
+  if not FileExists(ModelTargetDir + '\' + MODEL_FILENAME) then
+    Exit;
+  LicenseSrc := ExpandConstant('{app}\licenses\') + MODEL_LICENSE_ASSET_FILENAME;
+  if not FileExists(LicenseSrc) then
+  begin
+    Log('261203_0001: the bundled Hy-MT3 license asset is absent from {app}\licenses (source build without the asset?); the beside-model copy is skipped.');
+    Exit;
+  end;
+  LicenseDest := ModelTargetDir + '\' + MODEL_LICENSE_FILENAME;
+  if ModelStorePathRefused('InstallBundledModelLicense/pre-write', LicenseDest) then
+  begin
+    Log('261203_0001: the models store chain was refused before the license copy; the license was NOT placed (261029_0001 R2-1).');
+    Exit;
+  end;
+  if CopyFile(LicenseSrc, LicenseDest, False) then
+    Log('261203_0001: Hy-MT3 license placed beside the model: ' + LicenseDest)
+  else
+    Log('261203_0001: WARNING could not place the Hy-MT3 license beside the model: ' + LicenseDest);
+end;
+
+// ------------------------------------------------------------------------
 // WriteRegistryFile - REQ-045 (P4-1, item 2b), MULTI-WRITER MERGE per M7 A-2
 // (session 260922_0001, plan §V2-5.1: "작성: 설치기(번들)와 앱(사용자 모델)")
 // ------------------------------------------------------------------------
@@ -5801,11 +6543,12 @@ end;
 //                      Registry/001-004 rejections). A damaged registry is
 //                      NEVER overwritten.
 //   * per item (models[] order preserved):
-//       - item id != REGISTRY_BUNDLED_ID   -> copied VERBATIM (user models,
-//         other families' bundles, unknown-origin items: this installer owns
-//         only its single bundled slot; everything else is another writer's
-//         document content and passes through byte-for-byte, mirroring the
-//         components.json non-owned-entry rule).
+//       - item id is NEITHER bundled id (canonical hy-mt3-1.8b-q8 NOR legacy
+//         hy-mt2-1.8b-q8) -> copied VERBATIM (user models, other families'
+//         bundles, unknown-origin items: this installer owns only its single
+//         bundled slot; everything else is another writer's document content
+//         and passes through byte-for-byte, mirroring the components.json
+//         non-owned-entry rule).
 //       - item id == REGISTRY_BUNDLED_ID and origin == "bundled" -> REPLACED
 //         by the current canonical bundled item (a reinstall updates the
 //         slot; "bundled 재설치는 버전/경로 필드만 갱신" — the canonical item
@@ -5815,11 +6558,28 @@ end;
 //         never lost to a bundled reinstall (A-2 origin-preservation rule;
 //         practically unreachable since RegisterUserGgufModel prefixes user
 //         ids with "user-", but it is the defensive contract).
-//   * no item with the bundled id at all  -> the canonical item is APPENDED.
+//       - item id == REGISTRY_LEGACY_BUNDLED_ID (261203_0001 MT3 upgrade:
+//         the SAME owned bundled slot) -> MIGRATED: replaced in place by the
+//         canonical item when the migration latch holds. The latch has two
+//         legs (261203_0001 M1-04): (a) THIS run completed the MT3 download/
+//         verify/place (ModelUpgradeMigrated), or (b) the canonical MT3
+//         bytes already sit publisher-hash VERIFIED in the store
+//         (CanonicalModelStoreVerified - a rerun repairing a failed registry
+//         write, or bytes the in-app consent downloader placed). Leg (b) is
+//         excluded on a kept upgrade, so the decline path can never migrate.
+//         Every other outcome copies the row BYTE-VERBATIM - a declined/
+//         failed upgrade keeps the legacy row and file serving. The legacy
+//         file on disk is NEVER deleted.
+//       - a SECOND row carrying an owned bundled id -> DROPPED
+//         (261203_0001 M1-06): the merged document never persists two rows
+//         with the same owned id; the first occurrence wins.
+//   * no bundled-slot item at all -> the canonical item is APPENDED, EXCEPT
+//     on a kept upgrade (ModelUpgradeKeptLegacy): a kept run never ADDS an
+//     MT3 slot the download never produced.
 //
-// The rewrite goes through WriteTextFileAtomic (registry.json.tmp + rename):
-// concurrent readers — the running host, another app's registry parse —
-// ever see a complete document, never a half-written one.
+// The rewrite goes through WriteTextFileAtomic (unique CREATE_NEW temp +
+// MoveFileExW atomic replace): concurrent readers, the running host and other
+// apps ever see a complete document, never a half-written one.
 //
 // Runs unconditionally at ssPostInstall - even when the model download was
 // skipped or declined - because the registry is a contract about the model
@@ -5836,6 +6596,7 @@ procedure WriteRegistryFile();
 var
   RegistryPath: String;
   StoreBase: String;   // R2-1: profile root behind RegistryPath
+  GateDir: String;
   Doc: String;
   Items, Merged: TArrayOfString;
   BundledItem, Id, Origin, SlotNote: String;
@@ -5877,26 +6638,63 @@ begin
     RegistryPath := StoreBase + '\models\' + REGISTRY_FILENAME;
   end;
   BundledItem := REGISTRY_BUNDLED_ITEM_PREFIX + MODEL_FILENAME +
-                 REGISTRY_BUNDLED_ITEM_SUFFIX;
+                 REGISTRY_BUNDLED_ITEM_SUFFIX + EXPECTED_MODEL_SHA256 +
+                 REGISTRY_BUNDLED_ITEM_SUFFIX_TAIL;
 
+  // Large model hashing belongs outside the short registry gate. This call
+  // memoizes the M1-04 store-truth latch before the transaction begins.
+  CanonicalModelStoreVerified();
+
+  // 261203_0001 M1-09 A-6: FileExists, read, merge and publication are ONE
+  // transaction now. The fresh-create decision is repeated on fresh in-gate
+  // state, so an app writer that lands during the wait cannot be overwritten.
+  GateDir := ExtractFileDir(RegistryPath);
+  if not DirExists(GateDir) then
+  begin
+    if not ForceDirectories(GateDir) then
+    begin
+      Log('M7 A-2/261203_0001 M1-09 A-6: registry store directory unavailable; registry.json not written: ' + GateDir);
+      Exit;
+    end;
+  end;
+  if StoreChainRefused(StoreBase, GateDir) then
+  begin
+    Log('M7 A-2: WARNING reparse point in the FINAL registry directory chain; registry.json not written (261029_0001 R2-1): ' + GateDir);
+    Exit;
+  end;
+  if StoreWriteRefused('WriteRegistryFile/gate-pre-open', StoreBase,
+                       GateDir + '\' + REGISTRY_GATE_FILENAME) then
+    Exit;
+  if not RegistryGateAcquire(GateDir) then
+  begin
+    Log('M7 A-2/261203_0001 M1-09 A-6: registry gate refused; registry.json left untouched at: ' + RegistryPath);
+    Exit;
+  end;
+  try
   // ---- missing file: fresh one-item document (REQ-045 path) --------------
   if not FileExists(RegistryPath) then
   begin
+    // 261203_0001 MT3 upgrade: on a KEPT upgrade (legacy file present, no MT3
+    // download this run) the fresh-create seeds NOTHING - an MT3 slot pointing
+    // at bytes this run never produced would read as "installed" while the
+    // store only holds the legacy file. The legacy model keeps serving
+    // registry-free exactly as it did before this run.
+    if ModelUpgradeKeptLegacy() then
+    begin
+      Log('M7 A-2/261203_0001: upgrade kept the legacy model and no registry.json exists; nothing seeded (no MT3 slot without MT3 bytes).');
+      Exit;
+    end;
     // R2-1: re-check immediately before the elevated create write.
     if StoreChainRefused(StoreBase, RegistryPath) then
     begin
       Log('M7 A-2: WARNING reparse point in the FINAL registry chain; registry.json not created (261029_0001 R2-1): ' + RegistryPath);
       Exit;
     end;
-    // 261108_0002 (FIX-R4, MEDIUM): write-time re-test at the last instant,
-    // for the target AND for the atomic writer's staging leaf
-    // (registry.json.tmp is a separate write that the target check cannot
-    // cover; SaveStringToFile would follow a planted link there).
+    // 261108_0002 (FIX-R4, MEDIUM): write-time target re-test. The staging
+    // leaf is unique and reserved with CREATE_NEW; the atomic writer checks
+    // its opened handle for reparse points instead of predicting a fixed .tmp.
     if StoreWriteRefused('WriteRegistryFile/create-pre-write',
                          StoreBase, RegistryPath) then
-      Exit;
-    if StoreWriteRefused('WriteRegistryFile/create-pre-write-tmp',
-                         StoreBase, RegistryPath + '.tmp') then
       Exit;
     // DownloadModel normally ForceDirectories the same dir at ssPostInstall,
     // but it may exit early (consent declined); the fresh-create must not
@@ -5925,24 +6723,86 @@ begin
   end;
 
   // ---- merge: verbatim for non-owned items, own the bundled slot --------
+  // 261203_0001 MT3 migration: BOTH bundled ids (canonical hy-mt3-1.8b-q8 and
+  // legacy hy-mt2-1.8b-q8) are this installer's ONE owned ggml-translate
+  // bundled slot - the merged document can never carry two active bundled
+  // translate rows. Outcome gate (261203_0001 M1-04 dual leg):
+  //   MIGRATED  -> the legacy bundled row is replaced IN PLACE by the
+  //                canonical MT3 item, when THIS run completed the download
+  //                (ModelUpgradeMigrated) OR the canonical bytes already sit
+  //                publisher-hash verified in the store
+  //                (CanonicalModelStoreVerified - rerun repair of a failed
+  //                registry write; never on a kept/declined upgrade). The
+  //                legacy FILE on disk is left untouched (no silent old-file
+  //                deletion).
+  //   ANY OTHER outcome (decline / failure / skip / keep / not an upgrade)
+  //             -> the legacy row passes through BYTE-VERBATIM and remains
+  //                the single bundled translate slot.
+  //   Duplicate owned ids (a second row carrying a bundled id) -> the extra
+  //   row is DROPPED (M1-06): one owned id, one row, first occurrence wins.
   HaveBundled := False;
   MergedCount := 0;
   SetArrayLength(Merged, GetArrayLength(Items) + 1);
   for I := 0 to GetArrayLength(Items) - 1 do
   begin
     Id := JsonGetFieldString(Items[I], 'id');
-    if Id = REGISTRY_BUNDLED_ID then
+    if (Id = REGISTRY_BUNDLED_ID) or (Id = REGISTRY_LEGACY_BUNDLED_ID) then
     begin
       if HaveBundled then
       begin
-        // Duplicate owned keys: not our document to arbitrate — verbatim
-        // copy everything from the first match on and skip the replacement.
-        Log('M7 A-2: duplicate bundled id in registry.json; copying verbatim.');
-        Merged[MergedCount] := Items[I];
-        MergedCount := MergedCount + 1;
+        // 261203_0001 M1-06: a SECOND row carrying an installer-owned
+        // bundled id is DROPPED, not copied through: the merged document
+        // can never persist two rows with the same owned id (the FIRST
+        // occurrence wins, exactly matching the engine-side first-match
+        // resolution, and a user-origin first occurrence is preserved
+        // verbatim, never overridden). The installer claims NO canonical
+        // bundled activation from the dropped row. Non-owned rows never
+        // reach this branch and are unaffected.
+        Log('M7 A-2/261203_0001: duplicate bundled id in registry.json; the extra owned-slot row is dropped (single bundled translate row, M1-06).');
         Continue;
       end;
       Origin := JsonGetFieldString(Items[I], 'origin');
+      if Id = REGISTRY_LEGACY_BUNDLED_ID then
+      begin
+        if (Origin = 'bundled') and ModelUpgradeMigrated then
+        begin
+          Merged[MergedCount] := BundledItem; // legacy slot migrates IN PLACE
+          MergedCount := MergedCount + 1;
+          HaveBundled := True;
+          Log('M7 A-2/261203_0001: the legacy Hy-MT2 bundled row migrated to the canonical Hy-MT3 item (legacy file left on disk by design).');
+        end
+        else if (Origin = 'bundled') and (not ModelUpgradeKeptLegacy()) and
+                CanonicalModelStoreVerified() then
+        begin
+          // 261203_0001 M1-04 rerun convergence: the migration latch is
+          // re-derived from VERIFIED STORE TRUTH, not only from this run's
+          // download/place. Run A completed the MT3 download/verify/place
+          // but its registry write failed (locked/damaged store); run B
+          // (this rerun) finds the canonical bytes already publisher-hash
+          // verified in the store, so the legacy bundled row migrates IN
+          // PLACE now instead of staying stale forever. The (not
+          // ModelUpgradeKeptLegacy()) guard pins the decline contract: a
+          // kept upgrade never migrates (and on a kept upgrade the MT3 file
+          // is absent, so CanonicalModelStoreVerified() is False anyway).
+          Merged[MergedCount] := BundledItem; // legacy slot migrates IN PLACE
+          MergedCount := MergedCount + 1;
+          HaveBundled := True;
+          Log('M7 A-2/261203_0001: the legacy Hy-MT2 bundled row migrated to the canonical Hy-MT3 item (M1-04: verified Hy-MT3 bytes already in the store from a previous run; legacy file left on disk by design).');
+        end
+        else
+        begin
+          // Decline / failure / skip / keep (or a non-bundled origin, where
+          // the user registration wins as before): byte-verbatim.
+          Merged[MergedCount] := Items[I];
+          MergedCount := MergedCount + 1;
+          if Origin = 'bundled' then
+          begin
+            HaveBundled := True; // the legacy row remains THE bundled slot
+            Log('M7 A-2/261203_0001: the legacy Hy-MT2 bundled row preserved byte-verbatim (upgrade declined / failed / skipped, or not an upgrade).');
+          end;
+        end;
+        Continue;
+      end;
       if Origin = 'bundled' then
       begin
         Merged[MergedCount] := BundledItem; // reinstall refreshes the slot
@@ -5953,6 +6813,12 @@ begin
         // the existing registration WINS over this bundle.
         Merged[MergedCount] := Items[I];
         Log('M7 A-2: bundled id carried a non-bundled origin; user registration preserved (bundle slot not overwritten).');
+        // 261203_0001 M1-06: a user-origin row carrying the canonical id is
+        // preserved VERBATIM and never overridden; HaveBundled marks the id
+        // as occupied, so the canonical item is NOT appended on top of it
+        // and the merged document never persists two rows with the same id.
+        // The installer claims NO canonical bundled activation from a
+        // user-origin row (no canonical item is written for it).
       end;
       HaveBundled := True;
     end
@@ -5964,8 +6830,16 @@ begin
   end;
   if not HaveBundled then
   begin
-    Merged[MergedCount] := BundledItem; // append the missing owned slot
-    MergedCount := MergedCount + 1;
+    if ModelUpgradeKeptLegacy() then
+      // 261203_0001: a kept upgrade never ADDS an MT3 slot to a registry that
+      // has none - the legacy file keeps serving without a bundled row, and
+      // a later re-run re-evaluates the whole predicate from scratch.
+      Log('M7 A-2/261203_0001: upgrade kept the legacy model; the registry carries no bundled row and none is appended.')
+    else
+    begin
+      Merged[MergedCount] := BundledItem; // append the missing owned slot
+      MergedCount := MergedCount + 1;
+    end;
   end;
   SetArrayLength(Merged, MergedCount);
 
@@ -5973,26 +6847,27 @@ begin
     SlotNote := 'refreshed/preserved'
   else
     SlotNote := 'appended';
-  // R2-1: re-check immediately before the elevated merge write (atomic writer:
-  // SaveStringToFile of the .tmp + RenameFile + its replace-existing DeleteFile).
+  // R2-1: re-check immediately before the elevated merge write. The atomic
+  // writer's CREATE_NEW temp is handle-checked internally and published with
+  // MoveFileExW; no fixed staging leaf or delete-target fallback remains.
   if StoreChainRefused(StoreBase, RegistryPath) then
   begin
     Log('M7 A-2: WARNING reparse point in the FINAL registry chain; merged registry.json not written; previous document left intact at: ' + RegistryPath);
     Exit;
   end;
-  // 261108_0002 (FIX-R4, MEDIUM): last-instant re-test (target + the atomic
-  // writer's staging leaf).
+  // 261108_0002 (FIX-R4, MEDIUM): last-instant target re-test; the unique
+  // staging leaf is checked through its opened handle by the atomic writer.
   if StoreWriteRefused('WriteRegistryFile/merge-pre-write',
                        StoreBase, RegistryPath) then
-    Exit;
-  if StoreWriteRefused('WriteRegistryFile/merge-pre-write-tmp',
-                       StoreBase, RegistryPath + '.tmp') then
     Exit;
   if WriteTextFileAtomic(RegistryPath, JsonBuildRegistryDoc(Merged)) then
     Log('M7 A-2: registry.json merged (' + IntToStr(MergedCount) +
         ' item(s), bundled slot ' + SlotNote + '): ' + RegistryPath)
   else
     Log('M7 A-2: WARNING merged registry.json could not be written; previous document left intact at: ' + RegistryPath);
+  finally
+    RegistryGateRelease();
+  end;
 end;
 
 // ------------------------------------------------------------------------
@@ -6019,7 +6894,14 @@ begin
   // Plan-B REQ-B006 / gate A1: point at the ORIGINAL user's Common store
   // (never the elevated-context constant = admin profile).
   if ModelTargetDir <> '' then
-    ModelPath := ModelTargetDir + '\' + MODEL_FILENAME
+  begin
+    // 261203_0001: on a kept upgrade the passthrough names the model that
+    // actually serves (the legacy Hy-MT2 file), not the absent MT3 one.
+    if ModelUpgradeKeptLegacy() then
+      ModelPath := ModelTargetDir + '\' + LEGACY_MODEL_FILENAME
+    else
+      ModelPath := ModelTargetDir + '\' + MODEL_FILENAME;
+  end
   else
   begin
     // 261029_0001 R2-1: ResolveCommonStoreDir returns '' when the FINAL store
@@ -6042,10 +6924,24 @@ begin
   // before the user has acknowledged the disclosure. The full statement is
   // bundled at {app}\README.md ("Privacy & Data Handling" §4). Do not
   // remove that popup gate without revisiting this line.
-  if ModelSkipped then
-    EngineType := 'google'
-  else
-    EngineType := 'auto';
+  // 261203_0001 MT3 upgrade: ModelSkipped on a KEPT upgrade (decline /
+  // failure / skip / cancel / /SKIPMODEL with the legacy model present) must
+  // NOT demote engine_type to google - Hy-MT2 still works, so the config
+  // keeps 'auto' and the router resolves the legacy bundled row.
+  // 261203_0001 M1-08: the same protection applies when the store probe was
+  // UNKNOWN (refused chain / no original-user profile): demoting on a
+  // wrong-profile guess would strand a serving legacy MT2 behind
+  // engine_type 'google'. The decision is DEFERRED - the config keeps
+  // 'auto', the router reports local unavailability honestly, and the cloud
+  // stays behind the first-run consent gate.
+  EngineType := 'auto';
+  if ModelSkipped and (not ModelUpgradeKeptLegacy()) then
+  begin
+    if ModelUpgradeStoreProbeUnknown() then
+      Log('261203_0001 M1-08: the store probe is UNKNOWN; deferring the engine_type decision (kept auto, no google demotion).')
+    else
+      EngineType := 'google';
+  end;
 
   // Escape backslashes for JSON format
   StringChangeEx(AppDir, '\', '\\', True);
@@ -6085,6 +6981,10 @@ begin
   if CurStep = ssInstall then
   begin
     ReadConsentChoice();
+    // 261203_0001 MT3 upgrade: latch the replace/keep choice in the SAME
+    // pre-copy window (custom pages are never shown under /SILENT, so the
+    // documented defaults - silent KEEP, /MT3REPLACE=1 replace - apply).
+    ReadModelUpgradeChoice();
     // 261123_0001 engine-choice: read the shared-engine replace/keep choice in
     // the SAME pre-copy window, BEFORE AbsorbLegacyWorkerFileName and before any
     // [Files] Check evaluates the owned-slot decision - the latch must be final
@@ -6132,6 +7032,10 @@ begin
     // migrate), then the common-path pin check / download, then config.
     DeleteLegacyModel();
     DownloadModel();
+    // 261203_0001 MT3 migration: place the Tencent Hy-MT3 Apache-2.0 license
+    // beside the model when (and only when) the canonical MT3 model is in
+    // the store (best-effort; attribution, not code).
+    InstallBundledModelLicense();
     // REQ-045 (P4-1, item 2b) + M7 A-2 merge: ensure this release's bundled
     // model slot exists in the v1 registry so the app's kRequired[] bootstrap
     // gate no longer reads "local engine not installed" on a machine that
@@ -6317,6 +7221,23 @@ begin
   end;
 end;
 
+procedure CleanupOwnedEngineFiles(const EngineDir: String);
+begin
+  DeleteOwnedFile(EngineDir + '\' + ENGINE_HOST_FILENAME);
+  DeleteOwnedFile(EngineDir + '\' + WORKER_FILENAME);
+  DeleteOwnedFile(EngineDir + '\' + WORKER_MANIFEST_FILENAME);
+  DeleteOwnedFile(EngineDir + '\' + WORKER_ASR_FILENAME);
+  DeleteOwnedFile(EngineDir + '\' + WORKER_MANIFEST_ASR_FILENAME);
+  DeleteOwnedFile(EngineDir + '\' + CUDA_CUBLAS_DLL_FILENAME);
+  DeleteOwnedFile(EngineDir + '\' + CUDA_CUBLASLT_DLL_FILENAME);
+  DeleteOwnedFile(EngineDir + '\' + CUDA_CUDART_DLL_FILENAME);
+  DeleteOwnedFile(EngineDir + '\worker.manifest');
+  DeleteOwnedFile(EngineDir + '\' + ENGINE_VERSION_FILENAME);
+  DeleteOwnedFile(EngineDir + '\' + COMPONENTS_FILENAME);
+  DeleteOwnedFile(EngineDir + '\token');
+  RemoveDir(EngineDir);
+end;
+
 procedure CleanupSharedEngineStore(const CommonDir: String);
 var
   ModelsDir, EngineDir, RegistryPath: String;
@@ -6324,7 +7245,9 @@ var
   Items, Kept: TArrayOfString;
   Origin: String;
   I, KeptCount, RemovedBundled: Integer;
+  RegistryPublished: Boolean;
 begin
+  RegistryPublished := False;
   ModelsDir := CommonDir + '\models';
   EngineDir := CommonDir + '\engine';
   RegistryPath := ModelsDir + '\' + REGISTRY_FILENAME;
@@ -6349,98 +7272,120 @@ begin
   end;
 
   // ---- 1. registry-aware model cleanup (bundled only) --------------------
-  if FileExists(RegistryPath) then
+  // 261203_0001 M1-09 A-6: acquire before the existence check/read and hold
+  // through registry delete/rewrite. A busy gate preserves the ENTIRE store.
+  // The gate is released before bundled model/engine files are deleted.
+  if StoreWriteRefused('CleanupSharedEngineStore/gate-pre-open', CommonDir,
+                       ModelsDir + '\' + REGISTRY_GATE_FILENAME) then
+    Exit;
+  // 261203_0001 M1-09 A-6: an absent models directory has no registry to
+  // prune. Do not let lock-file creation manufacture that directory during
+  // uninstall; the pre-A-6 engine-file cleanup must still run.
+  if not DirExists(ModelsDir) then
   begin
-    if not LoadRegistryDocument(RegistryPath, Doc) then
+    CleanupOwnedEngineFiles(EngineDir);
+    RemoveDir(CommonDir);
+    Exit;
+  end;
+  if not RegistryGateAcquire(ModelsDir) then
+  begin
+    Log('M7 A-3/261203_0001 M1-09 A-6: registry gate refused; the ENTIRE shared store is preserved.');
+    Exit;
+  end;
+  try
+    if FileExists(RegistryPath) then
     begin
-      Log('M7 A-3: registry.json unreadable; the ENTIRE shared store is preserved (destructive fallback forbidden).');
-      Exit;
-    end;
-    if not JsonParseRegistryItems(Doc, Items) then
-    begin
-      Log('M7 A-3: registry.json is not a strict v1 document (damage or unknown shape); the ENTIRE shared store is preserved (destructive fallback forbidden).');
-      Exit;
-    end;
-
-    KeptCount := 0;
-    SetArrayLength(Kept, GetArrayLength(Items));
-    RemovedBundled := 0;
-    for I := 0 to GetArrayLength(Items) - 1 do
-    begin
-      Origin := JsonGetFieldString(Items[I], 'origin');
-      if Origin = 'bundled' then
+      if not LoadRegistryDocument(RegistryPath, Doc) then
       begin
-        // The entry is dropped from Kept; its files go in the loop below.
-        RemovedBundled := RemovedBundled + 1;
-      end
-      else
-      begin
-        // origin:"user", absent origin (the C++ parser defaults it to
-        // "user"), or any other origin value: user-side data — PRESERVED.
-        Kept[KeptCount] := Items[I];
-        KeptCount := KeptCount + 1;
-      end;
-    end;
-
-    if RemovedBundled > 0 then
-    begin
-      // Rewrite the registry FIRST (registry-listing integrity): only when
-      // the document landed may the bundled files themselves be deleted.
-      SetArrayLength(Kept, KeptCount);
-      if KeptCount = 0 then
-      begin
-        // No registrations left at all: the store holds no model contract;
-        // a future install recreates registry.json through the A-2
-        // fresh-create path (the app's bootstrap gate keeps reading
-        // "not installed" correctly meanwhile).
-        if not DeleteFile(RegistryPath) then
-        begin
-          Log('M7 A-3: WARNING registry.json could not be removed; bundled model files preserved (listing integrity).');
-          Exit;
-        end;
-        Log('M7 A-3: registry.json removed (no user registrations remained).');
-      end
-      else if not WriteTextFileAtomic(RegistryPath, JsonBuildRegistryDoc(Kept)) then
-      begin
-        Log('M7 A-3: WARNING registry.json could not be rewritten; bundled model files preserved (listing integrity).');
+        Log('M7 A-3: registry.json unreadable; the ENTIRE shared store is preserved (destructive fallback forbidden).');
         Exit;
-      end
-      else
-        Log('M7 A-3: registry.json rewritten (' + IntToStr(KeptCount) + ' user item(s) preserved verbatim).');
+      end;
+      if not JsonParseRegistryItems(Doc, Items) then
+      begin
+        Log('M7 A-3: registry.json is not a strict v1 document (damage or unknown shape); the ENTIRE shared store is preserved (destructive fallback forbidden).');
+        Exit;
+      end;
 
-      // Now the bundled files.
+      KeptCount := 0;
+      SetArrayLength(Kept, GetArrayLength(Items));
+      RemovedBundled := 0;
       for I := 0 to GetArrayLength(Items) - 1 do
       begin
         Origin := JsonGetFieldString(Items[I], 'origin');
         if Origin = 'bundled' then
-          RemoveBundledItemFiles(Items[I], ModelsDir);
+        begin
+          // The entry is dropped from Kept; its files go in the loop below.
+          RemovedBundled := RemovedBundled + 1;
+        end
+        else
+        begin
+          // origin:"user", absent origin (the C++ parser defaults it to
+          // "user"), or any other origin value: user-side data — PRESERVED.
+          Kept[KeptCount] := Items[I];
+          KeptCount := KeptCount + 1;
+        end;
       end;
+
+      if RemovedBundled > 0 then
+      begin
+        // Rewrite the registry FIRST (registry-listing integrity): only when
+        // the document landed may the bundled files themselves be deleted.
+        SetArrayLength(Kept, KeptCount);
+        if KeptCount = 0 then
+        begin
+          // No registrations left at all: the store holds no model contract;
+          // a future install recreates registry.json through the A-2
+          // fresh-create path (the app's bootstrap gate keeps reading
+          // "not installed" correctly meanwhile).
+          if not DeleteFile(RegistryPath) then
+          begin
+            Log('M7 A-3: WARNING registry.json could not be removed; bundled model files preserved (listing integrity).');
+            Exit;
+          end;
+          Log('M7 A-3: registry.json removed (no user registrations remained).');
+          RegistryPublished := True;
+        end
+        else if not WriteTextFileAtomic(RegistryPath, JsonBuildRegistryDoc(Kept)) then
+        begin
+          Log('M7 A-3: WARNING registry.json could not be rewritten; bundled model files preserved (listing integrity).');
+          Exit;
+        end
+        else
+        begin
+          Log('M7 A-3: registry.json rewritten (' + IntToStr(KeptCount) + ' user item(s) preserved verbatim).');
+          RegistryPublished := True;
+        end;
+      end;
+    end;
+  finally
+    RegistryGateRelease();
+  end;
+
+  // 261203_0001 M1-09 A-6: file deletions run only AFTER a successful
+  // registry publication and AFTER the cross-process gate is released.
+  if RegistryPublished then
+  begin
+    for I := 0 to GetArrayLength(Items) - 1 do
+    begin
+      Origin := JsonGetFieldString(Items[I], 'origin');
+      if Origin = 'bundled' then
+        RemoveBundledItemFiles(Items[I], ModelsDir);
     end;
   end;
 
   // ---- 2. engine dir: ONLY the files this installer owns ------------------
-  // The orchestrator is family-shared (DEC-006: Chat builds it) and carries
-  // uninsneveruninstall precisely so this code path - not Inno's log-driven
-  // uninstall - removes it, at the last family app. REQ-L32 P2-3 (session
-  // 260925): the Listener-owned ggml-asr pair was added here so a last-app
-  // Chat uninstall no longer strands it as an orphan (KNOWN-GAP #1 close);
-  // when another family app remains registered, the registry-aware gate above
-  // preserves the whole store and this list never runs.
   DeleteOwnedFile(EngineDir + '\' + ENGINE_HOST_FILENAME);
   DeleteOwnedFile(EngineDir + '\' + WORKER_FILENAME);
   DeleteOwnedFile(EngineDir + '\' + WORKER_MANIFEST_FILENAME);
   DeleteOwnedFile(EngineDir + '\' + WORKER_ASR_FILENAME);
   DeleteOwnedFile(EngineDir + '\' + WORKER_MANIFEST_ASR_FILENAME);
-  // 260930_0003 (decisions.md D3, defect B): the CUDA runtime DLLs Chat stages
-  // ride the ggml-asr slot (see the [Files] entries above); without these rows
-  // the last-app uninstall orphaned them in the engine store.
   DeleteOwnedFile(EngineDir + '\' + CUDA_CUBLAS_DLL_FILENAME);
   DeleteOwnedFile(EngineDir + '\' + CUDA_CUBLASLT_DLL_FILENAME);
   DeleteOwnedFile(EngineDir + '\' + CUDA_CUDART_DLL_FILENAME);
-  DeleteOwnedFile(EngineDir + '\worker.manifest'); // legacy pre-A-1 name (translate's)
+  DeleteOwnedFile(EngineDir + '\worker.manifest');
   DeleteOwnedFile(EngineDir + '\' + ENGINE_VERSION_FILENAME);
   DeleteOwnedFile(EngineDir + '\' + COMPONENTS_FILENAME);
-  DeleteOwnedFile(EngineDir + '\token'); // §4.2 host token; host deletes at exit, best-effort here
+  DeleteOwnedFile(EngineDir + '\token');
 
   // ---- 3. prune empty directories only (unowned files keep the tree) ------
   RemoveDir(EngineDir);

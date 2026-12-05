@@ -472,9 +472,61 @@ void TestBt9InstallerUpgradeSafety() {
                        iss.find("WORKER_MANIFEST_FILENAME = 'worker.ggml-translate.manifest';") !=
                            std::string::npos,
                    "R1-10: the BeforeInstall literals match the deployed-name constants");
-        // The non-owned slots stay untouched (no BeforeInstall on the asr pair).
+        // The non-owned asr slot keeps its G3 never-replace DECISION (pinned
+        // above by G5), but since M-3 its five first-install [Files] entries
+        // carry the same write-time leaf hook as the translate siblings: a
+        // reparse point planted at one of those fixed names is the same R1-10
+        // leaf gap (the shared ShouldInstallEngineWorkerAsr Check only walks
+        // the chain to the '\engine' directory).
         TEST_CHECK(iss.find("WORKER_ASR_FILENAME") != std::string::npos,
-                   "R1-10: the non-owned asr slot still exists and is outside this guard");
+                   "M-3: the non-owned asr slot still exists (G3 decision unchanged)");
+    }
+
+    // ---- M-3 (261205_0002): staged first-install entries carry the hook ----
+    // The final security review found the staged asr pair + three CUDA DLL
+    // entries lacking the RefuseIfEngineLeafReparse BeforeInstall hook the
+    // translate siblings carry. Parity uses the SAME name-generic hook (no new
+    // predicate) on every entry that first-install copies into the shared
+    // engine store.
+    if (!iss.empty()) {
+        for (const char* lit : {"'Emebala.Engine.ggml-asr.exe'",
+                                "'worker.ggml-asr.manifest'",
+                                "'cublas64_13.dll'",
+                                "'cublasLt64_13.dll'",
+                                "'cudart64_13.dll'"}) {
+            const std::string needle =
+                std::string("skipifsourcedoesntexist; Check: "
+                            "ShouldInstallEngineWorkerAsr; BeforeInstall: "
+                            "RefuseIfEngineLeafReparse(") +
+                lit + ")";
+            TEST_CHECK(iss.find(needle) != std::string::npos,
+                       std::string("M-3: the staged entry ") + lit +
+                           " keeps its first-install G3 gate and carries the "
+                           "write-time leaf hook");
+        }
+        TEST_CHECK(iss.find("WORKER_ASR_FILENAME = 'Emebala.Engine.ggml-asr.exe';") !=
+                           std::string::npos &&
+                       iss.find("WORKER_MANIFEST_ASR_FILENAME = "
+                                "'worker.ggml-asr.manifest';") != std::string::npos &&
+                       iss.find("CUDA_CUBLAS_DLL_FILENAME = 'cublas64_13.dll';") !=
+                           std::string::npos &&
+                       iss.find("CUDA_CUBLASLT_DLL_FILENAME = 'cublasLt64_13.dll';") !=
+                           std::string::npos &&
+                       iss.find("CUDA_CUDART_DLL_FILENAME = 'cudart64_13.dll';") !=
+                           std::string::npos,
+                   "M-3: the BeforeInstall literals match the deployed-name "
+                   "constants (the hook must guard the deployed leaf)");
+        // No new predicate: still exactly ONE hook procedure, used by owned and
+        // staged entries alike.
+        size_t hook_defs = 0;
+        for (size_t at = iss.find("procedure RefuseIfEngineLeafReparse(");
+             at != std::string::npos;
+             at = iss.find("procedure RefuseIfEngineLeafReparse(", at + 1)) {
+            ++hook_defs;
+        }
+        TEST_CHECK(hook_defs == 1,
+                   "M-3: exactly one RefuseIfEngineLeafReparse procedure (the "
+                   "parity reuses the existing guard, no second predicate)");
     }
 
     // ---- 261108_0002 (FIX-R2, item C): the verification's BYTE SOURCE ------
@@ -725,14 +777,61 @@ void TestBt9InstallerUpgradeSafety() {
             "StoreWriteRefused('WriteOriginalUserComponentsFile/pre-write',",
             "StoreWriteRefused('DeployOwnedEngineStoreForOriginalUser/pre-copy',",
             "StoreWriteRefused('WriteRegistryFile/create-pre-write',",
-            "StoreWriteRefused('WriteRegistryFile/create-pre-write-tmp',",
             "StoreWriteRefused('WriteRegistryFile/merge-pre-write',",
-            "StoreWriteRefused('WriteRegistryFile/merge-pre-write-tmp',",
         };
         for (const char* site : write_sites) {
             TEST_CHECK(iss.find(site) != std::string::npos,
                        std::string("MEDIUM: write-time refusal wired at ") + site);
         }
+        // 261203_0001 M1-09 A-6/A-7: the retired fixed-tmp site names were
+        // replaced by target checks around the shared unique-temp writer.
+        // Both registry branches must refuse before publication, and the
+        // writer itself must reserve CREATE_NEW temp and inspect its handle.
+        const std::string registry_write = body_of("procedure WriteRegistryFile();");
+        const std::string atomic_write = body_of("function WriteTextFileAtomic(");
+        const size_t create_refusal = registry_write.find(
+            "StoreWriteRefused('WriteRegistryFile/create-pre-write',");
+        const size_t create_publish = registry_write.find(
+            "WriteTextFileAtomic(RegistryPath, JsonBuildRegistryDoc(Merged))",
+            create_refusal);
+        const size_t merge_refusal = registry_write.find(
+            "StoreWriteRefused('WriteRegistryFile/merge-pre-write',",
+            create_publish);
+        const size_t merge_publish = registry_write.find(
+            "WriteTextFileAtomic(RegistryPath, JsonBuildRegistryDoc(Merged))",
+            merge_refusal);
+        TEST_CHECK(!registry_write.empty() &&
+                       create_refusal != std::string::npos &&
+                       create_publish != std::string::npos &&
+                       merge_refusal != std::string::npos &&
+                       merge_publish != std::string::npos &&
+                       create_refusal < create_publish &&
+                       create_publish < merge_refusal && merge_refusal < merge_publish,
+                   "M1-09 A-7: registry create and merge each refuse before the "
+                   "shared atomic publication");
+        const size_t temp_path = atomic_write.find("Tmp := RegistryTempPath(Path);");
+        const size_t temp_create = atomic_write.find("CREATE_NEW", temp_path);
+        const size_t temp_reparse = atomic_write.find(
+            "if RegistryFileHandleReparse(H) then", temp_create);
+        const size_t temp_flush = atomic_write.find(
+            "if not FlushFileBuffers(H) then", temp_reparse);
+        const size_t temp_replace = atomic_write.find(
+            "MoveFileExW(Tmp, Path, MOVEFILE_REPLACE_EXISTING or MOVEFILE_WRITE_THROUGH)",
+            temp_flush);
+        TEST_CHECK(!atomic_write.empty() && temp_path != std::string::npos &&
+                       temp_create != std::string::npos &&
+                       temp_reparse != std::string::npos &&
+                       temp_flush != std::string::npos &&
+                       temp_replace != std::string::npos &&
+                       temp_path < temp_create && temp_create < temp_reparse &&
+                       temp_reparse < temp_flush && temp_flush < temp_replace,
+                   "M1-09 A-7: the registry writer reserves a unique CREATE_NEW "
+                   "temp, rejects reparse handles, flushes, then replaces atomically");
+        TEST_CHECK(atomic_write.find("FILE_FLAG_OPEN_REPARSE_POINT") !=
+                       std::string::npos &&
+                       atomic_write.find("DeleteFileW(Tmp);") != std::string::npos,
+                   "M1-09 A-7: the temp open refuses reparse traversal and failure "
+                   "cleanup removes only this attempt's temp");
         // Each write site must be checked BEFORE its primitive.
         struct SiteOrder { const char* site; const char* primitive; };
         const SiteOrder orders[] = {

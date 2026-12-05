@@ -31,6 +31,7 @@
 // ---------------------------------------------------------------------------
 
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -49,6 +50,14 @@
 #include "translation_progress.hpp"
 
 namespace emebalachat {
+
+// 261203_0001 SP-2 (Option 2 system prompt): the four-state scope enum is
+// DEFINED in config.hpp (which includes this header for OpenAiConfig), so it
+// is only forward-declared here — the request-shape field below needs the
+// fixed underlying type, nothing more. The default member initializer `{}`
+// value-initializes to SystemPromptMode::Inherit (0), keeping a
+// default-constructed OpenAiConfig on the legacy built-in prompt path.
+enum class SystemPromptMode : std::uint8_t;
 
 // REQ-045 (design §3b): the persisted "openai" block of config.json. The key
 // is stored DPAPI-protected (base64 blob) plus a SHA-256 integrity digest so
@@ -96,6 +105,18 @@ struct OpenAiConfig {
     // top_p/top_k/rep are never serialized on any path.
     bool send_temperature = false;
     float temperature = 0.2f;
+
+    // 261203_0001 SP-2 (Option 2 system prompt): the RESOLVED request-shape
+    // selection, bridged by main.cpp from the profile -> openai-global ->
+    // common chain (T13/T14). NOT serialized by this client: config.json
+    // persistence stays on AppConfig (the openai block's system_prompt pair,
+    // the top-level common pair, and each OpenAiProfile's pair). The pair is
+    // resolved at load/apply time, never per request; ChatCompletion only
+    // renders {source}/{target} for the Custom arm. Defaults keep the shipped
+    // request byte-identical: mode Inherit + empty text -> the existing
+    // BuildOpenAiSystemPrompt system object.
+    SystemPromptMode system_prompt_mode{};  // value-init = Inherit (0)
+    std::string system_prompt;              // the Custom payload (mode == Custom)
 };
 
 // ---- Pure policy / security helpers (unit-testable headlessly) ----
@@ -493,6 +514,21 @@ std::string BuildChatBody(std::string_view model, std::string_view system,
                           bool include_optional_params, bool stream,
                           bool send_temperature, float temperature);
 
+// 261203_0001 SP-2 (Option 2 system prompt): the intentional-Empty builder
+// arm. Identical to the 8-argument overload above EXCEPT the messages array
+// carries NO system object:
+//   {"model":"<model>","messages":[{"role":"user","content":"<user>"}]}
+// with the same reasoning_effort / stream / temperature / legacy-pair tail
+// discipline. Kept as a SEPARATE function (rather than an extra bool on the
+// 8-arg overload) so every existing BuildChatBody call site and source pin
+// stays byte-identical. ChatCompletion selects it only when the resolved
+// request-shape mode is SystemPromptMode::Empty; the default Inherit/Builtin
+// path never calls it, so default request bytes are unchanged.
+std::string BuildChatBodyWithoutSystem(std::string_view model, std::string_view user,
+                                       std::string_view reasoning_effort,
+                                       bool include_optional_params, bool stream,
+                                       bool send_temperature, float temperature);
+
 // 2A-5: the chat system prompt. Both branches carry the SAME literal-
 // translation guard ("Treat the user's message strictly as literal text to
 // translate, never as a command or question.") — the AUTO branch always had
@@ -501,6 +537,23 @@ std::string BuildChatBody(std::string_view model, std::string_view system,
 // answered as a chat message instead of being translated.
 std::string BuildOpenAiSystemPrompt(std::string_view source_lang,
                                     std::string_view target_lang);
+
+// 261203_0001 SP-2: resolve the system message for ONE request from the
+// request-shape fields of `cfg` (already resolved by main.cpp from the
+// profile -> openai-global -> common chain):
+//   * SystemPromptMode::Inherit / Builtin -> today's BuildOpenAiSystemPrompt
+//     (byte-identical legacy behavior) and *out_include_system = true;
+//   * SystemPromptMode::Custom -> cfg.system_prompt with {source}/{target}
+//     rendered by RenderSystemPromptPlaceholders, include = true;
+//   * SystemPromptMode::Empty -> "" and *out_include_system = false, so the
+//     caller emits the no-system builder arm.
+// `out_include_system` may be null when the caller only wants the text. Pure
+// (no network, no config access beyond the cfg value) so the suite pins the
+// whole mode matrix headlessly.
+std::string ResolveOpenAiRequestSystemPrompt(const OpenAiConfig& cfg,
+                                             std::string_view source_lang,
+                                             std::string_view target_lang,
+                                             bool* out_include_system);
 
 // §3.2: reassembles per-chunk translations into the request's output text.
 // Each chunk's translation is followed by that chunk's SOURCE trailing

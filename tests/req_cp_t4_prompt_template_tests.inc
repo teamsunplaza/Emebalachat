@@ -136,6 +136,30 @@ void TestReqCpT4PromptTemplates() {
     const std::string official_zh = BuildPrompt("hello", "ZH-CN", "JA");
     TEST_CHECK(BuildPrompt("hello", "ZH-CN", "JA", "unknown") == official_zh,
                "REQ-CP T4 (b): unknown ref falls back on the Chinese branch too");
+    // M1-14 (261203_0001 fix round 1; research-prompt-variants.md §6 T2): the
+    // six OFFICIAL card variant names a future implementer is most likely to
+    // introduce stay NEGATIVELY selected — every one of them renders
+    // byte-identical to the default hymt2-official body (V2-V6 have no app
+    // inputs, V7 is a cross-repo feature, so none is implemented; an unknown
+    // ref must never reach a non-sanctioned prompt body). Literal refs,
+    // table-driven over both prompt branches.
+    {
+        constexpr const char* kUnimplementedVariantRefs[] = {
+            "hymt3-terminology",
+            "hymt3-style",
+            "hymt3-personalization",
+            "hymt3-delimiters",
+            "hymt3-structured-json",
+            "hymt3-background",
+        };
+        for (const char* ref : kUnimplementedVariantRefs) {
+            TEST_CHECK(BuildPrompt("今日はいい天気ですね。", "English", "Japanese", ref) ==
+                           official_default,
+                       "M1-14 T2: unimplemented hymt3-* variant ref == hymt2-official byte-identity (English branch)");
+            TEST_CHECK(BuildPrompt("hello", "ZH-CN", "JA", ref) == official_zh,
+                       "M1-14 T2: unimplemented hymt3-* variant ref == hymt2-official byte-identity (Chinese branch)");
+        }
+    }
     // The new-template refs must NOT alias the official body.
     TEST_CHECK(BuildPrompt("hi", "Korean", "English", emebalachat::kPromptTemplateSubtitleRealtime) !=
                    official_default,
@@ -186,7 +210,7 @@ void TestReqCpT4PromptTemplates() {
         // (unnamed in the stub, named with defaults in the .hpp declaration).
         const size_t stub_pos = src.find("#else // !HAVE_LLAMA_CPP");
         TEST_CHECK(stub_pos != std::string::npos &&
-                       src.find("std::string_view, std::wstring_view)", stub_pos) != std::string::npos,
+                       src.find("std::string_view, std::wstring_view", stub_pos) != std::string::npos,
                    "REQ-CP T4 (c): the no-llama Translate stub carries the template_ref and "
                    "context_prefix tail params (parity)");
     }

@@ -177,6 +177,48 @@ constexpr UINT32 HubComboBorder(const HubChromePalette& p, bool disabled) {
 constexpr int HubToggleBoxSize(UINT dpi) {
     return ui::ScaleDipsToPixels(13, dpi);
 }
+
+// 261203_0001 fix round 4 (R4-02): the push button's caption rect and its
+// ellipsis decision, in ONE place. The PAINTER is the helper's only reader
+// (PaintHubPushButton -> HubPushCaptionBoxFor at the DrawTextW call); the
+// layout fit gates size the button from the same caption + text_pad terms
+// (HubFitWidthFor) but never call this helper — the two stay consistent by
+// sharing the formula inputs, not by sharing this function.
+//
+// The defect: the painter inset its text rect by radius + 2 per side while the
+// measured layout sizes the button to caption + 2*text_pad (HubFitWidthFor).
+// On Fluent (radius 5) that painter box was 38 px against a 44 px caption, so
+// DT_END_ELLIPSIS dropped the tail glyph and the button read "Searc…"
+// (measured 96 DPI; Editorial/Monolith stayed green, which is why the ellipsis
+// looked theme-random). The caption rect now spends the layout's own
+// `text_pad` and keeps the caption's measured width, so the ellipsis flag is
+// reached ONLY when the button really is narrower than its caption.
+struct HubPushCaptionBox {
+    RECT rc = {};
+    bool needs_ellipsis = false;
+};
+
+constexpr HubPushCaptionBox HubPushCaptionBoxFor(const RECT& client,
+                                                 int caption_cx, int text_pad) {
+    HubPushCaptionBox out;
+    out.rc = client;
+    const int cap = caption_cx > 0 ? caption_cx : 0;
+    const int pad = text_pad > 0 ? text_pad : 0;
+    const int spare = (client.right - client.left) - cap;
+    // Spend half the spare width per side, never more than the layout's pad:
+    // the rendered box is then >= the caption whenever the button can hold it.
+    int margin = spare > 0 ? spare / 2 : 0;
+    if (margin > pad) margin = pad;
+    out.rc.left += margin;
+    out.rc.right -= margin;
+    out.needs_ellipsis = (out.rc.right - out.rc.left) < cap;
+    return out;
+}
+
+// The text margin a push button keeps from its rounded corners, in DIP. It is
+// the CAP on the caption margin above (the glyph box can never reach the arc).
+// Kept next to the box formula so both read the same authoring unit.
+inline constexpr int kHubPushCaptionPadDip = 4;
 // The tab-strip row height from the measured caption height.
 constexpr int HubTabRowHeight(int text_cy) {
     return text_cy + 2 * (text_cy / 3 + 2);
@@ -452,10 +494,27 @@ inline bool PaintHubChromePush(HWND hwnd, HDC dc, bool danger) {
                 dc, reinterpret_cast<HGDIOBJ>(::SendMessageW(hwnd, WM_GETFONT, 0, 0)));
         ::SetBkMode(dc, TRANSPARENT);
         ::SetTextColor(dc, HubChromeGdi(HubPushInk(pal, state, accent, danger)));
-        RECT trc = rc;
-        ::InflateRect(&trc, -HubChromeRadius(pal.control_radius, dpi) - 2, 0);
+        // 261203_0001 fix round 4 (R4-02): the text rect comes from the SHARED
+        // HubPushCaptionBoxFor formula - the caption's own measured width plus
+        // the layout's text_pad - instead of the old radius + 2 inset, which
+        // made a 38 px box for a 44 px caption on Fluent and ellipsized it to
+        // "Searc…". The ellipsis flag is applied only when the button really is
+        // too narrow for its caption, so nothing clips.
+        SIZE cap_sz{};
+        int caption_cx = 0;
+        if (::GetTextExtentPoint32W(dc, text,
+                                    static_cast<int>(
+                                        std::char_traits<wchar_t>::length(text)),
+                                    &cap_sz) != FALSE) {
+            caption_cx = static_cast<int>(cap_sz.cx);
+        }
+        const int text_pad = ui::ScaleDipsToPixels(kHubPushCaptionPadDip, dpi);
+        const HubPushCaptionBox box =
+            HubPushCaptionBoxFor(rc, caption_cx, text_pad);
+        RECT trc = box.rc;
         ::DrawTextW(dc, text, -1, &trc,
-                    DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_END_ELLIPSIS);
+                    DT_SINGLELINE | DT_VCENTER | DT_CENTER |
+                        (box.needs_ellipsis ? DT_END_ELLIPSIS : 0u));
         ::SelectObject(dc, old_font);
     }
 

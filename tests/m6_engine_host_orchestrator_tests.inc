@@ -691,5 +691,119 @@ void TestHostV2WelcomeGolden() {
                    "welcome v1: NO v2 fields leak into the frozen shape");
     }
 
+    // ---- 261203_0001 MT3 phase 1b: the advertised identity is DERIVED ----
+    //
+    // The host must never claim a model it is not serving. The decision rule
+    // lives in the frozen header as a pure constexpr (host_main.cpp only
+    // gathers the three existence booleans), so the priority order is pinned
+    // here instead of in the WIN32-exe-only TU.
+    {
+        using Choice = eh::BuiltinModelChoice;
+        // 1b-1: constants + filename mirrors.
+        TEST_CHECK(eh::kModelDisplayName == "Hy-MT3-1.8B-Q8_0",
+                   "MT3-1b: kModelDisplayName is the canonical MT3 stem");
+        TEST_CHECK(eh::kBuiltinCanonicalFilename ==
+                           std::string_view(emebalachat::kPinnedModelFilename) &&
+                       eh::kBuiltinLegacyFilename ==
+                           std::string_view(emebalachat::kLegacyPinnedModelFilename),
+                   "MT3-1b: the header's built-in filenames mirror engine_core");
+        // The stems are compile-time bound to the filenames by static_assert in
+        // the header; re-assert the RELATIONSHIP here so a future edit that
+        // weakens the header's asserts still fails somewhere.
+        TEST_CHECK(eh::BuiltinStemMatchesFilename(eh::kBuiltinCanonicalStem,
+                                                  eh::kBuiltinCanonicalFilename) &&
+                       eh::BuiltinStemMatchesFilename(eh::kBuiltinLegacyStem,
+                                                      eh::kBuiltinLegacyFilename),
+                   "MT3-1b: each display stem spells exactly its own filename");
+        TEST_CHECK(!eh::BuiltinStemMatchesFilename(eh::kBuiltinLegacyStem,
+                                                   eh::kBuiltinCanonicalFilename),
+                   "MT3-1b: the legacy stem does NOT spell the canonical filename");
+        TEST_CHECK(emebalachat::engine_host::kClientPinnedModelFilename ==
+                           std::string_view(emebalachat::kPinnedModelFilename) &&
+                       emebalachat::engine_host::kClientLegacyModelFilename ==
+                           std::string_view(emebalachat::kLegacyPinnedModelFilename),
+                   "MT3-1b: the client's filename mirrors match engine_core");
+
+        // 1b-2: the four store states a host can observe.
+        TEST_CHECK(eh::ChooseServedBuiltinModel("", false, true, false) == Choice::Canonical,
+                   "MT3-1b: MT3 file only -> Canonical");
+        TEST_CHECK(eh::ChooseServedBuiltinModel("", false, false, true) == Choice::Legacy,
+                   "MT3-1b: MT2 file only (declined upgrade) -> Legacy");
+        TEST_CHECK(eh::ChooseServedBuiltinModel("", false, true, true) == Choice::Canonical,
+                   "MT3-1b: both files -> Canonical wins");
+        TEST_CHECK(eh::ChooseServedBuiltinModel("", false, false, false) == Choice::Absent,
+                   "MT3-1b: nothing installed -> Absent (canonical constants)");
+
+        // 1b-3: the registry row is an authority ONLY for built-in names that
+        // are actually on disk. A user file or a lookalike never supplies the
+        // welcome pin (never a user-writable SHA as a trust root).
+        TEST_CHECK(eh::ChooseServedBuiltinModel(eh::kBuiltinLegacyFilename, true, false, true) ==
+                       Choice::Legacy,
+                   "MT3-1b: registry-named legacy file on disk -> Legacy");
+        TEST_CHECK(eh::ChooseServedBuiltinModel(eh::kBuiltinCanonicalFilename, false, false, true) ==
+                       Choice::Legacy,
+                   "MT3-1b: registry-named ABSENT canonical file falls through to the file on disk");
+        TEST_CHECK(eh::ChooseServedBuiltinModel("user-model.gguf", true, true, false) ==
+                       Choice::Canonical,
+                   "MT3-1b: a registry USER file never supplies the welcome pin");
+        TEST_CHECK(eh::ChooseServedBuiltinModel("Hy-MT3-1.8B-Q4_0.gguf", true, false, true) ==
+                       Choice::Legacy,
+                   "MT3-1b: a built-in LOOKALIKE inherits no pin");
+        TEST_CHECK(eh::ChooseServedBuiltinModel("hy-mt2-1.8b-q8_0.GGUF", true, false, true) ==
+                       Choice::Legacy,
+                   "MT3-1b: registry filename matching is case-insensitive");
+
+        // 1b-4: the displayed stem tells the truth, and the name/hash PAIR can
+        // never disagree with itself.
+        TEST_CHECK(eh::BuiltinModelDisplayName(Choice::Canonical) == "Hy-MT3-1.8B-Q8_0" &&
+                       eh::BuiltinModelDisplayName(Choice::Legacy) == "Hy-MT2-1.8B-Q8_0",
+                   "MT3-1b: display stem is MT3 for canonical, MT2 for a declined install");
+        TEST_CHECK(eh::BuiltinModelDisplayName(Choice::Absent) == eh::kModelDisplayName,
+                   "MT3-1b: an empty store keeps the canonical stem (pre-fix shape)");
+
+        const auto unknown_bundled = engine_host_registry::ParseRegistryJson(
+            "{\"schema_version\":1,\"models\":[{\"id\":\"hy-mt3-1.8b-q8\","
+            "\"family\":\"ggml-translate\",\"files\":[\"evil.gguf\"],\"origin\":\"bundled\"}]}");
+        const auto refused = engine_host_registry::SelectBundledTranslateFile(unknown_bundled.registry);
+        TEST_CHECK(unknown_bundled.status == engine_host_registry::LoadStatus::Ok &&
+                       refused.identity_refused &&
+                       refused.file == engine_host_registry::BundledTranslateFile::Unknown,
+                   "M1-07: arbitrary bundled filename is refused before consent semantics");
+        const auto forged = engine_host_registry::ParseRegistryJson(
+            "{\"schema_version\":1,\"models\":[{\"id\":\"hy-mt3-1.8b-q8\","
+            "\"family\":\"ggml-translate\",\"files\":[\"Hy-MT3-1.8B-Q8_0.gguf\"],"
+            "\"origin\":\"bundled\",\"sha256\":\"" + std::string(64, '0') + "\"}]}");
+        const auto accepted = engine_host_registry::SelectBundledTranslateFile(forged.registry);
+        TEST_CHECK(!accepted.identity_refused &&
+                       accepted.file == engine_host_registry::BundledTranslateFile::Canonical,
+                   "M1-07: registry SHA cannot authorize or refuse the fixed filename identity");
+        const auto legacy_registry = engine_host_registry::ParseRegistryJson(
+            "{\"schema_version\":1,\"models\":[{\"id\":\"hy-mt2-1.8b-q8\","
+            "\"family\":\"ggml-translate\",\"files\":[\"Hy-MT2-1.8B-Q8_0.gguf\"],\"origin\":\"bundled\"}]}");
+        TEST_CHECK(engine_host_registry::SelectBundledTranslateFile(legacy_registry.registry).file ==
+                       engine_host_registry::BundledTranslateFile::Legacy,
+                   "M1-02: exact bundled MT2 id/file pair selects legacy");
+        const auto foreign = engine_host_registry::ParseRegistryJson(
+            "{\"schema_version\":1,\"models\":[{\"id\":\"asr\",\"family\":\"ggml-asr\","
+            "\"files\":[\"asr.bin\"],\"origin\":\"bundled\"}]}");
+        TEST_CHECK(engine_host_registry::SelectBundledTranslateFile(foreign.registry).id.empty(),
+                   "M1-02/M1-07: foreign bundled family cannot become translate identity");
+
+        // 1b-5: a declined MT2 host's welcome round-trips AND passes the
+        // client's fixed-pair pin check (the end-to-end intent of the change).
+        eh::WelcomeMsg legacy;
+        legacy.protocol = eh::kProtocolVersion;
+        legacy.model = std::string(eh::BuiltinModelDisplayName(Choice::Legacy));
+        legacy.model_sha256 = std::string(emebalachat::engine_host::kLegacyModelSha256);
+        legacy.capabilities = {"translate"};
+        eh::WelcomeMsg legacy_parsed;
+        TEST_CHECK(eh::ParseWelcome(eh::BuildWelcome(legacy), legacy_parsed) &&
+                       legacy_parsed.model == "Hy-MT2-1.8B-Q8_0" &&
+                       emebalachat::engine_host::IsKnownModelSha256(legacy_parsed.model_sha256),
+                   "MT3-1b: a declined MT2 welcome names MT2 and passes the client pin check");
+        TEST_CHECK(emebalachat::engine_host::IsKnownModelSha256(std::string(64, '0')) == false,
+                   "MT3-1b: an arbitrary hash never passes the client pin check");
+    }
+
     TEST_CHECK(g_failed_count == failures_before, "welcome: suite had no failures");
 }

@@ -295,8 +295,46 @@ void TestWs2ScriptMaskParity() {
                    kScriptMaskKannada == ToMask(ScriptClass::Kannada) &&
                    kScriptMaskGurmukhi == ToMask(ScriptClass::Gurmukhi) &&
                    kScriptMaskOdia == ToMask(ScriptClass::Odia) &&
-                   kScriptMaskEthiopic == ToMask(ScriptClass::Ethiopic),
+                   kScriptMaskEthiopic == ToMask(ScriptClass::Ethiopic) &&
+                   // 261203_0001 U2b (MT3 phase B): the 1 new class for the
+                   // U2a-appended MN-MONG row joins the parity chain.
+                   kScriptMaskMongolian == ToMask(ScriptClass::Mongolian),
                "WS2 (b): every kScriptMask* bit equals its engine_core ScriptClass ordinal");
+
+    // 261203_0001 U2b (MT3 phase B): LITERAL ordinal pins. The chain above pins
+    // win32_input against engine_core, so a coordinated renumbering on BOTH
+    // sides would pass it silently; these pins freeze the shipped bit numbers
+    // themselves. Every pre-existing ordinal keeps the value it has carried
+    // since 261116_0003, and Mongolian is exactly the next bit after Ethiopic
+    // (25) — bit 26, never a renumber of an older class.
+    TEST_CHECK(ToMask(ScriptClass::Latin) == (1u << 0) &&
+                   ToMask(ScriptClass::Hangul) == (1u << 1) &&
+                   ToMask(ScriptClass::Han) == (1u << 2) &&
+                   ToMask(ScriptClass::Kana) == (1u << 3) &&
+                   ToMask(ScriptClass::Cyrillic) == (1u << 4) &&
+                   ToMask(ScriptClass::Thai) == (1u << 5) &&
+                   ToMask(ScriptClass::Arabic) == (1u << 6) &&
+                   ToMask(ScriptClass::Devanagari) == (1u << 7) &&
+                   ToMask(ScriptClass::Bengali) == (1u << 8) &&
+                   ToMask(ScriptClass::Khmer) == (1u << 9) &&
+                   ToMask(ScriptClass::Lao) == (1u << 10) &&
+                   ToMask(ScriptClass::Hebrew) == (1u << 11) &&
+                   ToMask(ScriptClass::Greek) == (1u << 12) &&
+                   ToMask(ScriptClass::Myanmar) == (1u << 13) &&
+                   ToMask(ScriptClass::Tamil) == (1u << 14) &&
+                   ToMask(ScriptClass::Telugu) == (1u << 15) &&
+                   ToMask(ScriptClass::Gujarati) == (1u << 16) &&
+                   ToMask(ScriptClass::Tibetan) == (1u << 17) &&
+                   ToMask(ScriptClass::Armenian) == (1u << 18) &&
+                   ToMask(ScriptClass::Georgian) == (1u << 19) &&
+                   ToMask(ScriptClass::Sinhala) == (1u << 20) &&
+                   ToMask(ScriptClass::Malayalam) == (1u << 21) &&
+                   ToMask(ScriptClass::Kannada) == (1u << 22) &&
+                   ToMask(ScriptClass::Gurmukhi) == (1u << 23) &&
+                   ToMask(ScriptClass::Odia) == (1u << 24) &&
+                   ToMask(ScriptClass::Ethiopic) == (1u << 25) &&
+                   ToMask(ScriptClass::Mongolian) == (1u << 26),
+               "261203_0001 U2b: every ScriptClass ordinal equals its literal bit (no renumbering)");
 
     // EVERY registered language code must resolve to the SAME mask through both
     // tables. A language added to the registry without a row in
@@ -508,6 +546,121 @@ void TestWs2ScriptMaskParity() {
                    pin + "win32_input ScriptMaskForLanguageCode (lowercase code)");
     }
 
+    // 261203_0001 U2b CR-01 (MT3 phase B): REGISTRY-INDEPENDENT row pins for
+    // the 18 rows the U2a registry append landed after GOM (the same direct-row
+    // assertion pattern as the P1/P3 blocks above; the registry loop covers
+    // them too, these name the rows directly, in REGISTRY order). Latin:
+    // NN/GD/LB/MT/TK/JV/SU/CEB/WAR/SO/MG/KU. Cyrillic: TT/BA (KK/MN keep the
+    // P1 Cyrillic pins above — the script-variant rows are separate
+    // identities). Hebrew: YI. Arabic: CKB/KK-ARAB. Mongolian: MN-MONG.
+    struct U2bRowPin { const char* code; std::uint32_t expected; const char* script; };
+    const U2bRowPin u2b_rows[] = {
+        {"NN", kScriptMaskLatin, "Latin"},
+        {"GD", kScriptMaskLatin, "Latin"},
+        {"LB", kScriptMaskLatin, "Latin"},
+        {"MT", kScriptMaskLatin, "Latin"},
+        {"YI", kScriptMaskHebrew, "Hebrew"},
+        {"TK", kScriptMaskLatin, "Latin"},
+        {"TT", kScriptMaskCyrillic, "Cyrillic"},
+        {"BA", kScriptMaskCyrillic, "Cyrillic"},
+        {"JV", kScriptMaskLatin, "Latin"},
+        {"SU", kScriptMaskLatin, "Latin"},
+        {"CEB", kScriptMaskLatin, "Latin"},
+        {"WAR", kScriptMaskLatin, "Latin"},
+        {"SO", kScriptMaskLatin, "Latin"},
+        {"MG", kScriptMaskLatin, "Latin"},
+        {"KU", kScriptMaskLatin, "Latin"},
+        {"CKB", kScriptMaskArabic, "Arabic"},
+        {"KK-ARAB", kScriptMaskArabic, "Arabic"},
+        {"MN-MONG", kScriptMaskMongolian, "Mongolian"},
+    };
+    for (const U2bRowPin& row : u2b_rows) {
+        std::string lower = row.code;
+        for (char& ch : lower) {
+            if (ch >= 'A' && ch <= 'Z') {
+                ch = static_cast<char>(ch - 'A' + 'a');
+            }
+        }
+        const std::string pin = std::string("261203_0001 U2b CR-01: \"") + row.code +
+                                "\" maps to " + row.script + " via ";
+        TEST_CHECK(TargetScriptClasses(row.code) == row.expected,
+                   pin + "engine_core TargetScriptClasses (uppercase code)");
+        TEST_CHECK(ScriptMaskForLanguageCode(row.code) == row.expected,
+                   pin + "win32_input ScriptMaskForLanguageCode (uppercase code)");
+        TEST_CHECK(TargetScriptClasses(lower) == row.expected,
+                   pin + "engine_core TargetScriptClasses (lowercase code)");
+        TEST_CHECK(ScriptMaskForLanguageCode(lower) == row.expected,
+                   pin + "win32_input ScriptMaskForLanguageCode (lowercase code)");
+    }
+
+    // 261203_0001 U2d (MT3 phase D): TEXT-level Mongolian classification is now
+    // wired - smart_bypass's IsMongolianCodePoint / ContainsMongolian backs both
+    // parity copies below. The boundary pins that discriminate a mutated range
+    // land here; the exact-bit aggregator cell is in the native-script grid
+    // below (U2e).
+    //
+    // NOTE on the split U2d closed versus U2e (261203_0001):
+    //   * CLOSED (U2d, chat-side): the three-copy decision path.
+    //     smart_bypass's MatchesTargetScriptCodePoint now has branches for all
+    //     18 U2a rows, so the WS2 (b2) third-copy pair above measures 0
+    //     positive offenders and 0 over-claim pairs (was 6 + 306).
+    //   * CLOSED (261203_0001 U2e): the two aggregator one-liners the U2d
+    //     handoff proved necessary and sufficient. TextScriptClasses (engine
+    //     repo translation_common.cpp) ORs ScriptClass::Mongolian when
+    //     ContainsMongolian, and ScriptMaskOfText (src/win32_input.hpp) ORs
+    //     kScriptMaskMongolian at the same OR position. The R1-1 "native name
+    //     carries its own script" red is gone, and the U2e exact-bit +
+    //     no-overclaim pins below hold on BOTH copies.
+    {
+        struct MongolianBoundaryPin { const wchar_t* text; bool expected; const char* label; };
+        const MongolianBoundaryPin mn_pins[] = {
+            {L"\u182E\u1823\u1829\u182D\u1823\u182F", true, "registry name_native (all Lo)"},
+            {L"\u1820", true, "first Mongolian letter U+1820"},
+            {L"\u18AA", true, "last assigned Mongolian letter U+18AA"},
+            {L"\u1885", true, "Mongolian letter Ali Gali baluda U+1885 (Mn)"},
+            {L"\u18A9", true, "Mongolian letter Ali Gali dagalga U+18A9 (Mn)"},
+            {L"\u180B", true, "FVS1 U+180B (Mn)"},
+            {L"\u180C", true, "FVS2 U+180C (Mn)"},
+            {L"\u180D", true, "FVS3 U+180D (Mn)"},
+            {L"\u180F", true, "FVS4 U+180F (Mn)"},
+            {L"\u1800", false, "birga U+1800 is punctuation, not script"},
+            {L"\u180A", false, "nirugu U+180A is punctuation, not script"},
+            {L"\u180E", false, "vowel separator U+180E (Cf) is not a letter/mark"},
+            {L"\u1810", false, "Mongolian digit zero U+1810 is not script"},
+            {L"\u1819", false, "Mongolian digit nine U+1819 is not script"},
+            {L"\u181F", false, "unassigned U+181F is not script"},
+            {L"\u18AB", false, "unassigned U+18AB is not script"},
+            {L"\u18B0", false, "U+18B0 is Canadian Syllabics, NOT Mongolian"},
+            {L"\u18F5", false, "U+18F5 is Canadian Syllabics, NOT Mongolian"},
+            {L"\u0400", false, "Cyrillic U+0400 is not Mongolian"},
+            {L"", false, "empty text has no Mongolian"},
+        };
+        for (const MongolianBoundaryPin& pin : mn_pins) {
+            const std::string label =
+                std::string("261203_0001 U2d: ContainsMongolian handles ") + pin.label;
+            TEST_CHECK(ContainsMongolian(pin.text) == pin.expected, label);
+        }
+        // Mixed text: one Mongolian letter inside Latin is still detected (the
+        // script-detect contract is ANY-match, same as every other predicate).
+        TEST_CHECK(ContainsMongolian(L"Latin \u182E tail"),
+                   "261203_0001 U2d: ContainsMongolian finds Mongolian inside mixed text");
+        // ... but the Mongolian digits/punctuation cluster alone never counts as
+        // linguistic content, so a date is not silently treated as translatable
+        // Mongolian prose.
+        TEST_CHECK(!HasLinguisticContent(L"\u1810\u1811\u1803"),
+                   "261203_0001 U2d: Mongolian digits+punct alone are not linguistic content");
+        TEST_CHECK(HasLinguisticContent(L"\u182E\u1823"),
+                   "261203_0001 U2d: Mongolian letters are linguistic content");
+        // The label must resolve back to the MN-MONG row and never to the
+        // Cyrillic "Mongolian" MN row.
+        TEST_CHECK(DetectLanguage(L"\u182E\u1823\u1829\u182D\u1823\u182F") ==
+                       "Mongolian (Traditional)",
+                   "261203_0001 U2d: Mongolian text carries the MN-MONG registry label");
+        TEST_CHECK(NormalizeLanguageCode(DetectLanguage(L"\u182E\u1823\u1829\u182D\u1823\u182F")) ==
+                       "MN-MONG",
+                   "261203_0001 U2d: the Mongolian label resolves to MN-MONG, not the Cyrillic MN");
+    }
+
     // TextScriptClasses parity over a representative multi-script grid.
     // 261116_0003 P1 CR-01: the 4 native scripts P1 added join the grid.
     const wchar_t* const text_cells[] = {
@@ -524,6 +677,11 @@ void TestWs2ScriptMaskParity() {
         // strings).
         L"Հայերեն", L"ქართული", L"සිංහල", L"മലയാളം",
         L"ಕನ್ನಡ", L"ਪੰਜਾਬੀ", L"ଓଡ଼ିଆ", L"አማርኛ",
+        // 261203_0001 U2d/U2e: the Traditional Mongolian cell. Both copies now
+        // carry the Mongolian bit (U2e landed the two aggregator one-liners
+        // together), so this parity cell proves they still agree; the exact-bit
+        // expectation is pinned in the native-script grid below.
+        L"\u182E\u1823\u1829\u182D\u1823\u182F",
         L"😀 :laughing:", L"번역된 문장입니다. New English tail",
     };
     for (const wchar_t* cell : text_cells) {
@@ -538,6 +696,14 @@ void TestWs2ScriptMaskParity() {
     // parity assertion above cannot hide it (two equally wrong tables would
     // still agree).
     struct NativeScriptCell { const wchar_t* text; std::uint32_t expected; const char* script; };
+    // 261203_0001 U2e: sample strings as wchar_t code-point arrays - exact code
+    // points with no literal-encoding ambiguity. mn_registry_name is the
+    // name_native of the MN-MONG row (U+182E U+1823 U+1829 U+182D U+1823 U+182F);
+    // mn_with_fvs1 appends the FVS1 combining mark (U+180B).
+    const wchar_t mn_registry_name[] = {0x182E, 0x1823, 0x1829, 0x182D, 0x1823, 0x182F, 0};
+    const wchar_t mn_with_fvs1[] = {0x182E, 0x1823, 0x1829, 0x182D, 0x1823, 0x182F, 0x180B, 0};
+    const wchar_t syl_classic[] = {0x1401, 0x1404, 0x1405, 0x1406, 0x140A, 0x140D, 0};
+    const wchar_t syl_extended[] = {0x18B0, 0x18B1, 0x18B2, 0x18F5, 0};
     const NativeScriptCell native_script_cells[] = {
         {L"\u0BA4\u0BAE\u0BBF\u0BB4\u0BCD", kScriptMaskTamil, "Tamil (U+0B80-U+0BFF)"},
         {L"\u0C24\u0C46\u0C32\u0C41\u0C17\u0C41", kScriptMaskTelugu, "Telugu (U+0C00-U+0C7F)"},
@@ -561,6 +727,8 @@ void TestWs2ScriptMaskParity() {
         {L"ਪੰਜਾਬੀ", kScriptMaskGurmukhi, "Gurmukhi (U+0A00-U+0A7F)"},
         {L"ଓଡ଼ିଆ", kScriptMaskOdia, "Odia (U+0B00-U+0B7F)"},
         {L"አማርኛ", kScriptMaskEthiopic, "Ethiopic (U+1200-U+137F)"},
+        // 261203_0001 U2e: Traditional Mongolian exact-bit cell (both copies).
+        {mn_registry_name, kScriptMaskMongolian, "Mongolian (U+1800-U+18AA)"},
     };
     for (const NativeScriptCell& cell : native_script_cells) {
         // 261116_0003 P3 fix round 3 (PR3-02, mimov26pro F-05): the prefix is
@@ -571,6 +739,27 @@ void TestWs2ScriptMaskParity() {
                    pin + "computes exactly its own bit (win32_input ScriptMaskOfText)");
         TEST_CHECK(TextScriptClasses(cell.text) == cell.expected,
                    pin + "computes exactly its own bit (engine_core TextScriptClasses)");
+    }
+
+    // 261203_0001 U2e: traditional Mongolian text with a free variation
+    // selector attached is still exactly the mongolian bit on BOTH copies (the
+    // FVS marks sit inside ContainsMongolian, Arabic-harakat style), and
+    // Canadian Syllabics text is never claimed as Mongolian: U+18B0-U+18F5 is
+    // Syllabics Extended and would flip under the naive whole-U+1800-block
+    // range, and classic Syllabics (U+1400-U+167F) must stay fully
+    // unclassified (mask 0).
+    {
+        TEST_CHECK(ScriptMaskOfText(mn_with_fvs1) == kScriptMaskMongolian,
+                   "261203_0001 U2e: Mongolian letters + FVS1 are exactly the mongolian bit (win32 copy)");
+        TEST_CHECK(TextScriptClasses(mn_with_fvs1) == ToMask(ScriptClass::Mongolian),
+                   "261203_0001 U2e: Mongolian letters + FVS1 are exactly the mongolian bit (engine copy)");
+        const wchar_t* const syllabics_cells[] = {syl_classic, syl_extended};
+        for (const wchar_t* cell : syllabics_cells) {
+            TEST_CHECK(ScriptMaskOfText(cell) == 0,
+                       "261203_0001 U2e: Canadian Syllabics text claims no bit at all - never the mongolian one (win32 copy)");
+            TEST_CHECK(TextScriptClasses(cell) == 0,
+                       "261203_0001 U2e: Canadian Syllabics text claims no bit at all - never the mongolian one (engine copy)");
+        }
     }
 
     // Unknown / AUTO / empty codes resolve to 0 (the splitter's fail-open

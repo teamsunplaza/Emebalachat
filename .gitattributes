@@ -5,3 +5,18 @@
 # the repo is affected.
 src/language_alias.cpp text eol=lf
 src/language_alias.hpp text eol=lf
+
+# 261205_0002 R2-04/R2-13: the six recovered root files that tests and gates
+# read byte-wise from the working copy (e.g. tests/261128_chrome_foundation_tests.inc
+# A4 asserts "\n    dwmapi\n" against CMakeLists.txt). A recovery that restored
+# any of them as CRLF re-opens the known 2-failure regression under
+# core.autocrlf=true, so pin LF for exactly these six paths. Nothing else in
+# the repo is affected. installer/setup.iss is added in 261205_0002 R3-02 because
+# the installer gates read its display text byte-wise.
+CMakeLists.txt text eol=lf
+config.example.json text eol=lf
+README.md text eol=lf
+CHANGELOG.md text eol=lf
+CHANGELOG.txt text eol=lf
+AGENTS.md text eol=lf
+installer/setup.iss text eol=lf

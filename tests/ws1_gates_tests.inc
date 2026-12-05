@@ -28,6 +28,8 @@
 //       header level;
 //   (7) the leading-colon / emoji-shortcode decision;
 //   (8) the echo-probe mixed-script rule.
+//   (9) 261203_0001: leading echoed request-context blocks are removed with
+//       exact-tag, source-literal, and unclosed-tail guards.
 //
 // NOT pinnable purely (covered by the structural source pins in
 // tests/run_tests.cpp, WS1 section):
@@ -158,6 +160,416 @@ void TestWs1Gates() {
             TEST_CHECK(ClassifyTranslationOutput(L"assistant: 사이버", L"cyber", "KO") ==
                            OutputRejectReason::MetaLeakage,
                        "WS1 strip: ... and the UNSTRIPPED form is meta leakage");
+        }
+    }
+
+    // =====================================================================
+    // 261203_0001 (1) StripLeakedContextBlocks - echoed request-context pairs.
+    // =====================================================================
+    {
+        auto strip = [](const char* in, const char* src) {
+            std::string text(in);
+            const bool changed = StripLeakedContextBlocks(text, src);
+            return std::make_pair(changed, text);
+        };
+        // Report case 1: one source/translation pair before the real answer.
+        {
+            const auto r = strip("<context>a</context> <context_translation>b</context_translation> Hello",
+                                 "world");
+            TEST_CHECK(r.first && r.second == "Hello",
+                       "261203_0001 context: one echoed pair is removed");
+        }
+        // Report case 2: the observed multi-pair leak, mixed space/newline.
+        {
+            const auto r = strip(
+                "<context>a</context> <context_translation>b</context_translation>\n"
+                "<context>c</context> <context_translation>d</context_translation> "
+                "I really don’t understand why this happens.",
+                "도대체 왜 이런 일이 생기는지 모르겠어요");
+            TEST_CHECK(r.first && r.second == "I really don’t understand why this happens.",
+                       "261203_0001 context: multiple leading pairs preserve the real answer");
+        }
+        // Report case 3: exact ASCII tag matching is case-insensitive.
+        {
+            const auto r = strip("<CONTEXT>a</CONTEXT> <Context_Translation>b</Context_Translation> Hello",
+                                 "world");
+            TEST_CHECK(r.first && r.second == "Hello",
+                       "261203_0001 context: ASCII case variants are removed");
+        }
+        // Report case 4: an intentional current-source literal is never stripped.
+        {
+            const auto r = strip("<context>user text</context>", "<context>user text</context>");
+            TEST_CHECK(!r.first && r.second == "<context>user text</context>",
+                       "261203_0001 context: source <context> literal survives unchanged");
+        }
+        {
+            const auto r = strip("<context_translation>user text</context_translation>",
+                                 "<context_translation>user text</context_translation>");
+            TEST_CHECK(!r.first && r.second == "<context_translation>user text</context_translation>",
+                       "261203_0001 context: source <context_translation> literal survives unchanged");
+        }
+        // Both source forms remain guarded after leading ASCII whitespace and
+        // regardless of case. A tag-shaped prefix without '>' is not an exact tag.
+        {
+            const auto r = strip("<CONTEXT>a</CONTEXT> Hello", " \t\r\n<Context>source</context>");
+            TEST_CHECK(!r.first && r.second == "<CONTEXT>a</CONTEXT> Hello",
+                       "261203_0001 context: source guard trims ASCII whitespace and folds case");
+        }
+        {
+            const auto r = strip("<CONTEXT_TRANSLATION>a</CONTEXT_TRANSLATION> Hello",
+                                 " \t\r\n<Context_Translation>source</context_translation>");
+            TEST_CHECK(!r.first && r.second == "<CONTEXT_TRANSLATION>a</CONTEXT_TRANSLATION> Hello",
+                       "261203_0001 context: translation source guard is whitespace-tolerant");
+        }
+        {
+            const auto r = strip("<context>a</context> Hello", "<contextual>source</contextual>");
+            TEST_CHECK(r.first && r.second == "Hello",
+                       "261203_0001 context: a near-tag source prefix does not activate the guard");
+        }
+        // Report case 5: remove only the completed pair, keep the unclosed tail.
+        {
+            const auto r = strip("<context>a</context> <context_translation>unclosed Hello",
+                                 "world");
+            TEST_CHECK(r.first && r.second == "<context_translation>unclosed Hello",
+                       "261203_0001 context: an unclosed second block survives");
+        }
+        {
+            const auto r = strip(" \t<context>unclosed Hello", "world");
+            TEST_CHECK(!r.first && r.second == " \t<context>unclosed Hello",
+                       "261203_0001 context: a lone unclosed block preserves every byte");
+        }
+        // Report case 6: blocks-only output becomes empty for the existing rung-2
+        // empty-output decision. Leading output whitespace is removed with it.
+        {
+            const auto r = strip(" \n<context>a</context> <context_translation>b</context_translation>\t",
+                                 "world");
+            TEST_CHECK(r.first && r.second.empty(),
+                       "261203_0001 context: blocks-only output becomes empty");
+        }
+        // Report case 7: ordinary answers are byte-identical.
+        {
+            const auto r = strip("I really don't understand why this happens.",
+                                 "도대체 왜 이런 일이 생기는지 모르겠어요");
+            TEST_CHECK(!r.first && r.second == "I really don't understand why this happens.",
+                       "261203_0001 context: an ordinary answer is untouched");
+        }
+        {
+            const auto r = strip("<context>a</context> <context_translation>b</context_translation>Hello",
+                                 "world");
+            TEST_CHECK(r.first && r.second == "Hello",
+                       "261203_0001 context: a real answer after a pair need not be whitespace-separated");
+        }
+        // No mid-answer deletion, fuzzy tags, attributes, or malformed closers.
+        {
+            const auto r = strip("Hello <context>a</context> world", "world");
+            TEST_CHECK(!r.first && r.second == "Hello <context>a</context> world",
+                       "261203_0001 context: mid-answer tags are unchanged");
+        }
+        {
+            const auto r = strip("<contextual>a</contextual> Hello", "world");
+            TEST_CHECK(!r.first && r.second == "<contextual>a</contextual> Hello",
+                       "261203_0001 context: <contextual> is not an exact context tag");
+        }
+        {
+            const auto r = strip("</context>a<context> Hello", "world");
+            TEST_CHECK(!r.first && r.second == "</context>a<context> Hello",
+                       "261203_0001 context: a closing tag before an opener is unchanged");
+        }
+        {
+            const auto r = strip("<context lang=\"en\">a</context> Hello", "world");
+            TEST_CHECK(!r.first && r.second == "<context lang=\"en\">a</context> Hello",
+                       "261203_0001 context: attributes make the opener non-exact");
+        }
+        {
+            const auto r = strip("<context >a</context> Hello", "world");
+            TEST_CHECK(!r.first && r.second == "<context >a</context> Hello",
+                       "261203_0001 context: whitespace inside the tag makes it non-exact");
+        }
+        {
+            const auto r = strip("<context>a</contextual> Hello", "world");
+            TEST_CHECK(!r.first && r.second == "<context>a</contextual> Hello",
+                       "261203_0001 context: a fuzzy closer cannot complete a block");
+        }
+        {
+            const auto r = strip("<context_translation>a</context> Hello", "world");
+            TEST_CHECK(!r.first && r.second == "<context_translation>a</context> Hello",
+                       "261203_0001 context: the short closer cannot close the translation block");
+        }
+        {
+            const auto r = strip("<context>a</context><context_translation>b</context_translation>Hello",
+                                 "world");
+            TEST_CHECK(r.first && r.second == "Hello",
+                       "261203_0001 context: adjacent complete pairs need no separator");
+        }
+        {
+            const auto r = strip("</context_translation>Hello", "world");
+            TEST_CHECK(!r.first && r.second == "</context_translation>Hello",
+                       "261203_0001 context: a lone closing translation tag is unchanged");
+        }
+        {
+            const auto r = strip("", "world");
+            TEST_CHECK(!r.first && r.second.empty(),
+                       "261203_0001 context: empty output is a no-op");
+        }
+
+        // ---- fix round 2 (R1-01): EMPTY pairs complete and strip ----------
+        // Context openers/closers are 9/10 bytes; context_translation
+        // openers/closers are 21/22 bytes. The closer search used to start at
+        // the CLOSER's length, one byte past an empty pair's closer index, land
+        // inside the closer, find nothing, and no-op - exactly the empty-pair
+        // leak this feature exists to remove. Each case below fails against the
+        // pre-fix code.
+        {
+            const auto r = strip(
+                "<context></context> <context_translation></context_translation> Hello", "world");
+            TEST_CHECK(r.first && r.second == "Hello",
+                       "261203_0001 r2 R1-01: an EMPTY source/translation pair strips");
+        }
+        {
+            const auto r = strip(
+                "<context></context> <context_translation></context_translation>", "world");
+            TEST_CHECK(r.first && r.second.empty(),
+                       "261203_0001 r2 R1-01: empty pairs only -> empty output for rung 2");
+        }
+        {
+            const auto r = strip(
+                "<context></context> <context_translation>b</context_translation> Hello", "world");
+            TEST_CHECK(r.first && r.second == "Hello",
+                       "261203_0001 r2 R1-01: mixed empty + non-empty pairs both strip");
+        }
+        {
+            const auto r = strip("<context></context> Hello", "world");
+            TEST_CHECK(r.first && r.second == "Hello",
+                       "261203_0001 r2 R1-01: a lone empty context pair strips");
+        }
+        {
+            const auto r = strip("<context_translation></context_translation> Hello", "world");
+            TEST_CHECK(r.first && r.second == "Hello",
+                       "261203_0001 r2 R1-01: a lone empty translation pair strips");
+        }
+        {
+            const auto r = strip("<CONTEXT></CONTEXT> Hello", "world");
+            TEST_CHECK(r.first && r.second == "Hello",
+                       "261203_0001 r2 R1-01: an empty pair is case-insensitive like any other");
+        }
+        // Over-strip regression: the pre-fix search from offset 10 found the
+        // LATER closer and deleted "</context>x</context>" as one "block".
+        {
+            const auto r = strip("<context></context>x</context> Hello", "world");
+            TEST_CHECK(r.first && r.second == "x</context> Hello",
+                       "261203_0001 r2 R1-01: the empty pair strips and the malformed tail survives");
+        }
+        {
+            const auto r = strip("<context></context><context></context>Hello", "world");
+            TEST_CHECK(r.first && r.second == "Hello",
+                       "261203_0001 r2 R1-01: consecutive empty pairs need no separator");
+        }
+
+        // ---- fix round 2 (R1-04): the user's own literal survives ----------
+        // The prefix guard alone missed two reachable placements. Both now ride
+        // the per-block source-content guard: a complete leading block whose
+        // inner text the CURRENT source introduces is the user's literal.
+        {
+            // Non-ASCII whitespace (NBSP U+00A0) defeats the ASCII prefix trim,
+            // so the model fronting the literal block used to delete it.
+            const auto r = strip("<context>x</context> Hello",
+                                 "\u00A0<context>x</context>");
+            TEST_CHECK(!r.first && r.second == "<context>x</context> Hello",
+                       "261203_0001 r2 R1-04: an NBSP-prefixed source literal is preserved");
+        }
+        {
+            const auto r = strip("<context>x</context> Hello",
+                                 "\u3000<context>x</context>");
+            TEST_CHECK(!r.first && r.second == "<context>x</context> Hello",
+                       "261203_0001 r2 R1-04: a U+3000-prefixed source literal is preserved");
+        }
+        {
+            // The reported data-integrity shape: a user translating a markup
+            // snippet, model fronts the preserved tag block.
+            const auto r = strip("<context>data</context> example: 번역",
+                                 "example: <context>data</context>");
+            TEST_CHECK(!r.first && r.second == "<context>data</context> example: 번역",
+                       "261203_0001 r2 R1-04: a mid-source literal fronted by the model is preserved");
+        }
+        {
+            const auto r = strip(
+                "<context>one two</context> <context_translation>eins zwei</context_translation> Hello",
+                "x <context>one two</context> <context_translation>eins zwei</context_translation>");
+            TEST_CHECK(!r.first && r.second ==
+                           "<context>one two</context> "
+                           "<context_translation>eins zwei</context_translation> Hello",
+                       "261203_0001 r2 R1-04: a literal pair the source carries keeps both blocks");
+        }
+        {
+            // The literal need not be at the front: protection keys on the block
+            // content, not on its position in the source.
+            const auto r = strip("<context>data</context> Hello",
+                                 "Please translate: <context>data</context>");
+            TEST_CHECK(!r.first && r.second == "<context>data</context> Hello",
+                       "261203_0001 r2 R1-04: protection keys on content, not source position");
+        }
+        {
+            // Multi-line literal: the model re-flows it to one line, the source
+            // still carries the same inner text right behind the opener. The
+            // leading "x " keeps the PREFIX guard out of play on purpose, so
+            // this case exercises the content guard alone.
+            const auto r = strip("<context>data</context> Hello",
+                                 "x <context>\ndata\n</context>");
+            TEST_CHECK(!r.first && r.second == "<context>data</context> Hello",
+                       "261203_0001 r2 R1-04: a multi-line source literal is preserved");
+        }
+        // ---- negative control: TRUE injected echoes still strip ------------
+        // The inner text of an injected echo is PRIOR-TURN text, so the current
+        // source does not carry it. Same block, two sources, opposite verdicts -
+        // this pair is what proves the guard keys on current-source content and
+        // not on the tag shape alone.
+        {
+            const auto r = strip("<context>priorturn</context> Hello", "current turn");
+            TEST_CHECK(r.first && r.second == "Hello",
+                       "261203_0001 r2 R1-04: a prior-turn echo still strips (negative control)");
+        }
+        {
+            const auto r = strip("<context>a</context> <context_translation>b</context_translation> Hello",
+                                 "world");
+            TEST_CHECK(r.first && r.second == "Hello",
+                       "261203_0001 r2 R1-04: short echo contents absent from the source still strip");
+        }
+        {
+            // Negative control 2: a coincidental inner-only match with NO tag in
+            // the current source does not shield an echo. The guard keys on the
+            // opener AND its inner text together, so ordinary injected prior-turn
+            // echoes still strip (and no short inner such as "a" can shield one
+            // just by occurring somewhere in the source).
+            const auto r = strip("<context>same text</context> Hello", "same text");
+            TEST_CHECK(r.first && r.second == "Hello",
+                       "261203_0001 r2 R1-04: an inner-only coincidence without the tag still strips");
+        }
+        // ---- mixed and malformed cases stay conservative -------------------
+        {
+            // One echo stripped, the user's literal after it preserved.
+            const auto r = strip(
+                "<context>priorturn</context> <context>data</context> Hello",
+                "translate <context>data</context>");
+            TEST_CHECK(r.first && r.second == "<context>data</context> Hello",
+                       "261203_0001 r2: an echo before a protected literal strips only the echo");
+        }
+        {
+            const auto r = strip("<context>data</context> unclosed <context_translation>",
+                                 "translate <context>data</context>");
+            TEST_CHECK(!r.first &&
+                           r.second == "<context>data</context> unclosed <context_translation>",
+                       "261203_0001 r2: a protected literal keeps the malformed tail intact");
+        }
+
+        // ---- fix round 5 (M1-12): NBSP/U+3000-prefixed echoes -------------
+        // The output-side leading skip was ASCII-only, so a leaked block
+        // fronted by a non-ASCII space survived into the delivered answer.
+        // Every positive below fails against the pre-fix ASCII-only trim.
+        {
+            const auto r = strip("\u00A0<context>x</context> Hello", "world");
+            TEST_CHECK(r.first && r.second == "Hello",
+                       "261203_0001 r5 M1-12: an NBSP-prefixed injected block strips");
+        }
+        {
+            const auto r = strip("\u3000<context>x</context> Hello", "world");
+            TEST_CHECK(r.first && r.second == "Hello",
+                       "261203_0001 r5 M1-12: a U+3000-prefixed injected block strips");
+        }
+        {
+            const auto r = strip(
+                "\u00A0<context>a</context> <context_translation>b</context_translation> Hello",
+                "world");
+            TEST_CHECK(r.first && r.second == "Hello",
+                       "261203_0001 r5 M1-12: an NBSP-prefixed injected pair strips");
+        }
+        {
+            // Mixed whitespace in front of the first block AND between the
+            // two blocks: both positions must accept ASCII + NBSP + U+3000.
+            const auto r = strip(
+                "\u00A0 \t\r\n\u3000<context>a</context>"
+                "\u00A0 \u3000<context_translation>b</context_translation>\u3000Hello",
+                "world");
+            TEST_CHECK(r.first && r.second == "Hello",
+                       "261203_0001 r5 M1-12: mixed ASCII/NBSP/U+3000 whitespace strips");
+        }
+        {
+            // Empty pairs keep their R1-01 semantics behind a Unicode space.
+            const auto r = strip("\u00A0<context></context> Hello", "world");
+            TEST_CHECK(r.first && r.second == "Hello",
+                       "261203_0001 r5 M1-12: an empty pair behind NBSP still strips");
+        }
+        {
+            // Malformed tails survive byte-for-byte, including the prefix.
+            const auto r = strip("\u00A0<context>unclosed Hello", "world");
+            TEST_CHECK(!r.first && r.second == "\u00A0<context>unclosed Hello",
+                       "261203_0001 r5 M1-12: an NBSP-prefixed unclosed block is preserved");
+        }
+        {
+            const auto r = strip(
+                "\u00A0<context>a</context> <context_translation>unclosed Hello", "world");
+            TEST_CHECK(r.first && r.second == "<context_translation>unclosed Hello",
+                       "261203_0001 r5 M1-12: a complete block strips, the unclosed tail survives");
+        }
+        // Source guards: a source that BEGINS with the literal behind
+        // NBSP/U+3000 is content. The inner text deliberately differs from
+        // the output's, so these exercise the PREFIX guard, not the R1-04
+        // per-block content guard.
+        {
+            const auto r = strip("<context>x</context> Hello",
+                                 "\u00A0<context>source</context>");
+            TEST_CHECK(!r.first && r.second == "<context>x</context> Hello",
+                       "261203_0001 r5 M1-12: an NBSP-prefixed source tag activates the prefix guard");
+        }
+        {
+            const auto r = strip("<context_translation>x</context_translation> Hello",
+                                 "\u3000<context_translation>source</context_translation>");
+            TEST_CHECK(!r.first && r.second == "<context_translation>x</context_translation> Hello",
+                       "261203_0001 r5 M1-12: a U+3000-prefixed translation tag activates the prefix guard");
+        }
+        {
+            const auto r = strip("<context>x</context> Hello",
+                                 " \t\u00A0\u3000<context>source</context>");
+            TEST_CHECK(!r.first && r.second == "<context>x</context> Hello",
+                       "261203_0001 r5 M1-12: a mixed-whitespace source prefix guard");
+        }
+        {
+            // Matching source literal: the model fronts it with a different
+            // Unicode space; the user's literal must survive unchanged.
+            const auto r = strip("\u00A0<context>x</context> Hello",
+                                 "\u3000<context>x</context>");
+            TEST_CHECK(!r.first && r.second == "\u00A0<context>x</context> Hello",
+                       "261203_0001 r5 M1-12: a matching source literal behind Unicode space is preserved");
+        }
+        {
+            // The source's own ASCII-whitespace prefix guard still wins when
+            // the OUTPUT carries the Unicode space.
+            const auto r = strip("\u00A0<context>x</context> Hello",
+                                 " \t<context>x</context>");
+            TEST_CHECK(!r.first && r.second == "\u00A0<context>x</context> Hello",
+                       "261203_0001 r5 M1-12: an ASCII-prefixed source literal is preserved");
+        }
+        // Negative controls: no broad Unicode trim, no mid-answer deletion.
+        {
+            const auto r = strip("\u00A0Hello <context>x</context>", "world");
+            TEST_CHECK(!r.first && r.second == "\u00A0Hello <context>x</context>",
+                       "261203_0001 r5 M1-12: NBSP before ordinary text is not trimmed");
+        }
+        {
+            const auto r = strip("Hello\u00A0<context>x</context>", "world");
+            TEST_CHECK(!r.first && r.second == "Hello\u00A0<context>x</context>",
+                       "261203_0001 r5 M1-12: a mid-answer NBSP-prefixed tag is untouched");
+        }
+        {
+            // Truncated UTF-8 is not whitespace: the scan stops at the lead
+            // byte instead of skipping into the tag.
+            const auto r = strip("\xC2<context>x</context> Hello", "world");
+            TEST_CHECK(!r.first && r.second == "\xC2<context>x</context> Hello",
+                       "261203_0001 r5 M1-12: a truncated UTF-8 NBSP prefix is not skipped");
+        }
+        {
+            const auto r = strip("\xE3\x80<context>x</context> Hello", "world");
+            TEST_CHECK(!r.first && r.second == "\xE3\x80<context>x</context> Hello",
+                       "261203_0001 r5 M1-12: a truncated UTF-8 U+3000 prefix is not skipped");
         }
     }
 

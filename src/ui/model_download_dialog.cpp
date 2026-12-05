@@ -10,6 +10,7 @@
 #include "window_chrome.hpp"          // 261128_0001: shared fail-soft dark dialog chrome
 
 #include <atomic>
+#include <filesystem>
 #include <string>
 #include <thread>
 
@@ -89,6 +90,32 @@ std::wstring MdReplace(std::wstring text, std::wstring_view token, std::wstring_
     return text;
 }
 
+// 261203_0001 MT3 phase 5b (U5b-i18n): the legacy-upgrade consent branch's
+// state probe and display names. When the shared store still holds the legacy
+// Hy-MT2 bundled file and the canonical MT3 file is absent, the EXISTING offer
+// dialog asks the replacement question (DoD 2) instead of the "not installed"
+// consent. Decline closes without touching either file; a valid MT3 (or a
+// true no-model store) keeps the historical wording. The two model stems are
+// derived from modeldownloader's pinned filenames, never a second literal.
+bool MdLegacyModelFilePresent() {
+    const auto dir = engine_host_registry::DefaultModelsDir();
+    if (dir.empty()) return false;
+    std::error_code ec;
+    return std::filesystem::is_regular_file(
+               dir / ToUtf16(std::string(modeldownloader::kLegacyModelFilename)), ec) &&
+           !ec;
+}
+
+std::wstring MdModelStem(std::string_view filename) {
+    std::string name(filename);
+    constexpr std::string_view kExt = ".gguf";
+    if (name.size() > kExt.size() &&
+        name.compare(name.size() - kExt.size(), kExt.size(), kExt) == 0) {
+        name.resize(name.size() - kExt.size());
+    }
+    return ToUtf16(name);
+}
+
 // ---- 261128_0001 (remaining-dialog chrome): shared fail-soft dark dialog
 // chrome (window_chrome.hpp). The download modal owns ONE brush holder
 // released on WM_DESTROY. ThemeTokens carry 0xRRGGBB; GDI wants 0xBBGGRR.
@@ -157,10 +184,30 @@ INT_PTR CALLBACK ModelDownloadProc(HWND dlg, UINT msg, WPARAM wParam, LPARAM lPa
             ::SetWindowLongPtrW(dlg, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(st));
             const std::wstring size_text =
                 updatelogic::FormatSizeMb(modeldownloader::kModelExpectedBytes);
-            MdSetBody(dlg, MdReplace(I18n::Get(StringId::ModelDlConsentBody),
-                                     L"{s}", size_text));
-            ::SetWindowTextW(::GetDlgItem(dlg, IDC_MD_PRIVACY),
-                             I18n::Get(StringId::ModelDlPrivacy).c_str());
+            // 261203_0001 MT3 phase 5b (U5b-i18n): legacy MT2 present and
+            // canonical MT3 absent -> the replacement consent (old/new stems,
+            // ~1.91 GB / {s} network download, Apache-2.0 note). Every other
+            // state (no model at all, valid MT3 already in the store) keeps
+            // the historical "not installed" wording verbatim - DoD 2. Decline
+            // ([Later]/Esc/[X]) closes here and never touches either file.
+            const bool upgrade_offer =
+                MdLegacyModelFilePresent() && !modeldownloader::ModelFilePresent();
+            if (upgrade_offer) {
+                std::wstring body = I18n::Get(StringId::ModelDlUpgradeBody);
+                body = MdReplace(body, L"{o}",
+                                 MdModelStem(modeldownloader::kLegacyModelFilename));
+                body = MdReplace(body, L"{n}",
+                                 MdModelStem(modeldownloader::kModelFilename));
+                body = MdReplace(body, L"{s}", size_text);
+                MdSetBody(dlg, body);
+                ::SetWindowTextW(::GetDlgItem(dlg, IDC_MD_PRIVACY),
+                                 I18n::Get(StringId::ModelDlUpgradeNote).c_str());
+            } else {
+                MdSetBody(dlg, MdReplace(I18n::Get(StringId::ModelDlConsentBody),
+                                         L"{s}", size_text));
+                ::SetWindowTextW(::GetDlgItem(dlg, IDC_MD_PRIVACY),
+                                 I18n::Get(StringId::ModelDlPrivacy).c_str());
+            }
             ::SetWindowTextW(::GetDlgItem(dlg, IDC_MD_DOWNLOAD),
                              I18n::Get(StringId::ModelDlDownload).c_str());
             ::SetWindowTextW(::GetDlgItem(dlg, IDC_MD_LATER),

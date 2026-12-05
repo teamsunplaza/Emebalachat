@@ -1265,8 +1265,8 @@ void TestReq047U1TrayGgufLabels() {
 
     // Designer-exact Korean pins (decisions #1-#4, spec §6).
     I18n::SetLocale(UiLocale::Korean);
-    TEST_CHECK(I18n::Get(StringId::MenuEngineLocal) == L"내장 로컬 엔진 (Hy-MT2-1.8B 오프라인)",
-               "REQ-047 U1 (a): ko MenuEngineLocal is the designer's relabel");
+    TEST_CHECK(I18n::Get(StringId::MenuEngineLocal) == L"내장 로컬 엔진 (Hy-MT 1.8B 오프라인)",
+               "REQ-047 U1 (a) / M1-10: ko MenuEngineLocal is the designer's relabel with the family-generic Hy-MT 1.8B stem");
     TEST_CHECK(I18n::Get(StringId::MenuEngineOpenAi) == L"OpenAI 호환 (사용자 지정 서버)…",
                "REQ-047 U1 (a): ko MenuEngineOpenAi carries the '…' suffix");
     TEST_CHECK(I18n::Get(StringId::MenuEngineUserGguf) == L"사용자 지정 모델 (.gguf)",

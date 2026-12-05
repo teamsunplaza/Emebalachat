@@ -13,12 +13,16 @@
 // Emebalachat_core), and its masks are the app's single script-bit definition
 // that the ws2 suite pins against engine_core.
 #include "win32_input.hpp"
+// 261205_0002: the served built-in identity is shared with engine.cpp; this
+// header is the existing Chat-side re-export and adds no llama dependency.
+#include "engine_host_protocol.hpp"
 
 #include <algorithm>
 #include <atomic>
 #include <cctype>
 #include <cmath>
 #include <cstdio> // 261116_0003 P9b-3: std::snprintf for the probe's ISO-8601 UTC stamp
+#include <cstdlib> // 261205_0002 R3-06: std::abort for the closed-enum unreachable arm
 #include <deque>  // 261116_0003 P9c-1a: the append-only filtered-view cache
 #include <fstream>
 #include <sstream>
@@ -41,8 +45,8 @@ namespace {
 // exactly the template's +32 fold; high bytes (>= 0x80, e.g. the UTF-8
 // name_native values in the table below) pass through both unchanged and
 // compare byte-for-byte.
-// Complete 90-language table (AUTO + 89 translation targets; 261116_0003:
-// 38 -> 47 in P2, 47 -> 90 in P3 when tranche A+B landed).
+// Complete 108-language table (AUTO + 107 translation targets; 261203_0001
+// U7a: 90 -> 108 by appending the 18 MT3-specific/script-variant rows).
 // bcp47 (P4 Batch B-2, design §3 B-2 note): canonical BCP-47 tag fed to
 // DWrite CreateTextFormat(localeName) for script-appropriate font fallback
 // (REQ-038/REQ-037 font lever, §2-Q5 verdict A). Language subtags per
@@ -55,34 +59,26 @@ namespace {
 // SDK 10.0.26100 (B-2 probe: tools_tmp_b2_dwrite_probe.cpp, probe_b2_run.log);
 // the 43 P3 tranche tags are standard lowercase ISO-639 subtags of the same
 // shape, covered by the B-2 ASCII-hygiene pin (TestReq038B2RegistryBcp47).
+// 261203_0001 U7a adds standard ISO/BCP-47 tags, including explicit
+// kk-Arab/mn-Mong script subtags and the MT3 zh-TR -> existing ZH-TW remap.
 // NOTE: the UI-chrome counterpart is B-3's i18n LocaleMapping.bcp47_full
 // (UiLocale-keyed); do not merge the two tables (two owners, two purposes).
 //
-// engine_mask (261116_0003 P2, plan §4 / D7): per-engine offerability bits
-// (kLangHyMt2/kLangGoogle/kLangOpenAi/kLangUserGguf, config.hpp). Row sets:
-//   * the 29 pre-existing Hy-MT2-official rows + the 9 new rows GU/TE/MR/TA/
-//     BO/KK/MN/UG/YUE carry kLangHyMt2 (Tencent's official 38-target table,
-//     model card fetched 2026-11-16, plan §2);
-//   * LO/HU/SV/EL/RO/DA/FI/NO stay registered as CLOUD-ONLY rows (they were
-//     never in Hy-MT2's official set) — kLangGoogle|kLangOpenAi|kLangUserGguf;
-//   * BO (Tibetan) carries NO kLangGoogle bit: Google's published language
-//     table (docs.cloud.google.com/translate/docs/languages, page updated
-//     2025-12-15 UTC, fetched 2026-11-16) lists no Tibetan in either the
-//     Translation-LLM or the NMT list — the per-code determination is
-//     recorded in the P2 coder report (re-verified by the P3 fresh fetch:
-//     still absent; see the P3 coder report);
-//   * the 43 tranche A+B rows P3 appends after YUE are CLOUD-ONLY with
-//     kLangGoogle|kLangOpenAi|kLangUserGguf — none is in Hy-MT2's official
-//     set, and every one of the 43 codes is present in Google's published
-//     NMT table (docs.cloud.google.com/translate/docs/languages, page updated
-//     2025-12-15 UTC, fetched 2026-11-16 — per-code
-//     determination in the P3 coder report), so unlike BO they all keep
-//     the kLangGoogle bit and MapLanguageCode needs ZERO new exceptions
-//     (every new code is ASCII-lowercase-equal to its Google form);
-//   * AUTO carries all four bits by design (source-only marker).
+// 261203_0001 U7a: the legacy kLangHyMt2 bit represents the built-in local
+// model's maximum official 102-target set. The published MT3 card maps
+// zh-TR to existing ZH-TW, nb to existing NO (Norwegian Bokmal), kk-Cyrl to
+// existing KK, and mn-Cyrl to existing MN. Existing KK/MN are the Cyrillic
+// variants; the appended KK-ARAB/MN-MONG preserve the publisher's Arabic Kazakh
+// and Traditional Mongolian forms as distinct prompt targets.
+// 261205_0002: the retained Hy-MT2 uses kHyMt2OfficialCodes below, not this
+// maximum. The 46 promoted rows are the D4 list; only BS/TI/DZ/MAI/GOM remain
+// cloud-only. BO has no Google bit. Of the 18 appended rows, NN, WAR, KK-ARAB and
+// MN-MONG have no exact code in Google's published NMT table, so they carry
+// local|OpenAi|UserGguf only. Every other appended code is Google-published.
+// AUTO carries all four bits by design: it is a source-only marker.
 // ROW ORDER IS CYCLE-PIN LOAD-BEARING (Ctrl+F9 and the unit tests pin the
-// sequence): the 9 P2 rows are APPENDED AFTER "MY" and the 43 P3 rows
-// AFTER "YUE" — never reorder.
+// sequence): the 9 P2 rows stay AFTER "MY", the 43 P3 rows AFTER "YUE", and
+// the 18 U7a rows AFTER "GOM" — never reorder.
 constexpr std::uint32_t kMaskLocalAndCloud =
     kLangHyMt2 | kLangGoogle | kLangOpenAi | kLangUserGguf;
 constexpr std::uint32_t kMaskCloudOnly = kLangGoogle | kLangOpenAi | kLangUserGguf;
@@ -106,7 +102,7 @@ const std::vector<LanguageInfo> kAllLanguages = {
     {"MS",    "Malay",                "Bahasa Melayu",     "MS",    "ms",       kMaskLocalAndCloud},
     {"FIL",   "Filipino",             "Filipino",          "FIL",   "fil",      kMaskLocalAndCloud},
     {"KM",    "Khmer",                "ភាសាខ្មែរ",          "KM",    "km",       kMaskLocalAndCloud},
-    {"LO",    "Lao",                  "ພາສາລາວ",          "LO",    "lo",       kMaskCloudOnly},
+    {"LO",    "Lao",                  "ພາສາລາວ",          "LO",    "lo",       kMaskLocalAndCloud},
     {"HI",    "Hindi",                "हिन्दी",             "HI",    "hi",       kMaskLocalAndCloud},
     {"BN",    "Bengali",              "বাংলা",              "BN",    "bn",       kMaskLocalAndCloud},
     {"TR",    "Turkish",              "Türkçe",            "TR",    "tr",       kMaskLocalAndCloud},
@@ -117,13 +113,13 @@ const std::vector<LanguageInfo> kAllLanguages = {
     {"UR",    "Urdu",                 "اردو",              "UR",    "ur",       kMaskLocalAndCloud},
     {"HE",    "Hebrew",               "עברית",             "HE",    "he",       kMaskLocalAndCloud},
     {"CS",    "Czech",                "Čeština",           "CS",    "cs",       kMaskLocalAndCloud},
-    {"HU",    "Hungarian",            "Magyar",            "HU",    "hu",       kMaskCloudOnly},
-    {"SV",    "Swedish",              "Svenska",           "SV",    "sv",       kMaskCloudOnly},
-    {"EL",    "Greek",                "Ελληνικά",          "EL",    "el",       kMaskCloudOnly},
-    {"RO",    "Romanian",             "Română",            "RO",    "ro",       kMaskCloudOnly},
-    {"DA",    "Danish",               "Dansk",             "DA",    "da",       kMaskCloudOnly},
-    {"FI",    "Finnish",              "Suomi",             "FI",    "fi",       kMaskCloudOnly},
-    {"NO",    "Norwegian",            "Norsk",             "NO",    "no",       kMaskCloudOnly},
+    {"HU",    "Hungarian",            "Magyar",            "HU",    "hu",       kMaskLocalAndCloud},
+    {"SV",    "Swedish",              "Svenska",           "SV",    "sv",       kMaskLocalAndCloud},
+    {"EL",    "Greek",                "Ελληνικά",          "EL",    "el",       kMaskLocalAndCloud},
+    {"RO",    "Romanian",             "Română",            "RO",    "ro",       kMaskLocalAndCloud},
+    {"DA",    "Danish",               "Dansk",             "DA",    "da",       kMaskLocalAndCloud},
+    {"FI",    "Finnish",              "Suomi",             "FI",    "fi",       kMaskLocalAndCloud},
+    {"NO",    "Norwegian",            "Norsk",             "NO",    "no",       kMaskLocalAndCloud},
     {"MY",    "Burmese",              "မြန်မာစာ",          "MY",    "my",       kMaskLocalAndCloud},
     // 261116_0003 P2: the 9 Hy-MT2-official rows the app was missing
     // (research-report §2: "Hy-MT2-only"). Appended after MY — the row order
@@ -147,17 +143,9 @@ const std::vector<LanguageInfo> kAllLanguages = {
     {"MN",    "Mongolian",            "Монгол",            "MN",    "mn",       kMaskLocalAndCloud},
     {"UG",    "Uyghur",               "ئۇيغۇرچە",          "UG",    "ug",       kMaskLocalAndCloud},
     {"YUE",   "Cantonese",            "廣東話",            "YUE",   "zh-HK",    kMaskLocalAndCloud},
-    // 261116_0003 P3 (plan §5 P3 / decision D2): tranche A+B, the 43 cloud-
-    // only languages appended AFTER YUE (row order is cycle-pin load-bearing;
-    // the single-argument Ctrl+F9 cycle and the unit pins traverse the full
-    // 89-target list). Mask for every row: kMaskCloudOnly — none of the 43 is
-    // in Hy-MT2's official 38-target set (D7: the built-in engine never sees
-    // them; auto routes them to cloud through the revived LocalPairReliable),
-    // and all 43 codes verified present in Google's published NMT table on the
-    // 261116_0003 fetch (docs.cloud.google.com/translate/docs/languages, page
-    // updated 2025-12-15 UTC, fetched 2026-11-16) — every code is
-    // ASCII-lowercase-equal to its Google form, so MapLanguageCode gains ZERO
-    // new exceptions. Order:
+    // 261116_0003 P3: tranche A+B, appended AFTER YUE (row order is cycle-pin
+    // load-bearing). 261203_0001 U7a promotes 38 of these rows to the MT3
+    // local set; BS/TI/DZ/MAI/GOM remain cloud-only. Order:
     // tranche A (26 Latin/Cyrillic reuses, D2 order) then tranche B (17: the
     // 8-script-bit languages then the reuse rows; SA/MAI/GOM = Sanskrit/
     // Maithili/Goan Konkani are the three Devanagari reuse additions, the
@@ -169,50 +157,83 @@ const std::vector<LanguageInfo> kAllLanguages = {
     // (bidi_utils.cpp) in this unit — the UG precedent.
     // Tranche A — Latin/Cyrillic script reuse (26):
     {"BS",    "Bosnian",              "Bosanski",          "BS",    "bs",       kMaskCloudOnly},
-    {"SR",    "Serbian",              "Српски",            "SR",    "sr",       kMaskCloudOnly},
-    {"HR",    "Croatian",             "Hrvatski",          "HR",    "hr",       kMaskCloudOnly},
-    {"SL",    "Slovenian",            "Slovenščina",       "SL",    "sl",       kMaskCloudOnly},
-    {"SK",    "Slovak",               "Slovenčina",        "SK",    "sk",       kMaskCloudOnly},
-    {"BG",    "Bulgarian",            "Български",         "BG",    "bg",       kMaskCloudOnly},
-    {"LT",    "Lithuanian",           "Lietuvių",          "LT",    "lt",       kMaskCloudOnly},
-    {"LV",    "Latvian",              "Latviešu",          "LV",    "lv",       kMaskCloudOnly},
-    {"ET",    "Estonian",             "Eesti",             "ET",    "et",       kMaskCloudOnly},
-    {"AF",    "Afrikaans",            "Afrikaans",         "AF",    "af",       kMaskCloudOnly},
-    {"CA",    "Catalan",              "Català",            "CA",    "ca",       kMaskCloudOnly},
-    {"IS",    "Icelandic",            "Íslenska",          "IS",    "is",       kMaskCloudOnly},
-    {"SQ",    "Albanian",             "Shqip",             "SQ",    "sq",       kMaskCloudOnly},
-    {"MK",    "Macedonian",           "Македонски",        "MK",    "mk",       kMaskCloudOnly},
-    {"CY",    "Welsh",                "Cymraeg",           "CY",    "cy",       kMaskCloudOnly},
-    {"GA",    "Irish",                "Gaeilge",           "GA",    "ga",       kMaskCloudOnly},
-    {"EU",    "Basque",               "Euskara",           "EU",    "eu",       kMaskCloudOnly},
-    {"GL",    "Galician",             "Galego",            "GL",    "gl",       kMaskCloudOnly},
-    {"SW",    "Swahili",              "Kiswahili",         "SW",    "sw",       kMaskCloudOnly},
-    {"HT",    "Haitian Creole",       "Kreyòl Ayisyen",    "HT",    "ht",       kMaskCloudOnly},
-    {"UZ",    "Uzbek",                "Oʻzbekcha",         "UZ",    "uz",       kMaskCloudOnly},
-    {"AZ",    "Azerbaijani",          "Azərbaycanca",      "AZ",    "az",       kMaskCloudOnly},
-    {"BE",    "Belarusian",           "Беларуская",        "BE",    "be",       kMaskCloudOnly},
-    {"KY",    "Kyrgyz",               "Кыргызча",          "KY",    "ky",       kMaskCloudOnly},
-    {"TG",    "Tajik",                "Тоҷикӣ",            "TG",    "tg",       kMaskCloudOnly},
-    {"EO",    "Esperanto",            "Esperanto",         "EO",    "eo",       kMaskCloudOnly},
+    {"SR",    "Serbian",              "Српски",            "SR",    "sr",       kMaskLocalAndCloud},
+    {"HR",    "Croatian",             "Hrvatski",          "HR",    "hr",       kMaskLocalAndCloud},
+    {"SL",    "Slovenian",            "Slovenščina",       "SL",    "sl",       kMaskLocalAndCloud},
+    {"SK",    "Slovak",               "Slovenčina",        "SK",    "sk",       kMaskLocalAndCloud},
+    {"BG",    "Bulgarian",            "Български",         "BG",    "bg",       kMaskLocalAndCloud},
+    {"LT",    "Lithuanian",           "Lietuvių",          "LT",    "lt",       kMaskLocalAndCloud},
+    {"LV",    "Latvian",              "Latviešu",          "LV",    "lv",       kMaskLocalAndCloud},
+    {"ET",    "Estonian",             "Eesti",             "ET",    "et",       kMaskLocalAndCloud},
+    {"AF",    "Afrikaans",            "Afrikaans",         "AF",    "af",       kMaskLocalAndCloud},
+    {"CA",    "Catalan",              "Català",            "CA",    "ca",       kMaskLocalAndCloud},
+    {"IS",    "Icelandic",            "Íslenska",          "IS",    "is",       kMaskLocalAndCloud},
+    {"SQ",    "Albanian",             "Shqip",             "SQ",    "sq",       kMaskLocalAndCloud},
+    {"MK",    "Macedonian",           "Македонски",        "MK",    "mk",       kMaskLocalAndCloud},
+    {"CY",    "Welsh",                "Cymraeg",           "CY",    "cy",       kMaskLocalAndCloud},
+    {"GA",    "Irish",                "Gaeilge",           "GA",    "ga",       kMaskLocalAndCloud},
+    {"EU",    "Basque",               "Euskara",           "EU",    "eu",       kMaskLocalAndCloud},
+    {"GL",    "Galician",             "Galego",            "GL",    "gl",       kMaskLocalAndCloud},
+    {"SW",    "Swahili",              "Kiswahili",         "SW",    "sw",       kMaskLocalAndCloud},
+    {"HT",    "Haitian Creole",       "Kreyòl Ayisyen",    "HT",    "ht",       kMaskLocalAndCloud},
+    {"UZ",    "Uzbek",                "Oʻzbekcha",         "UZ",    "uz",       kMaskLocalAndCloud},
+    {"AZ",    "Azerbaijani",          "Azərbaycanca",      "AZ",    "az",       kMaskLocalAndCloud},
+    {"BE",    "Belarusian",           "Беларуская",        "BE",    "be",       kMaskLocalAndCloud},
+    {"KY",    "Kyrgyz",               "Кыргызча",          "KY",    "ky",       kMaskLocalAndCloud},
+    {"TG",    "Tajik",                "Тоҷикӣ",            "TG",    "tg",       kMaskLocalAndCloud},
+    {"EO",    "Esperanto",            "Esperanto",         "EO",    "eo",       kMaskLocalAndCloud},
     // Tranche B — 8 new script bits + reuse rows (17):
-    {"HY",    "Armenian",             "Հայերեն",           "HY",    "hy",       kMaskCloudOnly},
-    {"KA",    "Georgian",             "ქართული",           "KA",    "ka",       kMaskCloudOnly},
-    {"SI",    "Sinhala",              "සිංහල",             "SI",    "si",       kMaskCloudOnly},
-    {"ML",    "Malayalam",            "മലയാളം",            "ML",    "ml",       kMaskCloudOnly},
-    {"KN",    "Kannada",              "ಕನ್ನಡ",             "KN",    "kn",       kMaskCloudOnly},
-    {"PA",    "Punjabi",              "ਪੰਜਾਬੀ",             "PA",    "pa",       kMaskCloudOnly},
-    {"OR",    "Odia",                 "ଓଡ଼ିଆ",             "OR",    "or",       kMaskCloudOnly},
-    {"AM",    "Amharic",              "አማርኛ",             "AM",    "am",       kMaskCloudOnly},
+    {"HY",    "Armenian",             "Հայերեն",           "HY",    "hy",       kMaskLocalAndCloud},
+    {"KA",    "Georgian",             "ქართული",           "KA",    "ka",       kMaskLocalAndCloud},
+    {"SI",    "Sinhala",              "සිංහල",             "SI",    "si",       kMaskLocalAndCloud},
+    {"ML",    "Malayalam",            "മലയാളം",            "ML",    "ml",       kMaskLocalAndCloud},
+    {"KN",    "Kannada",              "ಕನ್ನಡ",             "KN",    "kn",       kMaskLocalAndCloud},
+    {"PA",    "Punjabi",              "ਪੰਜਾਬੀ",             "PA",    "pa",       kMaskLocalAndCloud},
+    {"OR",    "Odia",                 "ଓଡ଼ିଆ",             "OR",    "or",       kMaskLocalAndCloud},
+    {"AM",    "Amharic",              "አማርኛ",             "AM",    "am",       kMaskLocalAndCloud},
     {"TI",    "Tigrinya",             "ትግርኛ",             "TI",    "ti",       kMaskCloudOnly},
-    {"PS",    "Pashto",               "پښتو",              "PS",    "ps",       kMaskCloudOnly},
-    {"SD",    "Sindhi",               "سنڌي",              "SD",    "sd",       kMaskCloudOnly},
-    {"NE",    "Nepali",               "नेपाली",             "NE",    "ne",       kMaskCloudOnly},
-    {"AS",    "Assamese",             "অসমীয়া",            "AS",    "as",       kMaskCloudOnly},
+    {"PS",    "Pashto",               "پښتو",              "PS",    "ps",       kMaskLocalAndCloud},
+    {"SD",    "Sindhi",               "سنڌي",              "SD",    "sd",       kMaskLocalAndCloud},
+    {"NE",    "Nepali",               "नेपाली",             "NE",    "ne",       kMaskLocalAndCloud},
+    {"AS",    "Assamese",             "অসমীয়া",            "AS",    "as",       kMaskLocalAndCloud},
     {"DZ",    "Dzongkha",             "རྫོང་ཁ",             "DZ",    "dz",       kMaskCloudOnly},
-    {"SA",    "Sanskrit",             "संस्कृतम्",          "SA",    "sa",       kMaskCloudOnly},
+    {"SA",    "Sanskrit",             "संस्कृतम्",          "SA",    "sa",       kMaskLocalAndCloud},
     {"MAI",   "Maithili",             "मैथिली",             "MAI",   "mai",      kMaskCloudOnly},
-    {"GOM",   "Goan Konkani",         "कोंकणी",             "GOM",   "gom",      kMaskCloudOnly}
+    {"GOM",   "Goan Konkani",         "कोंकणी",             "GOM",   "gom",      kMaskCloudOnly},
+    // 261203_0001 U7a: MT3 additional rows, appended after GOM. The publisher
+    // legacy mn label is Traditional Mongolian; newly supported mn-Cyrl maps
+    // to existing MN (Cyrillic). NN/KK-ARAB/MN-MONG have no exact Google NMT
+    // code and therefore carry no Google bit.
+    {"NN",    "Norwegian Nynorsk",    "Nynorsk",           "NN",    "nn",       kLangHyMt2 | kLangOpenAi | kLangUserGguf},
+    {"GD",    "Scottish Gaelic",      "Gàidhlig",          "GD",    "gd",       kMaskLocalAndCloud},
+    {"LB",    "Luxembourgish",        "Lëtzebuergesch",    "LB",    "lb",       kMaskLocalAndCloud},
+    {"MT",    "Maltese",              "Malti",             "MT",    "mt",       kMaskLocalAndCloud},
+    {"YI",    "Yiddish",               "ייִדיש",             "YI",    "yi",       kMaskLocalAndCloud},
+    {"TK",    "Turkmen",              "Türkmen",           "TK",    "tk",       kMaskLocalAndCloud},
+    {"TT",    "Tatar",                "Татар",             "TT",    "tt",       kMaskLocalAndCloud},
+    {"BA",    "Bashkir",              "Башҡорт",           "BA",    "ba",       kMaskLocalAndCloud},
+    {"JV",    "Javanese",             "Basa Jawa",         "JV",    "jv",       kMaskLocalAndCloud},
+    {"SU",    "Sundanese",            "Basa Sunda",        "SU",    "su",       kMaskLocalAndCloud},
+    {"CEB",   "Cebuano",              "Binisaya",          "CEB",   "ceb",      kMaskLocalAndCloud},
+    {"WAR",   "Waray",                "Winaray",           "WAR",   "war",      kLangHyMt2 | kLangOpenAi | kLangUserGguf},
+    {"SO",    "Somali",               "Soomaali",          "SO",    "so",       kMaskLocalAndCloud},
+    {"MG",    "Malagasy",             "Malagasy",          "MG",    "mg",       kMaskLocalAndCloud},
+    {"KU",    "Kurdish",              "Kurdî",             "KU",    "ku",       kMaskLocalAndCloud},
+    {"CKB",   "Central Kurdish",      "کوردیی ناوەندی",    "CKB",   "ckb",      kMaskLocalAndCloud},
+    {"KK-ARAB", "Kazakh (Arabic)",     "قازاقشا",           "KK-ARAB", "kk-Arab", kLangHyMt2 | kLangOpenAi | kLangUserGguf},
+    {"MN-MONG", "Mongolian (Traditional)", "ᠮᠣᠩᠭᠣᠯ",       "MN-MONG", "mn-Mong", kLangHyMt2 | kLangOpenAi | kLangUserGguf}
 };
+
+// 261205_0002: Hy-MT2's official 38-target table, in the pre-U7a registry order
+// (261116_0003 P2/P3). This is a model capability, not a second menu filter:
+// both GetLanguagesForEngine and LocalPairReliable ask the same predicate.
+constexpr std::string_view kHyMt2OfficialCodes[] = {
+    "EN", "KO", "VI", "ZH-CN", "ZH-TW", "JA", "ES", "FR", "DE", "RU",
+    "TH", "AR", "PT", "IT", "ID", "MS", "FIL", "KM", "HI", "BN", "TR",
+    "PL", "NL", "UK", "FA", "UR", "HE", "CS", "MY", "GU", "TE", "MR",
+    "TA", "BO", "KK", "MN", "UG", "YUE"
+};
+static_assert(std::size(kHyMt2OfficialCodes) == 38);
 
 // Target languages only (skipping AUTO)
 std::vector<LanguageInfo> InitTargetLanguages() {
@@ -878,6 +899,41 @@ OpenAiTemperatureControls ParseOpenAiTemperatureControls(const std::string& raw)
     return out;
 }
 
+// ---- 261203_0001 SP-1 / SP1-05/06: the system-prompt scope parse choke ----
+//
+// Absent keys inherit. A lone payload keeps the legacy Custom/Empty reading.
+// A PRESENT override must be "custom" or "builtin" (ASCII case-insensitive);
+// empty, unknown, mistyped and over-cap inputs are Invalid. Invalid stops the
+// inheritance chain and SaveToFile refuses, so a malformed revocation cannot
+// become Custom and an oversized prompt cannot be silently shortened on disk.
+SystemPromptScopeState MakeSystemPromptScopeState(std::string_view override_token,
+                                                  std::string_view text,
+                                                  bool override_key_present,
+                                                  bool text_key_present) {
+    SystemPromptScopeState state;
+    state.touched = override_key_present || text_key_present;
+    if (override_key_present) {
+        if (EqualsIgnoreCaseAscii<char>(override_token, "custom")) {
+            state.mode = text.empty() ? SystemPromptMode::Empty : SystemPromptMode::Custom;
+            state.text = std::string(text);
+        } else if (EqualsIgnoreCaseAscii<char>(override_token, "builtin")) {
+            state.mode = SystemPromptMode::Builtin;
+        } else {
+            state.mode = SystemPromptMode::Invalid;
+        }
+    } else if (text_key_present) {
+        state.mode = text.empty() ? SystemPromptMode::Inherit : SystemPromptMode::Custom;
+        if (state.mode == SystemPromptMode::Custom) state.text = std::string(text);
+    }
+    if (((text_key_present || override_key_present) &&
+         text.size() > kMaxSystemPromptConfigBytes) ||
+        (override_key_present && override_token.size() > kMaxSystemPromptConfigBytes)) {
+        state.mode = SystemPromptMode::Invalid;
+        state.text.clear();
+    }
+    return state;
+}
+
 // ---- 261116_0003 P9c-1a: the OpenAI declared-language VIEW FILTER ----------
 //
 // One piece of process state, published by exactly two callers in this TU (the
@@ -954,6 +1010,45 @@ const std::vector<const LanguageInfo*>& FilterOpenAiViewForDeclaration(
     state.views.push_back(std::move(view));
     return state.views.back().rows;
 }
+
+// ---- 261205_0002: served built-in model language snapshot ------------------
+//
+// engine.cpp publishes the result of the shared ChooseServedBuiltinModel rule
+// whenever it refreshes the active engine. Readers here never inspect model
+// files, so menus/pickers stay cheap after publication. Only a confirmed Legacy
+// choice narrows the local view; missing/unknown identity keeps MT3's full set.
+struct BuiltinLanguageState {
+    std::mutex mutex;
+    BuiltinLanguageModel model = BuiltinLanguageModel::Mt3;
+};
+
+BuiltinLanguageState& BuiltinLanguageSnapshot() {
+    static BuiltinLanguageState state;
+    return state;
+}
+
+bool IsHyMt2OfficialCode(std::string_view code) {
+    for (const std::string_view official : kHyMt2OfficialCodes) {
+        if (EqualsIgnoreCaseAscii<char>(official, code)) return true;
+    }
+    return false;
+}
+
+} // namespace
+
+void PublishBuiltinLanguageModel(BuiltinLanguageModel model) {
+    BuiltinLanguageState& state = BuiltinLanguageSnapshot();
+    std::lock_guard<std::mutex> lock(state.mutex);
+    state.model = model;
+}
+
+BuiltinLanguageModel BuiltinLanguageModelSnapshot() {
+    BuiltinLanguageState& state = BuiltinLanguageSnapshot();
+    std::lock_guard<std::mutex> lock(state.mutex);
+    return state.model;
+}
+
+namespace {
 
 // Skips JSON trivia (whitespace plus the // and /* */ comments this reader
 // supports everywhere else), starting at `pos`.
@@ -1063,6 +1158,96 @@ std::vector<std::string> ParseOpenAiDeclaredLanguagesArray(std::string_view raw)
 
 } // namespace
 
+// ---- 261203_0001 SP-1 (exported pure helpers + the shared pair parser) -----
+
+SystemPromptMode SystemPromptModeFromToken(std::string_view token) {
+    if (EqualsIgnoreCaseAscii<char>(token, "custom")) {
+        return SystemPromptMode::Custom;
+    }
+    if (EqualsIgnoreCaseAscii<char>(token, "builtin")) {
+        return SystemPromptMode::Builtin;
+    }
+    return SystemPromptMode::Inherit;
+}
+
+std::string SystemPromptModeToken(SystemPromptMode mode) {
+    switch (mode) {
+        case SystemPromptMode::Custom:
+        case SystemPromptMode::Empty:
+            // Empty is custom + "" on the wire: the override token alone
+            // cannot express it, the payload does.
+            return "custom";
+        case SystemPromptMode::Builtin:
+            return "builtin";
+        case SystemPromptMode::Inherit:
+        case SystemPromptMode::Invalid:
+            break; // the key is omitted entirely; Invalid refuses saves
+    }
+    return {};
+}
+
+SystemPromptScopeState ParseSystemPromptPair(std::string_view raw_block) {
+    if (raw_block.find_first_not_of(" \t\r\n") == std::string_view::npos) return {};
+    SimpleJsonReader reader(raw_block);
+    std::vector<std::pair<std::string, std::string>> pairs;
+    if (!reader.ParseObject(pairs)) {
+        SystemPromptScopeState invalid;
+        invalid.mode = SystemPromptMode::Invalid;
+        invalid.touched = true;
+        return invalid;
+    }
+    std::string text;
+    std::string override_token;
+    bool text_key_present = false;
+    bool override_key_present = false;
+    for (const auto& [k, v] : pairs) {
+        if (k == "system_prompt") {
+            text = v;
+            text_key_present = true;
+        } else if (k == "system_prompt_override") {
+            override_token = v;
+            override_key_present = true;
+        }
+    }
+    return MakeSystemPromptScopeState(override_token, text,
+                                      override_key_present, text_key_present);
+}
+
+SystemPromptScopeState ResolveOpenAiSystemPrompt(const SystemPromptScopeState& profile,
+                                                 const SystemPromptScopeState& global,
+                                                 const SystemPromptScopeState& common) {
+    // Active-profile pair -> openai global pair -> common pair -> Inherit
+    // (the caller then uses the engine's built-in prompt). The first non-
+    // inherit scope wins verbatim; resolution is TOTAL — an all-inherit
+    // chain returns Inherit, never a guess, so a malformed load cannot
+    // fabricate a prompt.
+    // Invalid is a real scope state, not absence: preserve it so callers refuse
+    // the request instead of falling through to another scope's prompt.
+    if (profile.mode != SystemPromptMode::Inherit) {
+        return profile;
+    }
+    if (global.mode != SystemPromptMode::Inherit) {
+        return global;
+    }
+    if (common.mode != SystemPromptMode::Inherit) {
+        return common;
+    }
+    return {};
+}
+
+SystemPromptScopeState ResolveLocalSystemPrompt(const SystemPromptScopeState& scope,
+                                                const SystemPromptScopeState& common) {
+    // Local (built-in Hy-MT) and user-GGUF routes share one chain shape:
+    // the route's own pair -> the common pair -> Inherit (no system message).
+    if (scope.mode != SystemPromptMode::Inherit) {
+        return scope;
+    }
+    if (common.mode != SystemPromptMode::Inherit) {
+        return common;
+    }
+    return {};
+}
+
 const std::vector<LanguageInfo>& GetSupportedLanguages() {
     return kAllLanguages;
 }
@@ -1072,11 +1257,12 @@ const std::vector<LanguageInfo>& GetTargetLanguages() {
     return kTargetLanguages;
 }
 
-// 261116_0003 P2 (plan §4): engine-filtered registry views. The eight views
-// (4 engines x with/without AUTO) are built ONCE from the immutable global
+// 261116_0003 P2 (plan §4): engine-filtered registry views. The eight base
+// views (4 engines x with/without AUTO) are built ONCE from the immutable global
 // registry and hold POINTERS at its rows (stable for the process lifetime —
 // kAllLanguages is const after init, so no view can dangle). LanguageEngine::
 // Auto resolves to the HyMt2 view: auto prefers local (plan §4 "Routing").
+// 261205_0002: Legacy adds one append-only cached 38-target local view.
 const std::vector<const LanguageInfo*>& GetLanguagesForEngine(LanguageEngine engine,
                                                               bool include_auto) {
     auto build = [](std::uint32_t bit, bool with_auto) {
@@ -1095,6 +1281,14 @@ const std::vector<const LanguageInfo*>& GetLanguagesForEngine(LanguageEngine eng
     };
     static const std::vector<const LanguageInfo*> kHyMt2Auto = build(kLangHyMt2, true);
     static const std::vector<const LanguageInfo*> kHyMt2Targets = build(kLangHyMt2, false);
+    static const std::vector<const LanguageInfo*> kHyMt2LegacyTargets = [] {
+        std::vector<const LanguageInfo*> out;
+        out.reserve(std::size(kHyMt2OfficialCodes));
+        for (const LanguageInfo& lang : kAllLanguages) {
+            if (IsHyMt2OfficialCode(lang.code)) out.push_back(&lang);
+        }
+        return out;
+    }();
     static const std::vector<const LanguageInfo*> kGoogleAuto = build(kLangGoogle, true);
     static const std::vector<const LanguageInfo*> kGoogleTargets = build(kLangGoogle, false);
     static const std::vector<const LanguageInfo*> kOpenAiAuto = build(kLangOpenAi, true);
@@ -1103,8 +1297,20 @@ const std::vector<const LanguageInfo*>& GetLanguagesForEngine(LanguageEngine eng
     static const std::vector<const LanguageInfo*> kUserGgufTargets = build(kLangUserGguf, false);
     switch (engine) {
         case LanguageEngine::HyMt2:
-        case LanguageEngine::Auto:
+        case LanguageEngine::Auto: {
+            if (emebalachat::BuiltinLanguageModelSnapshot() == BuiltinLanguageModel::Mt2) {
+                if (!include_auto) return kHyMt2LegacyTargets;
+                static const std::vector<const LanguageInfo*> kHyMt2LegacyAuto = [] {
+                    std::vector<const LanguageInfo*> out;
+                    out.reserve(kHyMt2LegacyTargets.size() + 1);
+                    out.push_back(&kAllLanguages.front());
+                    out.insert(out.end(), kHyMt2LegacyTargets.begin(), kHyMt2LegacyTargets.end());
+                    return out;
+                }();
+                return kHyMt2LegacyAuto;
+            }
             return include_auto ? kHyMt2Auto : kHyMt2Targets;
+        }
         case LanguageEngine::Google:
             return include_auto ? kGoogleAuto : kGoogleTargets;
         case LanguageEngine::OpenAi:
@@ -1119,10 +1325,18 @@ const std::vector<const LanguageInfo*>& GetLanguagesForEngine(LanguageEngine eng
         case LanguageEngine::UserGguf:
             return include_auto ? kUserGgufAuto : kUserGgufTargets;
     }
-    return kHyMt2Targets; // unreachable: the enum is closed
+    std::abort(); // unreachable: the enum is closed
 }
 
 const LanguageInfo* FindLanguageByCode(std::string_view code) {
+    // 261203_0001 U7a: publisher/BCP-47 spellings resolve to the canonical
+    // chat rows without conflating the explicit script-variant targets.
+    if (EqualsIgnoreCaseAscii<char>(code, "zh-TR")) code = "ZH-TW";
+    else if (EqualsIgnoreCaseAscii<char>(code, "nb")) code = "NO";
+    else if (EqualsIgnoreCaseAscii<char>(code, "kk-Cyrl")) code = "KK";
+    else if (EqualsIgnoreCaseAscii<char>(code, "mn-Cyrl")) code = "MN";
+    else if (EqualsIgnoreCaseAscii<char>(code, "kk-Arab")) code = "KK-ARAB";
+    else if (EqualsIgnoreCaseAscii<char>(code, "mn-Mong")) code = "MN-MONG";
     for (const auto& lang : kAllLanguages) {
         if (EqualsIgnoreCaseAscii<char>(lang.code, code)) {
             return &lang;
@@ -1550,6 +1764,34 @@ const LanguageInfo* ResolvePromptLanguage(std::string_view token, std::string& o
 }
 } // namespace
 
+std::string RenderSystemPromptPlaceholders(std::string_view text,
+                                           std::string_view source_lang,
+                                           std::string_view target_lang) {
+    // Language names through the SAME ladder as BuildOpenAiSystemPrompt
+    // (openai_compatible_client.cpp name_of): NormalizeLanguageCode ->
+    // FindLanguageByCode -> name_en; anything unresolvable normalizes to
+    // AUTO, which resolves to the AUTO registry row, so a rendered custom
+    // prompt can never disagree with the built-in prompt's language names.
+    const auto name_of = [](std::string_view code_or_name) -> std::string {
+        const std::string norm = NormalizeLanguageCode(code_or_name);
+        if (const LanguageInfo* info = FindLanguageByCode(norm)) {
+            return info->name_en;
+        }
+        return std::string(code_or_name);
+    };
+    std::string out(text);
+    const auto replace_all = [&out](std::string_view needle, const std::string& value) {
+        std::size_t pos = 0;
+        while ((pos = out.find(needle, pos)) != std::string::npos) {
+            out.replace(pos, needle.size(), value);
+            pos += value.size();
+        }
+    };
+    replace_all("{source}", name_of(source_lang));
+    replace_all("{target}", name_of(target_lang));
+    return out;
+}
+
 // REQ-CP T4 (design §8.2 / §8.3): render the two NEW prompt templates. Reuses
 // the SAME language-resolution prologue as BuildPrompt (ResolvePromptLanguage:
 // Chinese branch keeps name_native on both sides, English branch name_en on
@@ -1850,15 +2092,15 @@ std::string BuildCompletionPrompt(std::string_view source_text,
 // The F5 blanket-true made this function dead weight (research-report §8
 // item 13: "true for every real target -> the auto->cloud branch is dead
 // code") — harmless while the registry equaled the local model's set, wrong
-// the moment the registry grew past it. The rule now reads the SAME
-// LanguageInfo::engine_mask data the menus filter by (single source of
-// truth, no second hardcoded list):
+// The rule now reads the SAME served-model language authority the menus filter
+// by (single source of truth, no second model-name predicate):
 //
-//   target carries kLangHyMt2 (Hy-MT2's official 38-target set) AND
-//   (source is AUTO - the F1 guard, now a SOURCE-side relaxation only: the
+//   target carries kLangHyMt2 (the built-in local maximum 102-target set) AND
+//   belongs to the served model's official set (MT3: all 102; retained MT2: 38)
+//   AND (source is AUTO - the F1 guard, now a SOURCE-side relaxation only: the
 //    model's built-in language ID decides for auto-detected text, so
 //    AUTO -> an official target stays local - OR the source ALSO carries
-//    kLangHyMt2).
+//    kLangHyMt2 AND belongs to that served set).
 //
 // 261116_0003 P2 fix round 2 (PR2-04, SEC-P2-03): the target check runs FIRST.
 // The F1 clause used to short-circuit ahead of it, so the DEFAULT source kept
@@ -1907,16 +2149,22 @@ bool LocalPairReliable(std::string_view src_code, std::string_view tgt_code) {
     // the reorder the AUTO early return ran first, so the DEFAULT source kept
     // the degraded local route for the 8 cloud-only rows instead of D7's
     // cloud route.
+    const bool legacy = emebalachat::BuiltinLanguageModelSnapshot() == BuiltinLanguageModel::Mt2;
+    auto official = [legacy](std::string_view code) {
+        return !legacy || IsHyMt2OfficialCode(code);
+    };
     const LanguageInfo* tgt_info = FindLanguageByCode(tgt);
-    if (tgt_info == nullptr || (tgt_info->engine_mask & kLangHyMt2) == 0) {
-        return false; // target outside the official set: the local model was never trained for it
+    if (tgt_info == nullptr || (tgt_info->engine_mask & kLangHyMt2) == 0 ||
+        !official(tgt)) {
+        return false; // target outside the served model's official set
     }
     if (src == "AUTO") {
         return true; // model's built-in language ID handles the SOURCE (F1)
     }
     const LanguageInfo* src_info = FindLanguageByCode(src);
-    if (src_info == nullptr || (src_info->engine_mask & kLangHyMt2) == 0) {
-        return false; // pinned source outside the official set (cloud-only row)
+    if (src_info == nullptr || (src_info->engine_mask & kLangHyMt2) == 0 ||
+        !official(src)) {
+        return false; // pinned source outside the served model's official set
     }
     return true; // official pair (identity included, on-device echo): reliable
 }
@@ -2048,6 +2296,10 @@ constexpr ScriptTokenEntry kScriptTokens[] = {
     {kScriptMaskGurmukhi, "gurmukhi"},
     {kScriptMaskOdia, "odia"},
     {kScriptMaskEthiopic, "ethiopic"},
+    // 261203_0001 U2e: the 27th bit (MN-MONG). Same inference mapping as every
+    // other row - the token names the win32_input.hpp bit that
+    // InferUserLanguageScript computes through ScriptMaskOfText.
+    {kScriptMaskMongolian, "mongolian"},
 };
 
 // Splits a JSON array's text into its top-level OBJECT spans. String-,
@@ -2381,6 +2633,15 @@ void ParseUserLanguageProbesBlock(const std::string& raw, std::vector<UserLangua
 // (design-pick §7), NOT the load path's.
 void ParseOpenAiProfileEntry(const std::vector<std::pair<std::string, std::string>>& pairs,
                              OpenAiProfile& out) {
+    // 261203_0001 SP-1: the entry's OWN system-prompt pair, captured here and
+    // normalized through the shared MakeSystemPromptScopeState choke (the
+    // send_temperature pair posture — never through ApplyOpenAiConfigPair,
+    // which writes the frozen OpenAiConfig shape).
+    std::string prompt_text;
+    std::string prompt_override;
+    bool prompt_key_seen = false;
+    bool prompt_text_key_seen = false;
+    bool prompt_override_key_seen = false;
     for (const auto& [k, v] : pairs) {
         if (k == "name") {
             out.name = CapUserLanguageField(v, kMaxOpenAiProfileNameBytes);
@@ -2394,9 +2655,24 @@ void ParseOpenAiProfileEntry(const std::vector<std::pair<std::string, std::strin
             // 261128_0001: same ParseOpenAiTemperatureText choke point the
             // active block uses, so both surfaces clamp byte-identically.
             out.temperature = ParseOpenAiTemperatureText(v);
+        } else if (k == "system_prompt") {
+            prompt_text = v;
+            prompt_key_seen = true;
+            prompt_text_key_seen = true;
+        } else if (k == "system_prompt_override") {
+            prompt_override = v;
+            prompt_key_seen = true;
+            prompt_override_key_seen = true;
         } else {
             ApplyOpenAiConfigPair(k, v, out.cfg);
         }
+    }
+    if (prompt_key_seen) {
+        // SP1-05/06: presence flags preserve an explicit empty/invalid token;
+        // value-based presence would silently turn it into the absent-token arm.
+        out.prompt = MakeSystemPromptScopeState(prompt_override, prompt_text,
+                                                prompt_override_key_seen,
+                                                prompt_text_key_seen);
     }
 }
 
@@ -2629,7 +2905,20 @@ std::string SerializeOpenAiProfiles(const std::vector<OpenAiProfile>& profiles) 
         // pre-261128_0001 entry reads as the compile-time defaults.
         ss << "      \"send_temperature\": "
            << (profile.send_temperature ? "true" : "false") << ",\n";
-        ss << "      \"temperature\": " << profile.temperature << "\n";
+        ss << "      \"temperature\": " << profile.temperature;
+        // 261203_0001 SP-1: the entry's own system-prompt pair, emitted ONLY
+        // while the scope is non-inherit (the fold-gated discipline), so a
+        // pre-SP-1 entry keeps its historical shape and round-trips
+        // byte-identically. Empty is custom+"" on the wire; Builtin carries
+        // the override token alone.
+        if (profile.prompt.mode == SystemPromptMode::Custom ||
+            profile.prompt.mode == SystemPromptMode::Empty) {
+            ss << ",\n      \"system_prompt\": \"" << EscapeJsonString(profile.prompt.text)
+               << "\",\n      \"system_prompt_override\": \"custom\"";
+        } else if (profile.prompt.mode == SystemPromptMode::Builtin) {
+            ss << ",\n      \"system_prompt_override\": \"builtin\"";
+        }
+        ss << "\n";
         ss << "    }" << (i + 1 < profiles.size() ? "," : "") << "\n";
     }
     ss << "  ]";
@@ -3756,6 +4045,13 @@ bool AppConfig::SaveToFile(const std::filesystem::path& path) const {
 }
 
 bool AppConfig::SaveToFileLocked(const std::filesystem::path& target_path) const {
+    // SP1-06: never replace the source file with a lossy interpretation of an
+    // invalid prompt. Refuse before creating the temp file, leaving the original
+    // over-cap/malformed document byte-untouched for the user to repair.
+    if (HasInvalidSystemPromptsLocked()) {
+        DIAG_F("CFG/Save/004: save refused, invalid system prompt scope\n");
+        return false;
+    }
     // Caller MUST hold mutex_ (SaveToFile). The lock serializes INTRA-PROCESS
     // writers; the unique pid+counter temp name (below) covers cross-process
     // writers and stale leftovers from crashed runs.
@@ -4087,6 +4383,64 @@ float AppConfig::GetOpenAiTemperature() const {
     return openai_temperature;
 }
 // ---- 261128_0001 openai temperature write surface END ----------------------
+
+namespace {
+bool SystemPromptScopeInvalid(const SystemPromptScopeState& state) {
+    return state.mode == SystemPromptMode::Invalid;
+}
+} // namespace
+
+bool AppConfig::HasInvalidSystemPromptsLocked() const {
+    if (SystemPromptScopeInvalid(common_system_prompt) ||
+        SystemPromptScopeInvalid(openai_prompt) ||
+        SystemPromptScopeInvalid(local_prompt) ||
+        SystemPromptScopeInvalid(user_gguf_prompt)) {
+        return true;
+    }
+    for (const auto& profile : openai_profiles) {
+        if (SystemPromptScopeInvalid(profile.prompt)) return true;
+    }
+    return false;
+}
+
+bool AppConfig::HasInvalidSystemPrompts() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return HasInvalidSystemPromptsLocked();
+}
+
+// ---- 261203_0001 SP-1 BEGIN system-prompt scope write surface --------------
+// The locked write surface for the four persisted system-prompt scopes
+// (member contract next to the members — the same mutex_ ToJsonStringLocked()
+// / SaveToFile() hold while they serialise these scopes, the fix-E R2-N2
+// class). Each verb applies the 16 KiB code-point-boundary WRITE cap, so a
+// verb-written value survives save/load unchanged. A default/Inherit state is
+// the per-scope Reset: the fold clears
+// and the keys disappear on the next save. The FromJsonString load path is
+// the one documented writer outside these verbs.
+void AppConfig::SetCommonSystemPrompt(SystemPromptScopeState state) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    state.text = CapOpenAiConfigField(state.text, kMaxSystemPromptConfigBytes);
+    common_system_prompt = std::move(state);
+}
+
+void AppConfig::SetOpenAiSystemPrompt(SystemPromptScopeState state) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    state.text = CapOpenAiConfigField(state.text, kMaxSystemPromptConfigBytes);
+    openai_prompt = std::move(state);
+}
+
+void AppConfig::SetLocalSystemPrompt(SystemPromptScopeState state) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    state.text = CapOpenAiConfigField(state.text, kMaxSystemPromptConfigBytes);
+    local_prompt = std::move(state);
+}
+
+void AppConfig::SetUserGgufSystemPrompt(SystemPromptScopeState state) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    state.text = CapOpenAiConfigField(state.text, kMaxSystemPromptConfigBytes);
+    user_gguf_prompt = std::move(state);
+}
+// ---- 261203_0001 SP-1 END system-prompt scope write surface ----------------
 
 // ---- V10F (BUG-08, 261122_0002 P1-U4) engine_host block write surface -----
 // The locked write surface for the persisted "engine_host" block (member
@@ -4491,6 +4845,21 @@ std::string AppConfig::ToJsonStringLocked() const {
     // JSON-escaped on the write side, so it can never break the file.
     ss << "    \"http_consent_origin\": \"" << EscapeJsonString(openai_http_consent_origin)
        << "\",\n";
+    // 261203_0001 SP-1: the openai-GLOBAL system-prompt pair, emitted INSIDE
+    // the block ONLY while the scope is non-inherit (the fold-gated emission
+    // discipline — both keys are absent on every pre-SP-1 file, so an
+    // untouched block round-trips byte-identical). Empty is custom+"" on the
+    // wire; Builtin carries the override token alone. Inserted ahead of the
+    // always-emitted temperature tail so the block keeps valid trailing
+    // commas in every branch.
+    if (openai_prompt.mode == SystemPromptMode::Custom ||
+        openai_prompt.mode == SystemPromptMode::Empty) {
+        ss << "    \"system_prompt\": \"" << EscapeJsonString(openai_prompt.text)
+           << "\",\n";
+        ss << "    \"system_prompt_override\": \"custom\",\n";
+    } else if (openai_prompt.mode == SystemPromptMode::Builtin) {
+        ss << "    \"system_prompt_override\": \"builtin\",\n";
+    }
     // 261128_0001 (v0.10.11): the opt-in temperature pair, ALWAYS serialized
     // (the sticky-key policy of this block), so an untouched round trip writes
     // back the defaults (false / 0.2) and a pre-261128_0001 reader ignores
@@ -4498,6 +4867,17 @@ std::string AppConfig::ToJsonStringLocked() const {
     ss << "    \"send_temperature\": " << (openai_send_temperature ? "true" : "false") << ",\n";
     ss << "    \"temperature\": " << openai_temperature << "\n";
     ss << "  },\n";
+    // 261203_0001 SP-1: the COMMON pair (two top-level keys), emitted ONLY
+    // while the scope is non-inherit. A pre-SP-1 config.json has neither key,
+    // so the round trip stays byte-identical until the user edits the scope.
+    if (common_system_prompt.mode == SystemPromptMode::Custom ||
+        common_system_prompt.mode == SystemPromptMode::Empty) {
+        ss << "  \"system_prompt\": \"" << EscapeJsonString(common_system_prompt.text)
+           << "\",\n";
+        ss << "  \"system_prompt_override\": \"custom\",\n";
+    } else if (common_system_prompt.mode == SystemPromptMode::Builtin) {
+        ss << "  \"system_prompt_override\": \"builtin\",\n";
+    }
     // 261122_0001 B-U1 + fix-A1 (R1-12): the library is emitted while
     // non-empty; an EMPTY library emits an explicit [] once the fold has been
     // touched (openai_profiles_set — a delete-all is a real edit the next
@@ -4525,6 +4905,36 @@ std::string AppConfig::ToJsonStringLocked() const {
             ss << "\"" << EscapeJsonString(openai_declared_languages[i]) << "\"";
         }
         ss << "],\n";
+    }
+    // 261203_0001 SP-1: the local / user_gguf scope objects, emitted ONLY
+    // while the respective scope is non-inherit. Both are NEW top-level
+    // objects (assumption A2) whose only members are the pair; absent on
+    // every pre-SP-1 file, so the round trip stays byte-identical until a
+    // scope is edited. Empty is custom+"" on the wire; Builtin carries the
+    // override token alone.
+    if (local_prompt.mode != SystemPromptMode::Inherit) {
+        ss << "  \"local\": {\n";
+        if (local_prompt.mode == SystemPromptMode::Custom ||
+            local_prompt.mode == SystemPromptMode::Empty) {
+            ss << "    \"system_prompt\": \"" << EscapeJsonString(local_prompt.text)
+               << "\",\n";
+            ss << "    \"system_prompt_override\": \"custom\"\n";
+        } else {
+            ss << "    \"system_prompt_override\": \"builtin\"\n";
+        }
+        ss << "  },\n";
+    }
+    if (user_gguf_prompt.mode != SystemPromptMode::Inherit) {
+        ss << "  \"user_gguf\": {\n";
+        if (user_gguf_prompt.mode == SystemPromptMode::Custom ||
+            user_gguf_prompt.mode == SystemPromptMode::Empty) {
+            ss << "    \"system_prompt\": \"" << EscapeJsonString(user_gguf_prompt.text)
+               << "\",\n";
+            ss << "    \"system_prompt_override\": \"custom\"\n";
+        } else {
+            ss << "    \"system_prompt_override\": \"builtin\"\n";
+        }
+        ss << "  },\n";
     }
     ss << "  \"diag_log_enabled\": " << (diag_log_enabled ? "true" : "false") << ",\n";
     ss << "  \"diag_log_content\": " << (diag_log_content ? "true" : "false") << ",\n";
@@ -4576,6 +4986,13 @@ bool AppConfig::FromJsonString(std::string_view json) {
     // posture) and parsed after the loop, next to the migration check.
     std::string raw_openai_profiles;
     bool has_openai_profiles_key = false;
+    // 261203_0001 SP-1: the COMMON pair rides the top level as two decoded
+    // string keys (scalar posture, like the other top-level strings); the
+    // scope is normalized after the loop next to the other deferred blocks.
+    std::string raw_common_system_prompt_text;
+    bool has_common_system_prompt_text_key = false;
+    std::string raw_common_system_prompt_override;
+    bool has_common_system_prompt_override_key = false;
     for (const auto& [k, v] : pairs) {
         if (k == "ui_language") {
             ui_language = v;
@@ -4645,6 +5062,35 @@ bool AppConfig::FromJsonString(std::string_view json) {
                 ParseOpenAiTemperatureControls(v);
             openai_send_temperature = temperature_controls.send_temperature;
             openai_temperature = temperature_controls.temperature;
+            // 261203_0001 SP-1: the openai-GLOBAL system-prompt pair rides
+            // the same raw block (the same posture — absent keys ->
+            // Inherit+untouched, so every pre-SP-1 config loads untouched and
+            // the request bytes stay identical).
+            openai_prompt = ParseSystemPromptPair(v);
+        } else if (k == "system_prompt") {
+            // 261203_0001 SP-1: the COMMON pair's payload (a top-level
+            // string, decoded by the reader). Key absent on every pre-SP-1
+            // config.json => the scope stays Inherit+untouched (handled with
+            // its sibling key after the loop).
+            raw_common_system_prompt_text = v;
+            has_common_system_prompt_text_key = true;
+        } else if (k == "system_prompt_override") {
+            raw_common_system_prompt_override = v;
+            has_common_system_prompt_override_key = true;
+        } else if (k == "local") {
+            // 261203_0001 SP-1: NEW top-level object, captured RAW by the
+            // reader; parsed through the shared choke. A PRESENT object is
+            // authoritative for the scope; an ABSENT key keeps the member
+            // (the reader-wide top-level convention).
+            if (SystemPromptScopeState parsed = ParseSystemPromptPair(v); parsed.touched) {
+                local_prompt = std::move(parsed);
+            }
+        } else if (k == "user_gguf") {
+            // 261203_0001 SP-1: the user-GGUF scope object (the "local"
+            // discipline verbatim).
+            if (SystemPromptScopeState parsed = ParseSystemPromptPair(v); parsed.touched) {
+                user_gguf_prompt = std::move(parsed);
+            }
         } else if (k == "openai_declared_languages") {
             // 261116_0003 P9c-1a: an ARRAY value is captured RAW by the reader
             // (the same path engine_host takes for its object), so the text is
@@ -4836,6 +5282,18 @@ bool AppConfig::FromJsonString(std::string_view json) {
     } else {
         PublishOpenAiDeclaredLanguages(openai_declared_languages);
     }
+    // 261203_0001 SP-1: a PRESENT common pair (either key) is authoritative —
+    // it replaces the scope, the same top-level convention every other key
+    // follows; an ABSENT pair keeps the member untouched. The normalization
+    // runs through the SAME MakeSystemPromptScopeState choke the block
+    // surfaces use, so every surface derives the four states identically.
+    if (has_common_system_prompt_text_key || has_common_system_prompt_override_key) {
+        common_system_prompt =
+            MakeSystemPromptScopeState(raw_common_system_prompt_override,
+                                       raw_common_system_prompt_text,
+                                       has_common_system_prompt_override_key,
+                                       has_common_system_prompt_text_key);
+    }
     // 261122_0001 B-U1 (design-pick §2 "마이그레이션"): a PRESENT key is
     // authoritative — it replaces the in-memory library, exactly like the
     // user_languages block. An ABSENT key never erases: when the "openai"
@@ -4871,6 +5329,11 @@ bool AppConfig::FromJsonString(std::string_view json) {
         // one-shot migration exactly like its endpoint identity does.
         synthesized.send_temperature = openai_send_temperature;
         synthesized.temperature = openai_temperature;
+        // 261203_0001 SP-1: the synthesized mirror inherits the active
+        // block's system-prompt scope too (the send_temperature precedent),
+        // so a legacy config's openai-global prompt survives the one-shot
+        // migration exactly like its endpoint identity does.
+        synthesized.prompt = openai_prompt;
         openai_profiles.clear();
         openai_profiles.push_back(std::move(synthesized));
     }

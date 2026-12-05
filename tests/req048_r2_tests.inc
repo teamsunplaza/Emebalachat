@@ -196,7 +196,9 @@ struct Req048R2LstrMirror {
     // AUTO chip).
     // 261128_0001 final-completion: 274 -> 275 (the 1 config save-failure
     // caption, inserted ahead of the AUTO chip).
-    const wchar_t* f[278];
+    // 261204 SP1-09: 303 -> 304 (the 1 legacy-host system-prompt notice body,
+    // inserted ahead of the AUTO chip).
+    const wchar_t* f[304];
 };
 
 } // namespace req048_r2d_detail
@@ -210,19 +212,19 @@ void TestReq048R2GgufManager() {
     static_assert(sizeof(req048_r2d_detail::Req048R2LstrMirror) % sizeof(const wchar_t*) == 0,
                   "REQ-048 R2-D: Req048R2LstrMirror must be an array of uniform pointers");
     constexpr std::size_t kR2dFieldCount =
-        sizeof(req048_r2d_detail::Req048R2LstrMirror) / sizeof(const wchar_t*); // == 278
-    static_assert(kR2dFieldCount == 278,
-                  "REQ-048 R2-D/REQ-050/REQ-051/UC/MD/REQ-060/v0.10.5-theme/261108_0002-WS3/261111_0001-U6/261116_0003-P5/261116_0003-P6a/261116_0003-P7/261116_0003-P9b-1/261116_0003-P9b3U5/261116_0003-P9c1b/261121_0001-U-C/261121_0002/261122_0001-BU2/261122_0002-P2/261122_0002-P3/261122_0002-P3MP/261123_0001/261123_0001-Ctx/261124_0001/261128_0001-sampling-i18n/261128_0001-fix-r1/261128_0001-fix-r1-remaining: LocalizedStrings field count is 275 "
+        sizeof(req048_r2d_detail::Req048R2LstrMirror) / sizeof(const wchar_t*); // == 304
+    static_assert(kR2dFieldCount == 304,
+                  "REQ-048 R2-D/REQ-050/REQ-051/UC/MD/REQ-060/v0.10.5-theme/261108_0002-WS3/261111_0001-U6/261116_0003-P5/261116_0003-P6a/261116_0003-P7/261116_0003-P9b-1/261116_0003-P9b3U5/261116_0003-P9c1b/261121_0001-U-C/261121_0002/261122_0001-BU2/261122_0002-P2/261122_0002-P3/261122_0002-P3MP/261123_0001/261123_0001-Ctx/261124_0001/261128_0001-sampling-i18n/261128_0001-fix-r1/261128_0001-fix-r1-remaining/261204-SP1-09: LocalizedStrings field count is 304 "
                   "(78 + 17 + 2 + 2 + 8 + 2 + 1 + 25 + 9 + 13 + 4 theme + 5 back-translation + 4 v0.10.9 U-C reasoning/back-trans section strings + 3 user-model + 2 language-picker + 1 P6a menu-search row + 1 P7 count phrase + 23 P9b-1 user-language strings + 1 P9b-3 U5 picker AUTO chip string + 2 P9c-1b OpenAI declaration checklist strings - 1 dead 261121_0002 SEC-M1 translate_truncated_notice string + 5 261121_0002 progress/cancel strings + 6 261122_0001-BU2 OpenAI profile strings + 8 261122_0002 Phase-2 translation-card editor strings + 7 261122_0002 Phase-3 settings-window redesign strings + 19 261122_0002 Phase-3 micro-pass strings + 1 261123_0001 user-model load-failure hint string + 1 261123_0001 Unit-C local-context checkbox string + 2 261124_0001 model-load-failed strings + 18 261128_0001 sampling-i18n strings + the 1 261128_0001 fix-r1 hotkey section-header string + the 4 261128_0001 fix-r1-remaining strings + the 1 261128_0001 final-completion save-failure string) - update the i18n.cpp X-macro, "
                   "all 89 locale tables, AND this mirror");
     // Runtime record through a volatile (avoids C4127 under /W4), matching
     // the TestReq044I18nFieldOrder discipline.
     volatile std::size_t observed_field_count = kR2dFieldCount;
     volatile int observed_enum_count = static_cast<int>(StringId::EnumCount);
-    TEST_CHECK(observed_field_count == 278,
-               "REQ-048 R2-D/REQ-050/REQ-051 (a): LocalizedStrings field count is 278");
-    TEST_CHECK(observed_enum_count == 278,
-               "REQ-048 R2-D/REQ-050/REQ-051 (a): StringId::EnumCount is 275 (struct fields == "
+    TEST_CHECK(observed_field_count == 304,
+               "REQ-048 R2-D/REQ-050/REQ-051 (a): LocalizedStrings field count is 304");
+    TEST_CHECK(observed_enum_count == 304,
+               "REQ-048 R2-D/REQ-050/REQ-051 (a): StringId::EnumCount is 304 (struct fields == "
                "switch cases, through the REQ-060 load-mode/policy block, the v0.10.5 theme "
                "strings, the 261108_0002 WS3 back-translation ids, the 4 261121_0001 v0.10.9 "
                "U-C reasoning/back-trans section ids, the 261111_0001 U6 user-model ids, "
@@ -236,8 +238,8 @@ void TestReq048R2GgufManager() {
                "ids, plus the 1 261123_0001 user-model load-failure hint id, plus the 1 "
                "261123_0001 Unit-C local-context checkbox id, plus the 1 261128_0001 "
                "fix-r1 hotkey section-header id, the 4 261128_0001 "
-               "fix-r1-remaining ids and the 1 261128_0001 final-completion "
-               "save-failure id)");
+               "fix-r1-remaining ids, the 1 261128_0001 final-completion "
+               "save-failure id and the 1 261204 SP1-09 host-unsupported id)");
 
     // ---- (b) functional: validation + rename/delete round-trips ---------
     // Registry doc: one bundled (never listed/renamed/deleted) + two users.

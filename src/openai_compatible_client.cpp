@@ -2,6 +2,8 @@
 
 #include "config.hpp"        // BuildPrompt-free language names via FindLanguageByCode
 #include "diag_logger.hpp"   // shape-only DIAG (never key/body)
+#include "engine_host_protocol.hpp" // 261204 SP1-07: enginehost::IsWellFormedUtf8 (the wire's
+                                    // one UTF-8 well-formedness authority; header-only, llama-free)
 #include "translation_chunker.hpp" // §3.2: the shared 4-tier source splitter
 #include "unicode_utils.hpp" // ToUtf8 / ToUtf16
 
@@ -1199,10 +1201,16 @@ int OpenAiChatMaxAttempts(const OpenAiConfig& cfg) {
     return cfg.send_temperature ? 3 : 2;
 }
 
-std::string BuildChatBody(std::string_view model, std::string_view system,
-                          std::string_view user, std::string_view reasoning_effort,
-                          bool include_optional_params, bool stream,
-                          bool send_temperature, float temperature) {
+// 261203_0001 SP-2: the shared builder body. `include_system` false is the
+// intentional-Empty arm: the messages array starts directly with the user
+// object, everything after the array stays byte-identical to the 8-arg path.
+namespace {
+std::string BuildChatBodyImpl(std::string_view model, std::string_view system,
+                              std::string_view user,
+                              std::string_view reasoning_effort,
+                              bool include_optional_params, bool stream,
+                              bool send_temperature, float temperature,
+                              bool include_system) {
     // 2A-2 (report §3.1-A item 2): the legacy "temperature":0 + "max_tokens":
     // 8192 pair is now an OPT-IN (tests / a future knob). Production omits
     // both: the fixed token cap rejects 4K-output and small-context servers,
@@ -1210,9 +1218,11 @@ std::string BuildChatBody(std::string_view model, std::string_view system,
     // (HTTP 400) — while a translation never needed either one. The escaping
     // is byte-identical to the pre-2A-2 body (JsonEscape, unchanged).
     std::ostringstream b;
-    b << "{\"model\":\"" << JsonEscape(model)
-      << "\",\"messages\":[{\"role\":\"system\",\"content\":\"" << JsonEscape(system)
-      << "\"},{\"role\":\"user\",\"content\":\"" << JsonEscape(user) << "\"}]";
+    b << "{\"model\":\"" << JsonEscape(model) << "\",\"messages\":[";
+    if (include_system) {
+        b << "{\"role\":\"system\",\"content\":\"" << JsonEscape(system) << "\"},";
+    }
+    b << "{\"role\":\"user\",\"content\":\"" << JsonEscape(user) << "\"}]";
     if (!reasoning_effort.empty()) {
         b << ",\"reasoning_effort\":\"" << JsonEscape(reasoning_effort) << "\"";
     }
@@ -1246,6 +1256,31 @@ std::string BuildChatBody(std::string_view model, std::string_view system,
     b << "}";
     return b.str();
 }
+} // namespace
+
+std::string BuildChatBody(std::string_view model, std::string_view system,
+                          std::string_view user, std::string_view reasoning_effort,
+                          bool include_optional_params, bool stream,
+                          bool send_temperature, float temperature) {
+    // Legacy 8-argument path: ALWAYS carries the system object. This is the
+    // byte-identity contract for every default (Inherit/Builtin) request.
+    return BuildChatBodyImpl(model, system, user, reasoning_effort,
+                             include_optional_params, stream, send_temperature,
+                             temperature, /*include_system=*/true);
+}
+
+std::string BuildChatBodyWithoutSystem(std::string_view model, std::string_view user,
+                                       std::string_view reasoning_effort,
+                                       bool include_optional_params, bool stream,
+                                       bool send_temperature, float temperature) {
+    // SP-2 intentional Empty: the system object is omitted entirely; the rest
+    // of the body (reasoning_effort / stream / temperature tail) is the same
+    // builder, so no other request semantics can drift.
+    return BuildChatBodyImpl(model, /*system=*/std::string_view(), user,
+                             reasoning_effort, include_optional_params, stream,
+                             send_temperature, temperature,
+                             /*include_system=*/false);
+}
 
 std::string BuildOpenAiSystemPrompt(std::string_view source_lang,
                                     std::string_view target_lang) {
@@ -1275,6 +1310,46 @@ std::string BuildOpenAiSystemPrompt(std::string_view source_lang,
     }
     return "Translate the user's message from " + src_name + " to " + tgt_name +
            ". " + std::string(kLiteralGuard) + " Output only the translation.";
+}
+
+std::string ResolveOpenAiRequestSystemPrompt(const OpenAiConfig& cfg,
+                                             std::string_view source_lang,
+                                             std::string_view target_lang,
+                                             bool* out_include_system) {
+    // SP-2 (Option 2 system prompt): the request-shape selection main.cpp
+    // resolved from the profile -> openai-global -> common chain. Inherit and
+    // Builtin are the SAME request (the engine's built-in prompt) — the
+    // distinction only matters to the UI/editor and to the local engine's
+    // no-system-message Builtin. Empty is the one arm that changes the body
+    // shape (the system object disappears).
+    bool include_system = true;
+    std::string text;
+    switch (cfg.system_prompt_mode) {
+        case SystemPromptMode::Custom:
+            // Per-request render: the source/target languages are only known
+            // here, at the request seam (the local engine's context-fragment
+            // precedent). The config helper uses the SAME registry name
+            // ladder as BuildOpenAiSystemPrompt, so a custom prompt can never
+            // disagree with the built-in prompt's language names.
+            text = RenderSystemPromptPlaceholders(cfg.system_prompt, source_lang,
+                                                  target_lang);
+            break;
+        case SystemPromptMode::Empty:
+            // Intentional empty: send NO system prompt at all (not the
+            // built-in one, not an empty system object).
+            include_system = false;
+            break;
+        case SystemPromptMode::Builtin:
+        case SystemPromptMode::Inherit:
+        default:
+            // Byte-identity arm: exactly the pre-SP-2 system text.
+            text = BuildOpenAiSystemPrompt(source_lang, target_lang);
+            break;
+    }
+    if (out_include_system) {
+        *out_include_system = include_system;
+    }
+    return text;
 }
 
 bool JoinOpenAiChunkTranslations(const std::vector<TranslationChunk>& chunks,
@@ -2094,8 +2169,46 @@ std::wstring OpenAiCompatibleClient::ChatCompletion(const OpenAiConfig& cfg,
     bool https = false;
     if (!DecomposeBaseUrl(cfg.base_url, host, port, https, prefix)) return {};
 
-    // 2A-5: the system prompt (both branches carry the literal-text guard).
-    const std::string system = BuildOpenAiSystemPrompt(source_lang, target_lang);
+    // 2A-5 / 261203_0001 SP-2: the system prompt. Inherit/Builtin resolve to
+    // today's BuildOpenAiSystemPrompt (byte-identical); Custom renders the
+    // user's {source}/{target} template; Empty omits the system object
+    // entirely (include_system=false). The resolved mode/text were bridged
+    // into cfg at load/apply time (main.cpp), so this stays a per-request
+    // render only — no config/library access on the request path.
+    bool include_system = true;
+    const std::string system = ResolveOpenAiRequestSystemPrompt(
+        cfg, source_lang, target_lang, &include_system);
+    // Shape-only diagnostics: the mode, the omission flag, and the rendered
+    // LENGTH only — the prompt is user text and is never logged (AGENTS.md
+    // §Security, the diag_log_content posture).
+    DIAG_F("OPENAI/ChatCompletion/014: system prompt (mode=%d, include=%d, text_len=%zu)\n",
+           static_cast<int>(cfg.system_prompt_mode), include_system ? 1 : 0,
+           system.size());
+
+    // 261204 SP1-07 (fix-list-sp-round1.md, qwen security "unbounded placeholder
+    // expansion"): request-construction bound for the RENDERED system text.
+    // Placeholder expansion can multiply the 16 KiB stored template, and this
+    // leg previously shipped whatever the render produced — no bound at all.
+    // Same honest refusal as the local leg (engine.cpp Translate/041): an
+    // over-cap or undecodable render REFUSES the request (empty result + the
+    // cause on the fail() carriers below); it is never truncated, never sent
+    // half, and never encoded as malformed UTF-8. The cap is the config
+    // contract's kMaxSystemPromptConfigBytes (pinned equal to the wire's
+    // kMaxSystemPromptWireBytes by tests/sp4_wire_tests.inc), so both routes
+    // admit exactly the same rendered prompt bytes. include_system=false
+    // (SP-2 intentional Empty) carries no system text and is unaffected.
+    if (include_system && !system.empty()) {
+        const bool over_cap = system.size() > kMaxSystemPromptConfigBytes;
+        const bool invalid_utf8 = !enginehost::IsWellFormedUtf8(system);
+        if (over_cap || invalid_utf8) {
+            DIAG_F("OPENAI/ChatCompletion/015: rendered system prompt refused (len=%zu over_cap=%d invalid_utf8=%d)\n",
+                   system.size(), over_cap ? 1 : 0, invalid_utf8 ? 1 : 0);
+            fail(over_cap
+                     ? "system_prompt_over_cap (shorten the system prompt in Settings)"
+                     : "system_prompt_invalid_utf8 (the system prompt is not valid UTF-8 text)");
+            return {};
+        }
+    }
 
     // REQ-050: same join rule as ListModels — append onto the base path;
     // "/v1" is assumed only when the base carries no path prefix.
@@ -2335,10 +2448,18 @@ std::wstring OpenAiCompatibleClient::ChatCompletion(const OpenAiConfig& cfg,
             // request-scoped flag lives in retry_state beside effort_rejected,
             // R2-08).
             const bool send_temp = ShouldSendOpenAiTemperature(retry_state, cfg);
-            const std::string body = BuildChatBody(cfg.model, system, chunks[i].text, effort,
-                                                  /*include_optional_params=*/false,
-                                                  /*stream=*/streaming,
-                                                  send_temp, cfg.temperature);
+            // SP-2: the intentional-Empty arm uses the no-system builder; every
+            // other mode keeps the exact pre-SP-2 call (and byte identity).
+            const std::string body =
+                include_system
+                    ? BuildChatBody(cfg.model, system, chunks[i].text, effort,
+                                    /*include_optional_params=*/false,
+                                    /*stream=*/streaming,
+                                    send_temp, cfg.temperature)
+                    : BuildChatBodyWithoutSystem(cfg.model, chunks[i].text, effort,
+                                                 /*include_optional_params=*/false,
+                                                 /*stream=*/streaming,
+                                                 send_temp, cfg.temperature);
             response.clear();
             error_body.clear();
             sse_frame.clear();

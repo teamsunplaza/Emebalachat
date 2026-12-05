@@ -322,16 +322,31 @@ constexpr EngineHostFailureClass ClassifyEngineHostFailure(std::string_view err_
 // request machinery: ~400 ms backoff (the handoff's 300-500 ms band), bounded
 // by kEngineHostTransientRetryMax (ONE retry - never a loop), and gated on
 // the FIRST attempt having failed FAST (<= the ceiling): the second attempt
-// rides the client's own 30 s budget, so a retry is only warranted when the
+// rides the client's own pipe budget, so a retry is only warranted when the
 // pair stays inside the established request-time envelope - a failure that
-// already burned the full 30 s (e.g. a cold model load on the user's 2.8 GB
-// user_gguf) converges to the honest modal instead of a second 30 s wait.
+// already burned most of that budget (e.g. a cold model load on the user's
+// 2.8 GB user_gguf) converges to the honest modal instead of a second long
+// wait.
 // REQ-051 U-1 FIX 1 (session 260922): the ceiling moved 10 s -> 15 s so the
-// one-shot retry still fires after a WORKER-SIDE 12 s decode wall-clock
-// timeout (kDecodeWallClockBudgetMs): 12 s + 400 ms backoff + 12 s ~= 25 s
-// stays inside the frozen 30 s client budget. A first attempt that took
-// longer than 15 s is still deemed "already waited long enough" and
-// converges to the honest modal without a second spend.
+// one-shot retry still fired after the then-WORKER-SIDE 12 s decode
+// wall-clock timeout (kDecodeWallClockBudgetMs): 12 s + 400 ms backoff +
+// 12 s ~= 25 s stayed inside the then-frozen 30 s client budget.
+// v0.10.12 (261203_0001, confirmed issue 3): the decode floor moved
+// 20 s -> 30 s (the 20 s floor was the binding cutoff on slow user GGUFs,
+// e.g. ~20.5-21.1 s plamo-3-2b translations), so a decode wall-clock
+// exhaust now arrives past the 15 s ceiling and is deemed "already waited
+// long enough" - it converges to the honest modal without a second 30 s+
+// spend. The 15 s ceiling itself is UNCHANGED: it still gates the FAST
+// transients the retry exists for (connect racing the orchestrator's
+// spawn / busy / io), which all fail well under 15 s, and the client pipe
+// budget is floored at 60 s (V107ClientTimeoutMs minimum), so the retry
+// envelope stays inside the client budget.
+// v0.10.12 fix round 2 (261203_0001 R1-03): the retry backoff is NOT part of
+// the engine's whole-request arithmetic. Any first attempt that could exhaust
+// the decode budget (>= 30 s) has already passed this 15 s ceiling, so no retry
+// and no +400 ms ever occurs on that path; the engine bounds the request with
+// ONE V107ChunkedDeadlineMs deadline instead (see translation_common.hpp), and
+// the client timeout derives from the SAME helper, so the two can never invert.
 // The REQ-R16 latch outranks everything: a cancel intent never retries and
 // never starts a second pipe request.
 inline constexpr int kEngineHostTransientRetryMax = 1;
@@ -372,6 +387,21 @@ inline std::string ResolveLocalRequestModelId(bool user_gguf_route,
     if (user_gguf_route) return user_pin;
     return bundled_id;
 }
+
+// 261203_0001 SP-4c: local/user_gguf request prompt. The caller has already
+// selected the route's scope from the live user_gguf discriminator. The pure
+// chain is scope -> common -> builtin (no system); Empty/Builtin/Inherit all
+// produce an empty wire prompt, while only a non-empty rendered Custom sets
+// system_prompt_custom_nonempty. Rendering happens per request, never at load.
+// The engine client owns the peer-capability gate; this helper never touches
+// the wire. Out-of-domain UTF-8 is dropped by enginehost::WireSystemPrompt,
+// the one domain rule shared with the engine parsers.
+void ResolveLocalRequestSystemPrompt(const SystemPromptScopeState& scope,
+                                     const SystemPromptScopeState& common,
+                                     std::string_view src_code_or_name,
+                                     std::string_view tgt_code_or_name,
+                                     SystemPromptScopeState& out_system,
+                                     bool& system_prompt_custom_nonempty);
 
 // REQ-051 (symptom B-1) ABSOLUTE SECURITY BOUNDARY: the retry re-runs ONLY
 // the local engine-host leg (engine_host::TryTranslate). The cloud/openai
@@ -447,6 +477,23 @@ bool TryTranslate(const EngineHostClientIdentity& identity,
                   std::atomic<std::uint64_t>* out_request_id = nullptr,
                   std::wstring_view context = {},
                   std::string* out_error_detail = nullptr);
+
+// 261203_0001 SP-4c: the 13-parameter form keeps the historical declaration
+// above intact. A 12-argument call still prefers the exact overload, while
+// the local bridge supplies the rendered prompt explicitly.
+bool TryTranslate(const EngineHostClientIdentity& identity,
+                  const EngineHostConfig& cfg,
+                  const std::string& src,
+                  const std::string& tgt,
+                  const std::string& text,
+                  const std::string& model_id,
+                  std::string& out,
+                  std::string& err_code,
+                  std::string& served_model,
+                  std::atomic<std::uint64_t>* out_request_id,
+                  std::wstring_view context,
+                  std::string* out_error_detail,
+                  std::string_view system_prompt = {});
 
 // 261122_0001 A2: the mid-flight local cancel seam — sends the frozen
 // {"op":"cancel","id":N} frame for an in-flight request of THIS process so a
@@ -546,6 +593,14 @@ public:
     // pushes it whenever the user_gguf route activates; switching to any
     // other engine clears it. Purely display: tooltip + diagnostic lines.
     void SetUserModelDisplayStem(std::string_view stem);
+
+    // 261203_0001 SP-4c: one atomic local-prompt publication for both routes.
+    // main.cpp pushes all three AppConfig scopes together so the next request
+    // cannot mix an old common prompt with a new route prompt. ResolveLocal-
+    // RequestSystemPrompt folds them per request; this setter does not render.
+    void SetLocalSystemPrompts(const SystemPromptScopeState& common,
+                               const SystemPromptScopeState& local,
+                               const SystemPromptScopeState& user_gguf);
 
     // Returns user-facing name of the currently active engine
     std::string GetActiveEngineName() const;
@@ -757,6 +812,12 @@ private:
     // SetOpenAiConfig, so Translate() copies it under mutex_ at request time
     // (same R1-11 discipline as engine_host_config_).
     OpenAiConfig openai_config_;
+
+    // 261203_0001 SP-4c: copied together under mutex_ into every request
+    // snapshot. Scope selection happens per request from the live route.
+    SystemPromptScopeState common_system_prompt_;
+    SystemPromptScopeState local_system_prompt_;
+    SystemPromptScopeState user_gguf_system_prompt_;
 
     // REQ-051 U-2: the user-model (.gguf) route's display stem ("" = pinned
     // Hy-MT2). Startup/runtime write from the GUI thread only (main.cpp's

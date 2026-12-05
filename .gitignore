@@ -61,6 +61,7 @@ MVP_Emebalachat/
 
 # Build/test logs & throwaway verification artifacts (VP/sub-mode session temp)
 *.log
+logs/
 filtered_log.txt
 
 # Temporary tooling scripts & scratch files (session-scoped, never published)

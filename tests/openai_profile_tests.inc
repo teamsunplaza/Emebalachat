@@ -61,6 +61,13 @@ bool ResolveOpenAiProfileKeyPair(std::string& key_edit, const OpenAiConfig& exis
 int PlanOpenAiProfileDroppedWidth(
     const std::vector<std::string>& labels, int combo_width_px,
     const std::function<int(std::wstring_view)>& measure_utf16);
+// 261203_0001 SP-3b: the SP-3a read-back choke (settings_hub_window.hpp, which
+// run_tests.cpp includes AFTER this suite): forward-declared here with the
+// exact signature so the suite drives the same helper the prompt editor
+// applies (the cross-TU declaration posture above).
+SystemPromptScopeState SystemPromptStateFromText(std::string_view text,
+                                                std::size_t utf16_length,
+                                                SystemPromptMode mode);
 } // namespace emebalachat
 
 namespace openai_profile_tests {
@@ -1019,8 +1026,8 @@ void TestOpenAiProfileI18nStrings() {
     // after 261123_0001 appended the 1 user-model load-failure hint id;
     // 250 -> 251 after 261124_0001 appended the 2 model-load-failed ids --
     volatile int enum_count = static_cast<int>(StringId::EnumCount);
-    TEST_CHECK(enum_count == 278,
-               "B-U2: StringId::EnumCount is 275 (207 + the six OpenAI profile ids + the 8 261122_0002 Phase-2 translation-card editor ids + the 7 261122_0002 Phase-3 settings-window redesign ids + the 19 261122_0002 Phase-3 micro-pass ids + the 1 261123_0001 user-model load-failure hint id + the 1 261123_0001 Unit-C local-context checkbox id + the 2 261124_0001 model-load-failed ids + the 18 261128_0001 sampling-i18n ids + the 1 261128_0001 fix-r1 hotkey section-header id + the 4 261128_0001 fix-r1-remaining ids + the 1 261128_0001 final-completion save-failure id)");
+    TEST_CHECK(enum_count == 304,
+               "B-U2: StringId::EnumCount is 304 (207 + the six OpenAI profile ids + the 8 261122_0002 Phase-2 translation-card editor ids + the 7 261122_0002 Phase-3 settings-window redesign ids + the 19 261122_0002 Phase-3 micro-pass ids + the 1 261123_0001 user-model load-failure hint id + the 1 261123_0001 Unit-C local-context checkbox id + the 2 261124_0001 model-load-failed ids + the 18 261128_0001 sampling-i18n ids + the 1 261128_0001 fix-r1 hotkey section-header id + the 4 261128_0001 fix-r1-remaining ids + the 1 261128_0001 final-completion save-failure id + the 1 261204 SP1-09 host-unsupported id)");
 
     // ---- (b) insertion order ----------------------------------------------
     // BackTransSectionOriginal + 1 == the first profile id, the six ids are a
@@ -1030,8 +1037,9 @@ void TestOpenAiProfileI18nStrings() {
     // EnumCount - 35, at EnumCount - 36 since 261123_0001, at EnumCount
     // - 37 since 261123_0001 Unit-C, at EnumCount - 57 since 261128_0001, at
     // EnumCount - 58 since 261128_0001 fix-r1, at EnumCount - 62 since the
-    // 4 fix-r1-remaining ids, and at EnumCount - 66 since the 261128_0001
-    // final-completion save-failure id
+    // 4 fix-r1-remaining ids, at EnumCount - 92 since the 261128_0001
+    // final-completion save-failure id, and at EnumCount - 92 since the
+    // 261204 SP1-09 host-unsupported id
     // (the 8 Phase-2 + the 7 Phase-3 + the 19 Phase-3 micro-pass + the 1
     // 261123_0001 hint + the 1 261123_0001 Unit-C + the 2 261124_0001
     // model-load-failed + the 18 261128_0001 sampling-i18n ids + the 1 261128_0001 fix-r1 hotkey section-header id + the 4 261128_0001 fix-r1-remaining ids + the 1 261128_0001 final-completion save-failure id now close the
@@ -1052,10 +1060,10 @@ void TestOpenAiProfileI18nStrings() {
                    profile_confirm == profile_template + 1 &&
                    profile_limit == profile_confirm + 1 &&
                    progress_after == profile_limit + 1 &&
-                   p5_sentinel == enum_count - 66,
+                   p5_sentinel == enum_count - 92,
                "B-U2: the six profile ids are contiguous right after "
                "BackTransSectionOriginal and right before the 261121_0002 "
-               "progress/cancel run, so the P5 sentinel witness (EnumCount - 66) "
+               "progress/cancel run, so the P5 sentinel witness (EnumCount - 92) "
                "and every relative adjacency pin still hold");
 
     // ---- (c) the designed English and Korean values, verbatim --------------
@@ -2323,16 +2331,15 @@ void TestOpenAiProfileCallerWiring() {
 
     // ---- (d) whole-file negative control (fix-A2 R1-01/R1-02): NO direct
     // assignment to the library survives in main.cpp, and every write goes
-    // through the locked verb — exactly two call sites: the apply-lambda
-    // adoption (a [저장] fold) and the kDeleted credential prune. A third
-    // would mean a new writer near this path.
+    // through the locked verb: the apply-lambda adoption, the kDeleted
+    // credential prune, and SP1-02's reset-to-system-defaults adoption.
     TEST_CHECK(count_in(main_src, "config.openai_profiles =") == 0,
                "fix-A2 (b): main.cpp holds NO direct config.openai_profiles assignment — "
                "the R1-02 write rule is enforced on the owning config (the member stays "
                "public only for the load path and startup seeding)");
-    TEST_CHECK(count_in(main_src, "config.SetOpenAiProfiles(") == 2,
+    TEST_CHECK(count_in(main_src, "config.SetOpenAiProfiles(") == 3,
                "fix-A2 (b): main.cpp writes the library only through the locked verb, at "
-               "exactly two sites — the apply-lambda adoption and the kDeleted prune");
+               "the apply, delete, and SP1-02 reset sites");
 
     if (g_failed_count == failures_before) {
         std::cout << "[PASS] 261122_0001 B-U5 OpenAI profile caller wiring pins passed."
@@ -2888,6 +2895,1178 @@ void TestOpenAiProfileFixA2() {
         std::cout << "[PASS] 261122_0001 fix-A2 delete resurrection suite passed." << std::endl;
     } else {
         std::cout << "[FAIL] 261122_0001 fix-A2 delete resurrection suite: "
+                  << (g_failed_count - failures_before) << " check(s) failed." << std::endl;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 261203_0001 SP-2 (Option 2 system prompt): the OpenAI request seam.
+//
+// Covers the SP-2 unit contract:
+//   (1) request-shape defaults: a fresh OpenAiConfig is Inherit with no
+//       payload, so ResolveOpenAiRequestSystemPrompt returns today's
+//       BuildOpenAiSystemPrompt bytes and asks for the system object;
+//   (2) the mode matrix: Inherit/Builtin -> built-in, Custom -> per-request
+//       {source}/{target} render, Empty -> include_system=false;
+//   (3) golden request bodies: the 8-argument BuildChatBody stays
+//       byte-identical to the pre-SP-2 literal, and the Empty arm
+//       (BuildChatBodyWithoutSystem) differs ONLY by the removed system
+//       object, including the reasoning_effort/stream/temperature tail;
+//   (4) the profile -> global -> common -> built-in chain resolved through
+//       the SP-1 pure helper, including active-profile identity matching
+//       (base_url case-insensitive / model case-sensitive);
+//   (5) persistence isolation: the request-shape fields never serialize into
+//       config.json (the T13/T14 split) and an all-Inherit config emits no
+//       system_prompt key at all;
+//   (6) main.cpp load/save/delete/hub/reset bridge source pins (order +
+//       presence), Empty/Builtin hub publication, and the negative Google
+//       pin (no system-prompt code path);
+//   (7) profile save/select/delete/migration continuity for the pair (the
+//       SP-1 lifecycle, re-pinned at the SP-2 request seam).
+// ---------------------------------------------------------------------------
+void TestOpenAiSystemPromptSp2() {
+    std::cout << "[RUN] Testing SP-2 OpenAI system-prompt request seam..." << std::endl;
+    const int failures_before = g_failed_count;
+
+    // The EXACT pre-SP-2 body for a simple system/user pair (2A-2 pin).
+    const std::string kLegacyBody =
+        "{\"model\":\"m\",\"messages\":[{\"role\":\"system\",\"content\":\"sys\"},"
+        "{\"role\":\"user\",\"content\":\"u\"}]}";
+
+    // ---- (1) request-shape defaults --------------------------------------
+    {
+        OpenAiConfig cfg;
+        TEST_CHECK(cfg.system_prompt_mode == SystemPromptMode::Inherit &&
+                       cfg.system_prompt.empty(),
+                   "SP-2: a fresh OpenAiConfig is Inherit with no payload");
+        bool include = false;
+        const std::string text =
+            ResolveOpenAiRequestSystemPrompt(cfg, "KO", "EN", &include);
+        TEST_CHECK(include, "SP-2: the default path includes the system object");
+        TEST_CHECK(text == BuildOpenAiSystemPrompt("KO", "EN"),
+                   "SP-2: Inherit resolves to the built-in prompt bytes");
+        TEST_CHECK(BuildChatBody("m", text, "u", "", false) ==
+                       "{\"model\":\"m\",\"messages\":[{\"role\":\"system\","
+                       "\"content\":\"" + text + "\"},"
+                       "{\"role\":\"user\",\"content\":\"u\"}]}",
+                   "SP-2: the default cfg path builds the legacy body shape");
+    }
+
+    // ---- (2) mode matrix --------------------------------------------------
+    {
+        OpenAiConfig cfg;
+        bool include = false;
+        cfg.system_prompt_mode = SystemPromptMode::Builtin;
+        TEST_CHECK(ResolveOpenAiRequestSystemPrompt(cfg, "KO", "EN", &include) ==
+                           BuildOpenAiSystemPrompt("KO", "EN") &&
+                       include,
+                   "SP-2: Builtin is byte-identical to Inherit at the request seam");
+
+        cfg.system_prompt_mode = SystemPromptMode::Custom;
+        cfg.system_prompt = "Translate {source} into {target}. {target} only.";
+        const std::string custom =
+            ResolveOpenAiRequestSystemPrompt(cfg, "ko", "en", &include);
+        TEST_CHECK(include && custom == "Translate Korean into English. English only.",
+                   "SP-2: Custom renders {source}/{target} replace-all per request");
+        // AUTO and raw-token fallbacks use the same registry ladder.
+        cfg.system_prompt = "{source}->{target}";
+        TEST_CHECK(ResolveOpenAiRequestSystemPrompt(cfg, "auto", "ja", &include) ==
+                       "Auto Detect->Japanese",
+                   "SP-2: AUTO source renders the registry AUTO name");
+        // JSON-significant custom text is escaped by the builder, not here.
+        cfg.system_prompt = "line1\n\"quoted\"";
+        const std::string escaped = BuildChatBody(
+            "m", ResolveOpenAiRequestSystemPrompt(cfg, "KO", "EN", &include),
+            "u", "", false);
+        TEST_CHECK(escaped.find("line1\\n\\\"quoted\\\"") != std::string::npos,
+                   "SP-2: custom text rides JsonEscape in the request body");
+
+        cfg.system_prompt_mode = SystemPromptMode::Empty;
+        cfg.system_prompt.clear();
+        const std::string empty =
+            ResolveOpenAiRequestSystemPrompt(cfg, "KO", "EN", &include);
+        TEST_CHECK(!include && empty.empty(),
+                   "SP-2: Empty asks for NO system object and no text");
+        // A null out-param is legal (text-only callers).
+        TEST_CHECK(ResolveOpenAiRequestSystemPrompt(cfg, "KO", "EN", nullptr).empty(),
+                   "SP-2: a null include out-param is accepted");
+    }
+
+    // ---- (3) golden request bodies ---------------------------------------
+    {
+        TEST_CHECK(BuildChatBody("m", "sys", "u", "", false) == kLegacyBody,
+                   "SP-2: the 6-arg builder is byte-identical to the pre-SP-2 golden");
+        TEST_CHECK(BuildChatBody("m", "sys", "u", "", false, false, false, 0.2f) ==
+                       kLegacyBody,
+                   "SP-2: the 8-arg builder (default temperature) is byte-identical");
+        const std::string empty =
+            BuildChatBodyWithoutSystem("m", "u", "", false, false, false, 0.2f);
+        TEST_CHECK(empty ==
+                       "{\"model\":\"m\",\"messages\":[{\"role\":\"user\","
+                       "\"content\":\"u\"}]}",
+                   "SP-2: the Empty arm removes ONLY the system object");
+        TEST_CHECK(empty.find("system") == std::string::npos,
+                   "SP-2: no system role/object survives the Empty arm");
+        const std::string empty_full = BuildChatBodyWithoutSystem(
+            "m", "u", "high", false, /*stream=*/true, /*send_temperature=*/true,
+            0.7f);
+        TEST_CHECK(empty_full ==
+                       "{\"model\":\"m\",\"messages\":[{\"role\":\"user\","
+                       "\"content\":\"u\"}],\"reasoning_effort\":\"high\","
+                       "\"stream\":true,\"temperature\":0.7}",
+                   "SP-2: the Empty arm keeps effort/stream/temperature tail semantics");
+    }
+
+    // ---- (4) profile -> global -> common -> builtin -----------------------
+    {
+        SystemPromptScopeState profile;
+        SystemPromptScopeState global;
+        SystemPromptScopeState common;
+        profile.mode = SystemPromptMode::Custom;
+        profile.text = "PROFILE {target}";
+        global.mode = SystemPromptMode::Custom;
+        global.text = "GLOBAL";
+        common.mode = SystemPromptMode::Custom;
+        common.text = "COMMON";
+        SystemPromptScopeState resolved =
+            ResolveOpenAiSystemPrompt(profile, global, common);
+        TEST_CHECK(resolved.mode == SystemPromptMode::Custom &&
+                       resolved.text == "PROFILE {target}",
+                   "SP-2: profile wins the chain");
+        OpenAiConfig cfg;
+        cfg.system_prompt_mode = resolved.mode;
+        cfg.system_prompt = resolved.text;
+        bool include = false;
+        TEST_CHECK(ResolveOpenAiRequestSystemPrompt(cfg, "KO", "JA", &include) ==
+                           "PROFILE Japanese" &&
+                       include,
+                   "SP-2: the resolved profile prompt renders at the request seam");
+
+        profile.mode = SystemPromptMode::Empty;
+        profile.text.clear();
+        resolved = ResolveOpenAiSystemPrompt(profile, global, common);
+        cfg.system_prompt_mode = resolved.mode;
+        cfg.system_prompt = resolved.text;
+        TEST_CHECK(ResolveOpenAiRequestSystemPrompt(cfg, "KO", "EN", &include).empty() &&
+                       !include,
+                   "SP-2: an explicit profile Empty beats an inherited Custom");
+
+        profile = SystemPromptScopeState{};
+        global.mode = SystemPromptMode::Builtin;
+        resolved = ResolveOpenAiSystemPrompt(profile, global, common);
+        TEST_CHECK(resolved.mode == SystemPromptMode::Builtin,
+                   "SP-2: profile inherit falls through to the openai global Builtin");
+        global = SystemPromptScopeState{};
+        resolved = ResolveOpenAiSystemPrompt(profile, global, common);
+        TEST_CHECK(resolved.mode == SystemPromptMode::Custom &&
+                       resolved.text == "COMMON",
+                   "SP-2: global inherit falls through to common");
+        common = SystemPromptScopeState{};
+        resolved = ResolveOpenAiSystemPrompt(profile, global, common);
+        TEST_CHECK(resolved.mode == SystemPromptMode::Inherit,
+                   "SP-2: all-inherit resolves to Inherit (the caller uses built-in)");
+
+        // Active-profile identity matching: base_url ASCII case-insensitive,
+        // model case-sensitive (PlanOpenAiProfileUpsert, the main.cpp bridge).
+        OpenAiProfile stored;
+        stored.name = "A / m";
+        stored.cfg.base_url = "https://API.Example.com";
+        stored.cfg.model = "Model-X";
+        stored.prompt.mode = SystemPromptMode::Custom;
+        stored.prompt.text = "stored profile";
+        const std::vector<OpenAiProfile> library{stored};
+        OpenAiConfig active;
+        active.base_url = "https://api.example.COM";
+        active.model = "Model-X";
+        const std::size_t match = PlanOpenAiProfileUpsert(library, active);
+        TEST_CHECK(match == 0,
+                   "SP-2: the active profile matches by host case + exact model");
+        active.model = "model-x";
+        TEST_CHECK(PlanOpenAiProfileUpsert(library, active) == library.size(),
+                   "SP-2: model case is significant (no false profile match)");
+    }
+
+    // ---- (5) persistence isolation ---------------------------------------
+    {
+        AppConfig cfg;
+        cfg.openai.system_prompt_mode = SystemPromptMode::Custom;
+        cfg.openai.system_prompt = "request-only payload";
+        const std::string emitted = cfg.ToJsonString();
+        TEST_CHECK(emitted.find("request-only payload") == std::string::npos &&
+                       emitted.find("system_prompt") == std::string::npos,
+                   "SP-2: request-shape fields never serialize into config.json");
+        // An all-Inherit config emits no new key at all (absent-key migration).
+        AppConfig fresh;
+        const std::string fresh_json = fresh.ToJsonString();
+        TEST_CHECK(fresh_json.find("system_prompt") == std::string::npos &&
+                       fresh_json.find("\"local\"") == std::string::npos &&
+                       fresh_json.find("\"user_gguf\"") == std::string::npos,
+                   "SP-2: a default config is byte-shaped exactly like pre-SP-1");
+        // A profile's OpenAiConfig carries the request-shape fields too (the
+        // dialog stages a whole OpenAiConfig); they must not leak into the
+        // entry's persisted shape either.
+        OpenAiProfile profile;
+        profile.name = "p";
+        profile.cfg.base_url = "https://api.example.com";
+        profile.cfg.model = "m";
+        profile.cfg.system_prompt_mode = SystemPromptMode::Custom;
+        profile.cfg.system_prompt = "request-only profile payload";
+        AppConfig with_profile;
+        with_profile.SetOpenAiProfiles({profile});
+        const std::string profile_json = with_profile.ToJsonString();
+        TEST_CHECK(profile_json.find("request-only profile payload") ==
+                           std::string::npos &&
+                       profile_json.find("system_prompt") == std::string::npos,
+                   "SP-2: profile entries never serialize the request-shape fields");
+    }
+
+    // ---- (6) main.cpp bridge source pins + Google negative pin -----------
+    {
+        std::string main_src;
+        TEST_CHECK(ReadRepoSrc(L"src\\main.cpp", main_src),
+                   "SP-2: src/main.cpp is readable");
+        if (!main_src.empty()) {
+            TEST_CHECK(main_src.find("PlanOpenAiProfileUpsert(config.openai_profiles, "
+                                     "config.openai)") != std::string::npos,
+                       "SP-2: the bridge resolves the active profile by storage identity");
+            TEST_CHECK(main_src.find("ResolveOpenAiSystemPrompt(") != std::string::npos,
+                       "SP-2: the bridge resolves profile -> global -> common");
+            std::size_t bridges = 0;
+            for (std::size_t p = main_src.find("ApplyOpenAiSystemPromptBridge(config);");
+                 p != std::string::npos;
+                 p = main_src.find("ApplyOpenAiSystemPromptBridge(config);", p + 1)) {
+                ++bridges;
+            }
+            TEST_CHECK(bridges >= 3,
+                       "SP-2: load, dialog-save and delete all run the bridge");
+            const std::size_t apply_at =
+                main_src.find("g_apply_openai_settings = [&]");
+            const std::size_t apply_end =
+                main_src.find("g_apply_openai_deleted = [&]", apply_at);
+            const std::string apply = main_src.substr(
+                apply_at, apply_end == std::string::npos ? std::string::npos
+                                                         : apply_end - apply_at);
+            const std::size_t adopt = apply.find("SetOpenAiProfiles(");
+            const std::size_t bridge = apply.find("ApplyOpenAiSystemPromptBridge(config);");
+            const std::size_t push = apply.find("engine.SetOpenAiConfig(config.openai);");
+            TEST_CHECK(adopt != std::string::npos && bridge != std::string::npos &&
+                           push != std::string::npos && adopt < bridge && bridge < push,
+                       "SP-2: save adopts the library, resolves, THEN pushes the engine");
+            const std::size_t del_at =
+                main_src.find("g_apply_openai_deleted = [&]");
+            const std::string del = main_src.substr(del_at);
+            const std::size_t prune = del.find("EraseOpenAiProfileMatchingKey(");
+            const std::size_t del_bridge =
+                del.find("ApplyOpenAiSystemPromptBridge(config);");
+            const std::size_t del_push = del.find("engine.SetOpenAiConfig(config.openai);");
+            TEST_CHECK(prune != std::string::npos &&
+                           del_bridge != std::string::npos &&
+                           del_push != std::string::npos && prune < del_bridge &&
+                           del_bridge < del_push,
+                       "SP-2: delete prunes, re-resolves, THEN pushes the engine");
+
+            // SP1-01: the hub's injectable save callback is the single persist
+            // seam for both the ordinary hub and the dedicated prompt editor.
+            // Pin the successful-save order without linking wWinMain.
+            const std::size_t hub_at = main_src.find("/*save_config=*/");
+            const std::size_t hub_end = main_src.find("/*after_apply=*/", hub_at);
+            const std::string hub = main_src.substr(
+                hub_at, hub_end == std::string::npos ? std::string::npos
+                                                     : hub_end - hub_at);
+            const std::size_t save = hub.find("cfg.SaveToFile();");
+            const std::size_t saved_gate = hub.find("if (saved) {");
+            const std::size_t local = hub.find("ApplyLocalSystemPromptBridge(cfg, engine);");
+            const std::size_t hub_bridge = hub.find("ApplyOpenAiSystemPromptBridge(cfg);");
+            const std::size_t hub_push = hub.find("engine.SetOpenAiConfig(cfg.openai);");
+            TEST_CHECK(save != std::string::npos && saved_gate != std::string::npos &&
+                           local != std::string::npos && hub_bridge != std::string::npos &&
+                           hub_push != std::string::npos && save < saved_gate &&
+                           saved_gate < local && local < hub_bridge && hub_bridge < hub_push,
+                       "SP1-01: hub save publishes local then resolved OpenAI AFTER save");
+            const std::size_t bridge_definition =
+                main_src.find("void ApplyOpenAiSystemPromptBridge(AppConfig& config) {");
+            const std::size_t bridge_end = main_src.find("} // namespace (anon)",
+                                                         bridge_definition);
+            const std::string bridge_body = main_src.substr(
+                bridge_definition,
+                bridge_end == std::string::npos ? std::string::npos
+                                                : bridge_end - bridge_definition);
+            TEST_CHECK(bridge_body.find("SystemPromptMode::Empty") == std::string::npos &&
+                           bridge_body.find("SystemPromptMode::Builtin") == std::string::npos &&
+                           bridge_body.find("resolved.mode") != std::string::npos &&
+                           bridge_body.find("resolved.text") != std::string::npos,
+                       "SP1-01: the hub bridge copies Empty/Builtin without a mode filter");
+            TEST_CHECK(hub.find("engine.SetOpenAiConfig(cfg.openai);") == hub_push &&
+                           hub.find("ApplyOpenAiSystemPromptBridge(cfg);") == hub_bridge,
+                       "SP1-01: hub callback has one OpenAI resolution and one push");
+        }
+        std::string client_src;
+        TEST_CHECK(ReadRepoSrc(L"src\\openai_compatible_client.cpp", client_src),
+                   "SP-2: src/openai_compatible_client.cpp is readable");
+        if (!client_src.empty()) {
+            TEST_CHECK(client_src.find("ResolveOpenAiRequestSystemPrompt(") !=
+                           std::string::npos,
+                       "SP-2: ChatCompletion resolves the request system prompt");
+            TEST_CHECK(client_src.find("BuildChatBodyWithoutSystem(cfg.model") !=
+                           std::string::npos,
+                       "SP-2: the Empty arm is wired into the chunk request path");
+            TEST_CHECK(client_src.find("OPENAI/ChatCompletion/014: system prompt") !=
+                           std::string::npos &&
+                           client_src.find("system.c_str()") == std::string::npos,
+                       "SP-2: the new DIAG is shape-only (length, never content)");
+        }
+        std::string google_cpp;
+        std::string google_hpp;
+        TEST_CHECK(ReadRepoSrc(L"src\\google_translate.cpp", google_cpp) &&
+                       ReadRepoSrc(L"src\\google_translate.hpp", google_hpp),
+                   "SP-2: the Google sources are readable for the negative pin");
+        TEST_CHECK(google_cpp.find("system_prompt") == std::string::npos &&
+                       google_cpp.find("SystemPrompt") == std::string::npos &&
+                       google_hpp.find("system_prompt") == std::string::npos &&
+                       google_hpp.find("SystemPrompt") == std::string::npos,
+                   "SP-2: Google has NO system-prompt code path (untouched)");
+    }
+
+    // ---- (7) profile save/select/delete/migration continuity -------------
+    {
+        OpenAiProfile profile;
+        profile.name = "openai / gpt-4o-mini";
+        profile.cfg.base_url = "https://api.openai.com";
+        profile.cfg.model = "gpt-4o-mini";
+        profile.prompt.mode = SystemPromptMode::Custom;
+        profile.prompt.text = "profile body";
+        AppConfig cfg;
+        cfg.SetOpenAiProfiles({profile});
+        AppConfig loaded;
+        TEST_CHECK(loaded.FromJsonString(cfg.ToJsonString()) &&
+                       loaded.openai_profiles.size() == 1 &&
+                       loaded.openai_profiles[0].prompt.mode ==
+                           SystemPromptMode::Custom &&
+                       loaded.openai_profiles[0].prompt.text == "profile body",
+                   "SP-2: the pair survives profile save/select (round trip)");
+
+        std::vector<OpenAiProfile> remaining = loaded.openai_profiles;
+        remaining.clear();
+        loaded.SetOpenAiProfiles(remaining);
+        AppConfig after_delete;
+        TEST_CHECK(after_delete.FromJsonString(loaded.ToJsonString()) &&
+                       after_delete.openai_profiles.empty(),
+                   "SP-2: profile delete stays intact (the empty fold persists)");
+
+        // Pre-SP-1 active block: migration synthesizes a profile whose pair
+        // comes from the block (SP-1 contract), and the request seam keeps
+        // the legacy body for an all-inherit file.
+        const std::string legacy =
+            "{\"openai\":{\"base_url\":\"https://api.openai.com\","
+            "\"model\":\"gpt-4o-mini\",\"reasoning_effort\":\"\","
+            "\"api_key_dpapi\":\"\",\"api_key_sha256\":\"\","
+            "\"http_consent_given\":false,\"http_consent_origin\":\"\","
+            "\"send_temperature\":false,\"temperature\":0.2}}";
+        AppConfig migrated;
+        TEST_CHECK(migrated.FromJsonString(legacy) &&
+                       migrated.openai_profiles.size() == 1 &&
+                       migrated.openai_profiles[0].prompt.mode ==
+                           SystemPromptMode::Inherit,
+                   "SP-2: migration of a pre-SP-1 block stays intact");
+        bool include = false;
+        OpenAiConfig legacy_cfg = migrated.openai;
+        TEST_CHECK(ResolveOpenAiRequestSystemPrompt(legacy_cfg, "KO", "EN",
+                                                    &include) ==
+                           BuildOpenAiSystemPrompt("KO", "EN") &&
+                       include,
+                   "SP-2: a migrated legacy config keeps the built-in request bytes");
+    }
+
+    // ---- (8) 261204 SP1-07: the rendered-prompt bound at request construction
+    //
+    // Placeholder expansion can push a stored (already-capped) template past
+    // the 16 KiB wire/config bound. The request seam REFUSES the request with
+    // an honest cause — never truncates, never ships malformed UTF-8. The
+    // premise is behaviorally pinned here; the gate itself is source-pinned
+    // (ChatCompletion is the WinHTTP seam and has no offline harness).
+    {
+        OpenAiConfig cfg;
+        cfg.system_prompt_mode = SystemPromptMode::Custom;
+        std::string template_text;
+        while (template_text.size() < kMaxSystemPromptConfigBytes - 64) {
+            template_text += "{source} ";
+        }
+        cfg.system_prompt = template_text;
+        bool include = true;
+        const std::string rendered =
+            ResolveOpenAiRequestSystemPrompt(cfg, "zh-TW", "en", &include);
+        TEST_CHECK(include && rendered.size() > kMaxSystemPromptConfigBytes,
+                   "SP1-07 openai: {source}/{target} expansion can exceed the 16 KiB "
+                   "rendered bound (the request-construction gate's premise)");
+        TEST_CHECK(emebalachat::enginehost::IsWellFormedUtf8(rendered),
+                   "SP1-07 openai: the rendered overflow is well-formed UTF-8; the "
+                   "refusal is about the bound, never silent corruption");
+
+        std::string openai_cpp;
+        TEST_CHECK(ReadRepoSrc(L"src\\openai_compatible_client.cpp", openai_cpp),
+                   "SP1-07 openai: the OpenAI client source resolves");
+        const std::string gate_marker = "rendered system prompt refused";
+        const std::size_t gate_at = openai_cpp.find(gate_marker);
+        const std::size_t resolve_at = openai_cpp.find("ResolveOpenAiRequestSystemPrompt(");
+        TEST_CHECK(gate_at != std::string::npos && resolve_at != std::string::npos &&
+                       gate_at > resolve_at &&
+                       openai_cpp.find("system_prompt_over_cap (shorten the system prompt in Settings)") !=
+                           std::string::npos &&
+                       openai_cpp.find("system_prompt_invalid_utf8 (the system prompt is not valid UTF-8 text)") !=
+                           std::string::npos,
+                   "SP1-07 openai: ChatCompletion refuses over-cap/malformed renders after "
+                   "resolving the prompt, with the honest cause tokens");
+        TEST_CHECK(openai_cpp.find("if (include_system && !system.empty())") != std::string::npos &&
+                       openai_cpp.find("enginehost::IsWellFormedUtf8(system)") != std::string::npos &&
+                       openai_cpp.find("system.size() > kMaxSystemPromptConfigBytes") !=
+                           std::string::npos,
+                   "SP1-07 openai: the gate checks the RENDERED length against the shared "
+                   "16 KiB constant and the wire well-formedness authority");
+        TEST_CHECK(openai_cpp.find("BoundedUtf8Prefix") == std::string::npos &&
+                       openai_cpp.find("CapOpenAiConfigField") == std::string::npos &&
+                       openai_cpp.find("WireSystemPrompt(") == std::string::npos,
+                   "SP1-07 openai: no truncation helper is reachable — an over-cap render is "
+                   "refused, never cut on a code-point boundary");
+
+        // Real request-construction call: the refusal is a PRE-HTTP gate, so a
+        // loopback base URL is never contacted and no socket is opened. The
+        // payload is over the cap WITHOUT placeholders (the placeholder-
+        // expansion premise is pinned above with the zh-TW long-name render),
+        // so the render cannot shrink it back under the bound for any pair.
+        OpenAiConfig live;
+        live.base_url = "https://127.0.0.1:9";
+        live.model = "m";
+        TEST_CHECK(ProtectOpenAiApiKey("sk-test-suite-token", live.api_key_dpapi),
+                   "SP1-07 openai: a DPAPI test key round-trips for the live refusal probe");
+        {
+            std::string key_back;
+            TEST_CHECK(UnprotectOpenAiApiKey(live.api_key_dpapi, key_back) &&
+                           key_back == "sk-test-suite-token",
+                       "SP1-07 openai: the DPAPI blob unprotected to the same token (the "
+                       "WithUnprotectedKey precondition)");
+        }
+        live.system_prompt_mode = SystemPromptMode::Custom;
+        live.system_prompt = std::string(kMaxSystemPromptConfigBytes + 1, 'x');
+        std::string detail;
+        const std::wstring refused = OpenAiCompatibleClient::ChatCompletion(
+            live, "ko", "en", L"hello", &detail, TranslationTaskContext{});
+        TEST_CHECK(refused.empty(),
+                   "SP1-07 openai: the over-cap render request produced no translation "
+                   "(refusal or failure, never a silent body)");
+        TEST_CHECK(!detail.empty(),
+                   "SP1-07 openai: the refusal carries a non-empty cause (pre-gate exits "
+                   "record nothing — this check separates the two)");
+        TEST_CHECK(detail.find("system_prompt_over_cap") != std::string::npos,
+                   "SP1-07 openai: a real ChatCompletion call REFUSES the over-cap render "
+                   "with the honest cause and no network I/O");
+        // The malformed half of the contract, through the same live seam.
+        live.system_prompt = std::string("bad\xC0\x80", 5);
+        detail.clear();
+        const std::wstring refused_utf8 = OpenAiCompatibleClient::ChatCompletion(
+            live, "ko", "en", L"hello", &detail, TranslationTaskContext{});
+        TEST_CHECK(refused_utf8.empty() &&
+                       detail.find("system_prompt_invalid_utf8") != std::string::npos,
+                   "SP1-07 openai: an undecodable render is refused too — no malformed "
+                   "UTF-8 ever reaches the request body");
+    }
+
+    if (g_failed_count == failures_before) {
+        std::cout << "[PASS] SP-2 OpenAI system-prompt request seam passed." << std::endl;
+    } else {
+        std::cout << "[FAIL] SP-2 OpenAI system-prompt request seam: "
+                  << (g_failed_count - failures_before) << " check(s) failed." << std::endl;
+    }
+}
+
+// ===========================================================================
+// 261203_0001 SP-3b: the per-profile system-prompt pair on the staged OpenAI
+// profile form.
+//
+// Covered:
+//   (A) the form bridges (four explicit modes, normalize folds, the shared
+//       SP-3a 4000-cap refusal)
+//   (B) the WM_INITDIALOG seed rule (identity match -> entry pair, else
+//       Inherit) — the rule that makes an untouched [저장] loss-free
+//   (C) staged save rides the pair into the entry; the pre-SP-1 migration
+//       shape stays key-free until a scope is non-inherit (config writer)
+//   (D) message-only hidden-window behavior: strip presence/seed, profile
+//       pick reseed, editor (4000 bound, four radios, hints, apply/cancel,
+//       over-cap refusal), [저장] staging, [프로필 삭제] with the confirm seam
+//   (E) source pins: the dialog writes ONLY the entry pair (request-shape
+//       fields stay main.cpp's bridge — global/profile precedence preserved)
+//   (F) message-only rendered evidence (WM_PRINT DIB, never shown)
+// Zero network. Zero synthetic input. Hidden windows only.
+// ===========================================================================
+
+static std::wstring Sp3bCtrlText(HWND dlg, int id) {
+    wchar_t text[512] = {};
+    ::GetWindowTextW(::GetDlgItem(dlg, id), text, 511);
+    return text;
+}
+
+// The SP-3a render posture, with the child-painting half made explicit:
+// DefWindowProc's WM_PRINT (PRF_CHILDREN) translates children by the WINDOW
+// origin (caption + frame included), so every child renders ~31 px low on a
+// WS_CAPTION dialog. Paint the children ourselves with screen -> CLIENT
+// translation (the SP-3a editor's WM_PRINT algorithm), then write the DIB as
+// a BMP-with-.png-name evidence artifact (the SP-3a report cites the same
+// format). No window is ever shown.
+static bool Sp3bSavePng(HWND dlg, const wchar_t* path) {
+    RECT rc{};
+    ::GetClientRect(dlg, &rc);
+    HDC screen = ::GetDC(nullptr);
+    HDC mem = ::CreateCompatibleDC(screen);
+    BITMAPINFO bmi{};
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = rc.right;
+    bmi.bmiHeader.biHeight = -rc.bottom;
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    void* bits = nullptr;
+    HBITMAP dib = ::CreateDIBSection(screen, &bmi, DIB_RGB_COLORS, &bits, nullptr, 0);
+    if (!dib || !bits) {
+        if (dib) ::DeleteObject(dib);
+        ::DeleteDC(mem);
+        ::ReleaseDC(nullptr, screen);
+        return false;
+    }
+    HGDIOBJ old = ::SelectObject(mem, dib);
+    ::SendMessageW(dlg, WM_PRINT, reinterpret_cast<WPARAM>(mem),
+                   PRF_CLIENT | PRF_ERASEBKGND);
+    HWND children[64] = {};
+    struct Sp3bChildrenCtx {
+        HWND* out;
+        std::size_t count;
+    } ctx{children, 0};
+    ::EnumChildWindows(
+        dlg,
+        [](HWND child, LPARAM param) -> BOOL {
+            auto* c = reinterpret_cast<Sp3bChildrenCtx*>(param);
+            if (c->count < 64) c->out[c->count++] = child;
+            return TRUE;
+        },
+        reinterpret_cast<LPARAM>(&ctx));
+    for (std::size_t i = ctx.count; i-- > 0;) {
+        if ((::GetWindowLongW(children[i], GWL_STYLE) & WS_VISIBLE) == 0) continue;
+        RECT cr{};
+        ::GetWindowRect(children[i], &cr);
+        ::MapWindowPoints(HWND_DESKTOP, dlg, reinterpret_cast<POINT*>(&cr), 2);
+        POINT old_org{};
+        ::SetViewportOrgEx(mem, cr.left, cr.top, &old_org);
+        ::SendMessageW(children[i], WM_PRINT, reinterpret_cast<WPARAM>(mem),
+                       PRF_CLIENT | PRF_ERASEBKGND | PRF_CHILDREN);
+        ::SetViewportOrgEx(mem, old_org.x, old_org.y, nullptr);
+    }
+    BITMAPFILEHEADER fh{};
+    BITMAPINFOHEADER bi{};
+    fh.bfType = 0x4D42;
+    fh.bfOffBits = sizeof(fh) + sizeof(BITMAPINFOHEADER);
+    fh.bfSize = fh.bfOffBits + static_cast<DWORD>(rc.right * rc.bottom * 4);
+    bi.biSize = sizeof(bi);
+    bi.biWidth = rc.right;
+    bi.biHeight = -rc.bottom;
+    bi.biPlanes = 1;
+    bi.biBitCount = 32;
+    bi.biCompression = BI_RGB;
+    HANDLE file = ::CreateFileW(path, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+                               FILE_ATTRIBUTE_NORMAL, nullptr);
+    DWORD written = 0;
+    const bool ok = file != INVALID_HANDLE_VALUE &&
+                    ::WriteFile(file, &fh, sizeof(fh), &written, nullptr) &&
+                    ::WriteFile(file, &bi, sizeof(bi), &written, nullptr) &&
+                    ::WriteFile(file, bits,
+                                static_cast<DWORD>(rc.right * rc.bottom * 4), &written,
+                                nullptr);
+    if (file != INVALID_HANDLE_VALUE) ::CloseHandle(file);
+    ::SelectObject(mem, old);
+    ::DeleteObject(dib);
+    ::DeleteDC(mem);
+    ::ReleaseDC(nullptr, screen);
+    return ok;
+}
+
+// Dispatches queued POSTED messages only (the kOpenAiMsgPromptApplied
+// wake-up) — no synthetic input, no screen surface.
+static void Sp3bPump() {
+    MSG msg;
+    while (::PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+        ::TranslateMessage(&msg);
+        ::DispatchMessageW(&msg);
+    }
+}
+
+static bool Sp3bAutoYes(HWND) { return true; }
+
+void TestOpenAiProfileSystemPromptSp3b() {
+    std::cout << "[TEST] 261203_0001 SP-3b: per-profile system prompt staged form..."
+              << std::endl;
+    const int failures_before = g_failed_count;
+    namespace eb = emebalachat;
+
+    // ---- (A) the form bridges --------------------------------------------
+    {
+        OpenAiProfile profile = MakeProfile("p", "https://a.example.com", "m");
+        TEST_CHECK(profile.prompt.mode == SystemPromptMode::Inherit && !profile.prompt.touched,
+                   "SP-3b (A): a pre-SP-1 entry reads Inherit (absent-key migration state)");
+        TEST_CHECK(eb::SystemPromptFormFromProfile(profile).mode == SystemPromptMode::Inherit,
+                   "SP-3b (A): the form seed of a pre-SP-1 entry is Inherit");
+
+        SystemPromptScopeState custom;
+        custom.mode = SystemPromptMode::Custom;
+        custom.text = "T {source} -> {target}";
+        custom.touched = true;
+        eb::ApplySystemPromptFormToProfile(profile, custom);
+        TEST_CHECK(profile.prompt.mode == SystemPromptMode::Custom &&
+                       profile.prompt.text == "T {source} -> {target}" && profile.prompt.touched,
+                   "SP-3b (A): Custom rides the entry verbatim (placeholders kept)");
+        TEST_CHECK(eb::SystemPromptFormFromProfile(profile).text == "T {source} -> {target}",
+                   "SP-3b (A): profile -> form round trip keeps the payload");
+
+        // Custom + empty text folds to the explicit Empty state (SP-3a choke).
+        const SystemPromptScopeState folded =
+            eb::SystemPromptStateFromText("", 0, SystemPromptMode::Custom);
+        TEST_CHECK(folded.mode == SystemPromptMode::Empty && folded.text.empty(),
+                   "SP-3b (A): Custom+\"\" folds to explicit Empty, never Inherit");
+        eb::ApplySystemPromptFormToProfile(profile, folded);
+        TEST_CHECK(profile.prompt.mode == SystemPromptMode::Empty && profile.prompt.text.empty(),
+                   "SP-3b (A): Empty is stored explicitly and distinct from Inherit");
+
+        // Builtin drops any stale payload (the normalize fold).
+        SystemPromptScopeState builtin;
+        builtin.mode = SystemPromptMode::Builtin;
+        builtin.text = "stale";
+        eb::ApplySystemPromptFormToProfile(profile, builtin);
+        TEST_CHECK(profile.prompt.mode == SystemPromptMode::Builtin && profile.prompt.text.empty(),
+                   "SP-3b (A): Builtin drops the stale payload");
+
+        // Inherit (the reset state) drops the payload too.
+        eb::ApplySystemPromptFormToProfile(profile, SystemPromptScopeState{});
+        TEST_CHECK(profile.prompt.mode == SystemPromptMode::Inherit && profile.prompt.text.empty(),
+                   "SP-3b (A): Inherit clears the payload");
+
+        // The 4000 UTF-16-unit bound: the shared SP-3a choke REFUSES over-cap
+        // text (no silent truncation, no silent reset).
+        const SystemPromptScopeState over =
+            eb::SystemPromptStateFromText("x", 4001, SystemPromptMode::Custom);
+        TEST_CHECK(over.mode == SystemPromptMode::Inherit,
+                   "SP-3b (A): a 4001-unit read-back is refused, not truncated");
+        const SystemPromptScopeState at_cap =
+            eb::SystemPromptStateFromText("x", 4000, SystemPromptMode::Custom);
+        TEST_CHECK(at_cap.mode == SystemPromptMode::Custom,
+                   "SP-3b (A): exactly 4000 units still applies");
+    }
+
+    // ---- (B) the seed rule -----------------------------------------------
+    {
+        std::vector<OpenAiProfile> library{
+            MakeProfile("A", "https://a.example.com", "m1"),
+            MakeProfile("B", "https://b.example.com", "m2")};
+        library[1].prompt.mode = SystemPromptMode::Custom;
+        library[1].prompt.text = "B prompt";
+        library[1].prompt.touched = true;
+
+        OpenAiConfig active;
+        active.base_url = "https://A.EXAMPLE.COM"; // base_url: ASCII case-insensitive
+        active.model = "m1";                       // model: case-sensitive
+        TEST_CHECK(eb::SystemPromptFormForActiveBlock(library, active).mode ==
+                       SystemPromptMode::Inherit,
+                   "SP-3b (B): the identity-matched entry seeds the form (pre-SP-1 A -> Inherit)");
+
+        active.model = "M1";
+        TEST_CHECK(eb::SystemPromptFormForActiveBlock(library, active).mode ==
+                       SystemPromptMode::Inherit,
+                   "SP-3b (B): a case-mismatched model matches nothing (Inherit seed)");
+
+        active.base_url = "https://b.example.com";
+        active.model = "m2";
+        const SystemPromptScopeState seeded = eb::SystemPromptFormForActiveBlock(library, active);
+        TEST_CHECK(seeded.mode == SystemPromptMode::Custom && seeded.text == "B prompt",
+                   "SP-3b (B): the matched entry's OWN pair seeds the form (never a resolved value)");
+
+        active.base_url = "https://new.example.com";
+        active.model = "m3";
+        TEST_CHECK(eb::SystemPromptFormForActiveBlock(library, active).mode ==
+                       SystemPromptMode::Inherit,
+                   "SP-3b (B): a fresh endpoint seeds Inherit (what a new entry should carry)");
+        TEST_CHECK(eb::SystemPromptFormForActiveBlock({}, active).mode == SystemPromptMode::Inherit,
+                   "SP-3b (B): an empty library seeds Inherit");
+    }
+
+    // ---- (C) staged save + absent-key migration --------------------------
+    {
+        std::vector<OpenAiProfile> library{MakeProfile("keep", "https://a.example.com", "m1")};
+        OpenAiConfig candidate;
+        candidate.base_url = "https://a.example.com";
+        candidate.model = "m1";
+        std::vector<OpenAiProfile> out;
+        std::size_t index = 0;
+        TEST_CHECK(PlanOpenAiProfileSave(library, candidate, "{h} / {m}", out, index),
+                   "SP-3b (C): the upsert plan accepts the candidate");
+        // The untouched form (the init seed) writes Inherit back — loss-free.
+        eb::ApplySystemPromptFormToProfile(out[index],
+                                           eb::SystemPromptFormForActiveBlock(library, candidate));
+        TEST_CHECK(out[index].prompt.mode == SystemPromptMode::Inherit,
+                   "SP-3b (C): an untouched [저장] keeps the entry on Inherit");
+        {
+            AppConfig cfg;
+            cfg.SetOpenAiProfiles(out);
+            TEST_CHECK(cfg.ToJsonString().find("system_prompt") == std::string::npos,
+                       "SP-3b (C): an Inherit entry emits NO prompt keys — the pre-SP-1 "
+                       "entry shape round-trips byte-identically (absent-key migration)");
+        }
+        SystemPromptScopeState custom;
+        custom.mode = SystemPromptMode::Custom;
+        custom.text = "hi \"quoted\"";
+        eb::ApplySystemPromptFormToProfile(out[index], custom);
+        {
+            AppConfig cfg;
+            cfg.SetOpenAiProfiles(out);
+            const std::string json = cfg.ToJsonString();
+            TEST_CHECK(json.find("\"system_prompt\": \"hi \\\"quoted\\\"\"") != std::string::npos &&
+                           json.find("\"system_prompt_override\": \"custom\"") !=
+                               std::string::npos,
+                       "SP-3b (C): a Custom entry emits the pair (payload JSON-escaped)");
+        }
+        eb::ApplySystemPromptFormToProfile(out[index], SystemPromptScopeState{});
+        out[index].prompt.mode = SystemPromptMode::Builtin;
+        {
+            AppConfig cfg;
+            cfg.SetOpenAiProfiles(out);
+            const std::string json = cfg.ToJsonString();
+            TEST_CHECK(json.find("\"system_prompt_override\": \"builtin\"") != std::string::npos &&
+                           json.find("\"system_prompt\":") == std::string::npos,
+                       "SP-3b (C): Builtin emits the override token alone");
+        }
+        // Delete: the pair rides the entry wholesale (erase drops both).
+        std::vector<OpenAiProfile> doomed{MakeProfile("x", "https://x.example.com", "m")};
+        doomed[0].prompt = custom;
+        OpenAiConfig retired = doomed[0].cfg;
+        TEST_CHECK(EraseOpenAiProfileMatchingKey(doomed, retired) == 1 && doomed.empty(),
+                   "SP-3b (C): delete drops the entry WITH its prompt pair");
+    }
+
+    // ---- (E) source pins: precedence preserved ---------------------------
+    {
+        std::string osw_src;
+        TEST_CHECK(ReadRepoSrc(L"src\\ui\\openai_settings_window.cpp", osw_src),
+                   "SP-3b (E): openai_settings_window.cpp is readable");
+        TEST_CHECK(osw_src.find("ApplySystemPromptFormToProfile(updated_library[saved_index], "
+                                "st->prompt_form);") != std::string::npos,
+                   "SP-3b (E): [저장] writes the staged form into the upserted entry");
+        TEST_CHECK(osw_src.find("st->prompt_form = SystemPromptFormFromProfile(profile);") !=
+                       std::string::npos,
+                   "SP-3b (E): a profile pick reseeds the form from that entry");
+        TEST_CHECK(osw_src.find("st->prompt_form = SystemPromptFormForActiveBlock(st->profiles, "
+                                "*st->cfg);") != std::string::npos,
+                   "SP-3b (E): WM_INITDIALOG seeds from the identity-matched entry");
+        TEST_CHECK(osw_src.find("system_prompt_mode") == std::string::npos,
+                   "SP-3b (E): the dialog never writes the request-shape fields — main.cpp's "
+                   "bridge keeps the profile -> global -> common precedence");
+    }
+
+    // ---- (D)+(F) message-only hidden-window behavior + rendered evidence --
+    I18n::SetLocale(UiLocale::Korean);
+    {
+        HWND message_parent = ::CreateWindowExW(
+            0, L"Message", nullptr, 0, 0, 0, 0, 0, nullptr, nullptr,
+            ::GetModuleHandleW(nullptr), nullptr);
+        OpenAiConfig cfg;
+        cfg.base_url = "https://api.openai.com";
+        cfg.model = "gpt-4o-mini";
+        OpenAiProfilesFold fold;
+        OpenAiProfile legacy =
+            MakeProfile("legacy profile", "https://api.openai.com", "gpt-4o-mini");
+        OpenAiProfile named =
+            MakeProfile("named profile", "https://api.example.com", "m2");
+        named.prompt.mode = SystemPromptMode::Custom;
+        named.prompt.text = "named {source}";
+        named.prompt.touched = true;
+        fold.profiles = {legacy, named};
+        OpenAiDeclaredLanguagesFold decl;
+        HWND dlg = eb::CreateOpenAiSettingsDialogForTest(message_parent, cfg, decl, fold, nullptr);
+        TEST_CHECK(dlg != nullptr && !::IsWindowVisible(dlg),
+                   "SP-3b (D): the dialog is created hidden (message-only)");
+        if (dlg != nullptr) {
+            HWND strip_btn = ::GetDlgItem(dlg, eb::kOpenAiPromptStripBtnId);
+            HWND strip_mode = ::GetDlgItem(dlg, eb::kOpenAiPromptStripModeId);
+            TEST_CHECK(strip_btn != nullptr && strip_mode != nullptr,
+                       "SP-3b (D): the runtime strip (button + mode read-out) exists");
+            {
+                // The grown shell fits the strip BELOW the unchanged action
+                // row without clipping (scale-independent: compared against
+                // the template's [설정 삭제] button rect, not raw pixels).
+                RECT btn_rc{};
+                RECT action_rc{};
+                RECT client_rc{};
+                ::GetWindowRect(strip_btn, &btn_rc);
+                ::GetWindowRect(::GetDlgItem(dlg, 108), &action_rc); // IDC_DELETE_BTN
+                ::MapWindowPoints(nullptr, dlg, reinterpret_cast<POINT*>(&btn_rc), 2);
+                ::MapWindowPoints(nullptr, dlg, reinterpret_cast<POINT*>(&action_rc), 2);
+                ::GetClientRect(dlg, &client_rc);
+                TEST_CHECK(btn_rc.top >= action_rc.bottom &&
+                               btn_rc.bottom <= client_rc.bottom,
+                           "SP-3b (D): the strip sits below the unchanged action row and "
+                           "fits the grown shell (no clipping)");
+            }
+            TEST_CHECK(Sp3bCtrlText(dlg, eb::kOpenAiPromptStripModeId) ==
+                           I18n::Get(StringId::SystemPromptModeInherit),
+                       "SP-3b (D): init shows Inherit for the pre-SP-1 identity match");
+            TEST_CHECK(Sp3bCtrlText(dlg, eb::kOpenAiPromptStripBtnId) ==
+                           I18n::Get(StringId::SystemPromptEditorAction),
+                       "SP-3b (D): the strip button carries the localized editor action");
+            TEST_CHECK(Sp3bSavePng(dlg, L"docs/261203_0001_session_bugfix-v01012/"
+                                        L"sp3b-settings-strip-ko.png"),
+                       "SP-3b (F): the settings dialog + strip rendered offscreen");
+
+            // Select: a pick refills the form from that entry's OWN pair.
+            HWND combo = ::GetDlgItem(dlg, 115); // IDC_PROFILE_COMBO
+            ::SendMessageW(combo, CB_SETCURSEL, 1, 0);
+            ::SendMessageW(dlg, WM_COMMAND, MAKEWPARAM(115, CBN_SELCHANGE),
+                           reinterpret_cast<LPARAM>(combo));
+            TEST_CHECK(Sp3bCtrlText(dlg, eb::kOpenAiPromptStripModeId) ==
+                           I18n::Get(StringId::SystemPromptModeCustom),
+                       "SP-3b (D): a profile pick reseeds the read-out (Custom)");
+
+            // The prompt button opens the editor (modeless-hidden in the test
+            // instance; the idempotent create seam returns that same HWND).
+            ::SendMessageW(dlg, WM_COMMAND,
+                           MAKEWPARAM(eb::kOpenAiPromptStripBtnId, BN_CLICKED),
+                           reinterpret_cast<LPARAM>(strip_btn));
+            HWND editor = eb::CreateOpenAiProfilePromptEditorForTest(
+                L"t", SystemPromptScopeState{}, nullptr, nullptr, dlg);
+            TEST_CHECK(editor != nullptr && !::IsWindowVisible(editor),
+                       "SP-3b (D): the editor opens hidden from the strip button");
+            if (editor != nullptr) {
+                TEST_CHECK(::SendMessageW(::GetDlgItem(editor, eb::kIdSpEdit), EM_GETLIMITTEXT,
+                                          0, 0) == 4000,
+                           "SP-3b (D): the native multiline edit enforces 4000 UTF-16 units");
+                TEST_CHECK((::GetWindowLongW(::GetDlgItem(editor, eb::kIdSpEdit), GWL_STYLE) &
+                            ES_MULTILINE) != 0,
+                           "SP-3b (D): native multiline edit (v6 IME/UIA preserved)");
+                TEST_CHECK(Sp3bCtrlText(editor, eb::kIdSpHint) ==
+                                   I18n::Get(StringId::SystemPromptPlaceholderHint) &&
+                               Sp3bCtrlText(editor, eb::kIdSpWarning) ==
+                                   I18n::Get(StringId::SystemPromptPlaintextWarning),
+                           "SP-3b (D): placeholder hint and plaintext warning present");
+                TEST_CHECK(::IsDlgButtonChecked(editor, eb::kIdSpCustom) == BST_CHECKED,
+                           "SP-3b (D): the editor opens on the seeded Custom mode");
+                TEST_CHECK(Sp3bSavePng(editor, L"docs/261203_0001_session_bugfix-v01012/"
+                                                L"sp3b-editor-ko.png"),
+                           "SP-3b (F): the Korean editor rendered offscreen");
+                // Apply: Custom text writes back into the staged form.
+                ::SendMessageW(::GetDlgItem(editor, eb::kIdSpEdit), WM_SETTEXT, 0,
+                               reinterpret_cast<LPARAM>(L"SP3b {source} / {target}"));
+                ::SendMessageW(editor, WM_COMMAND,
+                               MAKEWPARAM(eb::kIdSpOk, BN_CLICKED), 0);
+                Sp3bPump();
+                TEST_CHECK(!::IsWindow(editor),
+                           "SP-3b (D): [확인] applies and closes the editor");
+                TEST_CHECK(Sp3bCtrlText(dlg, eb::kOpenAiPromptStripModeId) ==
+                               I18n::Get(StringId::SystemPromptModeCustom),
+                           "SP-3b (D): the applied mode refreshes the strip read-out");
+            }
+
+            // [저장]: the staged form rides into the upserted entry.
+            ::SendMessageW(dlg, WM_COMMAND,
+                           MAKEWPARAM(116, BN_CLICKED), // IDC_PROFILE_SAVE_BTN
+                           reinterpret_cast<LPARAM>(::GetDlgItem(dlg, 116)));
+        }
+        eb::CloseOpenAiSettingsDialogForTest();
+        TEST_CHECK(fold.edited && fold.profiles.size() == 2,
+                   "SP-3b (D): [저장] stages the library (wholesale hand-out)");
+        TEST_CHECK(fold.profiles[1].prompt.mode == SystemPromptMode::Custom &&
+                       fold.profiles[1].prompt.text == "SP3b {source} / {target}",
+                   "SP-3b (D): the saved entry carries the edited pair");
+        TEST_CHECK(fold.profiles[0].prompt.mode == SystemPromptMode::Inherit,
+                   "SP-3b (D): the untouched entry keeps its Inherit pair");
+
+        // Empty mode + cancel semantics + delete with the confirm seam.
+        cfg = OpenAiConfig{};
+        cfg.base_url = "https://api.example.com";
+        cfg.model = "m2";
+        OpenAiProfilesFold fold2;
+        fold2.profiles = fold.profiles;
+        HWND dlg2 = eb::CreateOpenAiSettingsDialogForTest(message_parent, cfg, decl, fold2, nullptr);
+        if (dlg2 != nullptr) {
+            HWND combo = ::GetDlgItem(dlg2, 115);
+            ::SendMessageW(combo, CB_SETCURSEL, 1, 0);
+            ::SendMessageW(dlg2, WM_COMMAND, MAKEWPARAM(115, CBN_SELCHANGE),
+                           reinterpret_cast<LPARAM>(combo));
+            HWND strip_btn = ::GetDlgItem(dlg2, eb::kOpenAiPromptStripBtnId);
+            ::SendMessageW(dlg2, WM_COMMAND,
+                           MAKEWPARAM(eb::kOpenAiPromptStripBtnId, BN_CLICKED),
+                           reinterpret_cast<LPARAM>(strip_btn));
+            HWND editor = eb::CreateOpenAiProfilePromptEditorForTest(
+                L"t", SystemPromptScopeState{}, nullptr, nullptr, dlg2);
+            TEST_CHECK(editor != nullptr, "SP-3b (D): the editor reopens for the second session");
+            if (editor != nullptr) {
+                // Explicit Empty beats the custom payload.
+                ::SendMessageW(editor, WM_COMMAND, MAKEWPARAM(eb::kIdSpEmpty, BN_CLICKED), 0);
+                TEST_CHECK(::IsDlgButtonChecked(editor, eb::kIdSpEmpty) == BST_CHECKED &&
+                               !::IsWindowEnabled(::GetDlgItem(editor, eb::kIdSpEdit)),
+                           "SP-3b (D): the Empty radio selects and disables the edit");
+                ::SendMessageW(editor, WM_COMMAND, MAKEWPARAM(eb::kIdSpOk, BN_CLICKED), 0);
+                Sp3bPump();
+                TEST_CHECK(Sp3bCtrlText(dlg2, eb::kOpenAiPromptStripModeId) ==
+                               I18n::Get(StringId::SystemPromptModeEmpty),
+                           "SP-3b (D): the Empty state shows on the strip");
+                // Cancel discards: stage a draft, cancel, then save.
+                ::SendMessageW(dlg2, WM_COMMAND,
+                               MAKEWPARAM(eb::kOpenAiPromptStripBtnId, BN_CLICKED),
+                               reinterpret_cast<LPARAM>(strip_btn));
+                editor = eb::CreateOpenAiProfilePromptEditorForTest(
+                    L"t", SystemPromptScopeState{}, nullptr, nullptr, dlg2);
+                if (editor != nullptr) {
+                    ::SendMessageW(editor, WM_COMMAND, MAKEWPARAM(eb::kIdSpCustom, BN_CLICKED), 0);
+                    ::SendMessageW(::GetDlgItem(editor, eb::kIdSpEdit), WM_SETTEXT, 0,
+                                   reinterpret_cast<LPARAM>(L"discarded"));
+                    ::SendMessageW(editor, WM_COMMAND, MAKEWPARAM(eb::kIdSpCancel, BN_CLICKED), 0);
+                    TEST_CHECK(!::IsWindow(editor),
+                               "SP-3b (D): [취소] closes without applying");
+                }
+                TEST_CHECK(Sp3bCtrlText(dlg2, eb::kOpenAiPromptStripModeId) ==
+                               I18n::Get(StringId::SystemPromptModeEmpty),
+                           "SP-3b (D): a cancelled edit leaves the staged mode untouched");
+            }
+            ::SendMessageW(dlg2, WM_COMMAND,
+                           MAKEWPARAM(116, BN_CLICKED), // [저장]
+                           reinterpret_cast<LPARAM>(::GetDlgItem(dlg2, 116)));
+            // [프로필 삭제] through the confirm seam (auto-yes, no visible box).
+            eb::SetOpenAiConfirmFnForTest(&Sp3bAutoYes);
+            HWND combo2 = ::GetDlgItem(dlg2, 115);
+            ::SendMessageW(combo2, CB_SETCURSEL, 0, 0);
+            ::SendMessageW(dlg2, WM_COMMAND, MAKEWPARAM(115, CBN_SELCHANGE),
+                           reinterpret_cast<LPARAM>(combo2));
+            ::SendMessageW(dlg2, WM_COMMAND,
+                           MAKEWPARAM(117, BN_CLICKED), // IDC_PROFILE_DEL_BTN
+                           reinterpret_cast<LPARAM>(::GetDlgItem(dlg2, 117)));
+            eb::SetOpenAiConfirmFnForTest(nullptr);
+        }
+        eb::CloseOpenAiSettingsDialogForTest();
+        TEST_CHECK(fold2.edited && fold2.profiles.size() == 1 &&
+                       fold2.profiles[0].name == "named profile",
+                   "SP-3b (D): [프로필 삭제] drops the selected entry wholesale");
+        TEST_CHECK(fold2.profiles[0].prompt.mode == SystemPromptMode::Empty,
+                   "SP-3b (D): the surviving entry carries the applied Empty pair");
+
+        // ---- the over-cap refusal + truncation notice (standalone editor) --
+        SystemPromptScopeState huge;
+        huge.mode = SystemPromptMode::Custom;
+        huge.text.assign(4200, 'a'); // > 4000 UTF-16 units
+        bool applied = false;
+        SystemPromptScopeState out_state;
+        HWND editor = eb::CreateOpenAiProfilePromptEditorForTest(
+            L"over-cap", huge, &out_state, &applied, message_parent);
+        TEST_CHECK(editor != nullptr && !applied,
+                   "SP-3b (D): an over-cap seed opens without applying");
+        if (editor != nullptr) {
+            TEST_CHECK(Sp3bCtrlText(editor, eb::kIdSpStatus) ==
+                           I18n::Get(StringId::SystemPromptLoadTruncated),
+                       "SP-3b (D): an over-cap seed shows the truncation notice");
+            ::SendMessageW(editor, WM_COMMAND, MAKEWPARAM(eb::kIdSpOk, BN_CLICKED), 0);
+            TEST_CHECK(::IsWindow(editor) && !applied,
+                       "SP-3b (D): the apply gate REFUSES over-cap text (never truncated)");
+            TEST_CHECK(Sp3bCtrlText(editor, eb::kIdSpStatus) ==
+                           I18n::Get(StringId::SystemPromptTooLong),
+                       "SP-3b (D): the refusal names the 4000-character bound");
+            ::SendMessageW(editor, WM_COMMAND, MAKEWPARAM(eb::kIdSpCancel, BN_CLICKED), 0);
+        }
+        eb::CloseOpenAiProfilePromptEditorForTest();
+        TEST_CHECK(!applied && out_state.mode == SystemPromptMode::Inherit,
+                   "SP-3b (D): a refused/over-cap session writes nothing back");
+
+        // ---- (F) English editor render ------------------------------------
+        I18n::SetLocale(UiLocale::English);
+        SystemPromptScopeState en_seed;
+        en_seed.mode = SystemPromptMode::Custom;
+        en_seed.text = "Translate {source} to {target}.";
+        bool en_applied = false;
+        HWND en_editor = eb::CreateOpenAiProfilePromptEditorForTest(
+            L"System prompt — named profile", en_seed, &out_state, &en_applied,
+            message_parent);
+        TEST_CHECK(en_editor != nullptr &&
+                       Sp3bSavePng(en_editor, L"docs/261203_0001_session_bugfix-v01012/"
+                                              L"sp3b-editor-en.png"),
+                   "SP-3b (F): the English editor rendered offscreen");
+        eb::CloseOpenAiProfilePromptEditorForTest();
+
+        if (message_parent != nullptr) {
+            ::DestroyWindow(message_parent);
+        }
+    }
+
+    // ---- (G) SP round3 F3-01/02/03: a loaded Invalid PROFILE prompt --------
+    //
+    // The hub block (system_prompt_ui_tests.inc "SP round2 R2") covers the
+    // Advanced-tab twin; this is the per-profile strip + editor — the surface
+    // where a hand-edited openai_profiles pair is actually edited. The prior
+    // re-review condition named "hub AND profile strip"; the strip half lives
+    // here. Mirrored checks: seed -> strip names the state; editor -> no
+    // radio + disabled edit + named notice; OK preserves Invalid (never the
+    // Inherit fold) and never lifts the save refusal; [저장] never upserts
+    // Inherit; the malformed source bytes survive byte-for-byte; a radio
+    // click is the explicit repair. Hidden windows only (message-only).
+    I18n::SetLocale(UiLocale::Korean);
+    {
+        // A hand-edited profile pair: a PRESENT empty override token is
+        // Invalid (MakeSystemPromptScopeState), never absent-token Inherit.
+        const std::string invalid_json =
+            "{\"openai_profiles\":[{\"name\":\"broken profile\","
+            "\"base_url\":\"https://api.example.com\",\"model\":\"m1\","
+            "\"system_prompt\":\"broken\",\"system_prompt_override\":\"\"}]}";
+        std::error_code file_ec;
+        const auto invalid_path = std::filesystem::temp_directory_path(file_ec) /
+            ("emebala_sp_r3_profile_invalid_" + std::to_string(::GetCurrentProcessId()) +
+             ".json");
+        TEST_CHECK(!file_ec,
+                   "SP round3 F3 (G): temporary Invalid profile fixture path is available");
+        {
+            std::ofstream out(invalid_path, std::ios::binary | std::ios::trunc);
+            out << invalid_json;
+        }
+        AppConfig disk_invalid;
+        TEST_CHECK(disk_invalid.LoadFromFile(invalid_path) &&
+                       disk_invalid.openai_profiles.size() == 1 &&
+                       disk_invalid.openai_profiles[0].prompt.mode == SystemPromptMode::Invalid,
+                   "SP round3 F3 (G): the real loader reads the malformed profile pair as Invalid");
+        TEST_CHECK(disk_invalid.HasInvalidSystemPrompts(),
+                   "SP round3 F3 (G): the malformed profile pair blocks saves");
+
+        // The form seed preserves the refusal state without the raw payload.
+        const SystemPromptScopeState seed =
+            eb::SystemPromptFormFromProfile(disk_invalid.openai_profiles[0]);
+        TEST_CHECK(seed.mode == SystemPromptMode::Invalid && seed.text.empty(),
+                   "SP round3 F3 (G): the profile form seed preserves Invalid without the payload");
+
+        HWND message_parent = ::CreateWindowExW(
+            0, L"Message", nullptr, 0, 0, 0, 0, 0, nullptr, nullptr,
+            ::GetModuleHandleW(nullptr), nullptr);
+
+        // (G1) the strip NAMES the state (F3-02) — never "Inherit".
+        OpenAiConfig cfg;
+        cfg.base_url = "https://api.example.com";
+        cfg.model = "m1";
+        OpenAiProfilesFold fold;
+        fold.profiles = disk_invalid.openai_profiles;
+        OpenAiDeclaredLanguagesFold decl;
+        HWND dlg = eb::CreateOpenAiSettingsDialogForTest(message_parent, cfg, decl, fold, nullptr);
+        TEST_CHECK(dlg != nullptr && !::IsWindowVisible(dlg),
+                   "SP round3 F3 (G1): the settings dialog is created hidden (message-only)");
+        if (dlg != nullptr) {
+            TEST_CHECK(Sp3bCtrlText(dlg, eb::kOpenAiPromptStripModeId) ==
+                               I18n::Get(StringId::SettingsSaveFailed) &&
+                           Sp3bCtrlText(dlg, eb::kOpenAiPromptStripModeId) !=
+                               I18n::Get(StringId::SystemPromptModeInherit),
+                       "SP round3 F3 (G1): the strip names an Invalid seed instead of Inherit");
+            HWND combo = ::GetDlgItem(dlg, 115); // IDC_PROFILE_COMBO
+            ::SendMessageW(combo, CB_SETCURSEL, 0, 0);
+            ::SendMessageW(dlg, WM_COMMAND, MAKEWPARAM(115, CBN_SELCHANGE),
+                           reinterpret_cast<LPARAM>(combo));
+            TEST_CHECK(Sp3bCtrlText(dlg, eb::kOpenAiPromptStripModeId) ==
+                           I18n::Get(StringId::SettingsSaveFailed),
+                       "SP round3 F3 (G1): a profile pick keeps the named Invalid read-out");
+            TEST_CHECK(Sp3bSavePng(dlg, L"docs/261203_0001_session_bugfix-v01012/"
+                                        L"sp-r3-profile-invalid-strip-ko.png"),
+                       "SP round3 F3 (G1): the Invalid strip rendered offscreen");
+        }
+
+        // (G2) the editor: no radio, disabled edit, named notice, OK refuses.
+        bool applied = false;
+        SystemPromptScopeState out_state = seed; // pre-filled so a fold cannot hide
+        HWND editor = eb::CreateOpenAiProfilePromptEditorForTest(
+            L"t", seed, &out_state, &applied, message_parent);
+        TEST_CHECK(editor != nullptr && !::IsWindowVisible(editor),
+                   "SP round3 F3 (G2): the Invalid editor is created hidden (message-only)");
+        if (editor != nullptr) {
+            const WORD radios[] = {eb::kIdSpInherit, eb::kIdSpCustom, eb::kIdSpEmpty,
+                                   eb::kIdSpBuiltin};
+            bool none_checked = true;
+            for (WORD radio : radios) {
+                if (::IsDlgButtonChecked(editor, radio) == BST_CHECKED) none_checked = false;
+            }
+            TEST_CHECK(none_checked && !::IsWindowEnabled(::GetDlgItem(editor, eb::kIdSpEdit)),
+                       "SP round3 F3 (G2): Invalid renders no selected mode and a disabled edit");
+            TEST_CHECK(Sp3bCtrlText(editor, eb::kIdSpStatus) ==
+                           I18n::Get(StringId::SettingsSaveFailed),
+                       "SP round3 F3 (G2): the editor names the save/repair condition");
+            TEST_CHECK(Sp3bSavePng(editor, L"docs/261203_0001_session_bugfix-v01012/"
+                                            L"sp-r3-profile-invalid-editor-ko.png"),
+                       "SP round3 F3 (G2): the Invalid editor rendered offscreen");
+            ::SendMessageW(editor, WM_COMMAND, MAKEWPARAM(eb::kIdSpOk, BN_CLICKED), 0);
+            TEST_CHECK(::IsWindow(editor) && !applied,
+                       "SP round3 F3 (G2): OK REFUSES while Invalid (the dialog stays open)");
+            TEST_CHECK(out_state.mode == SystemPromptMode::Invalid,
+                       "SP round3 F3 (G2): the refused OK preserves Invalid, never Inherit");
+            TEST_CHECK(Sp3bCtrlText(editor, eb::kIdSpStatus) ==
+                               I18n::Get(StringId::SettingsSaveFailed) &&
+                           Sp3bCtrlText(editor, eb::kIdSpStatus) !=
+                               I18n::Get(StringId::SystemPromptSaved),
+                       "SP round3 F3 (G2): the refusal stays named, never the saved caption");
+        }
+
+        // (G3) [저장] upsert keeps the refusal state (never a laundered Inherit).
+        if (dlg != nullptr) {
+            ::SendMessageW(dlg, WM_COMMAND, MAKEWPARAM(116, BN_CLICKED), // IDC_PROFILE_SAVE_BTN
+                           reinterpret_cast<LPARAM>(::GetDlgItem(dlg, 116)));
+        }
+        eb::CloseOpenAiSettingsDialogForTest();
+        TEST_CHECK(fold.edited && fold.profiles.size() == 1 &&
+                           fold.profiles[0].prompt.mode == SystemPromptMode::Invalid,
+                   "SP round3 F3 (G3): [저장] upserts Invalid, never a laundered Inherit");
+
+        // (G4) the real save stays refused and the malformed source bytes are
+        // preserved byte-for-byte (SP1-06's promise, through the profile twin).
+        TEST_CHECK(!disk_invalid.SaveToFile(invalid_path),
+                   "SP round3 F3 (G4): SaveToFile still refuses the malformed profile");
+        {
+            std::ifstream in(invalid_path, std::ios::binary);
+            const std::string preserved((std::istreambuf_iterator<char>(in)),
+                                        std::istreambuf_iterator<char>());
+            in.close();
+            TEST_CHECK(preserved == invalid_json,
+                       "SP round3 F3 (G4): the refused save preserves every source byte");
+        }
+
+        // (G5) explicit repair: a radio click is the user's visible choice.
+        if (editor != nullptr) {
+            ::SendMessageW(editor, WM_COMMAND, MAKEWPARAM(eb::kIdSpInherit, BN_CLICKED), 0);
+            TEST_CHECK(::IsDlgButtonChecked(editor, eb::kIdSpInherit) == BST_CHECKED,
+                       "SP round3 F3 (G5): the Inherit radio is the visible repair");
+            ::SendMessageW(editor, WM_COMMAND, MAKEWPARAM(eb::kIdSpOk, BN_CLICKED), 0);
+            Sp3bPump();
+            TEST_CHECK(!::IsWindow(editor) && applied &&
+                           out_state.mode == SystemPromptMode::Inherit,
+                       "SP round3 F3 (G5): the repaired apply commits exactly once");
+        }
+        eb::CloseOpenAiProfilePromptEditorForTest();
+        if (applied) {
+            OpenAiProfile repaired = disk_invalid.openai_profiles[0];
+            eb::ApplySystemPromptFormToProfile(repaired, out_state);
+            TEST_CHECK(repaired.prompt.mode == SystemPromptMode::Inherit,
+                       "SP round3 F3 (G5): the repaired form rides into the entry");
+            disk_invalid.SetOpenAiProfiles({repaired});
+            TEST_CHECK(!disk_invalid.HasInvalidSystemPrompts() &&
+                           disk_invalid.SaveToFile(invalid_path),
+                       "SP round3 F3 (G5): an explicit repair saves once");
+            AppConfig reloaded;
+            TEST_CHECK(reloaded.LoadFromFile(invalid_path) &&
+                           !reloaded.HasInvalidSystemPrompts() &&
+                           reloaded.openai_profiles.size() == 1 &&
+                           reloaded.openai_profiles[0].prompt.mode == SystemPromptMode::Inherit,
+                       "SP round3 F3 (G5): the repaired file reloads clean");
+        }
+        ::DeleteFileW(invalid_path.c_str());
+        if (message_parent != nullptr) {
+            ::DestroyWindow(message_parent);
+        }
+    }
+    I18n::SetLocale(UiLocale::English);
+
+    if (g_failed_count == failures_before) {
+        std::cout << "[PASS] SP-3b per-profile system prompt staged form passed."
+                  << std::endl;
+    } else {
+        std::cout << "[FAIL] SP-3b per-profile system prompt: "
                   << (g_failed_count - failures_before) << " check(s) failed." << std::endl;
     }
 }

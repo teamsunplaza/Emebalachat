@@ -4,6 +4,11 @@
 #include "gguf_validator.hpp" // 261111_0001 U6: registration-time GGUF header gate
 #include "openai_compatible_client.hpp" // REQ-045 P4-3: OpenAI Compatible config block
 #include "engine_host_bootstrap_client.hpp" // REQ-005 (M6 T6): startup repair bootstrapper
+#include "engine_host_components.hpp" // 261204 SP1-09: deployed orchestrator version probe (components.json)
+// M1-11 / M1R2-08 (261203_0001): the served-builtin repair consent filter —
+// pure leaf filter + serves-gated wrapper (unit-tested in the consumer suite);
+// the KnownBuiltinModelServes probe stays injectable as a bool.
+#include "repair_consent_filter.hpp"
 #include "vulkan_guard.hpp" // P5-F1: driverless-machine Vulkan pre-probe + stub guard
 #include "hook.hpp"
 #include "i18n.hpp"
@@ -144,10 +149,13 @@ std::string ResolveUserModelStem(const std::string& user_model_id) {
 //   2. GetOpenFileNameW (.gguf filter).
 //   3. Copy the file to %LOCALAPPDATA%\Emebala\Common\models\ (bare filename,
 //      "_2"/"_3"… suffix on collision; the SOURCE file is never moved/deleted).
-//   4. Load registry.json, append an origin:"user" ModelEntry (id = the bare
-//      filename stem; "_2" suffix when the id is taken by a DIFFERENT file),
-//      write it back through SerializeRegistry (failures are LOUD — a damaged
-//      or schema-rejected registry is NEVER overwritten).
+//   4. Pre-read registry.json for the PRE-COPY decisions only (reuse scan,
+//      file/id derivation; a damaged/schema-rejected registry is a LOUD
+//      failure and is NEVER overwritten). The WRITE-side decisions — the
+//      reuse re-check, the id re-derivation and the append itself — run
+//      inside the M1-09 (A-4) gated transaction on the FRESH in-gate
+//      document, so a registration that lands between the pre-read and the
+//      write is seen instead of clobbered. Failures are LOUD throughout.
 //   5. Persist config.user_model_id AND switch the active engine to the
 //      user-.gguf state (REQ-046 P4-2, Rev2 §B-2 + Tech Gate 결함-1/결함-2):
 //      engine_type="user_gguf" + the runtime TranslationManager re-pointed at
@@ -257,8 +265,11 @@ void RegisterUserGgufModel(AppConfig& config, TranslationManager& engine) {
         return;
     }
 
-    // (4) Load the existing registry FIRST — a damaged/schema-rejected
-    // document is a LOUD failure and is NEVER overwritten (위임 2c).
+    // (4) Pre-read for the PRE-COPY decisions — reuse scan + (file, id)
+    // derivation. A damaged/schema-rejected document is a LOUD failure and is
+    // NEVER overwritten (위임 2c). The write-side merge re-reads FRESH inside
+    // the gate below (M1-09 A-4), so this snapshot is deliberately NOT what
+    // gets persisted.
     auto reg_result = engine_host_registry::LoadDefaultRegistry();
     if (reg_result.status != engine_host_registry::LoadStatus::Ok &&
         reg_result.status != engine_host_registry::LoadStatus::Missing) {
@@ -271,9 +282,6 @@ void RegisterUserGgufModel(AppConfig& config, TranslationManager& engine) {
         return;
     }
     engine_host_registry::Registry& registry = reg_result.registry;
-    if (reg_result.status == engine_host_registry::LoadStatus::Missing) {
-        registry.schema_version = engine_host_registry::kRegistrySchemaVersion;
-    }
 
     // Re-selecting the SAME model reuses its existing entry (no duplicate
     // id, no second copy). REQ-050 Q2 (real-device finding — duplicate
@@ -349,25 +357,105 @@ void RegisterUserGgufModel(AppConfig& config, TranslationManager& engine) {
         return;
     }
 
-    // Append the origin:"user" entry and write the registry back.
-    // 261128_0001 R1-09 (fix-r1-remaining): the entry is built through the
-    // shared BuildUserGgufModelEntry authority, so this registration path
-    // seeds the balanced default profile exactly like the manager's add
-    // paths (an existing-profile entry can never reach here — this is a
-    // fresh id, and the helper's preservation contract covers the rest).
-    registry.models.push_back(
-        emebalachat::modeldownloader::BuildUserGgufModelEntry(model_id, dest_bare));
-    // M7 A-2 (session 260922_0001): persist through the ATOMIC writer —
-    // registry.json is a family-shared multi-writer file (every Emebala
-    // installer merges bundled entries into it; the manager window rewrites
-    // it). A truncate-in-place ofstream exposed a torn-document window to
-    // concurrent readers, so the write now lands as registry.json.tmp +
-    // same-volume rename (config.cpp SaveToFileLocked precedent). Loud
-    // failure discipline unchanged: SerializeRefused vs IoError surface
-    // their own messages and the previous document is guaranteed intact.
-    const auto write_outcome =
-        engine_host_registry::WriteRegistryAtomically(registry, models_dir);
-    if (write_outcome == engine_host_registry::WriteOutcome::SerializeRefused) {
+    // Append the origin:"user" entry through the M1-09 (A-4) gated
+    // transaction: the fresh read, the stem-reuse re-check, the id
+    // re-derivation and the write all run INSIDE the gate on the fresh
+    // document, so a concurrent registration is seen (reuse/refusal) instead
+    // of silently clobbered — the lost-update window the pre-read snapshot
+    // left open (the multi-GB file copy above stays outside the gate by
+    // design). 261128_0001 R1-09 (fix-r1-remaining): the entry is built
+    // through the shared BuildUserGgufModelEntry authority, so this
+    // registration path seeds the balanced default profile exactly like the
+    // manager's add paths. Loud-failure discipline unchanged: a damaged
+    // fresh document is NEVER overwritten, SerializeRefused vs IoError
+    // surface their own messages and the previous document is intact.
+    enum class RegGateResult { Wrote, Reuse, BundledRefused, Damaged };
+    RegGateResult gate_result = RegGateResult::Wrote;
+    int gate_load_status = static_cast<int>(reg_result.status); // DIAG only
+    std::string gate_matched_id;
+    std::string reuse_file;
+    std::string final_model_id = model_id; // re-derived in-gate on collision
+    const auto merge_outcome = engine_host_registry::UpdateRegistryTransaction(
+        models_dir,
+        [&](engine_host_registry::Registry& fresh,
+            engine_host_registry::LoadStatus status) {
+            using MV = engine_host_registry::MergeVerdict;
+            if (status != engine_host_registry::LoadStatus::Ok &&
+                status != engine_host_registry::LoadStatus::Missing) {
+                gate_result = RegGateResult::Damaged;
+                gate_load_status = static_cast<int>(status);
+                return MV::Abort; // damaged fresh doc: never overwritten
+            }
+            // Stem-reuse scan on the FRESH document: a registration that
+            // landed between the pre-copy snapshot and the gate is a
+            // reuse/refusal, never a duplicate append.
+            for (const auto& m : fresh.models) {
+                if (m.files.empty() || !IsSameUserGgufStem(m.files[0], stem)) {
+                    continue;
+                }
+                gate_matched_id = m.id;
+                if (m.origin == "bundled") {
+                    gate_result = RegGateResult::BundledRefused;
+                } else {
+                    gate_result = RegGateResult::Reuse;
+                    reuse_file = m.files[0];
+                }
+                return MV::Abort;
+            }
+            if (status == engine_host_registry::LoadStatus::Missing) {
+                fresh.schema_version = engine_host_registry::kRegistrySchemaVersion;
+            }
+            // Re-derive the id against the fresh document. The file name is
+            // fixed (already copied); only an id taken by a DIFFERENT file
+            // bumps — the same-file case matched the reuse scan above.
+            final_model_id = model_id;
+            for (int suffix = 2;
+                 fresh.FindModel(final_model_id) != nullptr && suffix <= 1000;
+                 ++suffix) {
+                final_model_id = "user-" + stem + "_" + std::to_string(suffix);
+            }
+            fresh.models.push_back(
+                emebalachat::modeldownloader::BuildUserGgufModelEntry(final_model_id,
+                                                                     dest_bare));
+            return MV::Write;
+        });
+    if (gate_result == RegGateResult::Damaged) {
+        ::MessageBoxW(nullptr,
+                      L"registry.json is damaged or has an unsupported schema. It was NOT modified. Fix or remove it, then retry.",
+                      I18n::Get(StringId::UserGgufRegisteredTitle).c_str(),
+                      MB_OK | MB_ICONERROR);
+        DIAG_F("MAIN/RegisterUserGguf/005: in-gate registry load status=%d; refusing to overwrite\n",
+               gate_load_status);
+        return;
+    }
+    if (gate_result == RegGateResult::BundledRefused) {
+        DIAG_F("MAIN/RegisterUserGguf/006b: bundled entry re-pick refused (id=%s, concurrent registration)\n",
+               gate_matched_id.c_str());
+        ::MessageBoxW(nullptr,
+                      I18n::Get(StringId::UserGgufBundledDuplicateBody).c_str(),
+                      I18n::Get(StringId::UserGgufRegisteredTitle).c_str(),
+                      MB_OK | MB_ICONINFORMATION);
+        return;
+    }
+    if (gate_result == RegGateResult::Reuse) {
+        // The fresh document already owns this model: switch to the existing
+        // entry exactly like the pre-read reuse path. The copy made above is
+        // an extra on-disk copy; it stays in the store like any unregistered
+        // file (the manager's REQ-060 duplicate cleanup owns those).
+        config.SetUserModelId(gate_matched_id);
+        config.SetEngineTypeName("user_gguf");
+        engine.SetEngineType(EngineType::LocalLlama);
+        engine.SetUserModelDisplayStem(GgufFileStem(reuse_file));
+        config.SaveToFile();
+        DIAG_F("MAIN/RegisterUserGguf/006: existing entry reused (id=%s, concurrent registration)\n",
+               gate_matched_id.c_str());
+        ::MessageBoxW(nullptr,
+                      I18n::Get(StringId::UserGgufRegisteredBody).c_str(),
+                      I18n::Get(StringId::UserGgufRegisteredTitle).c_str(),
+                      MB_OK | MB_ICONINFORMATION);
+        return;
+    }
+    if (merge_outcome == engine_host_registry::WriteOutcome::SerializeRefused) {
         ::MessageBoxW(nullptr,
                       L"The registry could not be serialized (a filename was rejected). The model file was copied but NOT registered.",
                       I18n::Get(StringId::UserGgufRegisteredTitle).c_str(),
@@ -375,12 +463,12 @@ void RegisterUserGgufModel(AppConfig& config, TranslationManager& engine) {
         DIAG_F("MAIN/RegisterUserGguf/009: SerializeRegistry refused (non-bare filename)\n");
         return;
     }
-    if (write_outcome != engine_host_registry::WriteOutcome::Ok) {
+    if (merge_outcome != engine_host_registry::WriteOutcome::Ok) {
         ::MessageBoxW(nullptr,
                       L"registry.json could not be written. The model file was copied but NOT registered.",
                       I18n::Get(StringId::UserGgufRegisteredTitle).c_str(),
                       MB_OK | MB_ICONERROR);
-        DIAG_F("MAIN/RegisterUserGguf/010: atomic registry write failed (IoError)\n");
+        DIAG_F("MAIN/RegisterUserGguf/010: gated registry transaction failed (IoError)\n");
         return;
     }
 
@@ -392,7 +480,7 @@ void RegisterUserGgufModel(AppConfig& config, TranslationManager& engine) {
     // so config-only persistence would leave routing on the previous
     // engine). The host applies the new model at its next boot (idle-exit
     // respawn, bounded by the C2 notice text).
-    config.SetUserModelId(model_id);
+    config.SetUserModelId(final_model_id);
     config.SetEngineTypeName("user_gguf");
     engine.SetEngineType(EngineType::LocalLlama);
     // REQ-051 U-2: the display stem rides the switch (the freshly stripped
@@ -400,7 +488,7 @@ void RegisterUserGgufModel(AppConfig& config, TranslationManager& engine) {
     engine.SetUserModelDisplayStem(stem);
     config.SaveToFile();
     DIAG_F("MAIN/RegisterUserGguf/012: registered id=%s file=%s (origin=user)\n",
-           model_id.c_str(), dest_bare.c_str());
+           final_model_id.c_str(), dest_bare.c_str());
     ::MessageBoxW(nullptr,
                   I18n::Get(StringId::UserGgufRegisteredBody).c_str(),
                   I18n::Get(StringId::UserGgufRegisteredTitle).c_str(),
@@ -1940,6 +2028,168 @@ LRESULT CALLBACK ControllerWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
     return ::DefWindowProcW(hwnd, msg, wParam, lParam);
 }
 
+// ---------------------------------------------------------------------------
+// 261203_0001 SP-2 (Option 2 system prompt): the load/apply bridge for the
+// OpenAI request-shape system-prompt selection.
+//
+// The runtime chain is profile -> openai-global -> common -> built-in, but a
+// profile is a PASSIVE record until it is applied (the existing profile
+// contract): the active "openai" block is the profile mirror, so the active
+// profile is the library entry whose storage identity (base_url ASCII
+// case-insensitive, model case-sensitive — PlanOpenAiProfileUpsert) matches
+// the active block. An empty identity never matches, so a cleared/deleted
+// block cannot resurrect a profile's prompt. The resolved {mode,text} rides
+// OpenAiConfig's request-shape fields to the engine snapshot; ChatCompletion
+// renders Custom placeholders per request and omits the system object for
+// Empty. The global/common scopes stay independent of profile save/select/
+// delete — they are AppConfig members, not profile payload.
+// ---------------------------------------------------------------------------
+SystemPromptScopeState ActiveOpenAiProfilePrompt(const AppConfig& config) {
+    if (config.openai.base_url.empty() && config.openai.model.empty()) {
+        return {};
+    }
+    const std::size_t index =
+        PlanOpenAiProfileUpsert(config.openai_profiles, config.openai);
+    if (index < config.openai_profiles.size()) {
+        return config.openai_profiles[index].prompt;
+    }
+    return {};
+}
+
+// ---------------------------------------------------------------------------
+// 261204 SP1-09 (fix-list-sp-round1.md, k3d1/glm security "non-empty custom
+// prompt is silently dropped when connected host predates system_prompt_v1"):
+// the engine client gates the OPTIONAL system member on the peer's
+// "system_prompt_v1" welcome token and DROPS an unsupported prompt, keeping
+// the frozen v1 frame (engine_host_client.cpp stays the sole emission
+// authority — SP-4a/SP-4c contract unchanged). That per-connection gate is
+// not exported, so the user-visible disclosure is keyed on the one
+// deployed-host signal the app CAN read: the orchestrator's recorded version
+// in %LOCALAPPDATA%\Emebala\Common\engine\components.json. system_prompt_v1
+// shipped with the 0.10.12 host, so a strictly older record — or no readable
+// record at all — cannot be confirmed to apply the prompt.
+// ---------------------------------------------------------------------------
+// Numeric dotted-version probe: the installer records ENGINE_BUNDLED_VERSION
+// (AppVersion + ENGINE_REVISION), e.g. "0.10.12.r21". Leading decimal
+// segments compare NUMERICALLY and a non-numeric segment ("r21") ends the
+// parse, so this is deliberately NOT the components rule-A lexicographic
+// compare (which reads "0.10.9" > "0.10.12"). Unparsable input answers false
+// (the "not confirmed" arm of the notice).
+bool EngineVersionAtLeast(std::string_view recorded, int major, int minor,
+                          int patch) {
+    int parts[3] = {0, 0, 0};
+    int count = 0;
+    std::size_t i = 0;
+    while (i < recorded.size() && count < 3) {
+        if (recorded[i] < '0' || recorded[i] > '9') break;
+        long value = 0;
+        while (i < recorded.size() && recorded[i] >= '0' && recorded[i] <= '9') {
+            value = value * 10 + (recorded[i] - '0');
+            if (value > 1000000) value = 1000000; // shape cap; never overflows
+            ++i;
+        }
+        parts[count++] = static_cast<int>(value);
+        if (i < recorded.size() && recorded[i] == '.') {
+            ++i;
+        } else {
+            break;
+        }
+    }
+    if (count == 0) return false;
+    const int want[3] = {major, minor, patch};
+    for (int k = 0; k < 3; ++k) {
+        const int have = (k < count) ? parts[k] : 0;
+        if (have != want[k]) return have > want[k];
+    }
+    return true;
+}
+
+// SP1-09 probe over the deployed orchestrator record. "" when the file/entry/
+// version is absent or unreadable — the "not confirmed" arm (rule A-1
+// direction: missing data never proves capability).
+struct HostPromptCapabilityProbe {
+    std::string recorded;
+    bool supports = false;
+};
+
+HostPromptCapabilityProbe ProbeHostSystemPromptCapability() {
+    HostPromptCapabilityProbe out;
+    const auto loaded = engine_host_components::LoadDefaultComponents();
+    const auto* entry = loaded.file.Find("orchestrator");
+    if (entry != nullptr && entry->has_version) {
+        out.recorded = entry->version;
+        out.supports = EngineVersionAtLeast(out.recorded, 0, 10, 12);
+    }
+    return out;
+}
+
+// SP1-09: the user-visible honest notice (once per session), mirroring the
+// engine's "explicit unavailability notice" posture and the existing tooltip
+// hint seam (RequestModelMissingOfferOrModal's kShowTooltipHint arm). Fired
+// from the system-prompt bridge below (startup load, hub apply/save, reset),
+// so the user is told at CONFIGURE time; the request path keeps serving the
+// frozen no-system bytes exactly as the wire contract requires — it just does
+// not pretend the custom prompt was applied. Only the local/user-GGUF scopes
+// ride the gated system member (OpenAI has its own provider path; Google
+// never receives a prompt), and only engine picks that can serve locally.
+void MaybeWarnLocalSystemPromptUnsupported(const AppConfig& config) {
+    const std::string& engine_type = config.engine_type;
+    if (engine_type != "local" && engine_type != "user_gguf" &&
+        engine_type != "auto") {
+        return;
+    }
+    const SystemPromptScopeState local = ResolveLocalSystemPrompt(
+        config.local_prompt, config.common_system_prompt);
+    const SystemPromptScopeState user_gguf = ResolveLocalSystemPrompt(
+        config.user_gguf_prompt, config.common_system_prompt);
+    const bool custom_nonempty =
+        (local.mode == SystemPromptMode::Custom && !local.text.empty()) ||
+        (user_gguf.mode == SystemPromptMode::Custom && !user_gguf.text.empty());
+    if (!custom_nonempty) return;
+    const HostPromptCapabilityProbe probe = ProbeHostSystemPromptCapability();
+    // Shape only: the recorded version's LENGTH and the verdict, never prompt
+    // content (AGENTS.md §Security).
+    DIAG_F("MAIN/SystemPrompt/090: custom local prompt active; host capability "
+           "probe recorded_len=%zu supports=%d engine_type=%s\n",
+           probe.recorded.size(), probe.supports ? 1 : 0,
+           engine_type.c_str());
+    if (probe.supports) return;
+    static std::atomic<bool> notice_shown{false};
+    if (notice_shown.load(std::memory_order_acquire)) return;
+    // Null only before tooltip creation / after shutdown: the DIAG line above
+    // still records the degradation and the latch stays unarmed, so a later
+    // bridge call (hub save) can still show the card.
+    if (g_pTooltip == nullptr) return;
+    POINT cur;
+    if (!::GetCursorPos(&cur)) {
+        cur = POINT{0, 0};
+    }
+    g_pTooltip->ShowMessageThreadSafe(
+        cur.x, cur.y, I18n::Get(StringId::SystemPromptEditorTitle),
+        I18n::Get(StringId::SystemPromptHostUnsupported));
+    notice_shown.store(true, std::memory_order_release);
+    DIAG_F("MAIN/SystemPrompt/091: legacy/no-capability host notice shown "
+           "(once per session)\n");
+}
+
+void ApplyLocalSystemPromptBridge(AppConfig& config,
+                                  emebalachat::TranslationManager& engine) {
+    engine.SetLocalSystemPrompts(config.common_system_prompt, config.local_prompt,
+                                 config.user_gguf_prompt);
+    // 261204 SP1-09: the disclosure rides the SAME bridge every publish site
+    // already runs (startup load, hub apply/save, reset-to-defaults), so no
+    // call site grows a second step.
+    MaybeWarnLocalSystemPromptUnsupported(config);
+}
+
+void ApplyOpenAiSystemPromptBridge(AppConfig& config) {
+    const SystemPromptScopeState resolved = ResolveOpenAiSystemPrompt(
+        ActiveOpenAiProfilePrompt(config), config.openai_prompt,
+        config.common_system_prompt);
+    config.openai.system_prompt_mode = resolved.mode;
+    config.openai.system_prompt = resolved.text;
+}
+
 } // namespace (anon)
 
 // REQ-051 note: the drag-icon copy retry backoff constant
@@ -1958,6 +2208,7 @@ LRESULT CALLBACK ControllerWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
 // engine-side ComputeFileSha256 — this local CNG implementation is the app-side
 // hash the bootstrapper's injection seam accepts (design §1.3 note). Global
 // namespace: it is called from main(), outside namespace emebalachat.
+
 bool CngSha256Hex(const std::filesystem::path& file, std::string& out_hex) {
     out_hex.clear();
     const HANDLE h = ::CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
@@ -2417,6 +2668,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
     // spawn -> one-click repair -> consent-gated cloud -> feature-unavailable
     // notice (plan §V2-8.6); the engine router owns that policy (plan §5.4).
     engine.SetEngineHostConfig(config.engine_host);
+    // 261203_0001 SP-4c: publish all local prompt scopes as one snapshot. The
+    // manager selects local/user_gguf and renders per request after routing.
+    emebalachat::ApplyLocalSystemPromptBridge(config, engine);
     // REQ-045 P4-3 (design §3b): push the persisted OpenAI Compatible block
     // into the router (same I3 pattern as SetEngineHostConfig above).
     // 261128_0001 (v0.10.11, main-runtime bridge A): the active block's opt-in
@@ -2431,6 +2685,12 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
     // only writers), so no second config authority is created.
     config.openai.send_temperature = config.openai_send_temperature;
     config.openai.temperature = config.openai_temperature;
+    // 261203_0001 SP-2: resolve the system-prompt chain (active profile ->
+    // openai global -> common -> built-in) into the request-shape fields
+    // BEFORE the engine snapshot. The profile library is passive until the
+    // dialog applies it, so an unchanged config with no prompt keys resolves
+    // to Inherit and keeps the legacy request bytes exactly.
+    emebalachat::ApplyOpenAiSystemPromptBridge(config);
     engine.SetOpenAiConfig(config.openai);
     // 261128_0001 (v0.10.11): the merge-only sampling-policy bridge. The local /
     // user-GGUF sampling values have ALWAYS been dead at runtime — the engine
@@ -2596,25 +2856,43 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
                 // Silent background repair (§V2-8.3). The hash seam is wired to
                 // the app's client-side SHA-256 (engine_core ComputeFileSha256,
                 // re-exported via engine.hpp); the unit tests inject a mock.
-                std::thread([missing = check.missing, url]() {
-                    const bs::RepairOutcome outcome =
-                        bs::RepairMissingComponents(missing, url, CngSha256Hex);
-                    if (outcome == bs::RepairOutcome::Repaired) {
-                        DIAG_LOG("ENGINEHOST", "bootstrap/016: repair finished; local source serveable");
-                        return; // no notice — the host spawns on the next request
-                    }
-                    // REQ-045 P4-8 (item 1, design §B): repair failed (offline /
-                    // bad pin / disabled) — surface the "local engine
-                    // unavailable" guidance as a MODAL that stays up until the
-                    // user clicks OK or X. This thread is detached (not the
-                    // GUI thread), so the modal is marshaled through the SEC-ADJ
-                    // value-queue + pure (0,0) wake-up seam (Tech Gate Item 6
-                    // correction — no heap pointer crosses PostMessageW).
-                    emebalachat::RequestEngineUnavailableModal(
-                        emebalachat::g_hControllerWnd,
-                        emebalachat::I18n::Get(emebalachat::StringId::RepairFailedTitle),
-                        emebalachat::I18n::Get(emebalachat::StringId::RepairFailedBody));
-                }).detach();
+                // M1-11 (261203_0001 fix round 1, app repair-consent half):
+                // when a known bundled identity (canonical OR legacy) already
+                // serves, the built-in model is dropped from the repair set so
+                // a declined MT3 upgrade can never be overridden by a silent
+                // 1.9 GB fetch. The consent path (upgrade offer / tray pick)
+                // stays the only way to place a new built-in model then. A
+                // filtered-empty set is NOT a failure — the local source is
+                // serveable on the file that is present.
+                const std::vector<std::string> repair_missing =
+                    emebalachat::repair_consent::RepairMissingExcludingServedBuiltinModel(
+                        check.missing,
+                        emebalachat::repair_consent::KnownBuiltinModelServes());
+                if (repair_missing.empty()) {
+                    DIAG_LOG("ENGINEHOST",
+                             "bootstrap/019: repair set empty after served-builtin filter (count_before=%zu); no silent model fetch",
+                             check.missing.size());
+                } else {
+                    std::thread([missing = repair_missing, url]() {
+                        const bs::RepairOutcome outcome =
+                            bs::RepairMissingComponents(missing, url, CngSha256Hex);
+                        if (outcome == bs::RepairOutcome::Repaired) {
+                            DIAG_LOG("ENGINEHOST", "bootstrap/016: repair finished; local source serveable");
+                            return; // no notice — the host spawns on the next request
+                        }
+                        // REQ-045 P4-8 (item 1, design §B): repair failed (offline /
+                        // bad pin / disabled) — surface the "local engine
+                        // unavailable" guidance as a MODAL that stays up until the
+                        // user clicks OK or X. This thread is detached (not the
+                        // GUI thread), so the modal is marshaled through the SEC-ADJ
+                        // value-queue + pure (0,0) wake-up seam (Tech Gate Item 6
+                        // correction — no heap pointer crosses PostMessageW).
+                        emebalachat::RequestEngineUnavailableModal(
+                            emebalachat::g_hControllerWnd,
+                            emebalachat::I18n::Get(emebalachat::StringId::RepairFailedTitle),
+                            emebalachat::I18n::Get(emebalachat::StringId::RepairFailedBody));
+                    }).detach();
+                }
             } else {
                 // No repair URL compiled in (design §9 R-3b: the shipped
                 // default) — "repair unavailable" is the honest answer, but
@@ -3596,6 +3874,10 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
         if (profiles && profiles->edited) {
             config.SetOpenAiProfiles(std::move(profiles->profiles));
         }
+        // 261203_0001 SP-2: the staged library is now the live library, so
+        // the just-saved/selected profile's pair (if it carries one) wins the
+        // chain before the engine snapshot. Global/common are untouched.
+        emebalachat::ApplyOpenAiSystemPromptBridge(config);
         engine.SetOpenAiConfig(config.openai);
         engine.SetEngineType(emebalachat::EngineType::OpenAi);
         // REQ-051 U-2: leaving the user-model route clears its display stem.
@@ -3657,6 +3939,11 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
         // same locked verbs, before the save below.
         config.SetOpenAiSendTemperature(edited.send_temperature);
         config.SetOpenAiTemperature(edited.temperature);
+        // 261203_0001 SP-2: the retired profile's pair must not linger on the
+        // request. Re-resolve against the PRUNED library (empty identity ->
+        // no profile) so global/common keep applying and the deleted profile
+        // contributes nothing.
+        emebalachat::ApplyOpenAiSystemPromptBridge(config);
         engine.SetOpenAiConfig(config.openai);
         config.SaveToFile();
         refresh_tray();
@@ -3844,6 +4131,21 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
         config.SetUiLanguage("auto");                                    // G-1, I4 locked
         config.SetUiTheme("fluent");
         emebalachat::ui::SetActiveTheme(config.ui_theme);
+        // 261203_0001 SP1-02: reset clears every prompt scope through its
+        // locked verb before the one atomic save. Profile prompts live in the
+        // profile library, so clear each entry before replacing that library.
+        std::vector<emebalachat::OpenAiProfile> reset_profiles = config.openai_profiles;
+        for (auto& profile : reset_profiles) {
+            profile.prompt = emebalachat::SystemPromptScopeState{};
+        }
+        config.SetOpenAiProfiles(std::move(reset_profiles));
+        config.SetCommonSystemPrompt(emebalachat::SystemPromptScopeState{});
+        config.SetOpenAiSystemPrompt(emebalachat::SystemPromptScopeState{});
+        config.SetLocalSystemPrompt(emebalachat::SystemPromptScopeState{});
+        config.SetUserGgufSystemPrompt(emebalachat::SystemPromptScopeState{});
+        emebalachat::ApplyLocalSystemPromptBridge(config, engine);
+        emebalachat::ApplyOpenAiSystemPromptBridge(config);
+        engine.SetOpenAiConfig(config.openai);
         config.SaveToFile();                                             // (1) atomic swap
         const auto snap = config.GetSnapshot();
         // fix-list-round15 R15-21 (F-3b): the reset pair echo can carry
@@ -6766,6 +7068,10 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
             engine.SetSamplingParams(extra.temperature, extra.top_p, extra.top_k,
                                      extra.repetition_penalty);
             engine.SetCloudFallbackEnabled(extra.cloud_fallback_enabled);
+            // 261203_0001 SP-4c: the dedicated editor commits its scopes through
+            // AppConfig locked verbs before this callback returns. Publish the
+            // current trio so common/local/user_gguf changes apply in-session.
+            emebalachat::ApplyLocalSystemPromptBridge(config, engine);
             // 261128_0001 (v0.10.11): the sampling values were dead at runtime
             // even after SetSamplingParams — the engine host serves per-client
             // sampling from the family-shared engine_client_policy.json, and
@@ -6957,6 +7263,24 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
             if (!config.back_translation_enabled.load(std::memory_order_relaxed)) {
                 tooltip.DismissThreadSafe();
             }
+            // 261203_0001 SP-4c: the dedicated prompt editor shares the hub's
+            // persist callback, so publish its saved scopes here as well as on
+            // the ordinary hub apply path.
+            emebalachat::ApplyLocalSystemPromptBridge(config, engine);
+        },
+        /*save_config=*/
+        [&config, &engine](emebalachat::AppConfig& cfg) {
+            const bool saved = cfg.SaveToFile();
+            if (saved) {
+                // 261203_0001 SP1-01: the hub owns the one persist site for
+                // both its ordinary apply and the dedicated prompt editor.
+                // Re-resolve every OpenAI scope (including Empty/Builtin),
+                // then publish the request snapshot after the successful save.
+                emebalachat::ApplyLocalSystemPromptBridge(cfg, engine);
+                emebalachat::ApplyOpenAiSystemPromptBridge(cfg);
+                engine.SetOpenAiConfig(cfg.openai);
+            }
+            return saved;
         },
     });
 

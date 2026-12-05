@@ -268,29 +268,35 @@ void SyncManagerActionButtons(HWND dlg, ManagerDialogState* st) {
 
 // REQ-048 R2-D: registry persistence with the RegisterUserGgufModel loud-
 // failure discipline — SerializeRegistry's bare-filename refusal and every IO
-// error surface a MessageBox + DIAG line and leave disk untouched. Returns
-// true only when the document landed complete.
+// error surface a MessageBox + DIAG line and leave disk untouched.
 //
-// M7 A-2 (session 260922_0001): the persistence itself moved to
-// engine_host_registry::WriteRegistryAtomically (registry.json.tmp + same-
-// volume rename). The manager dialog rewrites the WHOLE document on every
-// rename/delete/add, and registry.json is a family-shared multi-writer file —
-// a truncate-in-place write exposed a torn-document window to any reader
-// (the host, the worker, another app's installer merge). Loud-failure
-// discipline and the per-branch MessageBox texts are unchanged: refusal vs
-// LOCALAPPDATA-missing vs IoError still surface distinctly, and on IoError
-// the previous document is guaranteed intact.
-bool WriteRegistryLoud(HWND owner, const engine_host_registry::Registry& registry) {
-    const std::wstring title = I18n::Get(StringId::GgufManagerTitle);
-    const std::filesystem::path models_dir = engine_host_registry::DefaultModelsDir();
-    if (models_dir.empty()) {
+// M1-09 A-5 (session 261203_0001): the persistence itself moved to
+// engine_host_registry::UpdateRegistryTransaction. Every caller now passes a
+// MERGE callback that mutates the FRESH in-gate document (never the dialog's
+// in-memory snapshot), so a concurrent registration/edit is seen instead of
+// clobbered; the dialog's copy is refreshed from the persisted document only
+// after the write lands (state == disk stays the invariant). The pre-existing
+// loud-failure surface is preserved byte-identically by the two helpers
+// below: the LOCALAPPDATA-missing box (DIAG 002) and the
+// SerializeRefused-vs-IoError boxes (DIAG 001/003).
+bool ManagerRegistryDirLoud(HWND owner, std::filesystem::path* out_dir) {
+    *out_dir = engine_host_registry::DefaultModelsDir();
+    if (out_dir->empty()) {
         ::MessageBoxW(owner, I18n::Get(StringId::GgufManagerErrNoLocalappdata).c_str(),
-                      title.c_str(), MB_OK | MB_ICONERROR);
+                      I18n::Get(StringId::GgufManagerTitle).c_str(), MB_OK | MB_ICONERROR);
         DIAG_F("UI/GgufManager/002: LOCALAPPDATA missing; registry not written\n");
         return false;
     }
-    const auto outcome =
-        engine_host_registry::WriteRegistryAtomically(registry, models_dir);
+    return true;
+}
+
+// The SerializeRefused / IoError branches of the old WriteRegistryLoud,
+// unchanged (message strings, titles and DIAG codes 001/003 byte-identical).
+// Returns true only when the outcome is Ok — i.e. the document landed
+// complete (IoError here also covers a gate that stayed busy past the
+// 3,000 ms budget, fail closed with the bytes untouched).
+bool ReportRegistryWriteFailure(HWND owner, engine_host_registry::WriteOutcome outcome) {
+    const std::wstring title = I18n::Get(StringId::GgufManagerTitle);
     if (outcome == engine_host_registry::WriteOutcome::SerializeRefused) {
         ::MessageBoxW(owner, I18n::Get(StringId::GgufManagerErrSerialize).c_str(),
                       title.c_str(), MB_OK | MB_ICONERROR);
@@ -304,6 +310,27 @@ bool WriteRegistryLoud(HWND owner, const engine_host_registry::Registry& registr
         return false;
     }
     return true;
+}
+
+// M1-09 A-5: the in-gate reuse/bundled scan shared by both HF add paths. The
+// decision comes from the FRESH document the transaction hands the callback
+// (never the caller's snapshot), so a registration that landed concurrently
+// is a reuse/refusal, never a duplicate append. `filename` is the bare store
+// name the URL/download names. Returns the matching entry (bundled or user)
+// or nullptr; the caller branches on entry->origin after the gate releases.
+const engine_host_registry::ModelEntry* HfScanFreshForFile(
+    const engine_host_registry::Registry& fresh, const std::string& filename) {
+    for (const auto& m : fresh.models) {
+        // V10F (261122_0002 P3-C4, G3-1): the reuse compare folds ASCII case
+        // like the cleanup guard (IsRegisteredModelFile) does — the store is
+        // a Windows volume, so a registered "Model.gguf" IS the file the
+        // URL's "model.gguf" names.
+        if (m.files.empty() || !ManagerFileNameMatches(m.files[0], filename)) {
+            continue;
+        }
+        return &m;
+    }
+    return nullptr;
 }
 
 // 261111_0001 U6 (v0.10.7, R1 P1-4): the registration-time GGUF gate. Runs
@@ -886,18 +913,66 @@ bool RunRenameFlow(HWND dlg, ManagerDialogState* st, const std::string& old_id,
                    old_id.c_str(), new_id.size(), static_cast<int>(verr));
             continue;
         }
-        // Mutate a COPY so an in-memory rename can never diverge from a
-        // failed/partial disk write (state == disk stays the invariant).
-        engine_host_registry::Registry candidate = st->registry;
-        if (!RenameUserModelEntry(candidate, old_id, new_id)) {
+        // M1-09 A-5: mutate the FRESH in-gate document (never a snapshot
+        // copy), so a concurrent edit is seen instead of clobbered. The
+        // dialog's in-memory copy is refreshed from the persisted document
+        // only after the write lands (state == disk stays the invariant).
+        // A damaged fresh document, an id taken concurrently, or a source
+        // entry deleted concurrently all Abort with the disk untouched.
+        std::filesystem::path models_dir;
+        if (!ManagerRegistryDirLoud(dlg, &models_dir)) {
+            return false;
+        }
+        enum class RenameGate { Wrote, IdTaken, EntryMissing, Damaged };
+        RenameGate gate = RenameGate::Wrote;
+        engine_host_registry::Registry persisted;
+        const auto outcome = engine_host_registry::UpdateRegistryTransaction(
+            models_dir,
+            [&](engine_host_registry::Registry& fresh,
+                engine_host_registry::LoadStatus status) {
+                using MV = engine_host_registry::MergeVerdict;
+                if (status != engine_host_registry::LoadStatus::Ok &&
+                    status != engine_host_registry::LoadStatus::Missing) {
+                    gate = RenameGate::Damaged;
+                    return MV::Abort; // damaged fresh doc: never overwritten
+                }
+                if (fresh.FindModel(new_id) != nullptr) {
+                    gate = RenameGate::IdTaken; // taken after the UI-copy check
+                    return MV::Abort;
+                }
+                if (!RenameUserModelEntry(fresh, old_id, new_id)) {
+                    gate = RenameGate::EntryMissing;
+                    return MV::Abort;
+                }
+                persisted = fresh;
+                return MV::Write;
+            });
+        if (gate == RenameGate::Damaged) {
+            ::MessageBoxW(dlg, I18n::Get(StringId::GgufManagerErrRegistryDamaged).c_str(),
+                          title.c_str(), MB_OK | MB_ICONERROR);
+            DIAG_F("UI/GgufManager/015: rename refused (damaged registry, disk untouched)\n");
+            return false;
+        }
+        if (gate == RenameGate::IdTaken) {
+            // Same surface as the up-front validation; re-prompt so the user
+            // can pick another id (the loop re-opens with this input).
+            ::MessageBoxW(dlg, I18n::Get(StringId::GgufManagerRenameInvalid).c_str(),
+                          title.c_str(), MB_OK | MB_ICONWARNING);
+            DIAG_F("UI/GgufManager/016: rename rejected (id taken concurrently new=%s len=%zu)\n",
+                   new_id.c_str(), new_id.size());
+            continue;
+        }
+        if (gate == RenameGate::EntryMissing) {
+            // Concurrent delete: the UI copy still shows the row, but the
+            // disk document no longer owns it; nothing is persisted.
             DIAG_F("UI/GgufManager/007: rename lost the source entry (id=%s)\n",
                    old_id.c_str());
             return false;
         }
-        if (!WriteRegistryLoud(dlg, candidate)) {
+        if (!ReportRegistryWriteFailure(dlg, outcome)) {
             return false;
         }
-        st->registry = std::move(candidate);
+        st->registry = std::move(persisted);
         // REQ-048 R2-D: keep config's engine binding intact across renames.
         if (st->config->user_model_id == old_id) {
             st->config->SetUserModelId(new_id);
@@ -1428,48 +1503,61 @@ HfPreFlightResult HfPreFlight(HWND dlg, HfAddDialogState* st,
                ec.value());
         return HfPreFlightResult::Refused;
     }
-    auto res = engine_host_registry::LoadDefaultRegistry();
-    if (res.status != engine_host_registry::LoadStatus::Ok &&
-        res.status != engine_host_registry::LoadStatus::Missing) {
+    // M1-09 A-5: the registry scan runs in a gated transaction on the FRESH
+    // document (a registration that landed since the dialog opened is seen,
+    // never duplicated). Phase 1 is scan-only; the orphan append is phase 2
+    // AFTER the file's GGUF validation — the validation shows a MessageBox,
+    // and no UI may run inside the gate.
+    enum class PfScan { Proceed, Reuse, BundledRefused, Damaged };
+    PfScan scan = PfScan::Proceed;
+    int scan_status = 0;
+    std::string scan_id, scan_file;
+    engine_host_registry::UpdateRegistryTransaction(
+        models_dir,
+        [&](engine_host_registry::Registry& fresh,
+            engine_host_registry::LoadStatus status) {
+            scan_status = static_cast<int>(status);
+            if (status != engine_host_registry::LoadStatus::Ok &&
+                status != engine_host_registry::LoadStatus::Missing) {
+                scan = PfScan::Damaged;
+                return engine_host_registry::MergeVerdict::Abort;
+            }
+            if (const auto* m = HfScanFreshForFile(fresh, filename)) {
+                scan_id = m->id;
+                scan_file = m->files[0];
+                scan = (m->origin == "bundled") ? PfScan::BundledRefused
+                                                : PfScan::Reuse;
+            }
+            return engine_host_registry::MergeVerdict::Abort; // scan-only
+        });
+    if (scan == PfScan::Damaged) {
         ::MessageBoxW(dlg, I18n::Get(StringId::GgufManagerErrRegistryDamaged).c_str(),
                       title.c_str(), MB_OK | MB_ICONERROR);
         DIAG_F("UI/HfAdd/009: registry load status=%d; refusing to download\n",
-               static_cast<int>(res.status));
+               scan_status);
         return HfPreFlightResult::Refused;
     }
-    if (res.status == engine_host_registry::LoadStatus::Missing) {
-        res.registry.schema_version = engine_host_registry::kRegistrySchemaVersion;
+    if (scan == PfScan::BundledRefused) {
+        // REQ-047 D2 guard, HF edition: the URL names the built-in model.
+        ::MessageBoxW(dlg, I18n::Get(StringId::UserGgufBundledDuplicateBody).c_str(),
+                      title.c_str(), MB_OK | MB_ICONINFORMATION);
+        DIAG_F("UI/HfAdd/010: URL filename matches the bundled model; refused (id=%s)\n",
+               scan_id.c_str());
+        return HfPreFlightResult::Refused;
     }
-    for (const auto& m : res.registry.models) {
-        // V10F (261122_0002 P3-C4, G3-1): the reuse compare folds ASCII case
-        // like the cleanup guard (IsRegisteredModelFile) does — the store is a
-        // Windows volume, so a registered "Model.gguf" IS the file the URL's
-        // "model.gguf" names. The pre-fix operator!= re-downloaded the same
-        // multi-GB file under a second spelling (and, on the post-download
-        // path, refused a completed download as a collision).
-        if (m.files.empty() || !ManagerFileNameMatches(m.files[0], filename)) {
-            continue;
-        }
-        if (m.origin == "bundled") {
-            // REQ-047 D2 guard, HF edition: the URL names the built-in model.
-            ::MessageBoxW(dlg, I18n::Get(StringId::UserGgufBundledDuplicateBody).c_str(),
-                          title.c_str(), MB_OK | MB_ICONINFORMATION);
-            DIAG_F("UI/HfAdd/010: URL filename matches the bundled model; refused (id=%s)\n",
-                   m.id.c_str());
-            return HfPreFlightResult::Refused;
-        }
+    if (scan == PfScan::Reuse) {
         // Already registered -> switch the engine binding to the existing
         // entry and report the reuse (no download, no duplicate entry).
-        st->config->SetUserModelId(m.id);
+        st->config->SetUserModelId(scan_id);
         st->config->SetEngineTypeName("user_gguf");
         st->engine->SetEngineType(EngineType::LocalLlama);
         // REQ-051 U-2: the engine name flips to the reused model's stem.
-        st->engine->SetUserModelDisplayStem(ManagerModelStem(m.files[0]));
+        st->engine->SetUserModelDisplayStem(ManagerModelStem(scan_file));
         st->config->SaveToFile();
         ::MessageBoxW(dlg, I18n::Get(StringId::UserGgufRegisteredBody).c_str(),
                       title.c_str(), MB_OK | MB_ICONINFORMATION);
         DIAG_F("UI/HfAdd/011: URL model already registered; reusing id=%s\n",
-               m.id.c_str());
+               scan_id.c_str());
         st->registered = true;
         return HfPreFlightResult::Handled;
     }
@@ -1481,45 +1569,102 @@ HfPreFlightResult HfPreFlight(HWND dlg, HfAddDialogState* st,
     // (same id policy via HfDeriveFreshIdentity, same loud registry write,
     // same engine switch) and report an honest done status; the download
     // never starts.
-    if (std::filesystem::exists(models_dir / ToUtf16(filename), ec)) {
-        // 261111_0001 U6 (v0.10.7, R1 P1-4): the orphan file is registered
-        // verbatim — validate its GGUF header BEFORE the registry write so
-        // a truncated/corrupt copy is rejected at registration, not at the
-        // first translate.
-        if (RejectInvalidGguf(dlg, models_dir / ToUtf16(filename))) {
-            return HfPreFlightResult::Refused;
-        }
-        const HfFreshIdentity ident = HfDeriveFreshIdentity(res.registry, filename);
-        // 261128_0001 R1-09 (fix-r1-remaining): shared entry authority —
-        // the balanced default profile seed rides every app-added user GGUF.
-        res.registry.models.push_back(
-            emebalachat::modeldownloader::BuildUserGgufModelEntry(ident.model_id,
-                                                                 filename));
-        if (!WriteRegistryLoud(dlg, res.registry)) {
-            return HfPreFlightResult::Refused; // the guard already surfaced why
-        }
-        st->config->SetUserModelId(ident.model_id);
+    if (!std::filesystem::exists(models_dir / ToUtf16(filename), ec)) {
+        return HfPreFlightResult::Proceed;
+    }
+    // 261111_0001 U6 (v0.10.7, R1 P1-4): the orphan file is registered
+    // verbatim — validate its GGUF header BEFORE the registry write so
+    // a truncated/corrupt copy is rejected at registration, not at the
+    // first translate. UI stays outside the gate (phase 1 released it).
+    if (RejectInvalidGguf(dlg, models_dir / ToUtf16(filename))) {
+        return HfPreFlightResult::Refused;
+    }
+    // Phase 2: append the entry in a second gated transaction on the fresh
+    // document (the scan is re-run inside — a registration racing between
+    // the two phases degrades to the same reuse/refusal surface as phase 1).
+    std::string registered_id, registered_stem;
+    const auto outcome = engine_host_registry::UpdateRegistryTransaction(
+        models_dir,
+        [&](engine_host_registry::Registry& fresh,
+            engine_host_registry::LoadStatus status) {
+            using MV = engine_host_registry::MergeVerdict;
+            scan_status = static_cast<int>(status);
+            if (status != engine_host_registry::LoadStatus::Ok &&
+                status != engine_host_registry::LoadStatus::Missing) {
+                scan = PfScan::Damaged;
+                return MV::Abort; // damaged fresh doc: never overwritten
+            }
+            if (const auto* m = HfScanFreshForFile(fresh, filename)) {
+                scan_id = m->id;
+                scan_file = m->files[0];
+                scan = (m->origin == "bundled") ? PfScan::BundledRefused
+                                                : PfScan::Reuse;
+                return MV::Abort;
+            }
+            if (status == engine_host_registry::LoadStatus::Missing) {
+                fresh.schema_version = engine_host_registry::kRegistrySchemaVersion;
+            }
+            const HfFreshIdentity ident = HfDeriveFreshIdentity(fresh, filename);
+            registered_id = ident.model_id;
+            registered_stem = ident.stem;
+            // 261128_0001 R1-09 (fix-r1-remaining): shared entry authority —
+            // the balanced default profile seed rides every app-added user GGUF.
+            fresh.models.push_back(
+                emebalachat::modeldownloader::BuildUserGgufModelEntry(ident.model_id,
+                                                                     filename));
+            return MV::Write;
+        });
+    if (scan == PfScan::Damaged) {
+        ::MessageBoxW(dlg, I18n::Get(StringId::GgufManagerErrRegistryDamaged).c_str(),
+                      title.c_str(), MB_OK | MB_ICONERROR);
+        DIAG_F("UI/HfAdd/009: registry load status=%d; refusing to register orphan\n",
+               scan_status);
+        return HfPreFlightResult::Refused;
+    }
+    if (scan == PfScan::BundledRefused) {
+        ::MessageBoxW(dlg, I18n::Get(StringId::UserGgufBundledDuplicateBody).c_str(),
+                      title.c_str(), MB_OK | MB_ICONINFORMATION);
+        DIAG_F("UI/HfAdd/010: URL filename matches the bundled model; refused (id=%s, raced registration)\n",
+               scan_id.c_str());
+        return HfPreFlightResult::Refused;
+    }
+    if (scan == PfScan::Reuse) {
+        st->config->SetUserModelId(scan_id);
         st->config->SetEngineTypeName("user_gguf");
         st->engine->SetEngineType(EngineType::LocalLlama);
-        // REQ-051 U-2: the engine name flips to the freshly derived stem.
-        st->engine->SetUserModelDisplayStem(ident.stem);
+        st->engine->SetUserModelDisplayStem(ManagerModelStem(scan_file));
         st->config->SaveToFile();
-        if (HWND s = ::GetDlgItem(dlg, IDC_HF_STATUS)) {
-            ::SetWindowTextW(s, I18n::Get(StringId::HfDone).c_str());
-        }
-        DIAG_F("UI/HfAdd/021: orphan file registered id=%s file=%s (origin=user)\n",
-               ident.model_id.c_str(), filename.c_str());
+        ::MessageBoxW(dlg, I18n::Get(StringId::UserGgufRegisteredBody).c_str(),
+                      title.c_str(), MB_OK | MB_ICONINFORMATION);
+        DIAG_F("UI/HfAdd/011: URL model already registered; reusing id=%s (raced registration)\n",
+               scan_id.c_str());
         st->registered = true;
         return HfPreFlightResult::Handled;
     }
-    return HfPreFlightResult::Proceed;
+    if (!ReportRegistryWriteFailure(dlg, outcome)) {
+        return HfPreFlightResult::Refused; // the guard already surfaced why
+    }
+    st->config->SetUserModelId(registered_id);
+    st->config->SetEngineTypeName("user_gguf");
+    st->engine->SetEngineType(EngineType::LocalLlama);
+    // REQ-051 U-2: the engine name flips to the freshly derived stem.
+    st->engine->SetUserModelDisplayStem(registered_stem);
+    st->config->SaveToFile();
+    if (HWND s = ::GetDlgItem(dlg, IDC_HF_STATUS)) {
+        ::SetWindowTextW(s, I18n::Get(StringId::HfDone).c_str());
+    }
+    DIAG_F("UI/HfAdd/021: orphan file registered id=%s file=%s (origin=user)\n",
+           registered_id.c_str(), filename.c_str());
+    st->registered = true;
+    return HfPreFlightResult::Handled;
 }
 
 // REQ-050: post-download registration, ALWAYS on the GUI thread (called from
 // the kHfMsgDone handler after the worker joined). Re-runs the reuse/bundle
 // checks (the download took minutes — the registry may have changed), moves
 // the temp to the final bare filename (refusing any collision), appends the
-// origin:"user" entry and persists through WriteRegistryLoud, then switches
+// origin:"user" entry and persists through the M1-09 (A-5) gated transaction,
+// then switches
 // config.user_model_id + engine_type + the runtime engine exactly like the
 // file-picker pipeline (RegisterUserGgufModel §5).
 bool HfRegisterDownloaded(HWND dlg, HfAddDialogState* st) {
@@ -1545,44 +1690,62 @@ bool HfRegisterDownloaded(HWND dlg, HfAddDialogState* st) {
         discard_tmp();
         return false;
     }
-    auto res = engine_host_registry::LoadDefaultRegistry();
-    if (res.status != engine_host_registry::LoadStatus::Ok &&
-        res.status != engine_host_registry::LoadStatus::Missing) {
+    // M1-09 A-5: the reuse/bundled scan and the append run in gated
+    // transactions on the FRESH document. Phase 1 scans the document as it
+    // stands BEFORE the temp->final move (on a reuse/bundled match the temp
+    // is discarded exactly like before); phase 2 re-reads fresh AFTER the
+    // move and appends, so a registration racing the move is a reuse, never
+    // a duplicate.
+    enum class RdScan { Proceed, Reuse, BundledRefused, Damaged };
+    RdScan scan = RdScan::Proceed;
+    int scan_status = 0;
+    std::string scan_id, scan_file;
+    engine_host_registry::UpdateRegistryTransaction(
+        models_dir,
+        [&](engine_host_registry::Registry& fresh,
+            engine_host_registry::LoadStatus status) {
+            scan_status = static_cast<int>(status);
+            if (status != engine_host_registry::LoadStatus::Ok &&
+                status != engine_host_registry::LoadStatus::Missing) {
+                scan = RdScan::Damaged;
+                return engine_host_registry::MergeVerdict::Abort;
+            }
+            if (const auto* m = HfScanFreshForFile(fresh, st->worker_filename)) {
+                scan_id = m->id;
+                scan_file = m->files[0];
+                scan = (m->origin == "bundled") ? RdScan::BundledRefused
+                                                : RdScan::Reuse;
+            }
+            return engine_host_registry::MergeVerdict::Abort; // scan-only
+        });
+    if (scan == RdScan::Damaged) {
         ::MessageBoxW(dlg, I18n::Get(StringId::GgufManagerErrRegistryDamaged).c_str(),
                       title.c_str(), MB_OK | MB_ICONERROR);
         DIAG_F("UI/HfAdd/013: registry load status=%d after download; registration refused\n",
-               static_cast<int>(res.status));
+               scan_status);
         discard_tmp();
         return false;
     }
-    if (res.status == engine_host_registry::LoadStatus::Missing) {
-        res.registry.schema_version = engine_host_registry::kRegistrySchemaVersion;
-    }
-    for (const auto& m : res.registry.models) {
-        // V10F (261122_0002 P3-C4, G3-1): same case-folding reuse compare as the
-        // pre-flight; a download that completed for a differently-cased spelling
-        // of an already-registered file is a REUSE, not a collision.
-        if (m.files.empty() || !ManagerFileNameMatches(m.files[0], st->worker_filename)) {
-            continue;
-        }
+    if (scan == RdScan::BundledRefused) {
         discard_tmp(); // the bytes are already on disk under this entry
-        if (m.origin == "bundled") {
-            ::MessageBoxW(dlg, I18n::Get(StringId::UserGgufBundledDuplicateBody).c_str(),
-                          title.c_str(), MB_OK | MB_ICONINFORMATION);
-            DIAG_F("UI/HfAdd/014: downloaded file matches a bundled entry; refused (id=%s)\n",
-                   m.id.c_str());
-            return false;
-        }
-        st->config->SetUserModelId(m.id);
+        ::MessageBoxW(dlg, I18n::Get(StringId::UserGgufBundledDuplicateBody).c_str(),
+                      title.c_str(), MB_OK | MB_ICONINFORMATION);
+        DIAG_F("UI/HfAdd/014: downloaded file matches a bundled entry; refused (id=%s)\n",
+               scan_id.c_str());
+        return false;
+    }
+    if (scan == RdScan::Reuse) {
+        discard_tmp(); // the bytes are already on disk under this entry
+        st->config->SetUserModelId(scan_id);
         st->config->SetEngineTypeName("user_gguf");
         st->engine->SetEngineType(EngineType::LocalLlama);
         // REQ-051 U-2: the engine name flips to the reused model's stem.
-        st->engine->SetUserModelDisplayStem(ManagerModelStem(m.files[0]));
+        st->engine->SetUserModelDisplayStem(ManagerModelStem(scan_file));
         st->config->SaveToFile();
         ::MessageBoxW(dlg, I18n::Get(StringId::UserGgufRegisteredBody).c_str(),
                       title.c_str(), MB_OK | MB_ICONINFORMATION);
         DIAG_F("UI/HfAdd/015: downloaded model already registered; reusing id=%s\n",
-               m.id.c_str());
+               scan_id.c_str());
         st->registered = true;
         return true;
     }
@@ -1608,28 +1771,85 @@ bool HfRegisterDownloaded(HWND dlg, HfAddDialogState* st) {
         discard_tmp();
         return false;
     }
-    // Fresh registration — the file-picker pipeline's id policy via the
-    // shared helper: user-<stem>, "_2"/"_3"… suffixes on id collision (the
-    // filename itself is fixed).
-    const HfFreshIdentity ident = HfDeriveFreshIdentity(res.registry, st->worker_filename);
-    // 261128_0001 R1-09 (fix-r1-remaining): shared entry authority — the
-    // balanced default profile seed rides every app-added user GGUF.
-    res.registry.models.push_back(
-        emebalachat::modeldownloader::BuildUserGgufModelEntry(ident.model_id,
-                                                             st->worker_filename));
-    if (!WriteRegistryLoud(dlg, res.registry)) {
+    // Phase 2: fresh registration — the file-picker pipeline's id policy via
+    // the shared helper (user-<stem>, "_2"/"_3"… suffixes on id collision),
+    // derived against the FRESH post-move document.
+    std::string registered_id, registered_stem;
+    const auto outcome = engine_host_registry::UpdateRegistryTransaction(
+        models_dir,
+        [&](engine_host_registry::Registry& fresh,
+            engine_host_registry::LoadStatus status) {
+            using MV = engine_host_registry::MergeVerdict;
+            scan_status = static_cast<int>(status);
+            if (status != engine_host_registry::LoadStatus::Ok &&
+                status != engine_host_registry::LoadStatus::Missing) {
+                scan = RdScan::Damaged;
+                return MV::Abort; // damaged fresh doc: never overwritten
+            }
+            if (const auto* m = HfScanFreshForFile(fresh, st->worker_filename)) {
+                // Registered between the scan and the move: the file we just
+                // moved IS this entry's file (same bare name), so the reuse
+                // switch is exact — no duplicate on disk.
+                scan_id = m->id;
+                scan_file = m->files[0];
+                scan = (m->origin == "bundled") ? RdScan::BundledRefused
+                                                : RdScan::Reuse;
+                return MV::Abort;
+            }
+            if (status == engine_host_registry::LoadStatus::Missing) {
+                fresh.schema_version = engine_host_registry::kRegistrySchemaVersion;
+            }
+            const HfFreshIdentity ident =
+                HfDeriveFreshIdentity(fresh, st->worker_filename);
+            registered_id = ident.model_id;
+            registered_stem = ident.stem;
+            // 261128_0001 R1-09 (fix-r1-remaining): shared entry authority —
+            // the balanced default profile seed rides every app-added user GGUF.
+            fresh.models.push_back(
+                emebalachat::modeldownloader::BuildUserGgufModelEntry(ident.model_id,
+                                                                     st->worker_filename));
+            return MV::Write;
+        });
+    if (scan == RdScan::Damaged) {
+        ::MessageBoxW(dlg, I18n::Get(StringId::GgufManagerErrRegistryDamaged).c_str(),
+                      title.c_str(), MB_OK | MB_ICONERROR);
+        DIAG_F("UI/HfAdd/013: registry load status=%d post-move; file kept on disk, registration refused\n",
+               scan_status);
+        return false;
+    }
+    if (scan == RdScan::BundledRefused) {
+        ::MessageBoxW(dlg, I18n::Get(StringId::UserGgufBundledDuplicateBody).c_str(),
+                      title.c_str(), MB_OK | MB_ICONINFORMATION);
+        DIAG_F("UI/HfAdd/014: downloaded file matches a bundled entry; refused (id=%s, raced registration)\n",
+               scan_id.c_str());
+        return false;
+    }
+    if (scan == RdScan::Reuse) {
+        st->config->SetUserModelId(scan_id);
+        st->config->SetEngineTypeName("user_gguf");
+        st->engine->SetEngineType(EngineType::LocalLlama);
+        st->engine->SetUserModelDisplayStem(ManagerModelStem(scan_file));
+        st->config->SaveToFile();
+        ::MessageBoxW(dlg, I18n::Get(StringId::UserGgufRegisteredBody).c_str(),
+                      title.c_str(), MB_OK | MB_ICONINFORMATION);
+        DIAG_F("UI/HfAdd/015: downloaded model already registered; reusing id=%s (raced registration)\n",
+               scan_id.c_str());
+        st->registered = true;
+        return true;
+    }
+    if (!ReportRegistryWriteFailure(dlg, outcome)) {
         // The file landed but the registry did not; it stays on disk exactly
         // like the file-picker pipeline's copy-then-write-failure case.
         return false;
     }
-    st->config->SetUserModelId(ident.model_id);
+    st->config->SetUserModelId(registered_id);
     st->config->SetEngineTypeName("user_gguf");
     st->engine->SetEngineType(EngineType::LocalLlama);
     // REQ-051 U-2: the engine name flips to the freshly derived stem.
-    st->engine->SetUserModelDisplayStem(ident.stem);
+    st->engine->SetUserModelDisplayStem(registered_stem);
     st->config->SaveToFile();
     DIAG_F("UI/HfAdd/018: registered HF model id=%s file=%s (origin=user)\n",
-           ident.model_id.c_str(), st->worker_filename.c_str());
+           registered_id.c_str(), st->worker_filename.c_str());
     // REQ-052: the fresh path must flip `registered` too — ShowHfAddDialog
     // returns it and the caller gates the manager-list reload on it, so a
     // successful fresh add used to leave the list stale (both reuse paths
@@ -2021,16 +2241,54 @@ INT_PTR CALLBACK GgufManagerProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
             if (rc != IDYES) {
                 return TRUE;
             }
-            engine_host_registry::Registry candidate = st->registry;
-            if (!RemoveUserModelEntry(candidate, old_id)) {
+            // M1-09 A-5: remove the entry from the FRESH in-gate document
+            // (never the dialog's snapshot), so a concurrent edit is seen
+            // instead of clobbered; the in-memory copy is refreshed from the
+            // persisted document only after the write lands.
+            std::filesystem::path models_dir;
+            if (!ManagerRegistryDirLoud(dlg, &models_dir)) {
+                return TRUE;
+            }
+            enum class DelGate { Wrote, EntryMissing, Damaged };
+            DelGate gate = DelGate::Wrote;
+            engine_host_registry::Registry persisted;
+            const auto outcome = engine_host_registry::UpdateRegistryTransaction(
+                models_dir,
+                [&](engine_host_registry::Registry& fresh,
+                    engine_host_registry::LoadStatus status) {
+                    using MV = engine_host_registry::MergeVerdict;
+                    if (status != engine_host_registry::LoadStatus::Ok &&
+                        status != engine_host_registry::LoadStatus::Missing) {
+                        gate = DelGate::Damaged;
+                        return MV::Abort; // damaged fresh doc: never overwritten
+                    }
+                    if (!RemoveUserModelEntry(fresh, old_id)) {
+                        gate = DelGate::EntryMissing;
+                        return MV::Abort;
+                    }
+                    persisted = fresh;
+                    return MV::Write;
+                });
+            if (gate == DelGate::Damaged) {
+                ::MessageBoxW(dlg, I18n::Get(StringId::GgufManagerErrRegistryDamaged).c_str(),
+                              I18n::Get(StringId::GgufManagerTitle).c_str(),
+                              MB_OK | MB_ICONERROR);
+                DIAG_F("UI/GgufManager/017: delete refused (damaged registry, disk untouched id=%s)\n",
+                       old_id.c_str());
+                return TRUE;
+            }
+            if (gate == DelGate::EntryMissing) {
+                // Concurrent delete: the disk document no longer owns the
+                // entry; nothing is persisted (same surface as the up-front
+                // refusal below used to have).
                 DIAG_F("UI/GgufManager/013: delete refused (missing or bundled id=%s)\n",
                        old_id.c_str());
                 return TRUE;
             }
-            if (!WriteRegistryLoud(dlg, candidate)) {
+            if (!ReportRegistryWriteFailure(dlg, outcome)) {
                 return TRUE;
             }
-            st->registry = std::move(candidate);
+            st->registry = std::move(persisted);
             // REQ-048 R2-D: when the deleted model was the active binding,
             // reset user_model_id and fall engine_type back to "auto" — with
             // the runtime re-point, mirroring the registration pipeline's

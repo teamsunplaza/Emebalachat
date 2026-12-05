@@ -402,6 +402,11 @@ void TestA2LocalCancelSeam() {
     wchar_t self_exe[MAX_PATH] = {0};
     ::GetModuleFileNameW(nullptr, self_exe, MAX_PATH);
 
+    const auto empty_store = std::filesystem::path(std::filesystem::temp_directory_path()) /
+        ("eme_a2_empty_store_" + std::to_string(GetCurrentProcessId()));
+    std::filesystem::create_directories(empty_store);
+    ScopedLocalAppData empty_store_env(empty_store);
+
     auto elapsed_ms = [](std::chrono::steady_clock::time_point t0) {
         return static_cast<uint64_t>(
             std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -602,7 +607,7 @@ void TestA2LocalCancelSeam() {
         cfg.spawn = false;
         TranslationManager mgr(EngineType::LocalLlama, "");
         mgr.SetEngineHostConfig(cfg);
-        TEST_CHECK(mgr.GetActiveEngineName() == "Hy-MT2-1.8B (Shared Host)",
+        TEST_CHECK(mgr.GetActiveEngineName() == "Hy-MT3-1.8B-Q8_0 (Shared Host)",
                    "A2 (b): strict local + deployed fake host names the shared-host leg");
 
         std::atomic<bool> user_cancel{false};

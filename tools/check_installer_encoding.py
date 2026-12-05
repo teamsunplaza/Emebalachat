@@ -29,6 +29,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import os
 import pathlib
 import re
 import sys
@@ -44,8 +45,13 @@ def find_inno_dir(override: str | None) -> pathlib.Path | None:
     if override:
         p = pathlib.Path(override)
         return p if p.exists() else None
-    candidates = [
-        pathlib.Path(r"C:\Users\k1yt\AppData\Local\Programs\Inno Setup 6"),
+    candidates = []
+    local_appdata = os.environ.get("LOCALAPPDATA", "")
+    if local_appdata:
+        # 261205_0002 sec-fix: an empty LOCALAPPDATA must not build the relative
+        # candidate "Programs/Inno Setup 6" (CWD-relative execution risk).
+        candidates.append(pathlib.Path(local_appdata) / "Programs" / "Inno Setup 6")
+    candidates += [
         pathlib.Path(r"C:\Program Files (x86)\Inno Setup 6"),
         pathlib.Path(r"C:\Program Files\Inno Setup 6"),
     ]

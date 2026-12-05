@@ -33,9 +33,10 @@ void TestSamplingI18n() {
 
     // ---- (a) enum count + tail adjacency + P5 sentinel --------------------
     volatile int enum_count = static_cast<int>(StringId::EnumCount);
-    TEST_CHECK(enum_count == 278,
-               "sampling-i18n: StringId::EnumCount is 278 (275 + the 3 "
-               "261129_0200 Proposal B unit-4 S5/S7 ids)");
+    TEST_CHECK(enum_count == 304,
+               "sampling-i18n: StringId::EnumCount is 304 (275 + the 3 "
+               "261129_0200 Proposal B unit-4 S5/S7 ids + the 2 261203_0001 MT3 "
+               "upgrade-consent ids + the 1 261204 SP1-09 host-unsupported id)");
     volatile int ml_body = static_cast<int>(StringId::ModelLoadFailedBody);
     volatile int first_new = static_cast<int>(StringId::SettingsSamplingSection);
     volatile int last_new = static_cast<int>(StringId::SettingsSamplingSyncFailed);
@@ -46,18 +47,32 @@ void TestSamplingI18n() {
     volatile int s_scope = static_cast<int>(StringId::SettingsResetScope);
     volatile int s_empty = static_cast<int>(StringId::SettingsUserLangEmpty);
     volatile int s_manage = static_cast<int>(StringId::SettingsUserLangManage);
+    // 261203_0001 MT3 phase 5b (U5b-i18n): the legacy-upgrade consent pair
+    // then closes the tail (no landed id renumbered).
+    volatile int upg_body = static_cast<int>(StringId::ModelDlUpgradeBody);
+    volatile int upg_note = static_cast<int>(StringId::ModelDlUpgradeNote);
+    volatile int prompt_first = static_cast<int>(StringId::SystemPromptEditorTitle);
+    volatile int prompt_last = static_cast<int>(StringId::SystemPromptLoadTruncated);
+    // 261204 SP1-09: the legacy-host notice id closes the tail after the
+    // SP-3a block (no landed id renumbered).
+    volatile int host_unsupported = static_cast<int>(StringId::SystemPromptHostUnsupported);
     volatile int no_match = static_cast<int>(StringId::LanguageSearchNoMatch);
     TEST_CHECK(ml_body + 1 == first_new && last_new + 1 == hdr_new &&
                    hdr_new + 1 == fix_first && fix_last + 1 == save_new &&
                    save_new + 1 == s_scope && s_scope + 1 == s_empty &&
-                   s_empty + 1 == s_manage && s_manage + 1 == enum_count &&
-                   enum_count - 66 == no_match,
+                   s_empty + 1 == s_manage && s_manage + 1 == upg_body &&
+                   upg_body + 1 == upg_note && upg_note + 1 == prompt_first &&
+                   prompt_last + 1 == host_unsupported &&
+                   host_unsupported + 1 == enum_count &&
+                   enum_count - 92 == no_match,
                "sampling-i18n: the 18 ids close the enum tail after "
                "ModelLoadFailedBody (the fix-r1 hotkey section-header id follows "
                "them, then the 4 fix-r1-remaining ids, then the 261128_0001 "
-               "final-completion save-failure id, then the 3 261129_0200 S5/S7 ids "
-               "close the tail) and the P5 sentinel reads "
-               "EnumCount - 66 == LanguageSearchNoMatch");
+               "final-completion save-failure id, then the 3 261129_0200 S5/S7 ids, "
+               "then the 2 261203_0001 MT3 upgrade-consent ids, then the 261204 "
+               "SP1-09 host-unsupported id closes the tail) "
+               "and the P5 sentinel reads "
+               "EnumCount - 93 == LanguageSearchNoMatch");
 
     // ---- the inventory: enum id / struct field / en / ko -------------------
     static const StringId kIds[] = {
@@ -284,13 +299,48 @@ void TestSamplingI18n() {
             "    L\"Resets the UI language, translation pairs, drag pins, and theme to their defaults\",\n"
             "    L\"No languages added yet. Use \\\"Add my language…\\\" to add one\",\n"
             "    L\"Manage my languages…\",\n"
+            "    // 261203_0001 MT3 phase 5b (U5b-i18n): the legacy-upgrade consent pair\n"
+            "    // (positional, same MSVC C7556 rule as every other tail block; the AUTO\n"
+            "    // chip stays this table's LAST initializer per the P9b-3 U5 tail pin).\n"
+            "    L\"Replace the installed built-in model {o} with {n}? (about {s} network download)\",\n"
+            "    L\"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.\",\n"
+            "    // 261203_0001 SP-3a: slots 302..323, before the AUTO chip closer.\n"
+            "    L\"System prompt\",\n"
+            "    L\"System prompt…\",\n"
+            "    L\"Scope\",\n"
+            "    L\"Common default\",\n"
+            "    L\"OpenAI\",\n"
+            "    L\"Local (Hy-MT)\",\n"
+            "    L\"User .gguf\",\n"
+            "    L\"Mode\",\n"
+            "    L\"Inherit\",\n"
+            "    L\"Custom\",\n"
+            "    L\"Empty (send none)\",\n"
+            "    L\"Built-in default\",\n"
+            "    L\"Custom prompt\",\n"
+            "    L\"Use {source} and {target} for the language names.\",\n"
+            "    L\"This text is stored in plain text in config.json and is sent to the selected engine/provider with every request. Do not enter passwords, API keys, or other secrets.\",\n"
+            "    L\"{n} / 4000\",\n"
+            "    L\"Reset to inherit\",\n"
+            "    L\"Apply\",\n"
+            "    L\"Effective source: {s}\",\n"
+            "    L\"The prompt exceeds 4000 characters. Shorten it before applying.\",\n"
+            "    L\"System prompts saved.\",\n"
+            "    L\"System prompts could not be saved. No prompt changes were kept. Check the config file and try again.\",\n"
+            "    L\"The saved prompt was shortened to 4000 characters in this editor.\",\n"
+            "    // 261204 SP1-09: the legacy/no-capability host notice body (positional,\n"
+            "    // same MSVC C7556 rule as every other tail block; the AUTO chip stays\n"
+            "    // this table's LAST initializer per the P9b-3 U5 tail pin).\n"
+            "    L\"The connected engine host may not support custom system prompts (engine 0.10.12 or later is required), so this prompt may not be applied.\",\n"
             "    L\"Auto - local for supported languages, cloud for the rest\",\n"
             "};";
         TEST_CHECK(src.find(en_tail) != std::string::npos,
                    "sampling-i18n: the English positional table carries the 18 "
                    "new literals with the AUTO chip still its last initializer "
                    "(the final-completion save-failure literal sits between the "
-                   "fix-r1-remaining run and the AUTO chip)");
+                   "fix-r1-remaining run and the AUTO chip, and the 261203_0001 "
+                   "upgrade-consent literals land between Manage my languages "
+                   "and the AUTO chip)");
     }
 
     if (g_failed_count == failures_before) {

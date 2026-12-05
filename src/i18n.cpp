@@ -595,6 +595,63 @@ struct LocalizedStrings {
     const wchar_t* settings_user_lang_empty =
         L"No languages added yet. Use \"Add my language…\" to add one";
     const wchar_t* settings_user_lang_manage = L"Manage my languages…";
+    // 261203_0001 MT3 phase 5b (U5b-i18n): the legacy-upgrade consent pair
+    // for the on-demand model download dialog (see the StringId block in
+    // i18n.hpp). Trailing defaults like the blocks above (NOT part of
+    // EMEBALA_LSTR_FIELDS, so kLocalizedStringsFieldCount stays 156): the 88
+    // designated tables carry their own designators right after
+    // settings_user_lang_manage, and the English POSITIONAL table carries the
+    // two literals in the same slots (ahead of the AUTO chip line, which stays
+    // this table's LAST initializer per the P9b-3 U5 tail pin). The enum ids
+    // sit at the enum tail right before EnumCount; the Get() switch is the
+    // mapping. Per-locale fill: Korean and English authored; the other 87
+    // designated tables carry the English draft verbatim (the documented
+    // 261119 policy). {o}/{n} are the legacy/canonical model stems and {s} is
+    // the human size (update-checker FormatSizeMb) - DoD 2's old/new names,
+    // ~1.91 GB network download and Apache-2.0 note.
+    const wchar_t* model_dl_upgrade_body =
+        L"Replace the installed built-in model {o} with {n}? (about {s} network download)";
+    const wchar_t* model_dl_upgrade_note =
+        L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.";
+    // 261203_0001 SP-3a: system-prompt editor. Trailing English defaults cover
+    // locales without an authored translation; KO and EN override them.
+    const wchar_t* system_prompt_editor_title = L"System prompt";
+    const wchar_t* system_prompt_editor_action = L"System prompt…";
+    const wchar_t* system_prompt_scope_label = L"Scope";
+    const wchar_t* system_prompt_scope_common = L"Common default";
+    const wchar_t* system_prompt_scope_openai = L"OpenAI";
+    const wchar_t* system_prompt_scope_local = L"Local (Hy-MT)";
+    const wchar_t* system_prompt_scope_user_gguf = L"User .gguf";
+    const wchar_t* system_prompt_mode_label = L"Mode";
+    const wchar_t* system_prompt_mode_inherit = L"Inherit";
+    const wchar_t* system_prompt_mode_custom = L"Custom";
+    const wchar_t* system_prompt_mode_empty = L"Empty (send none)";
+    const wchar_t* system_prompt_mode_builtin = L"Built-in default";
+    const wchar_t* system_prompt_text_label = L"Custom prompt";
+    const wchar_t* system_prompt_placeholder_hint =
+        L"Use {source} and {target} for the language names.";
+    const wchar_t* system_prompt_plaintext_warning =
+        L"This text is stored in plain text in config.json and is sent to the selected engine/provider with every request. Do not enter passwords, API keys, or other secrets.";
+    const wchar_t* system_prompt_counter = L"{n} / 4000";
+    const wchar_t* system_prompt_reset = L"Reset to inherit";
+    const wchar_t* system_prompt_apply = L"Apply";
+    const wchar_t* system_prompt_effective = L"Effective source: {s}";
+    const wchar_t* system_prompt_too_long =
+        L"The prompt exceeds 4000 characters. Shorten it before applying.";
+    const wchar_t* system_prompt_saved = L"System prompts saved.";
+    const wchar_t* system_prompt_save_failed =
+        L"System prompts could not be saved. No prompt changes were kept. Check the config file and try again.";
+    const wchar_t* system_prompt_load_truncated =
+        L"The saved prompt was shortened to 4000 characters in this editor.";
+    // 261204 SP1-09: the legacy/no-capability host notice body (see the
+    // StringId block in i18n.hpp). Trailing default like the blocks above
+    // (NOT part of EMEBALA_LSTR_FIELDS, so kLocalizedStringsFieldCount stays
+    // 156): ahead of the AUTO chip line, which stays this table's LAST
+    // initializer per the P9b-3 U5 tail pin. KO and the English POSITIONAL
+    // table override it; the other locale tables take this English default
+    // (the SP-3a pattern).
+    const wchar_t* system_prompt_host_unsupported =
+        L"The connected engine host may not support custom system prompts (engine 0.10.12 or later is required), so this prompt may not be applied.";
     // 261116_0003 P9b-3 U5 (language-menu redesign, CEO decision 1.b,
     // decisions.md:540): the picker AUTO-view chip's dedicated label. The Auto
     // view's old chip reused MenuEngineLocal ("내장 로컬 엔진"), hiding that
@@ -701,7 +758,7 @@ const LocalizedStrings kStringsKorean = {
     .menu_status_paused = L"상태: 일시 정지 (F9: 활성화)",
     .menu_engine = L"번역 엔진 선택",
     .menu_engine_google = L"Google 번역 (무료 / 무설치 / 실시간)",
-    .menu_engine_local = L"내장 로컬 엔진 (Hy-MT2-1.8B 오프라인)",
+    .menu_engine_local = L"내장 로컬 엔진 (Hy-MT 1.8B 오프라인)",
     .menu_source_lang = L"출발 언어 (입력 언어)",
     .menu_target_lang = L"도착 언어 (번역 대상)",
     .menu_swap_langs = L"출발어 ⇄ 도착어 맞교환 (더블클릭)",
@@ -791,7 +848,7 @@ const LocalizedStrings kStringsKorean = {
     .menu_engine_user_gguf = L"사용자 지정 모델 (.gguf)",
     .menu_browse_gguf_file = L"다른 .gguf 모델 등록…",
     .user_gguf_quality_title = L"번역 품질 안내",
-    .user_gguf_quality_body = L"선택한 모델은 Hy-MT2가 아닙니다. 현재 버전은 Hy-MT2 전용 프롬프트를 사용하므로, 이 모델의 번역 품질은 보장되지 않습니다. 계속하시겠습니까?",
+    .user_gguf_quality_body = L"선택한 모델은 Hy-MT 시리즈가 아닙니다. 현재 버전은 Hy-MT 시리즈 전용 프롬프트를 사용하므로, 이 모델의 번역 품질은 보장되지 않습니다. 계속하시겠습니까?",
     // REQ-046 P4-2 (Rev2 §B-5, C2): '로컬 LLM 선택' 안내 제거(등록으로
     // 즉시 user_gguf 상태가 되므로) + 적용 지연 상한 명시(최대 1분, 유휴
     // 엔진 종료 후 자동 반영).
@@ -1038,6 +1095,33 @@ const LocalizedStrings kStringsKorean = {
     .settings_reset_scope = L"UI 언어, 번역 언어쌍, 드래그 고정, 테마가 기본값으로 재설정됩니다",
     .settings_user_lang_empty = L"등록된 언어가 없습니다. \"내 언어 추가…\"로 언어를 등록하세요",
     .settings_user_lang_manage = L"내 언어 관리…",
+    .model_dl_upgrade_body = L"설치된 내장 모델 {o}을(를) {n}(으)로 교체하시겠습니까? (네트워크 다운로드 약 {s})",
+    .model_dl_upgrade_note = L"다운로드 시 huggingface.co에 연결됩니다. Hy-MT3는 Apache-2.0 라이선스로 제공됩니다.",
+    .system_prompt_editor_title = L"시스템 프롬프트",
+    .system_prompt_editor_action = L"시스템 프롬프트…",
+    .system_prompt_scope_label = L"적용 범위",
+    .system_prompt_scope_common = L"공통 기본값",
+    .system_prompt_scope_openai = L"OpenAI",
+    .system_prompt_scope_local = L"로컬 (Hy-MT)",
+    .system_prompt_scope_user_gguf = L"사용자 GGUF",
+    .system_prompt_mode_label = L"모드",
+    .system_prompt_mode_inherit = L"상속",
+    .system_prompt_mode_custom = L"사용자 지정",
+    .system_prompt_mode_empty = L"빈 값 (전송 안 함)",
+    .system_prompt_mode_builtin = L"내장 기본값",
+    .system_prompt_text_label = L"사용자 지정 프롬프트",
+    .system_prompt_placeholder_hint = L"{source}과 {target}은 번역 시 각각 출발 언어와 도착 언어 이름으로 바뀝니다.",
+    .system_prompt_plaintext_warning = L"이 텍스트는 config.json에 평문으로 저장되며 요청마다 선택한 엔진이나 제공자에게 전송됩니다. 비밀번호, API 키, 기타 비밀 정보를 입력하지 마세요.",
+    .system_prompt_counter = L"{n} / 4000",
+    .system_prompt_reset = L"상속으로 초기화",
+    .system_prompt_apply = L"적용",
+    .system_prompt_effective = L"실제 사용 출처: {s}",
+    .system_prompt_too_long = L"프롬프트가 4000자를 넘습니다. 적용하기 전에 줄여 주세요.",
+    .system_prompt_saved = L"시스템 프롬프트를 저장했습니다.",
+    .system_prompt_save_failed = L"시스템 프롬프트를 저장하지 못했습니다. 프롬프트 변경은 유지되지 않았습니다. 설정 파일을 확인한 뒤 다시 시도하세요.",
+    .system_prompt_load_truncated = L"저장된 프롬프트가 이 편집기에서 4000자로 줄어 표시됩니다.",
+    .system_prompt_host_unsupported = L"연결된 엔진 호스트가 사용자 지정 시스템 프롬프트를 지원하지 않을 수 있습니다(엔진 0.10.12 이상 필요). 이 프롬프트를 적용하지 않고 번역할 수 있습니다.",
+
     .language_search_auto_chip = L"자동 - 지원 언어는 로컬, 나머지는 클라우드",
 };
 // 2. Japanese (ja)
@@ -1046,7 +1130,7 @@ const LocalizedStrings kStringsJapanese = {
     .menu_status_paused = L"状態: 一時停止 (F9: 再開)",
     .menu_engine = L"翻訳エンジンの選択",
     .menu_engine_google = L"Google 翻訳 (無料 / インストール不要)",
-    .menu_engine_local = L"内蔵ローカルエンジン (Hy-MT2-1.8B オフライン)",
+    .menu_engine_local = L"内蔵ローカルエンジン (Hy-MT 1.8B オフライン)",
     .menu_source_lang = L"元の言語 (入力)",
     .menu_target_lang = L"翻訳先言語 (ターゲット)",
     .menu_swap_langs = L"言語を入れ替える (ダブルクリック)",
@@ -1141,7 +1225,7 @@ const LocalizedStrings kStringsJapanese = {
     .menu_engine_user_gguf = L"ユーザー指定モデル (.gguf)",
     .menu_browse_gguf_file = L"別の .gguf モデルを登録…",
     .user_gguf_quality_title = L"翻訳品質の案内",
-    .user_gguf_quality_body = L"選択したモデルは Hy-MT2 ではありません。現在のバージョンは Hy-MT2 専用のプロンプトを使用するため、このモデルの翻訳品質は保証されません。続行しますか？",
+    .user_gguf_quality_body = L"選択したモデルは Hy-MT ではありません。現在のバージョンは Hy-MT 専用のプロンプトを使用するため、このモデルの翻訳品質は保証されません。続行しますか？",
     .user_gguf_registered_title = L"モデル登録完了",
     // REQ-046 P4-2 (Rev2 section B-5, C2): same meaning as the Korean table -
     // no Local-LLM pick instruction; apply bound stated (about 1 minute max).
@@ -1381,6 +1465,9 @@ const LocalizedStrings kStringsJapanese = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"自動 - 対応言語はローカル、それ以外はクラウド",
 };
 // 3. Chinese Simplified (zh-CN)
@@ -1389,7 +1476,7 @@ const LocalizedStrings kStringsChineseSimp = {
     .menu_status_paused = L"状态: 已暂停 (F9: 启用)",
     .menu_engine = L"选择翻译引擎",
     .menu_engine_google = L"Google 翻译 (免费 / 免安装 / 极速)",
-    .menu_engine_local = L"内置本地引擎 (Hy-MT2-1.8B 离线)",
+    .menu_engine_local = L"内置本地引擎 (Hy-MT 1.8B 离线)",
     .menu_source_lang = L"源语言 (输入语言)",
     .menu_target_lang = L"目标语言 (翻译目标)",
     .menu_swap_langs = L"源语言 ⇄ 目标语言 互换 (双击)",
@@ -1484,7 +1571,7 @@ const LocalizedStrings kStringsChineseSimp = {
     .menu_engine_user_gguf = L"用户自定义模型 (.gguf)",
     .menu_browse_gguf_file = L"注册其他 .gguf 模型…",
     .user_gguf_quality_title = L"翻译质量提示",
-    .user_gguf_quality_body = L"所选模型不是 Hy-MT2。当前版本使用 Hy-MT2 专用提示词,因此此模型的翻译质量不予保证。是否继续？",
+    .user_gguf_quality_body = L"所选模型不是 Hy-MT。当前版本使用 Hy-MT 专用提示词,因此此模型的翻译质量不予保证。是否继续？",
     .user_gguf_registered_title = L"模型注册完成",
     // REQ-046 P4-2 (Rev2 section B-5, C2): same meaning as the Korean table -
     // no Local-LLM pick instruction; apply bound stated (about 1 minute max).
@@ -1724,6 +1811,9 @@ const LocalizedStrings kStringsChineseSimp = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"自动 - 支持的语言使用本地引擎，其余使用云端",
 };
 // 4. Chinese Traditional (zh-TW)
@@ -1732,7 +1822,7 @@ const LocalizedStrings kStringsChineseTrad = {
     .menu_status_paused = L"狀態: 已暫停 (F9: 啟用)",
     .menu_engine = L"選擇翻譯引擎",
     .menu_engine_google = L"Google 翻譯 (免費 / 免安裝 / 線上)",
-    .menu_engine_local = L"內建本機引擎 (Hy-MT2-1.8B 離線)",
+    .menu_engine_local = L"內建本機引擎 (Hy-MT 1.8B 離線)",
     .menu_source_lang = L"來源語言 (輸入語言)",
     .menu_target_lang = L"目標語言 (翻譯目標)",
     .menu_swap_langs = L"來源語言 ⇄ 目標語言 對調 (雙擊)",
@@ -1827,7 +1917,7 @@ const LocalizedStrings kStringsChineseTrad = {
     .menu_engine_user_gguf = L"使用者自訂模型 (.gguf)",
     .menu_browse_gguf_file = L"註冊其他 .gguf 模型…",
     .user_gguf_quality_title = L"翻譯品質提示",
-    .user_gguf_quality_body = L"所選模型不是 Hy-MT2。目前版本使用 Hy-MT2 專用提示詞,因此此模型的翻譯品質不予保證。是否繼續？",
+    .user_gguf_quality_body = L"所選模型不是 Hy-MT。目前版本使用 Hy-MT 專用提示詞,因此此模型的翻譯品質不予保證。是否繼續？",
     .user_gguf_registered_title = L"模型註冊完成",
     // REQ-046 P4-2 (Rev2 section B-5, C2): same meaning as the Korean table -
     // no Local-LLM pick instruction; apply bound stated (about 1 minute max).
@@ -2067,6 +2157,9 @@ const LocalizedStrings kStringsChineseTrad = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"自動 - 支援的語言使用本機引擎，其餘使用雲端",
 };
 // 5. Vietnamese (vi)
@@ -2075,7 +2168,7 @@ const LocalizedStrings kStringsVietnamese = {
     .menu_status_paused = L"Trạng thái: Tạm dừng (F9: Bật lại)",
     .menu_engine = L"Chọn công cụ dịch",
     .menu_engine_google = L"Google Dịch (Miễn phí / Trực tuyến)",
-    .menu_engine_local = L"Công cụ cục bộ tích hợp (Hy-MT2-1.8B ngoại tuyến)",
+    .menu_engine_local = L"Công cụ cục bộ tích hợp (Hy-MT 1.8B ngoại tuyến)",
     .menu_source_lang = L"Ngôn ngữ nguồn (Nhập)",
     .menu_target_lang = L"Ngôn ngữ đích (Dịch sang)",
     .menu_swap_langs = L"Hoán đổi nguồn ⇄ đích (Nhấp đúp)",
@@ -2170,7 +2263,7 @@ const LocalizedStrings kStringsVietnamese = {
     .menu_engine_user_gguf = L"Mô hình do người dùng chỉ định (.gguf)",
     .menu_browse_gguf_file = L"Đăng ký mô hình .gguf khác…",
     .user_gguf_quality_title = L"Thông báo chất lượng dịch",
-    .user_gguf_quality_body = L"Mô hình đã chọn không phải Hy-MT2. Phiên bản hiện tại chỉ dùng prompt dành riêng cho Hy-MT2, vì vậy chất lượng dịch của mô hình này không được đảm bảo. Tiếp tục?",
+    .user_gguf_quality_body = L"Mô hình đã chọn không phải Hy-MT. Phiên bản hiện tại chỉ dùng prompt dành riêng cho Hy-MT, vì vậy chất lượng dịch của mô hình này không được đảm bảo. Tiếp tục?",
     .user_gguf_registered_title = L"Đăng ký mô hình hoàn tất",
     // REQ-046 P4-2 (Rev2 section B-5, C2): same meaning as the Korean table -
     // no Local-LLM pick instruction; apply bound stated (about 1 minute max).
@@ -2410,6 +2503,9 @@ const LocalizedStrings kStringsVietnamese = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"Tự động - ngôn ngữ được hỗ trợ dùng cục bộ, còn lại dùng đám mây",
 };
 // 6. Spanish (es)
@@ -2418,7 +2514,7 @@ const LocalizedStrings kStringsSpanish = {
     .menu_status_paused = L"Estado: Pausado (F9: Activar)",
     .menu_engine = L"Motor de traducción",
     .menu_engine_google = L"Google Translate (Gratuito / En línea)",
-    .menu_engine_local = L"Motor local integrado (Hy-MT2-1.8B sin conexión)",
+    .menu_engine_local = L"Motor local integrado (Hy-MT 1.8B sin conexión)",
     .menu_source_lang = L"Idioma de origen (Entrada)",
     .menu_target_lang = L"Idioma de destino (Traducción)",
     .menu_swap_langs = L"Intercambiar idiomas (Doble clic)",
@@ -2510,7 +2606,7 @@ const LocalizedStrings kStringsSpanish = {
     .menu_engine_user_gguf = L"Modelo personalizado (.gguf)",
     .menu_browse_gguf_file = L"Registrar otro modelo .gguf…",
     .user_gguf_quality_title = L"Aviso sobre la calidad de la traducción",
-    .user_gguf_quality_body = L"El modelo seleccionado no es Hy-MT2. La versión actual usa el prompt exclusivo de Hy-MT2, por lo que la calidad de traducción con este modelo no está garantizada. ¿Continuar?",
+    .user_gguf_quality_body = L"El modelo seleccionado no es Hy-MT. La versión actual usa el prompt exclusivo de Hy-MT, por lo que la calidad de traducción con este modelo no está garantizada. ¿Continuar?",
     .user_gguf_registered_title = L"Modelo registrado",
     // REQ-046 P4-2 (Rev2 section B-5, C2): same meaning as the Korean table -
     // no Local-LLM pick instruction; apply bound stated (about 1 minute max).
@@ -2750,6 +2846,9 @@ const LocalizedStrings kStringsSpanish = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"Auto - local para los idiomas compatibles, la nube para el resto",
 };
 // 7. English (en) - Default Fallback
@@ -2758,7 +2857,7 @@ const LocalizedStrings kStringsEnglish = {
     L"Status: Paused (F9: Resume)",
     L"Translation Engine",
     L"Google Translate (Free / Zero-Install)",
-    L"Built-in Local Engine (Hy-MT2-1.8B Offline)",
+    L"Built-in Local Engine (Hy-MT 1.8B Offline)",
     L"Source Language (Input)",
     L"Target Language (Output)",
     L"Swap Source ⇄ Target (Double-click)",
@@ -2853,7 +2952,7 @@ const LocalizedStrings kStringsEnglish = {
     L"User-specified model (.gguf)",
     L"Register another .gguf model…",
     L"Translation quality notice",
-    L"The selected model is not Hy-MT2. The current version uses the Hy-MT2-only prompt, so translation quality with this model is not guaranteed. Continue?",
+    L"The selected model is not from the Hy-MT family. The current version uses a Hy-MT family prompt, so translation quality with this model is not guaranteed. Continue?",
     L"Model registered",
     // REQ-046 P4-2 (Rev2 §B-5, C2): drop the "pick Local LLM" instruction and
     // state the apply bound (up to ~1 minute, after the idle engine exits).
@@ -3224,6 +3323,39 @@ const LocalizedStrings kStringsEnglish = {
     L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     L"No languages added yet. Use \"Add my language…\" to add one",
     L"Manage my languages…",
+    // 261203_0001 MT3 phase 5b (U5b-i18n): the legacy-upgrade consent pair
+    // (positional, same MSVC C7556 rule as every other tail block; the AUTO
+    // chip stays this table's LAST initializer per the P9b-3 U5 tail pin).
+    L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+    // 261203_0001 SP-3a: slots 302..323, before the AUTO chip closer.
+    L"System prompt",
+    L"System prompt…",
+    L"Scope",
+    L"Common default",
+    L"OpenAI",
+    L"Local (Hy-MT)",
+    L"User .gguf",
+    L"Mode",
+    L"Inherit",
+    L"Custom",
+    L"Empty (send none)",
+    L"Built-in default",
+    L"Custom prompt",
+    L"Use {source} and {target} for the language names.",
+    L"This text is stored in plain text in config.json and is sent to the selected engine/provider with every request. Do not enter passwords, API keys, or other secrets.",
+    L"{n} / 4000",
+    L"Reset to inherit",
+    L"Apply",
+    L"Effective source: {s}",
+    L"The prompt exceeds 4000 characters. Shorten it before applying.",
+    L"System prompts saved.",
+    L"System prompts could not be saved. No prompt changes were kept. Check the config file and try again.",
+    L"The saved prompt was shortened to 4000 characters in this editor.",
+    // 261204 SP1-09: the legacy/no-capability host notice body (positional,
+    // same MSVC C7556 rule as every other tail block; the AUTO chip stays
+    // this table's LAST initializer per the P9b-3 U5 tail pin).
+    L"The connected engine host may not support custom system prompts (engine 0.10.12 or later is required), so this prompt may not be applied.",
     L"Auto - local for supported languages, cloud for the rest",
 };
 // ---- REQ-037 (P4 Batch B-3, design §2.1.2): 30 new locale tables below.
@@ -3235,8 +3367,14 @@ const LocalizedStrings kStringsEnglish = {
 // table): the brand token "Emebala Chat" is now per-locale (app_name +
 // re-bound composites) in the 17 non-Latin locales; Latin-20 keep the ASCII
 // brand. Universal factual tokens remain: "Reddit", "Google Translate",
-// "Hy-MT2-1.8B", contact data (org proper noun, address, phone, "KST",
+// "Hy-MT 1.8B", contact data (org proper noun, address, phone, "KST",
 // "Yongtai Kim").
+// M1-10 (261203_0001 fix round 1): menu_engine_local carries the FAMILY-generic
+// stem "Hy-MT 1.8B" in every table - never an MT2/MT3 version claim - so the
+// tray label stays truthful on a declined MT2 install (which serves the legacy
+// built-in). The runtime served identity lives in ResolveBuiltinDisplayStem
+// (engine.cpp) for the active-engine name; the menu row is a static family
+// label and must not pin a version.
 
 // 8. French (fr)
 const LocalizedStrings kStringsFrench = {
@@ -3244,7 +3382,7 @@ const LocalizedStrings kStringsFrench = {
     .menu_status_paused = L"Statut : en pause (F9 : reprendre)",
     .menu_engine = L"Moteur de traduction",
     .menu_engine_google = L"Google Traduction (gratuit / sans installation)",
-    .menu_engine_local = L"Moteur local intégré (Hy-MT2-1.8B hors ligne)",
+    .menu_engine_local = L"Moteur local intégré (Hy-MT 1.8B hors ligne)",
     .menu_source_lang = L"Langue source (entrée)",
     .menu_target_lang = L"Langue cible (sortie)",
     .menu_swap_langs = L"Inverser source ⇄ cible (double-clic)",
@@ -3339,7 +3477,7 @@ const LocalizedStrings kStringsFrench = {
     .menu_engine_user_gguf = L"Modèle spécifié par l'utilisateur (.gguf)",
     .menu_browse_gguf_file = L"Enregistrer un autre modèle .gguf…",
     .user_gguf_quality_title = L"Avis sur la qualité de la traduction",
-    .user_gguf_quality_body = L"Le modèle sélectionné n'est pas Hy-MT2. La version actuelle utilise le prompt réservé à Hy-MT2 ; la qualité de traduction avec ce modèle n'est donc pas garantie. Continuer ?",
+    .user_gguf_quality_body = L"Le modèle sélectionné n'est pas Hy-MT. La version actuelle utilise le prompt réservé à Hy-MT ; la qualité de traduction avec ce modèle n'est donc pas garantie. Continuer ?",
     .user_gguf_registered_title = L"Modèle enregistré",
     // REQ-046 P4-2 (Rev2 section B-5, C2): same meaning as the Korean table -
     // no Local-LLM pick instruction; apply bound stated (about 1 minute max).
@@ -3579,6 +3717,9 @@ const LocalizedStrings kStringsFrench = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"Auto - local pour les langues prises en charge, le cloud pour les autres",
 };
 // 9. German (de)
@@ -3587,7 +3728,7 @@ const LocalizedStrings kStringsGerman = {
     .menu_status_paused = L"Status: Pausiert (F9: Fortsetzen)",
     .menu_engine = L"Übersetzungsengine",
     .menu_engine_google = L"Google Übersetzen (kostenlos / ohne Installation)",
-    .menu_engine_local = L"Eingebaute lokale Engine (Hy-MT2-1.8B offline)",
+    .menu_engine_local = L"Eingebaute lokale Engine (Hy-MT 1.8B offline)",
     .menu_source_lang = L"Ausgangssprache (Eingabe)",
     .menu_target_lang = L"Zielsprache (Ausgabe)",
     .menu_swap_langs = L"Ausgangssprache ⇄ Zielsprache tauschen (Doppelklick)",
@@ -3682,7 +3823,7 @@ const LocalizedStrings kStringsGerman = {
     .menu_engine_user_gguf = L"Benutzerdefiniertes Modell (.gguf)",
     .menu_browse_gguf_file = L"Anderes .gguf-Modell registrieren…",
     .user_gguf_quality_title = L"Hinweis zur Übersetzungsqualität",
-    .user_gguf_quality_body = L"Das ausgewählte Modell ist nicht Hy-MT2. Die aktuelle Version verwendet den Hy-MT2-spezifischen Prompt, daher ist die Übersetzungsqualität mit diesem Modell nicht garantiert. Fortfahren?",
+    .user_gguf_quality_body = L"Das ausgewählte Modell ist nicht Hy-MT. Die aktuelle Version verwendet den Hy-MT-spezifischen Prompt, daher ist die Übersetzungsqualität mit diesem Modell nicht garantiert. Fortfahren?",
     .user_gguf_registered_title = L"Modell registriert",
     // REQ-046 P4-2 (Rev2 section B-5, C2): same meaning as the Korean table -
     // no Local-LLM pick instruction; apply bound stated (about 1 minute max).
@@ -3922,6 +4063,9 @@ const LocalizedStrings kStringsGerman = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"Auto - lokal für unterstützte Sprachen, die Cloud für den Rest",
 };
 // 10. Russian (ru)
@@ -3930,7 +4074,7 @@ const LocalizedStrings kStringsRussian = {
     .menu_status_paused = L"Состояние: пауза (F9: возобновить)",
     .menu_engine = L"Движок перевода",
     .menu_engine_google = L"Google Переводчик (бесплатно / без установки)",
-    .menu_engine_local = L"Встроенный локальный движок (Hy-MT2-1.8B офлайн)",
+    .menu_engine_local = L"Встроенный локальный движок (Hy-MT 1.8B офлайн)",
     .menu_source_lang = L"Исходный язык (ввод)",
     .menu_target_lang = L"Язык перевода (вывод)",
     .menu_swap_langs = L"Поменять исходный ⇄ целевой (двойной клик)",
@@ -4025,7 +4169,7 @@ const LocalizedStrings kStringsRussian = {
     .menu_engine_user_gguf = L"Модель, указанная пользователем (.gguf)",
     .menu_browse_gguf_file = L"Зарегистрировать другую модель .gguf…",
     .user_gguf_quality_title = L"Уведомление о качестве перевода",
-    .user_gguf_quality_body = L"Выбранная модель не Hy-MT2. Текущая версия использует промпт только для Hy-MT2, поэтому качество перевода этой моделью не гарантируется. Продолжить?",
+    .user_gguf_quality_body = L"Выбранная модель не Hy-MT. Текущая версия использует промпт только для Hy-MT, поэтому качество перевода этой моделью не гарантируется. Продолжить?",
     .user_gguf_registered_title = L"Модель зарегистрирована",
     // REQ-046 P4-2 (Rev2 section B-5, C2): same meaning as the Korean table -
     // no Local-LLM pick instruction; apply bound stated (about 1 minute max).
@@ -4265,6 +4409,9 @@ const LocalizedStrings kStringsRussian = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"Авто - локально для поддерживаемых языков, облако для остальных",
 };
 // 11. Portuguese (pt)
@@ -4273,7 +4420,7 @@ const LocalizedStrings kStringsPortuguese = {
     .menu_status_paused = L"Estado: pausado (F9: retomar)",
     .menu_engine = L"Mecanismo de tradução",
     .menu_engine_google = L"Google Tradutor (grátis / sem instalação)",
-    .menu_engine_local = L"Motor local integrado (Hy-MT2-1.8B offline)",
+    .menu_engine_local = L"Motor local integrado (Hy-MT 1.8B offline)",
     .menu_source_lang = L"Idioma de origem (entrada)",
     .menu_target_lang = L"Idioma de destino (saída)",
     .menu_swap_langs = L"Trocar origem ⇄ destino (clique duplo)",
@@ -4368,7 +4515,7 @@ const LocalizedStrings kStringsPortuguese = {
     .menu_engine_user_gguf = L"Modelo especificado pelo usuário (.gguf)",
     .menu_browse_gguf_file = L"Registrar outro modelo .gguf…",
     .user_gguf_quality_title = L"Aviso sobre a qualidade da tradução",
-    .user_gguf_quality_body = L"O modelo selecionado não é Hy-MT2. A versão atual utiliza o prompt exclusivo do Hy-MT2, pelo que a qualidade da tradução com este modelo não é garantida. Continuar?",
+    .user_gguf_quality_body = L"O modelo selecionado não é Hy-MT. A versão atual utiliza o prompt exclusivo do Hy-MT, pelo que a qualidade da tradução com este modelo não é garantida. Continuar?",
     .user_gguf_registered_title = L"Modelo registado",
     // REQ-046 P4-2 (Rev2 section B-5, C2): same meaning as the Korean table -
     // no Local-LLM pick instruction; apply bound stated (about 1 minute max).
@@ -4608,6 +4755,9 @@ const LocalizedStrings kStringsPortuguese = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"Auto - local para os idiomas compatíveis, a nuvem para os restantes",
 };
 // 12. Italian (it)
@@ -4616,7 +4766,7 @@ const LocalizedStrings kStringsItalian = {
     .menu_status_paused = L"Stato: in pausa (F9: riprendi)",
     .menu_engine = L"Motore di traduzione",
     .menu_engine_google = L"Google Traduttore (gratis / senza installazione)",
-    .menu_engine_local = L"Motore locale integrato (Hy-MT2-1.8B offline)",
+    .menu_engine_local = L"Motore locale integrato (Hy-MT 1.8B offline)",
     .menu_source_lang = L"Lingua di origine (input)",
     .menu_target_lang = L"Lingua di destinazione (output)",
     .menu_swap_langs = L"Scambia origine ⇄ destinazione (doppio clic)",
@@ -4711,7 +4861,7 @@ const LocalizedStrings kStringsItalian = {
     .menu_engine_user_gguf = L"Modello specificato dall'utente (.gguf)",
     .menu_browse_gguf_file = L"Registra un altro modello .gguf…",
     .user_gguf_quality_title = L"Avviso sulla qualità della traduzione",
-    .user_gguf_quality_body = L"Il modello selezionato non è Hy-MT2. La versione attuale usa il prompt esclusivo di Hy-MT2, quindi la qualità della traduzione con questo modello non è garantita. Continuare?",
+    .user_gguf_quality_body = L"Il modello selezionato non è Hy-MT. La versione attuale usa il prompt esclusivo di Hy-MT, quindi la qualità della traduzione con questo modello non è garantita. Continuare?",
     .user_gguf_registered_title = L"Modello registrato",
     // REQ-046 P4-2 (Rev2 section B-5, C2): same meaning as the Korean table -
     // no Local-LLM pick instruction; apply bound stated (about 1 minute max).
@@ -4951,6 +5101,9 @@ const LocalizedStrings kStringsItalian = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"Auto - locale per le lingue supportate, il cloud per le altre",
 };
 // 13. Dutch (nl)
@@ -4959,7 +5112,7 @@ const LocalizedStrings kStringsDutch = {
     .menu_status_paused = L"Status: gepauzeerd (F9: hervatten)",
     .menu_engine = L"Vertaalengine",
     .menu_engine_google = L"Google Vertalen (gratis / zonder installatie)",
-    .menu_engine_local = L"Ingebouwde lokale engine (Hy-MT2-1.8B offline)",
+    .menu_engine_local = L"Ingebouwde lokale engine (Hy-MT 1.8B offline)",
     .menu_source_lang = L"Brontaal (invoer)",
     .menu_target_lang = L"Doeltaal (uitvoer)",
     .menu_swap_langs = L"Bron ⇄ doel wisselen (dubbelklik)",
@@ -5054,7 +5207,7 @@ const LocalizedStrings kStringsDutch = {
     .menu_engine_user_gguf = L"Door gebruiker gespecificeerd model (.gguf)",
     .menu_browse_gguf_file = L"Ander .gguf-model registreren…",
     .user_gguf_quality_title = L"Mededeling over vertaalkwaliteit",
-    .user_gguf_quality_body = L"Het geselecteerde model is geen Hy-MT2. De huidige versie gebruikt de alleen-voor-Hy-MT2 prompt, dus de vertaalkwaliteit met dit model is niet gegarandeerd. Doorgaan?",
+    .user_gguf_quality_body = L"Het geselecteerde model is geen Hy-MT. De huidige versie gebruikt de alleen-voor-Hy-MT prompt, dus de vertaalkwaliteit met dit model is niet gegarandeerd. Doorgaan?",
     .user_gguf_registered_title = L"Model geregistreerd",
     // REQ-046 P4-2 (Rev2 section B-5, C2): same meaning as the Korean table -
     // no Local-LLM pick instruction; apply bound stated (about 1 minute max).
@@ -5294,6 +5447,9 @@ const LocalizedStrings kStringsDutch = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"Auto - lokaal voor ondersteunde talen, de cloud voor de rest",
 };
 // 14. Polish (pl)
@@ -5302,7 +5458,7 @@ const LocalizedStrings kStringsPolish = {
     .menu_status_paused = L"Status: wstrzymany (F9: wznow)",
     .menu_engine = L"Silnik tłumaczenia",
     .menu_engine_google = L"Tłumacz Google (darmowy / bez instalacji)",
-    .menu_engine_local = L"Wbudowany silnik lokalny (Hy-MT2-1.8B offline)",
+    .menu_engine_local = L"Wbudowany silnik lokalny (Hy-MT 1.8B offline)",
     .menu_source_lang = L"Język źródłowy (wejście)",
     .menu_target_lang = L"Język docelowy (wyjście)",
     .menu_swap_langs = L"Zamień źródło ⇄ cel (dwuklik)",
@@ -5397,7 +5553,7 @@ const LocalizedStrings kStringsPolish = {
     .menu_engine_user_gguf = L"Model określony przez użytkownika (.gguf)",
     .menu_browse_gguf_file = L"Zarejestruj inny model .gguf…",
     .user_gguf_quality_title = L"Informacja o jakości tłumaczenia",
-    .user_gguf_quality_body = L"Wybrany model nie jest Hy-MT2. Bieżąca wersja używa promptu wyłącznie dla Hy-MT2, więc jakość tłumaczenia tym modelem nie jest gwarantowana. Kontynuować?",
+    .user_gguf_quality_body = L"Wybrany model nie jest Hy-MT. Bieżąca wersja używa promptu wyłącznie dla Hy-MT, więc jakość tłumaczenia tym modelem nie jest gwarantowana. Kontynuować?",
     .user_gguf_registered_title = L"Model zarejestrowany",
     // REQ-046 P4-2 (Rev2 section B-5, C2): same meaning as the Korean table -
     // no Local-LLM pick instruction; apply bound stated (about 1 minute max).
@@ -5637,6 +5793,9 @@ const LocalizedStrings kStringsPolish = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"Auto - lokalnie dla obsługiwanych języków, chmura dla pozostałych",
 };
 // 15. Czech (cs)
@@ -5645,7 +5804,7 @@ const LocalizedStrings kStringsCzech = {
     .menu_status_paused = L"Stav: pozastaveno (F9: pokračovat)",
     .menu_engine = L"Překladový engine",
     .menu_engine_google = L"Google Překladač (zdarma / bez instalace)",
-    .menu_engine_local = L"Vestavěný lokální engine (Hy-MT2-1.8B offline)",
+    .menu_engine_local = L"Vestavěný lokální engine (Hy-MT 1.8B offline)",
     .menu_source_lang = L"Zdrojový jazyk (vstup)",
     .menu_target_lang = L"Cílový jazyk (výstup)",
     .menu_swap_langs = L"Prohodit zdroj ⇄ cíl (dvojklik)",
@@ -5740,7 +5899,7 @@ const LocalizedStrings kStringsCzech = {
     .menu_engine_user_gguf = L"Model určený uživatelem (.gguf)",
     .menu_browse_gguf_file = L"Zaregistrovat jiný model .gguf…",
     .user_gguf_quality_title = L"Upozornění na kvalitu překladu",
-    .user_gguf_quality_body = L"Vybraný model není Hy-MT2. Aktuální verze používá výhradně prompt pro Hy-MT2, takže kvalita překladu s tímto modelem není zaručena. Pokračovat?",
+    .user_gguf_quality_body = L"Vybraný model není Hy-MT. Aktuální verze používá výhradně prompt pro Hy-MT, takže kvalita překladu s tímto modelem není zaručena. Pokračovat?",
     .user_gguf_registered_title = L"Model zaregistrován",
     // REQ-046 P4-2 (Rev2 section B-5, C2): same meaning as the Korean table -
     // no Local-LLM pick instruction; apply bound stated (about 1 minute max).
@@ -5980,6 +6139,9 @@ const LocalizedStrings kStringsCzech = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"Auto - lokálně pro podporované jazyky, cloud pro ostatní",
 };
 // 16. Hungarian (hu)
@@ -5988,7 +6150,7 @@ const LocalizedStrings kStringsHungarian = {
     .menu_status_paused = L"Állapot: szünetel (F9: folytatás)",
     .menu_engine = L"Fordítómotor",
     .menu_engine_google = L"Google Fordító (ingyenes / telepítés nélkül)",
-    .menu_engine_local = L"Beépített helyi motor (Hy-MT2-1.8B offline)",
+    .menu_engine_local = L"Beépített helyi motor (Hy-MT 1.8B offline)",
     .menu_source_lang = L"Forrásnyelv (bemenet)",
     .menu_target_lang = L"Célnyelv (kimenet)",
     .menu_swap_langs = L"Forrás ⇄ cél felcserélése (dupla kattintás)",
@@ -6083,7 +6245,7 @@ const LocalizedStrings kStringsHungarian = {
     .menu_engine_user_gguf = L"Felhasználó által megadott modell (.gguf)",
     .menu_browse_gguf_file = L"Más .gguf modell regisztrálása…",
     .user_gguf_quality_title = L"Tájékoztatás a fordítás minőségéről",
-    .user_gguf_quality_body = L"A kiválasztott modell nem Hy-MT2. A jelenlegi verzió csak Hy-MT2-höz készült promptot használ, ezért a fordítás minősége ezzel a modellel nem garantált. Folytatja?",
+    .user_gguf_quality_body = L"A kiválasztott modell nem Hy-MT. A jelenlegi verzió csak Hy-MT-höz készült promptot használ, ezért a fordítás minősége ezzel a modellel nem garantált. Folytatja?",
     .user_gguf_registered_title = L"Modell regisztrálva",
     // REQ-046 P4-2 (Rev2 section B-5, C2): same meaning as the Korean table -
     // no Local-LLM pick instruction; apply bound stated (about 1 minute max).
@@ -6323,6 +6485,9 @@ const LocalizedStrings kStringsHungarian = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"Auto - helyi a támogatott nyelvekhez, felhő a többihez",
 };
 // 17. Romanian (ro)
@@ -6331,7 +6496,7 @@ const LocalizedStrings kStringsRomanian = {
     .menu_status_paused = L"Stare: întrerupt (F9: reia)",
     .menu_engine = L"Motor de traducere",
     .menu_engine_google = L"Google Translate (gratuit / fără instalare)",
-    .menu_engine_local = L"Motor local încorporat (Hy-MT2-1.8B offline)",
+    .menu_engine_local = L"Motor local încorporat (Hy-MT 1.8B offline)",
     .menu_source_lang = L"Limba sursă (intrare)",
     .menu_target_lang = L"Limba țintă (ieșire)",
     .menu_swap_langs = L"Schimbă sursa ⇄ ținta (dublu clic)",
@@ -6426,7 +6591,7 @@ const LocalizedStrings kStringsRomanian = {
     .menu_engine_user_gguf = L"Model specificat de utilizator (.gguf)",
     .menu_browse_gguf_file = L"Înregistrează alt model .gguf…",
     .user_gguf_quality_title = L"Notă despre calitatea traducerii",
-    .user_gguf_quality_body = L"Modelul selectat nu este Hy-MT2. Versiunea actuală folosește promptul exclusiv Hy-MT2, deci calitatea traducerii cu acest model nu este garantată. Continuați?",
+    .user_gguf_quality_body = L"Modelul selectat nu este Hy-MT. Versiunea actuală folosește promptul exclusiv Hy-MT, deci calitatea traducerii cu acest model nu este garantată. Continuați?",
     .user_gguf_registered_title = L"Model înregistrat",
     // REQ-046 P4-2 (Rev2 section B-5, C2): same meaning as the Korean table -
     // no Local-LLM pick instruction; apply bound stated (about 1 minute max).
@@ -6666,6 +6831,9 @@ const LocalizedStrings kStringsRomanian = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"Auto - local pentru limbile acceptate, cloud pentru restul",
 };
 // 18. Swedish (sv)
@@ -6674,7 +6842,7 @@ const LocalizedStrings kStringsSwedish = {
     .menu_status_paused = L"Status: pausad (F9: återuppta)",
     .menu_engine = L"Översättningsmotor",
     .menu_engine_google = L"Google Översätt (gratis / utan installation)",
-    .menu_engine_local = L"Inbyggd lokal motor (Hy-MT2-1.8B offline)",
+    .menu_engine_local = L"Inbyggd lokal motor (Hy-MT 1.8B offline)",
     .menu_source_lang = L"Källspråk (inmatning)",
     .menu_target_lang = L"Målspråk (utmatning)",
     .menu_swap_langs = L"Byt källa ⇄ mål (dubbelklick)",
@@ -6769,7 +6937,7 @@ const LocalizedStrings kStringsSwedish = {
     .menu_engine_user_gguf = L"Användarspecificerad modell (.gguf)",
     .menu_browse_gguf_file = L"Registrera en annan .gguf-modell…",
     .user_gguf_quality_title = L"Meddelande om översättningskvalitet",
-    .user_gguf_quality_body = L"Den valda modellen är inte Hy-MT2. Den aktuella versionen använder prompten endast för Hy-MT2, så översättningskvaliteten med den här modellen garanteras inte. Fortsätt?",
+    .user_gguf_quality_body = L"Den valda modellen är inte Hy-MT. Den aktuella versionen använder prompten endast för Hy-MT, så översättningskvaliteten med den här modellen garanteras inte. Fortsätt?",
     .user_gguf_registered_title = L"Modell registrerad",
     // REQ-046 P4-2 (Rev2 section B-5, C2): same meaning as the Korean table -
     // no Local-LLM pick instruction; apply bound stated (about 1 minute max).
@@ -7009,6 +7177,9 @@ const LocalizedStrings kStringsSwedish = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"Auto - lokalt för språk som stöds, molnet för resten",
 };
 // 19. Danish (da)
@@ -7017,7 +7188,7 @@ const LocalizedStrings kStringsDanish = {
     .menu_status_paused = L"Status: pause (F9: genoptag)",
     .menu_engine = L"Oversættelsesmotor",
     .menu_engine_google = L"Google Oversæt (gratis / uden installation)",
-    .menu_engine_local = L"Indbygget lokal motor (Hy-MT2-1.8B offline)",
+    .menu_engine_local = L"Indbygget lokal motor (Hy-MT 1.8B offline)",
     .menu_source_lang = L"Kildesprog (input)",
     .menu_target_lang = L"Formsprog (output)",
     .menu_swap_langs = L"Byt kilde ⇄ mål (dobbeltklik)",
@@ -7112,7 +7283,7 @@ const LocalizedStrings kStringsDanish = {
     .menu_engine_user_gguf = L"Brugerspecificeret model (.gguf)",
     .menu_browse_gguf_file = L"Registrér en anden .gguf-model…",
     .user_gguf_quality_title = L"Meddelelse om oversættelseskvalitet",
-    .user_gguf_quality_body = L"Den valgte model er ikke Hy-MT2. Den aktuelle version bruger kun prompten til Hy-MT2, så oversættelseskvaliteten med denne model kan ikke garanteres. Fortsæt?",
+    .user_gguf_quality_body = L"Den valgte model er ikke Hy-MT. Den aktuelle version bruger kun prompten til Hy-MT, så oversættelseskvaliteten med denne model kan ikke garanteres. Fortsæt?",
     .user_gguf_registered_title = L"Model registreret",
     // REQ-046 P4-2 (Rev2 section B-5, C2): same meaning as the Korean table -
     // no Local-LLM pick instruction; apply bound stated (about 1 minute max).
@@ -7352,6 +7523,9 @@ const LocalizedStrings kStringsDanish = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"Auto - lokalt for understøttede sprog, skyen for resten",
 };
 // 20. Finnish (fi)
@@ -7360,7 +7534,7 @@ const LocalizedStrings kStringsFinnish = {
     .menu_status_paused = L"Tila: keskeytetty (F9: jatka)",
     .menu_engine = L"Käännösmoottori",
     .menu_engine_google = L"Google Kääntäjä (ilmainen / ei asennusta)",
-    .menu_engine_local = L"Sisäänrakennettu paikallinen moottori (Hy-MT2-1.8B offline)",
+    .menu_engine_local = L"Sisäänrakennettu paikallinen moottori (Hy-MT 1.8B offline)",
     .menu_source_lang = L"Lähd kieli (syöte)",
     .menu_target_lang = L"Koh kieli (tuloste)",
     .menu_swap_langs = L"Vaihda lähde ⇄ kohde (kaksoiskautistus)",
@@ -7455,7 +7629,7 @@ const LocalizedStrings kStringsFinnish = {
     .menu_engine_user_gguf = L"Käyttäjän määrittämä malli (.gguf)",
     .menu_browse_gguf_file = L"Rekisteröi toinen .gguf-malli…",
     .user_gguf_quality_title = L"Huomautus käännöksen laadusta",
-    .user_gguf_quality_body = L"Valittu malli ei ole Hy-MT2. Nykyinen versio käyttää vain Hy-MT2:lle tarkoitettua promptia, joten tämän mallin käännöksen laatua ei taata. Jatketaanko?",
+    .user_gguf_quality_body = L"Valittu malli ei ole Hy-MT. Nykyinen versio käyttää vain Hy-MT:lle tarkoitettua promptia, joten tämän mallin käännöksen laatua ei taata. Jatketaanko?",
     .user_gguf_registered_title = L"Malli rekisteröity",
     // REQ-046 P4-2 (Rev2 section B-5, C2): same meaning as the Korean table -
     // no Local-LLM pick instruction; apply bound stated (about 1 minute max).
@@ -7695,6 +7869,9 @@ const LocalizedStrings kStringsFinnish = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"Auto - paikallinen tuetuille kielille, pilvi muille",
 };
 // 21. Norwegian (no / nb)
@@ -7703,7 +7880,7 @@ const LocalizedStrings kStringsNorwegian = {
     .menu_status_paused = L"Status: pause (F9: gjenoppta)",
     .menu_engine = L"Oversettelsesmotor",
     .menu_engine_google = L"Google Oversetter (gratis / uten installasjon)",
-    .menu_engine_local = L"Innebygd lokal motor (Hy-MT2-1.8B offline)",
+    .menu_engine_local = L"Innebygd lokal motor (Hy-MT 1.8B offline)",
     .menu_source_lang = L"Kildespråk (inndata)",
     .menu_target_lang = L"Målspråk (utdata)",
     .menu_swap_langs = L"Bytt kilde ⇄ mål (dobbeltklikk)",
@@ -7798,7 +7975,7 @@ const LocalizedStrings kStringsNorwegian = {
     .menu_engine_user_gguf = L"Brukerspesifisert modell (.gguf)",
     .menu_browse_gguf_file = L"Registrer en annen .gguf-modell…",
     .user_gguf_quality_title = L"Varsel om oversettelseskvalitet",
-    .user_gguf_quality_body = L"Den valgte modellen er ikke Hy-MT2. Denne versjonen bruker prompten kun for Hy-MT2, så oversettelseskvaliteten med denne modellen kan ikke garanteres. Fortsette?",
+    .user_gguf_quality_body = L"Den valgte modellen er ikke Hy-MT. Denne versjonen bruker prompten kun for Hy-MT, så oversettelseskvaliteten med denne modellen kan ikke garanteres. Fortsette?",
     .user_gguf_registered_title = L"Modell registrert",
     // REQ-046 P4-2 (Rev2 section B-5, C2): same meaning as the Korean table -
     // no Local-LLM pick instruction; apply bound stated (about 1 minute max).
@@ -8038,6 +8215,9 @@ const LocalizedStrings kStringsNorwegian = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"Auto - lokal for støttede språk, skyen for resten",
 };
 // 22. Greek (el)
@@ -8046,7 +8226,7 @@ const LocalizedStrings kStringsGreek = {
     .menu_status_paused = L"Κατάσταση: σε παύση (F9: συνέχεια)",
     .menu_engine = L"Μηχανή μετάφρασης",
     .menu_engine_google = L"Google Μετάφραση (δωρεάν / χωρίς εγκατάσταση)",
-    .menu_engine_local = L"Ενσωματωμένη τοπική μηχανή (Hy-MT2-1.8B εκτός σύνδεσης)",
+    .menu_engine_local = L"Ενσωματωμένη τοπική μηχανή (Hy-MT 1.8B εκτός σύνδεσης)",
     .menu_source_lang = L"Γλώσσα πηγής (είσοδος)",
     .menu_target_lang = L"Γλώσταση προορισμού (έξοδος)",
     .menu_swap_langs = L"Εναλλαγή πηγής ⇄ προορισμού (διπλό κλικ)",
@@ -8141,7 +8321,7 @@ const LocalizedStrings kStringsGreek = {
     .menu_engine_user_gguf = L"Μοντέλο καθορισμένο από τον χρήστη (.gguf)",
     .menu_browse_gguf_file = L"Καταχώριση άλλου μοντέλου .gguf…",
     .user_gguf_quality_title = L"Ειδοποίηση ποιότητας μετάφρασης",
-    .user_gguf_quality_body = L"Το επιλεγμένο μοντέλο δεν είναι Hy-MT2. Η τρέχουσα έκδοση χρησιμοποιεί το prompt μόνο για Hy-MT2, επομένως η ποιότητα μετάφρασης με αυτό το μοντέλο δεν είναι εγγυημένη. Συνέχεια;",
+    .user_gguf_quality_body = L"Το επιλεγμένο μοντέλο δεν είναι Hy-MT. Η τρέχουσα έκδοση χρησιμοποιεί το prompt μόνο για Hy-MT, επομένως η ποιότητα μετάφρασης με αυτό το μοντέλο δεν είναι εγγυημένη. Συνέχεια;",
     .user_gguf_registered_title = L"Το μοντέλο καταχωρήθηκε",
     // REQ-046 P4-2 (Rev2 section B-5, C2): same meaning as the Korean table -
     // no Local-LLM pick instruction; apply bound stated (about 1 minute max).
@@ -8381,6 +8561,9 @@ const LocalizedStrings kStringsGreek = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"Αυτόματο - τοπικά για τις υποστηριζόμενες γλώσσες, σύννεφο για τις υπόλοιπες",
 };
 // 23. Turkish (tr)
@@ -8389,7 +8572,7 @@ const LocalizedStrings kStringsTurkish = {
     .menu_status_paused = L"Durum: duraklatıldı (F9: devam et)",
     .menu_engine = L"Çeviri motoru",
     .menu_engine_google = L"Google Çeviri (ücretsiz / kurulum gerektirmez)",
-    .menu_engine_local = L"Yerleşik yerel motor (Hy-MT2-1.8B çevrimdışı)",
+    .menu_engine_local = L"Yerleşik yerel motor (Hy-MT 1.8B çevrimdışı)",
     .menu_source_lang = L"Kaynak dil (giriş)",
     .menu_target_lang = L"Hedef dil (çıkış)",
     .menu_swap_langs = L"Kaynak ⇄ hedef değiştir (çift tık)",
@@ -8484,7 +8667,7 @@ const LocalizedStrings kStringsTurkish = {
     .menu_engine_user_gguf = L"Kullanıcı tarafından belirtilen model (.gguf)",
     .menu_browse_gguf_file = L"Başka bir .gguf modeli kaydet…",
     .user_gguf_quality_title = L"Çeviri kalitesi bildirimi",
-    .user_gguf_quality_body = L"Seçilen model Hy-MT2 değil. Mevcut sürüm yalnızca Hy-MT2'ye özel istem kullandığından, bu modelle çeviri kalitesi garanti edilmez. Devam edilsin mi?",
+    .user_gguf_quality_body = L"Seçilen model Hy-MT değil. Mevcut sürüm yalnızca Hy-MT'ye özel istem kullandığından, bu modelle çeviri kalitesi garanti edilmez. Devam edilsin mi?",
     .user_gguf_registered_title = L"Model kaydedildi",
     // REQ-046 P4-2 (Rev2 section B-5, C2): same meaning as the Korean table -
     // no Local-LLM pick instruction; apply bound stated (about 1 minute max).
@@ -8724,6 +8907,9 @@ const LocalizedStrings kStringsTurkish = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"Otomatik - desteklenen diller yerel, geri kalanı bulut",
 };
 // 24. Ukrainian (uk)
@@ -8732,7 +8918,7 @@ const LocalizedStrings kStringsUkrainian = {
     .menu_status_paused = L"Стан: призупинено (F9: відновити)",
     .menu_engine = L"Рушій перекладу",
     .menu_engine_google = L"Google Перекладач (безкоштовно / без встановлення)",
-    .menu_engine_local = L"Вбудований локальний рушій (Hy-MT2-1.8B офлайн)",
+    .menu_engine_local = L"Вбудований локальний рушій (Hy-MT 1.8B офлайн)",
     .menu_source_lang = L"Мова джерела (вхід)",
     .menu_target_lang = L"Цільова мова (вихід)",
     .menu_swap_langs = L"Помняти джерело ⇄ ціль (подвійний клік)",
@@ -8827,7 +9013,7 @@ const LocalizedStrings kStringsUkrainian = {
     .menu_engine_user_gguf = L"Модель, вказана користувачем (.gguf)",
     .menu_browse_gguf_file = L"Зареєструвати іншу модель .gguf…",
     .user_gguf_quality_title = L"Повідомлення про якість перекладу",
-    .user_gguf_quality_body = L"Вибрана модель не Hy-MT2. Поточна версія використовує промпт лише для Hy-MT2, тому якість перекладу цією моделлю не гарантується. Продовжити?",
+    .user_gguf_quality_body = L"Вибрана модель не Hy-MT. Поточна версія використовує промпт лише для Hy-MT, тому якість перекладу цією моделлю не гарантується. Продовжити?",
     .user_gguf_registered_title = L"Модель зареєстровано",
     // REQ-046 P4-2 (Rev2 section B-5, C2): same meaning as the Korean table -
     // no Local-LLM pick instruction; apply bound stated (about 1 minute max).
@@ -9067,6 +9253,9 @@ const LocalizedStrings kStringsUkrainian = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"Авто - локально для підтримуваних мов, хмара для решти",
 };
 // 25. Thai (th)
@@ -9075,7 +9264,7 @@ const LocalizedStrings kStringsThai = {
     .menu_status_paused = L"สถานะ: หยุดชั่วคราว (F9: ทำงานต่อ)",
     .menu_engine = L"ระบบแปลภาษา",
     .menu_engine_google = L"Google แปลภาษา (ฟรี / ไม่ต้องติดตั้ง)",
-    .menu_engine_local = L"เครื่องยนต์ในตัวแบบออฟไลน์ (Hy-MT2-1.8B ออฟไลน์)",
+    .menu_engine_local = L"เครื่องยนต์ในตัวแบบออฟไลน์ (Hy-MT 1.8B ออฟไลน์)",
     .menu_source_lang = L"ภาษาต้นทาง (อินพุต)",
     .menu_target_lang = L"ภาษาปลายทาง (เอาต์พุต)",
     .menu_swap_langs = L"สลับต้นทาง ⇄ ปลายทาง (ดับเบิลคลิก)",
@@ -9170,7 +9359,7 @@ const LocalizedStrings kStringsThai = {
     .menu_engine_user_gguf = L"โมเดลที่ผู้ใช้กำหนด (.gguf)",
     .menu_browse_gguf_file = L"ลงทะเบียนโมเดล .gguf อื่น…",
     .user_gguf_quality_title = L"ประกาศเกี่ยวกับคุณภาพการแปล",
-    .user_gguf_quality_body = L"โมเดลที่เลือกไม่ใช่ Hy-MT2 เวอร์ชันปัจจุบันใช้พรอมต์เฉพาะสำหรับ Hy-MT2 ดังนั้นคุณภาพการแปลด้วยโมเดลนี้จึงไม่ได้รับประกัน ดำเนินการต่อ?",
+    .user_gguf_quality_body = L"โมเดลที่เลือกไม่ใช่ Hy-MT เวอร์ชันปัจจุบันใช้พรอมต์เฉพาะสำหรับ Hy-MT ดังนั้นคุณภาพการแปลด้วยโมเดลนี้จึงไม่ได้รับประกัน ดำเนินการต่อ?",
     .user_gguf_registered_title = L"ลงทะเบียนโมเดลแล้ว",
     // REQ-046 P4-2 (Rev2 section B-5, C2): same meaning as the Korean table -
     // no Local-LLM pick instruction; apply bound stated (about 1 minute max).
@@ -9410,6 +9599,9 @@ const LocalizedStrings kStringsThai = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"อัตโนมัติ - ภาษาที่รองรับใช้โลคัล ที่เหลือใช้คลาวด์",
 };
 // 26. Indonesian (id)
@@ -9418,7 +9610,7 @@ const LocalizedStrings kStringsIndonesian = {
     .menu_status_paused = L"Status: dijeda (F9: lanjutkan)",
     .menu_engine = L"Mesin penerjemah",
     .menu_engine_google = L"Google Translate (gratis / tanpa instalasi)",
-    .menu_engine_local = L"Mesin lokal bawaan (Hy-MT2-1.8B offline)",
+    .menu_engine_local = L"Mesin lokal bawaan (Hy-MT 1.8B offline)",
     .menu_source_lang = L"Bahasa sumber (masukan)",
     .menu_target_lang = L"Bahasa tujuan (keluaran)",
     .menu_swap_langs = L"Tukar sumber ⇄ tujuan (klik ganda)",
@@ -9513,7 +9705,7 @@ const LocalizedStrings kStringsIndonesian = {
     .menu_engine_user_gguf = L"Model yang ditentukan pengguna (.gguf)",
     .menu_browse_gguf_file = L"Daftarkan model .gguf lainnya…",
     .user_gguf_quality_title = L"Pemberitahuan kualitas terjemahan",
-    .user_gguf_quality_body = L"Model yang dipilih bukan Hy-MT2. Versi saat ini menggunakan prompt khusus Hy-MT2, sehingga kualitas terjemahan dengan model ini tidak dijamin. Lanjutkan?",
+    .user_gguf_quality_body = L"Model yang dipilih bukan Hy-MT. Versi saat ini menggunakan prompt khusus Hy-MT, sehingga kualitas terjemahan dengan model ini tidak dijamin. Lanjutkan?",
     .user_gguf_registered_title = L"Model terdaftar",
     // REQ-046 P4-2 (Rev2 section B-5, C2): same meaning as the Korean table -
     // no Local-LLM pick instruction; apply bound stated (about 1 minute max).
@@ -9753,6 +9945,9 @@ const LocalizedStrings kStringsIndonesian = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"Auto - lokal untuk bahasa yang didukung, cloud untuk sisanya",
 };
 // 27. Malay (ms)
@@ -9761,7 +9956,7 @@ const LocalizedStrings kStringsMalay = {
     .menu_status_paused = L"Status: dijeda (F9: sambung)",
     .menu_engine = L"Enjin penterjemah",
     .menu_engine_google = L"Google Terjemah (percuma / tanpa pemasangan)",
-    .menu_engine_local = L"Enjin setempat terbina dalam (Hy-MT2-1.8B luar talian)",
+    .menu_engine_local = L"Enjin setempat terbina dalam (Hy-MT 1.8B luar talian)",
     .menu_source_lang = L"Bahasa sumber (input)",
     .menu_target_lang = L"Bahasa sasaran (output)",
     .menu_swap_langs = L"Tukar sumber ⇄ sasaran (klik dua kali)",
@@ -9856,7 +10051,7 @@ const LocalizedStrings kStringsMalay = {
     .menu_engine_user_gguf = L"Model yang ditentukan pengguna (.gguf)",
     .menu_browse_gguf_file = L"Daftarkan model .gguf lain…",
     .user_gguf_quality_title = L"Nota kualiti terjemahan",
-    .user_gguf_quality_body = L"Model yang dipilih bukan Hy-MT2. Versi semasa menggunakan prompt khas Hy-MT2, jadi kualiti terjemahan dengan model ini tidak dijamin. Teruskan?",
+    .user_gguf_quality_body = L"Model yang dipilih bukan Hy-MT. Versi semasa menggunakan prompt khas Hy-MT, jadi kualiti terjemahan dengan model ini tidak dijamin. Teruskan?",
     .user_gguf_registered_title = L"Model didaftarkan",
     // REQ-046 P4-2 (Rev2 section B-5, C2): same meaning as the Korean table -
     // no Local-LLM pick instruction; apply bound stated (about 1 minute max).
@@ -10096,6 +10291,9 @@ const LocalizedStrings kStringsMalay = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"Auto - setempat untuk bahasa yang disokong, cloud untuk selebihnya",
 };
 // 28. Filipino (fil)
@@ -10106,7 +10304,7 @@ const LocalizedStrings kStringsFilipino = {
     .menu_status_paused = L"Katayuan: Nakahinto (F9: Ipagpatuloy)",
     .menu_engine = L"Makina ng pagsasalin",
     .menu_engine_google = L"Google Translate (Libre / walang i-install)",
-    .menu_engine_local = L"Built-in na lokal na makina (Hy-MT2-1.8B offline)",
+    .menu_engine_local = L"Built-in na lokal na makina (Hy-MT 1.8B offline)",
     .menu_source_lang = L"Pinagmulang wika (input)",
     .menu_target_lang = L"Target na wika (output)",
     .menu_swap_langs = L"Palitan ang pinagmulan ⇄ target (i-double click)",
@@ -10201,7 +10399,7 @@ const LocalizedStrings kStringsFilipino = {
     .menu_engine_user_gguf = L"Modelong tinukoy ng user (.gguf)",
     .menu_browse_gguf_file = L"Magrehistro ng ibang .gguf model…",
     .user_gguf_quality_title = L"Paalala sa kalidad ng pagsasalin",
-    .user_gguf_quality_body = L"Ang napiling modelo ay hindi Hy-MT2. Ang kasalukuyang bersyon ay gumagamit ng prompt na para lamang sa Hy-MT2, kaya hindi ginagarantiyahan ang kalidad ng pagsasalin ng modelong ito. Magpatuloy?",
+    .user_gguf_quality_body = L"Ang napiling modelo ay hindi Hy-MT. Ang kasalukuyang bersyon ay gumagamit ng prompt na para lamang sa Hy-MT, kaya hindi ginagarantiyahan ang kalidad ng pagsasalin ng modelong ito. Magpatuloy?",
     .user_gguf_registered_title = L"Nakarehistro ang modelo",
     // REQ-046 P4-2 (Rev2 section B-5, C2): same meaning as the Korean table -
     // no Local-LLM pick instruction; apply bound stated (about 1 minute max).
@@ -10441,6 +10639,9 @@ const LocalizedStrings kStringsFilipino = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"Awtomatik - lokal para sa mga sinusuportahang wika, cloud para sa iba",
 };
 // 29. Hindi (hi)
@@ -10449,7 +10650,7 @@ const LocalizedStrings kStringsHindi = {
     .menu_status_paused = L"स्थिति: रुका हुआ (F9: जारी रखें)",
     .menu_engine = L"अनुवाद इंजन",
     .menu_engine_google = L"Google अनुवाद (मुफ़्त / इंस्टॉलेशन नहीं)",
-    .menu_engine_local = L"अंतर्निहित लोकल इंजन (Hy-MT2-1.8B ऑफ़लाइन)",
+    .menu_engine_local = L"अंतर्निहित लोकल इंजन (Hy-MT 1.8B ऑफ़लाइन)",
     .menu_source_lang = L"स्रोत भाषा (इनपुट)",
     .menu_target_lang = L"लक्ष्य भाषा (आउटपुट)",
     .menu_swap_langs = L"स्रोत ⇄ लक्ष्य अदला-बदली (डबल-क्लिक)",
@@ -10544,7 +10745,7 @@ const LocalizedStrings kStringsHindi = {
     .menu_engine_user_gguf = L"उपयोगकर्ता-परिभाषित मॉडल (.gguf)",
     .menu_browse_gguf_file = L"कोई अन्य .gguf मॉडल पंजीकृत करें…",
     .user_gguf_quality_title = L"अनुवाद गुणवत्ता सूचना",
-    .user_gguf_quality_body = L"चयनित मॉडल Hy-MT2 नहीं है। वर्तमान संस्करण केवल Hy-MT2 के लिए प्रॉम्प्ट का उपयोग करता है, इसलिए इस मॉडल से अनुवाद की गुणवत्ता की गारंटी नहीं है। जारी रखें?",
+    .user_gguf_quality_body = L"चयनित मॉडल Hy-MT नहीं है। वर्तमान संस्करण केवल Hy-MT के लिए प्रॉम्प्ट का उपयोग करता है, इसलिए इस मॉडल से अनुवाद की गुणवत्ता की गारंटी नहीं है। जारी रखें?",
     .user_gguf_registered_title = L"मॉडल पंजीकृत",
     // REQ-046 P4-2 (Rev2 section B-5, C2): same meaning as the Korean table -
     // no Local-LLM pick instruction; apply bound stated (about 1 minute max).
@@ -10784,6 +10985,9 @@ const LocalizedStrings kStringsHindi = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"Auto - local for supported languages, cloud for the rest",
 };
 // 30. Bengali (bn)
@@ -10792,7 +10996,7 @@ const LocalizedStrings kStringsBengali = {
     .menu_status_paused = L"স্ট্যাটাস: বিরতিপ্রাপ্ত (F9: পুনরায় চালু)",
     .menu_engine = L"অনুবাদ ইঞ্জিন",
     .menu_engine_google = L"Google Translate (বিনামূল্যে / ইনস্টল ছাড়াই)",
-    .menu_engine_local = L"অন্তর্নির্মিত লোকাল ইঞ্জিন (Hy-MT2-1.8B অফলাইন)",
+    .menu_engine_local = L"অন্তর্নির্মিত লোকাল ইঞ্জিন (Hy-MT 1.8B অফলাইন)",
     .menu_source_lang = L"উৎস ভাষা (ইনপুট)",
     .menu_target_lang = L"লক্ষ্য ভাষা (আউটপুট)",
     .menu_swap_langs = L"উৎস ⇄ লক্ষ্য অদলবদল (ডাবল-ক্লিক)",
@@ -10887,7 +11091,7 @@ const LocalizedStrings kStringsBengali = {
     .menu_engine_user_gguf = L"ব্যবহারকারী-সংজ্ঞায়িত মডেল (.gguf)",
     .menu_browse_gguf_file = L"অন্য .gguf মডেল নিবন্ধন করুন…",
     .user_gguf_quality_title = L"অনুবাদের মান সম্পর্কে নোটিশ",
-    .user_gguf_quality_body = L"নির্বাচিত মডেল Hy-MT2 নয়। বর্তমান সংস্করণ শুধু Hy-MT2-এর জন্য প্রম্পট ব্যবহার করে, তাই এই মডেলের অনুবাদের মান নিশ্চিত করা যায় না। চালিয়ে যাবেন?",
+    .user_gguf_quality_body = L"নির্বাচিত মডেল Hy-MT নয়। বর্তমান সংস্করণ শুধু Hy-MT-এর জন্য প্রম্পট ব্যবহার করে, তাই এই মডেলের অনুবাদের মান নিশ্চিত করা যায় না। চালিয়ে যাবেন?",
     .user_gguf_registered_title = L"মডেল নিবন্ধিত",
     // REQ-046 P4-2 (Rev2 section B-5, C2): same meaning as the Korean table -
     // no Local-LLM pick instruction; apply bound stated (about 1 minute max).
@@ -11127,6 +11331,9 @@ const LocalizedStrings kStringsBengali = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"Auto - local for supported languages, cloud for the rest",
 };
 // 31. Arabic (ar) — RTL language; string CONTENT is logical-order UTF-16, the
@@ -11136,7 +11343,7 @@ const LocalizedStrings kStringsArabic = {
     .menu_status_paused = L"الحالة: متوقف مؤقتًا (F9: استئناف)",
     .menu_engine = L"محرك الترجمة",
     .menu_engine_google = L"ترجمة Google (مجاني / بدون تثبيت)",
-    .menu_engine_local = L"محرك الترجمة المحلي المدمج (Hy-MT2-1.8B دون اتصال)",
+    .menu_engine_local = L"محرك الترجمة المحلي المدمج (Hy-MT 1.8B دون اتصال)",
     .menu_source_lang = L"لغة المصدر (الإدخال)",
     .menu_target_lang = L"لغة الهدف (الإخراج)",
     .menu_swap_langs = L"تبديل المصدر ⇄ الهدف (نقر مزدوج)",
@@ -11231,7 +11438,7 @@ const LocalizedStrings kStringsArabic = {
     .menu_engine_user_gguf = L"النموذج المحدد من قبل المستخدم (.gguf)",
     .menu_browse_gguf_file = L"تسجيل نموذج .gguf آخر…",
     .user_gguf_quality_title = L"إشعار بشأن جودة الترجمة",
-    .user_gguf_quality_body = L"النموذج المحدد ليس Hy-MT2. تستخدم النسخة الحالية موجه (prompt) خاصًا بـ Hy-MT2 فقط، لذا لا تُضمن جودة الترجمة بهذا النموذج. هل تريد المتابعة؟",
+    .user_gguf_quality_body = L"النموذج المحدد ليس Hy-MT. تستخدم النسخة الحالية موجه (prompt) خاصًا بـ Hy-MT فقط، لذا لا تُضمن جودة الترجمة بهذا النموذج. هل تريد المتابعة؟",
     .user_gguf_registered_title = L"تم تسجيل النموذج",
     // REQ-046 P4-2 (Rev2 section B-5, C2): same meaning as the Korean table -
     // no Local-LLM pick instruction; apply bound stated (about 1 minute max).
@@ -11471,6 +11678,9 @@ const LocalizedStrings kStringsArabic = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"Auto - local for supported languages, cloud for the rest",
 };
 // 32. Persian (fa) — RTL
@@ -11479,7 +11689,7 @@ const LocalizedStrings kStringsPersian = {
     .menu_status_paused = L"وضعیت: متوقف (F9: ادامه)",
     .menu_engine = L"موتور ترجمه",
     .menu_engine_google = L"Google Translate (رایگان / بدون نصب)",
-    .menu_engine_local = L"موتور ترجمه محلی داخلی (Hy-MT2-1.8B آفلاین)",
+    .menu_engine_local = L"موتور ترجمه محلی داخلی (Hy-MT 1.8B آفلاین)",
     .menu_source_lang = L"زبان مبدأ (ورودی)",
     .menu_target_lang = L"زبان مقصد (خروجی)",
     .menu_swap_langs = L"تعویض مبدأ ⇄ مقصد (دوبار کلیک)",
@@ -11574,7 +11784,7 @@ const LocalizedStrings kStringsPersian = {
     .menu_engine_user_gguf = L"مدل تعیین شده توسط کاربر (.gguf)",
     .menu_browse_gguf_file = L"ثبت مدل .gguf دیگر…",
     .user_gguf_quality_title = L"اطلاعیه درباره کیفیت ترجمه",
-    .user_gguf_quality_body = L"مدل انتخاب‌شده Hy-MT2 نیست. نسخه فعلی از پرامپت مخصوص Hy-MT2 استفاده می‌کند، بنابراین کیفیت ترجمه با این مدل تضمین نمی‌شود. ادامه می‌دهید؟",
+    .user_gguf_quality_body = L"مدل انتخاب‌شده Hy-MT نیست. نسخه فعلی از پرامپت مخصوص Hy-MT استفاده می‌کند، بنابراین کیفیت ترجمه با این مدل تضمین نمی‌شود. ادامه می‌دهید؟",
     .user_gguf_registered_title = L"مدل ثبت شد",
     // REQ-046 P4-2 (Rev2 section B-5, C2): same meaning as the Korean table -
     // no Local-LLM pick instruction; apply bound stated (about 1 minute max).
@@ -11814,6 +12024,9 @@ const LocalizedStrings kStringsPersian = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"Auto - local for supported languages, cloud for the rest",
 };
 // 33. Urdu (ur) — RTL
@@ -11822,7 +12035,7 @@ const LocalizedStrings kStringsUrdu = {
     .menu_status_paused = L"حالت: وقفے میں (F9: جاری رکھیں)",
     .menu_engine = L"ترجمہ انجن",
     .menu_engine_google = L"Google ٹرانسلیٹ (مفت / بغیر تنصیب)",
-    .menu_engine_local = L"بلٹ اِن مقامی انجن (Hy-MT2-1.8B آف لائن)",
+    .menu_engine_local = L"بلٹ اِن مقامی انجن (Hy-MT 1.8B آف لائن)",
     .menu_source_lang = L"ماخذ زبان (ان پٹ)",
     .menu_target_lang = L"ہدف زبان (آؤٹ پٹ)",
     .menu_swap_langs = L"ماخذ ⇄ ہدف بدلیں (ڈبل کلک)",
@@ -11917,7 +12130,7 @@ const LocalizedStrings kStringsUrdu = {
     .menu_engine_user_gguf = L"صارف کی وضاحت کردہ ماڈل (.gguf)",
     .menu_browse_gguf_file = L"کوئی اور .gguf ماڈل رجسٹر کریں…",
     .user_gguf_quality_title = L"ترجمے کے معیار کا نوٹس",
-    .user_gguf_quality_body = L"منتخب ماڈل Hy-MT2 نہیں ہے۔ موجودہ ورژن صرف Hy-MT2 کے لیے پرامپٹ استعمال کرتا ہے، اس لیے اس ماڈل کے ترجمے کی کوالٹی ضمانت نہیں۔ جاری رکھیں؟",
+    .user_gguf_quality_body = L"منتخب ماڈل Hy-MT نہیں ہے۔ موجودہ ورژن صرف Hy-MT کے لیے پرامپٹ استعمال کرتا ہے، اس لیے اس ماڈل کے ترجمے کی کوالٹی ضمانت نہیں۔ جاری رکھیں؟",
     .user_gguf_registered_title = L"ماڈل رجسٹر ہو گیا",
     // REQ-046 P4-2 (Rev2 section B-5, C2): same meaning as the Korean table -
     // no Local-LLM pick instruction; apply bound stated (about 1 minute max).
@@ -12157,6 +12370,9 @@ const LocalizedStrings kStringsUrdu = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"Auto - local for supported languages, cloud for the rest",
 };
 // 34. Hebrew (he) — RTL
@@ -12165,7 +12381,7 @@ const LocalizedStrings kStringsHebrew = {
     .menu_status_paused = L"סטטוס: מושהה (F9: המשך)",
     .menu_engine = L"מנוע תרגום",
     .menu_engine_google = L"Google Translate (חינם / ללא התקנה)",
-    .menu_engine_local = L"מנוע תרגום מקומי מובנה (Hy-MT2-1.8B לא מקוון)",
+    .menu_engine_local = L"מנוע תרגום מקומי מובנה (Hy-MT 1.8B לא מקוון)",
     .menu_source_lang = L"שפת מקור (קלט)",
     .menu_target_lang = L"שפת יעד (פלט)",
     .menu_swap_langs = L"החלפת מקור ⇄ יעד (לחיצה כפולה)",
@@ -12260,7 +12476,7 @@ const LocalizedStrings kStringsHebrew = {
     .menu_engine_user_gguf = L"מודל שצוין על ידי המשתמש (.gguf)",
     .menu_browse_gguf_file = L"רישום מודל .gguf אחר…",
     .user_gguf_quality_title = L"הודעה על איכות התרגום",
-    .user_gguf_quality_body = L"המודל שנבחר אינו Hy-MT2. הגרסה הנוכחית משתמשת בפרומפט ייעודי ל־Hy-MT2 בלבד, ולכן איכות התרגום עם מודל זה אינה מובטחת. להמשיך?",
+    .user_gguf_quality_body = L"המודל שנבחר אינו Hy-MT. הגרסה הנוכחית משתמשת בפרומפט ייעודי ל־Hy-MT בלבד, ולכן איכות התרגום עם מודל זה אינה מובטחת. להמשיך?",
     .user_gguf_registered_title = L"המודל נרשם",
     // REQ-046 P4-2 (Rev2 section B-5, C2): same meaning as the Korean table -
     // no Local-LLM pick instruction; apply bound stated (about 1 minute max).
@@ -12500,6 +12716,9 @@ const LocalizedStrings kStringsHebrew = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"Auto - local for supported languages, cloud for the rest",
 };
 // 35. Khmer (km)
@@ -12508,7 +12727,7 @@ const LocalizedStrings kStringsKhmer = {
     .menu_status_paused = L"ស្ថានភាព៖ បានផ្អាក (F9៖ បន្ត)",
     .menu_engine = L"ម៉ាស៊ីនបកប្រែ",
     .menu_engine_google = L"Google បកប្រែ (ឥតគិតថ្លៃ / គ្មានការដំឡើង)",
-    .menu_engine_local = L"ម៉ាស៊ីនក្នុងស្រាប់ (Hy-MT2-1.8B ក្រៅបណ្តាញ)",
+    .menu_engine_local = L"ម៉ាស៊ីនក្នុងស្រាប់ (Hy-MT 1.8B ក្រៅបណ្តាញ)",
     .menu_source_lang = L"ភាសាប្រភព (បញ្ចូល)",
     .menu_target_lang = L"ភាសាគោលដៅ (បញ្ចេញ)",
     .menu_swap_langs = L"ប្ដូរប្រភព ⇄ គោលដៅ (ចុចទ្វេដង)",
@@ -12603,7 +12822,7 @@ const LocalizedStrings kStringsKhmer = {
     .menu_engine_user_gguf = L"ម៉ូដែលដែលអ្នកប្រើប្រាស់កំណត់ (.gguf)",
     .menu_browse_gguf_file = L"ចុះឈ្មោះម៉ូដែល .gguf ផ្សេងទៀត…",
     .user_gguf_quality_title = L"សេចក្ដីជូនដំណឹងអំពីគុណភាពបកប្រែ",
-    .user_gguf_quality_body = L"ម៉ូដែលដែលបានជ្រើសរើសមិនមែនជា Hy-MT2 ទេ។ កំណែបច្ចុប្បន្នប្រើប្រាស់ prompt សម្រាប់តែ Hy-MT2 ដូច្នេះគុណភាពបកប្រែជាមួយម៉ូដែលនេះមិនត្រូវបានធានាទេ។ បន្ត?",
+    .user_gguf_quality_body = L"ម៉ូដែលដែលបានជ្រើសរើសមិនមែនជា Hy-MT ទេ។ កំណែបច្ចុប្បន្នប្រើប្រាស់ prompt សម្រាប់តែ Hy-MT ដូច្នេះគុណភាពបកប្រែជាមួយម៉ូដែលនេះមិនត្រូវបានធានាទេ។ បន្ត?",
     .user_gguf_registered_title = L"បានចុះឈ្មោះម៉ូដែល",
     // REQ-046 P4-2 (Rev2 section B-5, C2): same meaning as the Korean table -
     // no Local-LLM pick instruction; apply bound stated (about 1 minute max).
@@ -12843,6 +13062,9 @@ const LocalizedStrings kStringsKhmer = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"Auto - local for supported languages, cloud for the rest",
 };
 // 36. Lao (lo)
@@ -12851,7 +13073,7 @@ const LocalizedStrings kStringsLao = {
     .menu_status_paused = L"ສະຖານະ: ຢຸດຊົ່ວຄາວ (F9: ສືບຕໍ່)",
     .menu_engine = L"ເຄື່ອງຈັກແປ",
     .menu_engine_google = L"Google ແປ (ຟຣີ / ບໍ່ຕ້ອງຕິດຕັ້ງ)",
-    .menu_engine_local = L"ເຄື່ອງຈັກພາຍໃນທ້ອງຖິ່ນ (Hy-MT2-1.8B ອັອບໄລນ໌)",
+    .menu_engine_local = L"ເຄື່ອງຈັກພາຍໃນທ້ອງຖິ່ນ (Hy-MT 1.8B ອັອບໄລນ໌)",
     .menu_source_lang = L"ພາສາຕົ້ນສະບັບ (ຂໍ້ມູນເຂົ້າ)",
     .menu_target_lang = L"ພາສາເປົ້າໝາຍ (ຂໍ້ມູນອອກ)",
     .menu_swap_langs = L"ສັບປ່ຽນຕົ້ນ ⇄ ເປົ້າໝາຍ (ກລິກສອງຄັ້ງ)",
@@ -12946,7 +13168,7 @@ const LocalizedStrings kStringsLao = {
     .menu_engine_user_gguf = L"ໂມເດວທີ່ຜູ້ໃຊ້ກຳນົດ (.gguf)",
     .menu_browse_gguf_file = L"ລົງທະບຽນໂມເດວ .gguf ອື່ນ…",
     .user_gguf_quality_title = L"ແຈ້ງການກ່ຽວກັບຄຸນນະພາບການແປ",
-    .user_gguf_quality_body = L"ໂມເດລທີ່ເລືອກບໍ່ແມ່ນ Hy-MT2. ເວີຊັນປັດຈຸບັນໃຊ້ prompt ສຳລັບສະເພາະ Hy-MT2 ເທົ່ານັ້ນ, ດັ່ງນັ້ນຄຸນນະພາບການແປດ້ວຍໂມເດລນີ້ຈຶ່ງບໍ່ໄດ້ຮັບການຮັບປະກັນ. ສືບຕໍ່?",
+    .user_gguf_quality_body = L"ໂມເດລທີ່ເລືອກບໍ່ແມ່ນ Hy-MT. ເວີຊັນປັດຈຸບັນໃຊ້ prompt ສຳລັບສະເພາະ Hy-MT ເທົ່ານັ້ນ, ດັ່ງນັ້ນຄຸນນະພາບການແປດ້ວຍໂມເດລນີ້ຈຶ່ງບໍ່ໄດ້ຮັບການຮັບປະກັນ. ສືບຕໍ່?",
     .user_gguf_registered_title = L"ລົງທະບຽນໂມເດລແລ້ວ",
     // REQ-046 P4-2 (Rev2 section B-5, C2): same meaning as the Korean table -
     // no Local-LLM pick instruction; apply bound stated (about 1 minute max).
@@ -13186,6 +13408,9 @@ const LocalizedStrings kStringsLao = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"Auto - local for supported languages, cloud for the rest",
 };
 // 37. Burmese (my)
@@ -13194,7 +13419,7 @@ const LocalizedStrings kStringsBurmese = {
     .menu_status_paused = L"အခြေအနေ: ခေတ္တရပ်ထား (F9: ပြန်စ)",
     .menu_engine = L"ဘာသာပြန် အင်ဂျင်",
     .menu_engine_google = L"Google Translate (အခမဲ့ / မတပ်ဆင်ရ)",
-    .menu_engine_local = L"အတွင်းသွင်းပြင်ပအင်ဂျင် (Hy-MT2-1.8B အင်တာနက်မဲ့)",
+    .menu_engine_local = L"အတွင်းသွင်းပြင်ပအင်ဂျင် (Hy-MT 1.8B အင်တာနက်မဲ့)",
     .menu_source_lang = L"မူလဘာသာစကား (ထည့်သွင်းမှု)",
     .menu_target_lang = L"ပစ်မှတ်ဘာသာစကား (ထုတ်လွှင့်မှု)",
     .menu_swap_langs = L"မူလ ⇄ ပစ်မှတ် လှလှယ် (နှစ်ချက်နှိပ်)",
@@ -13289,7 +13514,7 @@ const LocalizedStrings kStringsBurmese = {
     .menu_engine_user_gguf = L"အသုံးပြုသူသတ်မှတ်ထားသော မော်ဒယ် (.gguf)",
     .menu_browse_gguf_file = L"အခြား .gguf မော်ဒယ်ကို မှတ်ပုံတင်ပါ…",
     .user_gguf_quality_title = L"ဘာသာပြန် အရည်အသွေး သတိပေးချက်",
-    .user_gguf_quality_body = L"ရွေးချယ်ထားသော မော်ဒယ်သည် Hy-MT2 မဟုတ်ပါ။ လက်ရှိ ဗားရှင်းသည် Hy-MT2 အတွက်သာ prompt ကို အသုံးပြုပါသည်၊ ထို့ကြောင့် ဒီမော်ဒယ်ဖြင့် ဘာသာပြန် အရည်အသွေးကို အာမခံ၍ မရပါ။ ဆက်လက်ပါသလား?",
+    .user_gguf_quality_body = L"ရွေးချယ်ထားသော မော်ဒယ်သည် Hy-MT မဟုတ်ပါ။ လက်ရှိ ဗားရှင်းသည် Hy-MT အတွက်သာ prompt ကို အသုံးပြုပါသည်၊ ထို့ကြောင့် ဒီမော်ဒယ်ဖြင့် ဘာသာပြန် အရည်အသွေးကို အာမခံ၍ မရပါ။ ဆက်လက်ပါသလား?",
     .user_gguf_registered_title = L"မော်ဒယ်စာရင်း သွင်းပြီး",
     // REQ-046 P4-2 (Rev2 section B-5, C2): same meaning as the Korean table -
     // no Local-LLM pick instruction; apply bound stated (about 1 minute max).
@@ -13529,6 +13754,9 @@ const LocalizedStrings kStringsBurmese = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"Auto - local for supported languages, cloud for the rest",
 };
 // 38. Gujarati (gu)
@@ -13539,7 +13767,7 @@ const LocalizedStrings kStringsGujarati = {
     .menu_status_paused = L"સ્થિતિ: થોભેલું (F9: ફરી શરૂ)",
     .menu_engine = L"અનુવાદ એન્જિન",
     .menu_engine_google = L"Google અનુવાદ (મફત / ઇન્સ્ટોલ વગર)",
-    .menu_engine_local = L"બિલ્ટ-ઇન સ્થાનિક એન્જિન (Hy-MT2-1.8B ઓફલાઇન)",
+    .menu_engine_local = L"બિલ્ટ-ઇન સ્થાનિક એન્જિન (Hy-MT 1.8B ઓફલાઇન)",
     .menu_source_lang = L"સ્રોત ભાષા (ઇનપુટ)",
     .menu_target_lang = L"લક્ષ્ય ભાષા (આઉટપુટ)",
     .menu_swap_langs = L"સ્રોત ⇄ લક્ષ્ય અદલાબદલી (ડબલ-ક્લિક)",
@@ -13626,7 +13854,7 @@ const LocalizedStrings kStringsGujarati = {
     .menu_engine_user_gguf = L"વપરાશકર્તા-વ્યવચ્છેદિત મોડેલ (.gguf)",
     .menu_browse_gguf_file = L"બીજું .gguf મોડેલ રજિસ્ટર કરો…",
     .user_gguf_quality_title = L"અનુવાદ ગુણવત્તા નોટિસ",
-    .user_gguf_quality_body = L"પસંદ કરેલું મોડેલ Hy-MT2 નથી. હાલના વર્ઝનમાં Hy-MT2-માત્ર પ્રોમ્પ્ટ વપરાય છે, તેથી આ મોડેલ સાથે અનુવાદ ગુણવત્તા ખાતરી આપી શકાતી નથી. ચાલુ રાખો?",
+    .user_gguf_quality_body = L"પસંદ કરેલું મોડેલ Hy-MT નથી. હાલના વર્ઝનમાં Hy-MT-માત્ર પ્રોમ્પ્ટ વપરાય છે, તેથી આ મોડેલ સાથે અનુવાદ ગુણવત્તા ખાતરી આપી શકાતી નથી. ચાલુ રાખો?",
     .user_gguf_registered_title = L"મોડેલ રજિસ્ટર થયું",
     .user_gguf_registered_body = L"પસંદ કરેલું મોડેલ સ્થાનિક એન્જિનમાં રજિસ્ટર થઈ ગયું છે.\n\nજ્યારે તમે “અનુવાદ એન્જિન > વપરાશકર્તા મોડેલ (.gguf)” પસંદ કરશો ત્યારે અનુવાદમાં આ મોડેલ વપરાશે.\n\nક્યારે લાગુ પડશે: રજિસ્ટર થયા પછી વધુમાં વધુ લગભગ 1 મિનિટમાં (એન્જિન ખાલી થઈ બંધ થયા પછી) નવું મોડેલ લાગુ પડશે. ત્યાં સુધીની પહેલાની વિનંતીઓ જૂના મોડેલ પર જ ચાલી શકે છે.",
     .user_gguf_bundled_duplicate_body = L"આ મોડેલ પહેલેથી એમેબાલા ચેટમાં જ બિલ્ટ-ઇન છે. કોઈ રજિસ્ટ્રેશનની જરૂર નથી, બિલ્ટ-ઇન સ્થાનિક અનુવાદ એન્જિન સીધું પસંદ કરી શકાય છે.",
@@ -13844,6 +14072,9 @@ const LocalizedStrings kStringsGujarati = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"ઓટો - સપોર્ટેડ ભાષાઓ માટે લોકલ, બાકીના માટે ક્લાઉડ",
 };
 // 39. Telugu (te)
@@ -13854,7 +14085,7 @@ const LocalizedStrings kStringsTelugu = {
     .menu_status_paused = L"స్థితి: పాజ్ (F9: రెజ్యూమ్)",
     .menu_engine = L"అనువాద ఇంజిన్",
     .menu_engine_google = L"Google అనువాదం (ఉచిత / ఇన్‍స్టాల్ అవసరం లేదు)",
-    .menu_engine_local = L"బిల్ట్-ఇన్ లోకల్ ఇంజిన్ (Hy-MT2-1.8B ఆఫ్‍లైన్)",
+    .menu_engine_local = L"బిల్ట్-ఇన్ లోకల్ ఇంజిన్ (Hy-MT 1.8B ఆఫ్‍లైన్)",
     .menu_source_lang = L"మూల భాష (ఇన్‍పుట్)",
     .menu_target_lang = L"లక్ష్య భాష (అవుట్‍పుట్)",
     .menu_swap_langs = L"మూల ⇄ లక్ష్య మార్పిడి (డబుల్-క్లిక్)",
@@ -13941,7 +14172,7 @@ const LocalizedStrings kStringsTelugu = {
     .menu_engine_user_gguf = L"వినియోగదారు-నిర్దేశిత మోడల్ (.gguf)",
     .menu_browse_gguf_file = L"మరో .gguf మోడల్ రిజిస్టర్ చేయండి…",
     .user_gguf_quality_title = L"అనువాద నాణ్యత గమనిక",
-    .user_gguf_quality_body = L"ఎంచుకున్న మోడల్ Hy-MT2 కాదు. ప్రస్తుత వెర్షన్ Hy-MT2-మాత్రమే ప్రాంప్ట్ వాడుతుంది, కాబట్టి ఈ మోడల్‌తో అనువాద నాణ్యత హామీ ఇవ్వలేము. కొనసాగాలా?",
+    .user_gguf_quality_body = L"ఎంచుకున్న మోడల్ Hy-MT కాదు. ప్రస్తుత వెర్షన్ Hy-MT-మాత్రమే ప్రాంప్ట్ వాడుతుంది, కాబట్టి ఈ మోడల్‌తో అనువాద నాణ్యత హామీ ఇవ్వలేము. కొనసాగాలా?",
     .user_gguf_registered_title = L"మోడల్ రిజిస్టర్ అయింది",
     .user_gguf_registered_body = L"ఎంచుకున్న మోడల్ లోకల్ ఇంజిన్‌లో రిజిస్టర్ అయింది.\n\nమీరు “అనువాద ఇంజిన్ > వినియోగదారు మోడల్ (.gguf)” ఎంచుకున్నప్పుడు అనువాదానికి ఈ మోడల్ వాడబడుతుంది.\n\nఎప్పుడు వర్తిస్తుంది: రిజిస్టర్ తర్వాత గరిష్టంగా సుమారు 1 నిమిషంలో (ఇంజిన్ ఖాళీగా ఆగిపోయిన తర్వాత) కొత్త మోడల్ వర్తిస్తుంది. అంతకు ముందు చేసిన అభ్యర్థనలు పాత మోడల్‌నే వాడవచ్చు.",
     .user_gguf_bundled_duplicate_body = L"ఈ మోడల్ ఇప్పటికే ఎమెబాలా చాట్‌లో బిల్ట్-ఇన్‌గా ఉంది. రిజిస్టర్ చేయనవసరం లేదు, బిల్ట్-ఇన్ లోకల్ అనువాద ఇంజిన్‌ను నేరుగా ఎంచుకోవచ్చు.",
@@ -14159,6 +14390,9 @@ const LocalizedStrings kStringsTelugu = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"ఆటో - మద్దతు ఉన్న భాషలకు లోకల్, మిగిలినవాటికి క్లౌడ్",
 };
 // 40. Marathi (mr)
@@ -14169,7 +14403,7 @@ const LocalizedStrings kStringsMarathi = {
     .menu_status_paused = L"स्थिती: थांबवले (F9: पुनः सुरू)",
     .menu_engine = L"भाषांतर इंजिन",
     .menu_engine_google = L"Google भाषांतर (मोफत / इन्स्टॉलेशन नाही)",
-    .menu_engine_local = L"बिल्ट-इन स्थानिक इंजिन (Hy-MT2-1.8B ऑफलाइन)",
+    .menu_engine_local = L"बिल्ट-इन स्थानिक इंजिन (Hy-MT 1.8B ऑफलाइन)",
     .menu_source_lang = L"स्रोत भाषा (इनपुट)",
     .menu_target_lang = L"लक्ष्य भाषा (आउटपुट)",
     .menu_swap_langs = L"स्रोत ⇄ लक्ष्य अदलाबदल (डबल-क्लिक)",
@@ -14256,7 +14490,7 @@ const LocalizedStrings kStringsMarathi = {
     .menu_engine_user_gguf = L"वापरकर्ता-निर्दिष्ट मॉडेल (.gguf)",
     .menu_browse_gguf_file = L"दुसरे .gguf मॉडेल रजिस्टर करा…",
     .user_gguf_quality_title = L"भाषांतर गुणवत्ता सूचना",
-    .user_gguf_quality_body = L"निवडलेले मॉडेल Hy-MT2 नाही. सध्याच्या आवृत्तीत फक्त Hy-MT2 प्रॉम्प्ट वापरला जातो, म्हणून या मॉडेलसोबत भाषांतर गुणवत्तेची खात्री देता येत नाही. पुढे जायचे?",
+    .user_gguf_quality_body = L"निवडलेले मॉडेल Hy-MT नाही. सध्याच्या आवृत्तीत फक्त Hy-MT प्रॉम्प्ट वापरला जातो, म्हणून या मॉडेलसोबत भाषांतर गुणवत्तेची खात्री देता येत नाही. पुढे जायचे?",
     .user_gguf_registered_title = L"मॉडेल रजिस्टर झाले",
     .user_gguf_registered_body = L"निवडलेले मॉडेल स्थानिक इंजिनमध्ये रजिस्टर झाले आहे.\n\nतुम्ही “भाषांतर इंजिन > वापरकर्ता मॉडेल (.gguf)” निवडल्यावर भाषांतरासाठी हे मॉडेल वापरले जाईल.\n\nकधी लागू होईल: रजिस्टरनंतर जास्तीत जास्त सुमारे 1 मिनिटात (इंजिन रिकामे बंद झाल्यावर) नवीन मॉडेल लागू होईल. तोपर्यंतच्या आधीच्या विनंत्या जुन्याच मॉडेलवर चालू शकतात.",
     .user_gguf_bundled_duplicate_body = L"हे मॉडेल आधीच एमेबाला चॅटमध्ये बिल्ट-इन आहे. रजिस्ट्रेशन गरजेचे नाही, बिल्ट-इन स्थानिक भाषांतर इंजिन थेट निवडता येते.",
@@ -14474,6 +14708,9 @@ const LocalizedStrings kStringsMarathi = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"ऑटो - सपोर्टेड भाषांसाठी लोकल, बाकीसाठी क्लाउड",
 };
 // 41. Tamil (ta)
@@ -14484,7 +14721,7 @@ const LocalizedStrings kStringsTamil = {
     .menu_status_paused = L"நிலை: இடைநிறுத்தம் (F9: மீண்டும் தொடர்)",
     .menu_engine = L"மொழிபெயர்ப்பு இயந்திரம்",
     .menu_engine_google = L"Google மொழிபெயர்ப்பு (இலவச / நிறுவல் தேவையில்லை)",
-    .menu_engine_local = L"உள்ளமை உள்ளூர் இயந்திரம் (Hy-MT2-1.8B ஆஃப்லைன்)",
+    .menu_engine_local = L"உள்ளமை உள்ளூர் இயந்திரம் (Hy-MT 1.8B ஆஃப்லைன்)",
     .menu_source_lang = L"மூல மொழி (உள்ளீடு)",
     .menu_target_lang = L"இலக்கு மொழி (வெளியீடு)",
     .menu_swap_langs = L"மூல ⇄ இலக்கு மாற்று (இரட்டை கிளிக்)",
@@ -14571,7 +14808,7 @@ const LocalizedStrings kStringsTamil = {
     .menu_engine_user_gguf = L"பயனர்-குறிப்பிட்ட மாதிரி (.gguf)",
     .menu_browse_gguf_file = L"மற்றொரு .gguf மாதிரியை பதிவு செய்…",
     .user_gguf_quality_title = L"மொழிபெயர்ப்பு தர அறிவிப்பு",
-    .user_gguf_quality_body = L"தேர்ந்த மாதிரி Hy-MT2 அல்ல. தற்போதைய பதிப்பு Hy-MT2-மட்டும் வாசகத்தை பயன்படுத்துவதால், இம்மாதிரியுடன் மொழிபெயர்ப்பு தரம் உத்தரவாதம் அளிக்க முடியாது. தொடரவா?",
+    .user_gguf_quality_body = L"தேர்ந்த மாதிரி Hy-MT அல்ல. தற்போதைய பதிப்பு Hy-MT-மட்டும் வாசகத்தை பயன்படுத்துவதால், இம்மாதிரியுடன் மொழிபெயர்ப்பு தரம் உத்தரவாதம் அளிக்க முடியாது. தொடரவா?",
     .user_gguf_registered_title = L"மாதிரி பதிவானது",
     .user_gguf_registered_body = L"தேர்ந்த மாதிரி உள்ளூர் இயந்திரத்தில் பதிவானது.\n\nநீங்கள் “மொழிபெயர்ப்பு இயந்திரம் > பயனர் மாதிரி (.gguf)” தேர்ந்தால் மொழிபெயர்ப்புக்கு இம்மாதிரி பயன்படும்.\n\nஎப்போது நடைமுறைக்கு வரும்: பதிவுக்கு பிறகு அதிகபட்சம் சுமார் 1 நிமிடத்தில் (இயந்திரம் நிறுத்தமாக நிறுத்திய பின்) புதிய மாதிரி நடைமுறைக்கு வரும். அதுவரை முந்தைய கோரிக்கைகள் பழைய மாதிரியையே பயன்படுத்தலாம்.",
     .user_gguf_bundled_duplicate_body = L"இம்மாதிரி ஏற்கனவே எமெபாலா சாட்டில் உள்ளமைந்துள்ளது. பதிவு தேவையில்லை, உள்ளமை உள்ளூர் மொழிபெயர்ப்பு இயந்திரத்தை நேரடியாக தேர்ந்தெடுக்கலாம்.",
@@ -14789,6 +15026,9 @@ const LocalizedStrings kStringsTamil = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"ஆட்டோ - ஆதரிக்கப்படும் மொழிகளுக்கு லோக்கல், மீதமுள்ளவற்றுக்கு கிளவுட்",
 };
 // 42. Tibetan (bo)
@@ -14799,7 +15039,7 @@ const LocalizedStrings kStringsTibetan = {
     .menu_status_paused = L"གནས་ཚུལ། བཀག་ཟིན། (F9: རྒྱུན་མཐུད།)",
     .menu_engine = L"སྐད་སྒྱུར་འཕྲུལ་ཆས།",
     .menu_engine_google = L"Google སྐད་སྒྱུར། (རིན་མེད / སྒྲིག་འཇུག་མི་དགོས།)",
-    .menu_engine_local = L"ནང་ཐོག་གི་སྐད་སྒྱུར་འཕྲུལ་ཆས། (Hy-MT2-1.8B དྲ་རྒྱ་མེད།)",
+    .menu_engine_local = L"ནང་ཐོག་གི་སྐད་སྒྱུར་འཕྲུལ་ཆས། (Hy-MT 1.8B དྲ་རྒྱ་མེད།)",
     .menu_source_lang = L"འབྱུང་ཡུལ་སྐད། (ནང་འཇུག)",
     .menu_target_lang = L"དམིགས་འབེན་སྐད། (ཕྱིར་འདོན)",
     .menu_swap_langs = L"འབྱུང་ཡུལ་དང་དམིགས་འབེན་བརྗེ་སྒྱུར། (དངོས་སུ་ཐེངས་གཉིས་རྡེབ།)",
@@ -14886,7 +15126,7 @@ const LocalizedStrings kStringsTibetan = {
     .menu_engine_user_gguf = L"སྤྱོད་མཁན་གྱིས་གསལ་སྟོན་བྱས་པའི་དཔེ་མཚོན། (.gguf)",
     .menu_browse_gguf_file = L".gguf དཔེ་མཚོན་གཞན་ཞིག་ཐོ་འགོད།…",
     .user_gguf_quality_title = L"སྐད་སྒྱུར་གུང་འཇོང་བརྡ་ཁྱབ།",
-    .user_gguf_quality_body = L"བདམས་པའི་དཔེ་མཚོན Hy-MT2 མིན། ད་ལྟའི་པར་གྱིས Hy-MT2 འབྲི་ཐབས་ཁོངས་སྤྱོད་པས། དཔེ་མཚོན་འདིས་སྐད་སྒྱུར་གུང་འཇོང་ལ་ཁས་ལེན་ཐུབ་མེད། མུ་མཐུད།?",
+    .user_gguf_quality_body = L"བདམས་པའི་དཔེ་མཚོན Hy-MT མིན། ད་ལྟའི་པར་གྱིས Hy-MT འབྲི་ཐབས་ཁོངས་སྤྱོད་པས། དཔེ་མཚོན་འདིས་སྐད་སྒྱུར་གུང་འཇོང་ལ་ཁས་ལེན་ཐུབ་མེད། མུ་མཐུད།?",
     .user_gguf_registered_title = L"དཔེ་མཚོན་ཐོ་འགོད་ཟིན།",
     .user_gguf_registered_body = L"བདམས་པའི་དཔེ་མཚོན་ནང་ཐོག་གི་འཕྲུལ་ཆས་ལ་ཐོ་འགོད་ཟིན།\n\nཁྱོད་ཀྱིས “སྐད་སྒྱུར་འཕྲུལ་ཆས > སྤྱོད་མཁན་གྱི་དཔེ་མཚོན (.gguf)” བདམས་ན་སྐད་སྒྱུར་གྱི་ཆེད་དཔེ་མཚོན་འདི་སྤྱོད།\n\nག་ཚོད་དུས་ལག་ཏུ་འགྲོ་མིན། ཐོ་འགོད་རྗེས་སྐར་མ 1 ཡི་ནང་(འཕྲུལ་ཆས་སྟོང་བསྒམ་རྗེས)དཔེ་མཚོན་གསར་བ་ལག་ཏུ་འགྲོ། དེའི་སྔོན་གྱི་རེ་ཞུ་རྙིང་བའི་དཔེ་མཚོན་ལ་སྤྱོད་སྲིད།",
     .user_gguf_bundled_duplicate_body = L"དཔེ་མཚོན་འདི་སྔོན་ནས་ཨེ་མེ་བ་ལ་ཆེཊ་ནང་ཐོག་ཡོད། ཐོ་འགོད་མི་དགོས། ནང་ཐོག་གི་སྐད་སྒྱུར་འཕྲུལ་ཆས་ཐད་ཀར་བདམས་ཆོག",
@@ -15104,6 +15344,9 @@ const LocalizedStrings kStringsTibetan = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"རང་ཤེས - རྒྱབ་སྐྱོར་སྐད་ནང་ཐོག ལྷག་མ་སྦག",
 };
 // 43. Kazakh (kk)
@@ -15114,7 +15357,7 @@ const LocalizedStrings kStringsKazakh = {
     .menu_status_paused = L"Күй: Кідіртілген (F9: Жалғастыру)",
     .menu_engine = L"Аударма қозғалтқышы",
     .menu_engine_google = L"Google Аударма (тегін / орнатусыз)",
-    .menu_engine_local = L"Құрамындағы жергілікті қозғалтқыш (Hy-MT2-1.8B офлайн)",
+    .menu_engine_local = L"Құрамындағы жергілікті қозғалтқыш (Hy-MT 1.8B офлайн)",
     .menu_source_lang = L"Бастапқы тіл (енгізу)",
     .menu_target_lang = L"Нысана тіл (шығару)",
     .menu_swap_langs = L"Бастапқы ⇄ Нысана ауыстыру (қос рет шерту)",
@@ -15201,7 +15444,7 @@ const LocalizedStrings kStringsKazakh = {
     .menu_engine_user_gguf = L"Пайдаланушы көрсеткен модель (.gguf)",
     .menu_browse_gguf_file = L"Тағы бір .gguf моделін тіркеу…",
     .user_gguf_quality_title = L"Аударма сапасы туралы ескерту",
-    .user_gguf_quality_body = L"Таңдалған модель Hy-MT2 емес. Ағымдағы нұсқа тек Hy-MT2 нұсқаушысын қолданады, сондықтан бұл модельмен аударма сапасы кепілденбейді. Жалғастырасыз ба?",
+    .user_gguf_quality_body = L"Таңдалған модель Hy-MT емес. Ағымдағы нұсқа тек Hy-MT нұсқаушысын қолданады, сондықтан бұл модельмен аударма сапасы кепілденбейді. Жалғастырасыз ба?",
     .user_gguf_registered_title = L"Модель тіркелді",
     .user_gguf_registered_body = L"Таңдалған модель жергілікті қозғалтқышқа тіркелді.\n\n«Аударма қозғалтқышы > Пайдаланушы моделі (.gguf)» таңдағанда аударма үшін осы модель қолданылады.\n\nҚашан күшіне енеді: тіркелгеннен кейін ең көбі шамамен 1 минутта (қозғалтқыш бос күйде тоқтағаннан кейін) жаңа модель күшіне енеді. Сол уақытқа дейінгі өтініштер ескі модельді қолдана беруі мүмкін.",
     .user_gguf_bundled_duplicate_body = L"Бұл модель Эмебала Чат-тың құрамында бар. Тіркеу қажет емес, құрамындағы жергілікті аударма қозғалтқышын тікелей таңдауға болады.",
@@ -15418,6 +15661,9 @@ const LocalizedStrings kStringsKazakh = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"Авто - қолдау бар тілдерге жергілікті, қалғандарына бұлт",
 };
 // 44. Mongolian (mn)
@@ -15428,7 +15674,7 @@ const LocalizedStrings kStringsMongolian = {
     .menu_status_paused = L"Төлөв: Зогсоосон (F9: Үргэлжлүүлэх)",
     .menu_engine = L"Орчуулгын мотор",
     .menu_engine_google = L"Google Орчуулга (үнэгүй / суулгалтгүй)",
-    .menu_engine_local = L"Угсарсан локал мотор (Hy-MT2-1.8B офлайн)",
+    .menu_engine_local = L"Угсарсан локал мотор (Hy-MT 1.8B офлайн)",
     .menu_source_lang = L"Эх хэл (оролт)",
     .menu_target_lang = L"Зорилтот хэл (гаргалт)",
     .menu_swap_langs = L"Эх ⇄ Зорилтот хэл солих (давхар дарах)",
@@ -15515,7 +15761,7 @@ const LocalizedStrings kStringsMongolian = {
     .menu_engine_user_gguf = L"Хэрэглэгчийн заасан загвар (.gguf)",
     .menu_browse_gguf_file = L"Өөр .gguf загварыг бүртгэх…",
     .user_gguf_quality_title = L"Орчуулгын чанарын мэдэгдэл",
-    .user_gguf_quality_body = L"Сонгосон загвар нь Hy-MT2 биш юм. Одоогийн хувилбар зөвхөн Hy-MT2 дүрмийг ашигладаг тул энэ загвараар орчуулгын чанар баталгаажихгүй. Үргэлжлүүлэх үү?",
+    .user_gguf_quality_body = L"Сонгосон загвар нь Hy-MT биш юм. Одоогийн хувилбар зөвхөн Hy-MT дүрмийг ашигладаг тул энэ загвараар орчуулгын чанар баталгаажихгүй. Үргэлжлүүлэх үү?",
     .user_gguf_registered_title = L"Загвар бүртгэгдлээ",
     .user_gguf_registered_body = L"Сонгосон загвар локал моторт бүртгэгдлээ.\n\nТа «Орчуулгын мотор > Хэрэглэгчийн загвар (.gguf)» сонгосон орчуулгад энэ загвар ашиглагдана.\n\nХэзээ хүчинтэй болох: бүртгэлийн дараа хамгийн ихдээ 1 минутын дотор (мотор хоосон зогссоны дараа) шинэ загвар хүчинтэй болно. Тэр хүртэл өмнөх хүсэлтүүд хуучин загварыг ашиглаж болно.",
     .user_gguf_bundled_duplicate_body = L"Энэ загвар аль хэдийн Эмебала Чат-д угсарсан байна. Бүртгэл шаардлагагүй, угсарсан локал орчуулгын моторыг шууд сонгож болно.",
@@ -15733,6 +15979,9 @@ const LocalizedStrings kStringsMongolian = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"Авто - дэмжигддэг хэлд локал, үлдсэнд үүл",
 };
 // 45. Uyghur (ug)
@@ -15743,7 +15992,7 @@ const LocalizedStrings kStringsUyghur = {
     .menu_status_paused = L"ھالەت: توختىتىلغان (F9: داۋاملاشتۇرۇش)",
     .menu_engine = L"تەرجىمە ماتورى",
     .menu_engine_google = L"Google تەرجىمىسى (ھەقسىز / ئورنىتىشسىز)",
-    .menu_engine_local = L"ئىچكى يەرلىك ماتور (Hy-MT2-1.8B توردىن سىرت)",
+    .menu_engine_local = L"ئىچكى يەرلىك ماتور (Hy-MT 1.8B توردىن سىرت)",
     .menu_source_lang = L"مەنبە تىل (كىرگۈزۈش)",
     .menu_target_lang = L"نىشان تىل (چىقىرىش)",
     .menu_swap_langs = L"مەنبە ⇄ نىشان ئالماشتۇرۇش (قوش چېكىش)",
@@ -15830,7 +16079,7 @@ const LocalizedStrings kStringsUyghur = {
     .menu_engine_user_gguf = L"ئىشلەتكۈچى بەلگىلەيدىغان مودېل (.gguf)",
     .menu_browse_gguf_file = L"يەنە بىر .gguf مودېلنى تىزىملاش…",
     .user_gguf_quality_title = L"تەرجىمە سۈپىتى ئۇقتۇرۇشى",
-    .user_gguf_quality_body = L"تاللانغان مودېل Hy-MT2 ئەمەس. نۆۋەتتىكى نەشرى پەقەت Hy-MT2 سۆزلىكىنى ئىشلىتىدۇ، شۇڭا بۇ مودېل بىلەن تەرجىمە سۈپىتى كاپالەتلىك ئەمەس. داۋاملاشتۇرامسىز؟",
+    .user_gguf_quality_body = L"تاللانغان مودېل Hy-MT ئەمەس. نۆۋەتتىكى نەشرى پەقەت Hy-MT سۆزلىكىنى ئىشلىتىدۇ، شۇڭا بۇ مودېل بىلەن تەرجىمە سۈپىتى كاپالەتلىك ئەمەس. داۋاملاشتۇرامسىز؟",
     .user_gguf_registered_title = L"مودېل تىزىملاندى",
     .user_gguf_registered_body = L"تاللانغان مودېل يەرلىك ماتورغا تىزىملاندى.\n\n«تەرجىمە ماتورى > ئىشلەتكۈچى مودېلى (.gguf)» نى تاللىسىڭىز تەرجىمە ئۈچۈن بۇ مودېل ئىشلىتىلىدۇ.\n\nقاچان كۈچىگە ئىگە بولىدۇ: تىزىملاشقا ئەگىشىپ ئەڭ كۆپ بولغاندا تەخمىنەن 1 مىنۇتتا (ماتور بوش توختىغاندىن كېيىن) يېڭى مودېل كۈچىگە ئىگە بولىدۇ. شۇ ۋاقىتقىچە كونا مودېل ئىشلىتىلىشى مۇمكىن.",
     .user_gguf_bundled_duplicate_body = L"بۇ مودېل ئاللىبۇرۇن ئېمېبالا چاتتا ئىچكى سېلىنغان. تىزىملاش ھاجەتسىز، ئىچكى يەرلىك تەرجىمە ماتورىنى بىۋاسىتە تاللىيالايسىز.",
@@ -16048,6 +16297,9 @@ const LocalizedStrings kStringsUyghur = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"ئاپتوماتىك - قوللانىدىغان تىللاردا يەرلىك، قالغىنىدا بۇلۇت",
 };
 // 46. Cantonese (yue)
@@ -16058,7 +16310,7 @@ const LocalizedStrings kStringsCantonese = {
     .menu_status_paused = L"狀態：已暫停 (F9：繼續)",
     .menu_engine = L"翻譯引擎",
     .menu_engine_google = L"Google 翻譯 (免費 / 免安裝)",
-    .menu_engine_local = L"內建本機引擎 (Hy-MT2-1.8B 離線)",
+    .menu_engine_local = L"內建本機引擎 (Hy-MT 1.8B 離線)",
     .menu_source_lang = L"來源語言 (輸入)",
     .menu_target_lang = L"目標語言 (輸出)",
     .menu_swap_langs = L"來源 ⇄ 目標對調 (雙擊)",
@@ -16145,7 +16397,7 @@ const LocalizedStrings kStringsCantonese = {
     .menu_engine_user_gguf = L"使用者指定模型 (.gguf)",
     .menu_browse_gguf_file = L"註冊另一個 .gguf 模型…",
     .user_gguf_quality_title = L"翻譯品質告示",
-    .user_gguf_quality_body = L"所選模型唔係 Hy-MT2。現行版本只用 Hy-MT2 專用提示詞，所以用呢個模型嘅翻譯品質冇保證。繼續？",
+    .user_gguf_quality_body = L"所選模型唔係 Hy-MT。現行版本只用 Hy-MT 專用提示詞，所以用呢個模型嘅翻譯品質冇保證。繼續？",
     .user_gguf_registered_title = L"模型已註冊",
     .user_gguf_registered_body = L"所選模型已註冊到本機引擎。\n\n當你揀「翻譯引擎 > 使用者模型 (.gguf)」時，翻譯就會用呢個模型。\n\n幾時生效：註冊後最多約 1 分鐘（引擎閒置關閉後）新模型就會生效。之前嘅請求可能仲用緊舊模型。",
     .user_gguf_bundled_duplicate_body = L"呢個模型已經內建喺埃梅巴拉入面。唔使註冊，直接揀內建本機翻譯引擎就用得。",
@@ -16363,6 +16615,9 @@ const LocalizedStrings kStringsCantonese = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"自動 - 支援嘅語言用本機，其餘用雲端",
 };
 // 47. Bosnian (bs)
@@ -16373,7 +16628,7 @@ const LocalizedStrings kStringsBosnian = {
     .menu_status_paused = L"Status: Pauziran (F9: Nastavi)",
     .menu_engine = L"Mašin za prevođenje",
     .menu_engine_google = L"Google Prevod (besplatno / bez instalacije)",
-    .menu_engine_local = L"Ugrađeni lokalni mašin (Hy-MT2-1.8B offline)",
+    .menu_engine_local = L"Ugrađeni lokalni mašin (Hy-MT 1.8B offline)",
     .menu_source_lang = L"Izvorni jezik (unos)",
     .menu_target_lang = L"Ciljni jezik (izlaz)",
     .menu_swap_langs = L"Zamijeni izvor ⇄ cilj (dvostruki klik)",
@@ -16460,7 +16715,7 @@ const LocalizedStrings kStringsBosnian = {
     .menu_engine_user_gguf = L"Korisnički odabrani model (.gguf)",
     .menu_browse_gguf_file = L"Registruj još jedan .gguf model…",
     .user_gguf_quality_title = L"Obavještenje o kvalitetu prevoda",
-    .user_gguf_quality_body = L"Odabrani model nije Hy-MT2. Trenutna verzija koristi isključivo Hy-MT2 prompt, pa kvalitet prevođenja s ovim modelom nije zajamčen. Nastaviti?",
+    .user_gguf_quality_body = L"Odabrani model nije Hy-MT. Trenutna verzija koristi isključivo Hy-MT prompt, pa kvalitet prevođenja s ovim modelom nije zajamčen. Nastaviti?",
     .user_gguf_registered_title = L"Model registrovan",
     .user_gguf_registered_body = L"Odabrani model je registrovan u lokalnom mašinu.\n\nKada odaberete „Mašin za prevođenje > Korisnički model (.gguf)“, ovaj model će se koristiti za prevođenje.\n\nKada stupa na snagu: najkasnije oko 1 minute nakon registracije (nakon što se mašin ugasi u stanju mirovanja) novi model stupa na snagu. Zahtjevi poslani prije toga još uvijek mogu koristiti prethodni model.",
     .user_gguf_bundled_duplicate_body = L"Ovaj model je već ugrađen u Emebala Chat. Registracija nije potrebna, ugrađeni lokalni mašin za prevođenje možete odabrati direktno.",
@@ -16678,6 +16933,9 @@ const LocalizedStrings kStringsBosnian = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"Auto - lokalno za podržane jezike, oblak za ostale",
 };
 // 48. Serbian (sr)
@@ -16688,7 +16946,7 @@ const LocalizedStrings kStringsSerbian = {
     .menu_status_paused = L"Статус: Паузиран (F9: Настави)",
     .menu_engine = L"Машин за превођење",
     .menu_engine_google = L"Google Превод (бесплатно / без инсталације)",
-    .menu_engine_local = L"Уграђени локални машин (Hy-MT2-1.8B офлајн)",
+    .menu_engine_local = L"Уграђени локални машин (Hy-MT 1.8B офлајн)",
     .menu_source_lang = L"Изворни језик (унос)",
     .menu_target_lang = L"Циљни језик (излаз)",
     .menu_swap_langs = L"Замени извор ⇄ циљ (двоструки клик)",
@@ -16775,7 +17033,7 @@ const LocalizedStrings kStringsSerbian = {
     .menu_engine_user_gguf = L"Кориснички одабрани модел (.gguf)",
     .menu_browse_gguf_file = L"Региструј још један .gguf модел…",
     .user_gguf_quality_title = L"Обавештење о квалитету превода",
-    .user_gguf_quality_body = L"Одабрани модел није Hy-MT2. Тренутна верзија користи искључиво Hy-MT2 упутство, па квалитет превођења са овим моделом није загарантован. Наставити?",
+    .user_gguf_quality_body = L"Одабрани модел није Hy-MT. Тренутна верзија користи искључиво Hy-MT упутство, па квалитет превођења са овим моделом није загарантован. Наставити?",
     .user_gguf_registered_title = L"Модел регистрован",
     .user_gguf_registered_body = L"Одабрани модел је регистрован у локалном машину.\n\nКада одаберете „Машин за превођење > Кориснички модел (.gguf)“, овај модел ће се користити за превођење.\n\nКада ступа на снагу: најкасније око 1 минут након регистрације (након што се машин угаси у стању мировања) нови модел ступа на снагу. Захтеви послати пре тога још увек могу користити претходни модел.",
     .user_gguf_bundled_duplicate_body = L"Овај модел је већ уграђен у Емебала Чат. Регистрација није потребна, уграђени локални машин за превођење можете одабрати директно.",
@@ -16993,6 +17251,9 @@ const LocalizedStrings kStringsSerbian = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"Ауто - локално за подржане језике, облак за остале",
 };
 // 49. Croatian (hr)
@@ -17003,7 +17264,7 @@ const LocalizedStrings kStringsCroatian = {
     .menu_status_paused = L"Status: Pauziran (F9: Nastavi)",
     .menu_engine = L"Stroj za prevođenje",
     .menu_engine_google = L"Google Prevod (besplatno / bez instalacije)",
-    .menu_engine_local = L"Ugrađeni lokalni stroj (Hy-MT2-1.8B offline)",
+    .menu_engine_local = L"Ugrađeni lokalni stroj (Hy-MT 1.8B offline)",
     .menu_source_lang = L"Izvorni jezik (unos)",
     .menu_target_lang = L"Ciljni jezik (izlaz)",
     .menu_swap_langs = L"Zamijeni izvor ⇄ cilj (dvostruki klik)",
@@ -17090,7 +17351,7 @@ const LocalizedStrings kStringsCroatian = {
     .menu_engine_user_gguf = L"Korisnički odabrani model (.gguf)",
     .menu_browse_gguf_file = L"Registriraj još jedan .gguf model…",
     .user_gguf_quality_title = L"Obavijest o kvaliteti prijevoda",
-    .user_gguf_quality_body = L"Odabrani model nije Hy-MT2. Trenutačna verzija koristi isključivo Hy-MT2 uputu, pa kvaliteta prevođenja s ovim modelom nije zajamčena. Nastaviti?",
+    .user_gguf_quality_body = L"Odabrani model nije Hy-MT. Trenutačna verzija koristi isključivo Hy-MT uputu, pa kvaliteta prevođenja s ovim modelom nije zajamčena. Nastaviti?",
     .user_gguf_registered_title = L"Model registriran",
     .user_gguf_registered_body = L"Odabrani model je registriran u lokalnom stroju.\n\nKada odaberete „Stroj za prevođenje > Korisnički model (.gguf)“, ovaj model će se koristiti za prevođenje.\n\nKada stupa na snagu: najkasnije oko 1 minute nakon registracije (nakon što se stroj ugasi u stanju mirovanja) novi model stupa na snagu. Zahtjevi poslani prije toga još uvijek mogu koristiti prethodni model.",
     .user_gguf_bundled_duplicate_body = L"Ovaj model je već ugrađen u Emebala Chat. Registracija nije potrebna, ugrađeni lokalni stroj za prevođenje možete odabrati izravno.",
@@ -17308,6 +17569,9 @@ const LocalizedStrings kStringsCroatian = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"Auto - lokalno za podržane jezike, oblak za ostale",
 };
 // 50. Slovenian (sl)
@@ -17318,7 +17582,7 @@ const LocalizedStrings kStringsSlovenian = {
     .menu_status_paused = L"Stanje: Premor (F9: Nadaljuj)",
     .menu_engine = L"Stroj za prevajanje",
     .menu_engine_google = L"Google Prevajalnik (brezplačno / brez namestitve)",
-    .menu_engine_local = L"Vgrajeni lokalni stroj (Hy-MT2-1.8B brez povezave)",
+    .menu_engine_local = L"Vgrajeni lokalni stroj (Hy-MT 1.8B brez povezave)",
     .menu_source_lang = L"Izvirni jezik (vhod)",
     .menu_target_lang = L"Ciljni jezik (izhod)",
     .menu_swap_langs = L"Zamenjaj izvir ⇄ cilj (dvojni klik)",
@@ -17405,7 +17669,7 @@ const LocalizedStrings kStringsSlovenian = {
     .menu_engine_user_gguf = L"Uporabniško izbran model (.gguf)",
     .menu_browse_gguf_file = L"Registriraj še en model .gguf…",
     .user_gguf_quality_title = L"Obvestilo o kakovosti prevoda",
-    .user_gguf_quality_body = L"Izbrani model ni Hy-MT2. Trenutna različica uporablja izključno navodila za Hy-MT2, zato kakovost prevoda s tem modelom ni zagotovljena. Nadaljujem?",
+    .user_gguf_quality_body = L"Izbrani model ni Hy-MT. Trenutna različica uporablja izključno navodila za Hy-MT, zato kakovost prevoda s tem modelom ni zagotovljena. Nadaljujem?",
     .user_gguf_registered_title = L"Model registriran",
     .user_gguf_registered_body = L"Izbrani model je registriran v lokalnem stroju.\n\nKo izberete „Stroj za prevajanje > Uporabniški model (.gguf)“, bo ta model uporabljen za prevajanje.\n\nKdaj začne veljati: najpozneje približno 1 minuto po registraciji (ko se stroj v mirovanju ugasne) začne novi model veljati. Zahteve, poslane pred tem, lahko še vedno uporabljajo prejšnji model.",
     .user_gguf_bundled_duplicate_body = L"Ta model je že vgrajen v Emebala Chat. Registracija ni potrebna, vgrajeni lokalni stroj za prevajanje lahko izberete neposredno.",
@@ -17623,6 +17887,9 @@ const LocalizedStrings kStringsSlovenian = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"Samodejno - lokalno za podprte jezike, oblak za ostale",
 };
 // 51. Slovak (sk)
@@ -17633,7 +17900,7 @@ const LocalizedStrings kStringsSlovak = {
     .menu_status_paused = L"Stav: Pozastavené (F9: Pokračovať)",
     .menu_engine = L"Prekladací engine",
     .menu_engine_google = L"Google Prekladač (zadarmo / bez inštalácie)",
-    .menu_engine_local = L"Vstavaný lokálny engine (Hy-MT2-1.8B offline)",
+    .menu_engine_local = L"Vstavaný lokálny engine (Hy-MT 1.8B offline)",
     .menu_source_lang = L"Zdrojový jazyk (vstup)",
     .menu_target_lang = L"Cieľový jazyk (výstup)",
     .menu_swap_langs = L"Zameniť zdroj ⇄ cieľ (dvojklik)",
@@ -17720,7 +17987,7 @@ const LocalizedStrings kStringsSlovak = {
     .menu_engine_user_gguf = L"Model určený používateľom (.gguf)",
     .menu_browse_gguf_file = L"Zaregistrovať ďalší model .gguf…",
     .user_gguf_quality_title = L"Oznámenie o kvalite prekladu",
-    .user_gguf_quality_body = L"Vybraný model nie je Hy-MT2. Aktuálna verzia používa výhradne výzvy pre Hy-MT2, preto kvalita prekladu týmto modelom nie je zaručená. Pokračovať?",
+    .user_gguf_quality_body = L"Vybraný model nie je Hy-MT. Aktuálna verzia používa výhradne výzvy pre Hy-MT, preto kvalita prekladu týmto modelom nie je zaručená. Pokračovať?",
     .user_gguf_registered_title = L"Model zaregistrovaný",
     .user_gguf_registered_body = L"Vybraný model bol zaregistrovaný v lokálnom engine.\n\nTento model sa použije na preklad, keď zvolíte „Prekladací engine > Model používateľa (.gguf)“.\n\nKedy sa prejaví: nový model sa uplatní najneskôr približne do 1 minúty (po ukončení nečinného enginu). Požiadavky odoslané predtým môžu ešte používať predchádzajúci model.",
     .user_gguf_bundled_duplicate_body = L"Tento model je už súčasťou aplikácie Emebala Chat. Registrácia nie je potrebná, vstavaný lokálny prekladací engine môžete vybrať priamo.",
@@ -17938,6 +18205,9 @@ const LocalizedStrings kStringsSlovak = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"Automaticky: lokálne pre podporované jazyky, cloud pre ostatné",
 };
 // 52. Bulgarian (bg)
@@ -17948,7 +18218,7 @@ const LocalizedStrings kStringsBulgarian = {
     .menu_status_paused = L"Състояние: На пауза (F9: Продължи)",
     .menu_engine = L"Машина за превод",
     .menu_engine_google = L"Google Преводач (безплатно / без инсталация)",
-    .menu_engine_local = L"Вграден локален двигател (Hy-MT2-1.8B офлайн)",
+    .menu_engine_local = L"Вграден локален двигател (Hy-MT 1.8B офлайн)",
     .menu_source_lang = L"Изходен език (вход)",
     .menu_target_lang = L"Целеви език (изход)",
     .menu_swap_langs = L"Размени изходен ⇄ целеви (двойно щракване)",
@@ -18035,7 +18305,7 @@ const LocalizedStrings kStringsBulgarian = {
     .menu_engine_user_gguf = L"Модел по избор (.gguf)",
     .menu_browse_gguf_file = L"Регистриране на друг модел .gguf…",
     .user_gguf_quality_title = L"Уведомление за качеството на превода",
-    .user_gguf_quality_body = L"Избраният модел не е Hy-MT2. Текущата версия използва подсказки само за Hy-MT2, затова качеството на превода с този модел не е гарантирано. Да продължа ли?",
+    .user_gguf_quality_body = L"Избраният модел не е Hy-MT. Текущата версия използва подсказки само за Hy-MT, затова качеството на превода с този модел не е гарантирано. Да продължа ли?",
     .user_gguf_registered_title = L"Моделът е регистриран",
     .user_gguf_registered_body = L"Избраният модел е регистриран в локалния двигател.\n\nТози модел се използва за превод, когато изберете „Машина за превод > Потребителски модел (.gguf)“.\n\nКога се прилага: новият модел влиза в сила най-късно до около 1 минута (след спиране на бездействащия двигател). Заявките преди това може все още да използват предишния модел.",
     .user_gguf_bundled_duplicate_body = L"Този модел вече е вграден в Емебала Чат. Не е нужна регистрация, вграденият локален двигател за превод може да се избере директно.",
@@ -18253,6 +18523,9 @@ const LocalizedStrings kStringsBulgarian = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"Автоматично: локално за поддържаните езици, облак за останалите",
 };
 // 53. Lithuanian (lt)
@@ -18263,7 +18536,7 @@ const LocalizedStrings kStringsLithuanian = {
     .menu_status_paused = L"Būsena: pristabdyta (F9: tęsti)",
     .menu_engine = L"Vertimo variklis",
     .menu_engine_google = L"Google Vertėjas (nemokamai / be įdiegimo)",
-    .menu_engine_local = L"Integruotas vietinis variklis (Hy-MT2-1.8B neprisijungus)",
+    .menu_engine_local = L"Integruotas vietinis variklis (Hy-MT 1.8B neprisijungus)",
     .menu_source_lang = L"Šaltinio kalba (įvestis)",
     .menu_target_lang = L"Tikslinė kalba (išvestis)",
     .menu_swap_langs = L"Sukeisti šaltinį ⇄ tikslą (dvigubas spustelėjimas)",
@@ -18350,7 +18623,7 @@ const LocalizedStrings kStringsLithuanian = {
     .menu_engine_user_gguf = L"Naudotojo nurodytas modelis (.gguf)",
     .menu_browse_gguf_file = L"Užregistruoti kitą .gguf modelį…",
     .user_gguf_quality_title = L"Vertimo kokybės pranešimas",
-    .user_gguf_quality_body = L"Pasirinktas modelis nėra Hy-MT2. Dabartinė versija naudoja tik Hy-MT2 skirtas užklausas, todėl vertimo kokybė su šiuo modeliu negarantuojama. Tęsti?",
+    .user_gguf_quality_body = L"Pasirinktas modelis nėra Hy-MT. Dabartinė versija naudoja tik Hy-MT skirtas užklausas, todėl vertimo kokybė su šiuo modeliu negarantuojama. Tęsti?",
     .user_gguf_registered_title = L"Modelis užregistruotas",
     .user_gguf_registered_body = L"Pasirinktas modelis užregistruotas vietiniame variklyje.\n\nŠis modelis naudojamas vertimui, kai pasirenkate „Vertimo variklis > Naudotojo modelis (.gguf)“.\n\nKada įsigalioja: naujasis modelis pradeda veikti ne vėliau kaip maždaug po 1 minutės (kai neveiklus variklis uždaromas). Anksčiau išsiųstos užklausos dar gali naudoti ankstesnį modelį.",
     .user_gguf_bundled_duplicate_body = L"Šis modelis jau integruotas į „Emebala Chat“. Registruoti nereikia, integruotą vietinį vertimo variklį galite pasirinkti tiesiogiai.",
@@ -18568,6 +18841,9 @@ const LocalizedStrings kStringsLithuanian = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"Automatiškai: vietinis palaikomoms kalboms, debesis kitoms",
 };
 // 54. Latvian (lv)
@@ -18578,7 +18854,7 @@ const LocalizedStrings kStringsLatvian = {
     .menu_status_paused = L"Statuss: apturēts (F9: turpināt)",
     .menu_engine = L"Tulkošanas dzinis",
     .menu_engine_google = L"Google Tulkotājs (bezmaksas / bez instalācijas)",
-    .menu_engine_local = L"Iebūvēts vietējais dzinis (Hy-MT2-1.8B bezsaistē)",
+    .menu_engine_local = L"Iebūvēts vietējais dzinis (Hy-MT 1.8B bezsaistē)",
     .menu_source_lang = L"Avota valoda (ievade)",
     .menu_target_lang = L"Mērķa valoda (izvade)",
     .menu_swap_langs = L"Apmainīt avotu ⇄ mērķi (dubultklikšķis)",
@@ -18665,7 +18941,7 @@ const LocalizedStrings kStringsLatvian = {
     .menu_engine_user_gguf = L"Lietotāja norādīts modelis (.gguf)",
     .menu_browse_gguf_file = L"Reģistrēt vēl vienu .gguf modeli…",
     .user_gguf_quality_title = L"Tulkošanas kvalitātes paziņojums",
-    .user_gguf_quality_body = L"Izvēlētais modelis nav Hy-MT2. Pašreizējā versija izmanto tikai Hy-MT2 paredzētās uzvednes, tāpēc tulkošanas kvalitāte ar šo modeli netiek garantēta. Turpināt?",
+    .user_gguf_quality_body = L"Izvēlētais modelis nav Hy-MT. Pašreizējā versija izmanto tikai Hy-MT paredzētās uzvednes, tāpēc tulkošanas kvalitāte ar šo modeli netiek garantēta. Turpināt?",
     .user_gguf_registered_title = L"Modelis reģistrēts",
     .user_gguf_registered_body = L"Izvēlētais modelis ir reģistrēts vietējā dzinī.\n\nŠis modelis tiks izmantots tulkošanai, kad izvēlēsities „Tulkošanas dzinis > Lietotāja modelis (.gguf)“.\n\nKad stājas spēkā: jaunais modelis sāks darboties ne vēlāk kā pēc aptuveni 1 minūtes (pēc dīkstāves dzinēja aizvēršanas). Pirms tam nosūtītie pieprasījumi joprojām var izmantot iepriekšējo modeli.",
     .user_gguf_bundled_duplicate_body = L"Šis modelis jau ir iekļauts Emebala Chat. Reģistrācija nav nepieciešama, iebūvēto vietējo tulkošanas dzinēju var izvēlēties tieši.",
@@ -18883,6 +19159,9 @@ const LocalizedStrings kStringsLatvian = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"Automātiski: vietēji atbalstītajām valodām, mākonis pārējām",
 };
 // 55. Estonian (et)
@@ -18893,7 +19172,7 @@ const LocalizedStrings kStringsEstonian = {
     .menu_status_paused = L"Olek: peatatud (F9: jätka)",
     .menu_engine = L"Tõlkemootor",
     .menu_engine_google = L"Google Tõlkija (tasuta / ilma paigalduseta)",
-    .menu_engine_local = L"Sisseehitatud kohalik mootor (Hy-MT2-1.8B võrguühenduseta)",
+    .menu_engine_local = L"Sisseehitatud kohalik mootor (Hy-MT 1.8B võrguühenduseta)",
     .menu_source_lang = L"Lähtekeel (sisend)",
     .menu_target_lang = L"Sihtkeel (väljund)",
     .menu_swap_langs = L"Vaheta lähtekeel ⇄ sihtkeel (topeltklõps)",
@@ -18980,7 +19259,7 @@ const LocalizedStrings kStringsEstonian = {
     .menu_engine_user_gguf = L"Kasutaja määratud mudel (.gguf)",
     .menu_browse_gguf_file = L"Registreeri veel üks .gguf mudel…",
     .user_gguf_quality_title = L"Tõlkekvaliteedi teade",
-    .user_gguf_quality_body = L"Valitud mudel ei ole Hy-MT2. Praegune versioon kasutab ainult Hy-MT2 jaoks mõeldud viipasid, seega tõlkekvaliteet selle mudeliga ei ole tagatud. Jätkata?",
+    .user_gguf_quality_body = L"Valitud mudel ei ole Hy-MT. Praegune versioon kasutab ainult Hy-MT jaoks mõeldud viipasid, seega tõlkekvaliteet selle mudeliga ei ole tagatud. Jätkata?",
     .user_gguf_registered_title = L"Mudel on registreeritud",
     .user_gguf_registered_body = L"Valitud mudel on kohalikus mootoris registreeritud.\n\nSeda mudelit kasutatakse tõlkimiseks, kui valite „Tõlkemootor > Kasutaja mudel (.gguf)“.\n\nMillal jõustub: uus mudel rakendub hiljemalt umbes 1 minuti jooksul (pärast jõudeoleku mootori sulgemist). Varem saadetud taotlused võivad veel kasutada eelmist mudelit.",
     .user_gguf_bundled_duplicate_body = L"See mudel on juba Emebala Chatis sisseehitatud. Registreerimine pole vajalik, sisseehitatud kohaliku tõlkemootori saate valida otse.",
@@ -19198,6 +19477,9 @@ const LocalizedStrings kStringsEstonian = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"Automaatne: toetatud keeltele kohalik, ülejäänutele pilv",
 };
 // 56. Afrikaans (af)
@@ -19208,7 +19490,7 @@ const LocalizedStrings kStringsAfrikaans = {
     .menu_status_paused = L"Status: Gepouseer (F9: Hervat)",
     .menu_engine = L"Vertaal-enjin",
     .menu_engine_google = L"Google Vertaler (gratis / geen installasie)",
-    .menu_engine_local = L"Ingeboude plaaslike enjin (Hy-MT2-1.8B vanlyn)",
+    .menu_engine_local = L"Ingeboude plaaslike enjin (Hy-MT 1.8B vanlyn)",
     .menu_source_lang = L"Brontaal (invoer)",
     .menu_target_lang = L"Doeltaal (uitvoer)",
     .menu_swap_langs = L"Ruil bron ⇄ doel (dubbelklik)",
@@ -19295,7 +19577,7 @@ const LocalizedStrings kStringsAfrikaans = {
     .menu_engine_user_gguf = L"Gebruikergespesifiseerde model (.gguf)",
     .menu_browse_gguf_file = L"Registreer nog 'n .gguf-model…",
     .user_gguf_quality_title = L"Kennisgewing oor vertaalkwaliteit",
-    .user_gguf_quality_body = L"Die gekose model is nie Hy-MT2 nie. Die huidige weergawe gebruik slegs die Hy-MT2-prompt, dus word vertaalkwaliteit met hierdie model nie gewaarborg nie. Gaan voort?",
+    .user_gguf_quality_body = L"Die gekose model is nie Hy-MT nie. Die huidige weergawe gebruik slegs die Hy-MT-prompt, dus word vertaalkwaliteit met hierdie model nie gewaarborg nie. Gaan voort?",
     .user_gguf_registered_title = L"Model geregistreer",
     .user_gguf_registered_body = L"Die gekose model is by die plaaslike enjin geregistreer.\n\nHierdie model word vir vertaling gebruik wanneer jy „Vertaal-enjin > Gebruikermodel (.gguf)“ kies.\n\nWanneer dit geld: die nuwe model word binne ongeveer 1 minuut van krag (nadat die ledige enjin afgesluit het). Versoeke wat voor dit gemaak is, kan nog die vorige model gebruik.",
     .user_gguf_bundled_duplicate_body = L"Hierdie model is reeds in Emebala Chat ingebou. Geen registrasie nodig nie; die ingeboude plaaslike vertaal-enjin kan direk gekies word.",
@@ -19513,6 +19795,9 @@ const LocalizedStrings kStringsAfrikaans = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"Outomaties: plaaslik vir ondersteunde tale, wolk vir die res",
 };
 // 57. Catalan (ca)
@@ -19523,7 +19808,7 @@ const LocalizedStrings kStringsCatalan = {
     .menu_status_paused = L"Estat: en pausa (F9: reprèn)",
     .menu_engine = L"Motor de traducció",
     .menu_engine_google = L"Google Traductor (gratuït / sense instal·lació)",
-    .menu_engine_local = L"Motor local integrat (Hy-MT2-1.8B fora de línia)",
+    .menu_engine_local = L"Motor local integrat (Hy-MT 1.8B fora de línia)",
     .menu_source_lang = L"Idioma d'origen (entrada)",
     .menu_target_lang = L"Idioma de destinació (sortida)",
     .menu_swap_langs = L"Intercanvia origen ⇄ destinació (doble clic)",
@@ -19610,7 +19895,7 @@ const LocalizedStrings kStringsCatalan = {
     .menu_engine_user_gguf = L"Model especificat per l'usuari (.gguf)",
     .menu_browse_gguf_file = L"Registra un altre model .gguf…",
     .user_gguf_quality_title = L"Avís sobre la qualitat de la traducció",
-    .user_gguf_quality_body = L"El model seleccionat no és Hy-MT2. La versió actual utilitza l'indicador exclusiu per a Hy-MT2, per tant la qualitat de la traducció amb aquest model no està garantida. Vols continuar?",
+    .user_gguf_quality_body = L"El model seleccionat no és Hy-MT. La versió actual utilitza l'indicador exclusiu per a Hy-MT, per tant la qualitat de la traducció amb aquest model no està garantida. Vols continuar?",
     .user_gguf_registered_title = L"Model registrat",
     .user_gguf_registered_body = L"El model seleccionat s'ha registrat al motor local.\n\nAquest model s'utilitzarà per traduir quan triis «Motor de traducció > Model d'usuari (.gguf)».\n\nQuan s'aplica: el model nou entra en vigor com a molt tard aproximadament 1 minut després (quan el motor inactiu es tanca). Les sol·licituds fetes abans encara poden utilitzar el model anterior.",
     .user_gguf_bundled_duplicate_body = L"Aquest model ja està integrat a l'Emebala Chat. No cal registrar-lo; el motor de traducció local integrat es pot seleccionar directament.",
@@ -19828,6 +20113,9 @@ const LocalizedStrings kStringsCatalan = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"Automàtic: local per a les llengües compatibles, núvol per a la resta",
 };
 // 58. Icelandic (is)
@@ -19838,7 +20126,7 @@ const LocalizedStrings kStringsIcelandic = {
     .menu_status_paused = L"Staða: í bið (F9: halda áfram)",
     .menu_engine = L"Þýðingarvél",
     .menu_engine_google = L"Google Þýðingar (ókeypis / án uppsetningar)",
-    .menu_engine_local = L"Innbyggð staðbundin vél (Hy-MT2-1.8B án nettengingar)",
+    .menu_engine_local = L"Innbyggð staðbundin vél (Hy-MT 1.8B án nettengingar)",
     .menu_source_lang = L"Upprunamál (inntak)",
     .menu_target_lang = L"Markmál (úttak)",
     .menu_swap_langs = L"Skipta uppruna ⇄ marki (tvöfaldur smellur)",
@@ -19925,7 +20213,7 @@ const LocalizedStrings kStringsIcelandic = {
     .menu_engine_user_gguf = L"Líkan skilgreint af notanda (.gguf)",
     .menu_browse_gguf_file = L"Skrá annað .gguf-líkan…",
     .user_gguf_quality_title = L"Tilkynning um þýðingargæði",
-    .user_gguf_quality_body = L"Valið líkan er ekki Hy-MT2. Núverandi útgáfa notar eingöngu leiðbeiningar fyrir Hy-MT2, því er þýðingargæðum með þessu líkani ekki tryggt. Halda áfram?",
+    .user_gguf_quality_body = L"Valið líkan er ekki Hy-MT. Núverandi útgáfa notar eingöngu leiðbeiningar fyrir Hy-MT, því er þýðingargæðum með þessu líkani ekki tryggt. Halda áfram?",
     .user_gguf_registered_title = L"Líkan skráð",
     .user_gguf_registered_body = L"Valið líkan hefur verið skráð í staðbundnu vélina.\n\nÞetta líkan verður notað til þýðingar þegar þú velur „Þýðingarvél > Notandalíkan (.gguf)“.\n\nHvenær það tekur gildi: nýja líkanið tekur gildi innan um það bil 1 mínútu (eftir að aðgerðarlaus vélin lokast). Beiðnir sem sendar voru fyrr geta enn notað fyrra líkanið.",
     .user_gguf_bundled_duplicate_body = L"Þetta líkan er þegar innbyggt í Emebala Chat. Ekki þarf að skrá það; hægt er að velja innbyggðu staðbundnu þýðingarvélina beint.",
@@ -20143,6 +20431,9 @@ const LocalizedStrings kStringsIcelandic = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"Sjálfvirkt: staðbundið fyrir studd tungumál, ský fyrir hin",
 };
 // 59. Albanian (sq)
@@ -20153,7 +20444,7 @@ const LocalizedStrings kStringsAlbanian = {
     .menu_status_paused = L"Statusi: në pauzë (F9: vazhdo)",
     .menu_engine = L"Motori i përkthimit",
     .menu_engine_google = L"Përkthyesi i Google (falas / pa instalim)",
-    .menu_engine_local = L"Motor lokal i integruar (Hy-MT2-1.8B jashtë linje)",
+    .menu_engine_local = L"Motor lokal i integruar (Hy-MT 1.8B jashtë linje)",
     .menu_source_lang = L"Gjuha burimore (hyrja)",
     .menu_target_lang = L"Gjuha e synuar (dalja)",
     .menu_swap_langs = L"Ndërro burimin ⇄ synimin (klikim i dyfishtë)",
@@ -20240,7 +20531,7 @@ const LocalizedStrings kStringsAlbanian = {
     .menu_engine_user_gguf = L"Modeli i përcaktuar nga përdoruesi (.gguf)",
     .menu_browse_gguf_file = L"Regjistro një model tjetër .gguf…",
     .user_gguf_quality_title = L"Njoftim për cilësinë e përkthimit",
-    .user_gguf_quality_body = L"Modeli i zgjedhur nuk është Hy-MT2. Versioni aktual përdor udhëzimin e dedikuar për Hy-MT2, prandaj cilësia e përkthimit me këtë model nuk garantohet. Të vazhdoj?",
+    .user_gguf_quality_body = L"Modeli i zgjedhur nuk është Hy-MT. Versioni aktual përdor udhëzimin e dedikuar për Hy-MT, prandaj cilësia e përkthimit me këtë model nuk garantohet. Të vazhdoj?",
     .user_gguf_registered_title = L"Modeli u regjistrua",
     .user_gguf_registered_body = L"Modeli i zgjedhur u regjistrua në motorin lokal.\n\nKy model përdoret për përkthim kur zgjedh „Motori i përkthimit > Modeli i përdoruesit (.gguf)“.\n\nKur hyn në fuqi: modeli i ri hyn në fuqi më së voni rreth 1 minutë më pas (pasi motori i papunë mbyllet). Kërkesat e bëra më parë mund të përdorin ende modelin e mëparshëm.",
     .user_gguf_bundled_duplicate_body = L"Ky model është tashmë i integruar në Emebala Chat. Nuk nevojitet regjistrim; motori lokal i përkthimit i integruar mund të zgjidhet direkt.",
@@ -20458,6 +20749,9 @@ const LocalizedStrings kStringsAlbanian = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"Automatike: lokale për gjuhët e mbështetura, re për të tjerat",
 };
 // 60. Macedonian (mk)
@@ -20468,7 +20762,7 @@ const LocalizedStrings kStringsMacedonian = {
     .menu_status_paused = L"Состојба: паузирано (F9: продолжи)",
     .menu_engine = L"Преводен мотор",
     .menu_engine_google = L"Google Преведувач (бесплатно / без инсталација)",
-    .menu_engine_local = L"Вграден локален мотор (Hy-MT2-1.8B офлајн)",
+    .menu_engine_local = L"Вграден локален мотор (Hy-MT 1.8B офлајн)",
     .menu_source_lang = L"Изворен јазик (влез)",
     .menu_target_lang = L"Целен јазик (излез)",
     .menu_swap_langs = L"Замени изворен ⇄ целен (двоен клик)",
@@ -20555,7 +20849,7 @@ const LocalizedStrings kStringsMacedonian = {
     .menu_engine_user_gguf = L"Модел определен од корисникот (.gguf)",
     .menu_browse_gguf_file = L"Регистрирај друг модел .gguf…",
     .user_gguf_quality_title = L"Известување за квалитетот на преводот",
-    .user_gguf_quality_body = L"Избраниот модел не е Hy-MT2. Тековната верзија користи инструкции само за Hy-MT2, затоа квалитетот на преводот со овој модел не е гарантиран. Да продолжам?",
+    .user_gguf_quality_body = L"Избраниот модел не е Hy-MT. Тековната верзија користи инструкции само за Hy-MT, затоа квалитетот на преводот со овој модел не е гарантиран. Да продолжам?",
     .user_gguf_registered_title = L"Моделот е регистриран",
     .user_gguf_registered_body = L"Избраниот модел е регистриран во локалниот мотор.\n\nОвој модел се користи за превод кога ќе изберете „Преводен мотор > Кориснички модел (.gguf)“.\n\nКога се применува: новиот модел стапува во сила најдоцна за околу 1 минута (откако неактивниот мотор ќе се затвори). Барањата поставени претходно може сè уште да го користат претходниот модел.",
     .user_gguf_bundled_duplicate_body = L"Овој модел е веќе вграден во Емебала Чат. Не е потребна регистрација, вградениот локален преводен мотор може да се избере директно.",
@@ -20773,6 +21067,9 @@ const LocalizedStrings kStringsMacedonian = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"Автоматски: локално за поддржаните јазици, облак за останатите",
 };
 // 61. Welsh (cy)
@@ -20783,7 +21080,7 @@ const LocalizedStrings kStringsWelsh = {
     .menu_status_paused = L"Statws: wedi seibio (F9: ailddechrau)",
     .menu_engine = L"Peiriant cyfieithu",
     .menu_engine_google = L"Cyfieithydd Google (am ddim / heb osod)",
-    .menu_engine_local = L"Peiriant lleol adeiledig (Hy-MT2-1.8B all-lein)",
+    .menu_engine_local = L"Peiriant lleol adeiledig (Hy-MT 1.8B all-lein)",
     .menu_source_lang = L"Iaith ffynhonnell (mewnbwn)",
     .menu_target_lang = L"Iaith darged (allbwn)",
     .menu_swap_langs = L"Cyfnewid ffynhonnell ⇄ targed (clic dwbl)",
@@ -20870,7 +21167,7 @@ const LocalizedStrings kStringsWelsh = {
     .menu_engine_user_gguf = L"Model a bennir gan y defnyddiwr (.gguf)",
     .menu_browse_gguf_file = L"Cofrestru model .gguf arall…",
     .user_gguf_quality_title = L"Hysbysiad ansawdd cyfieithu",
-    .user_gguf_quality_body = L"Nid yw'r model a ddewiswyd yn Hy-MT2. Mae'r fersiwn gyfredol yn defnyddio'r anogwr Hy-MT2 yn unig, felly nid yw ansawdd cyfieithu gyda'r model hwn wedi'i warantu. Parhau?",
+    .user_gguf_quality_body = L"Nid yw'r model a ddewiswyd yn Hy-MT. Mae'r fersiwn gyfredol yn defnyddio'r anogwr Hy-MT yn unig, felly nid yw ansawdd cyfieithu gyda'r model hwn wedi'i warantu. Parhau?",
     .user_gguf_registered_title = L"Model wedi'i gofrestru",
     .user_gguf_registered_body = L"Mae'r model a ddewiswyd wedi'i gofrestru gyda'r peiriant lleol.\n\nDefnyddir y model hwn ar gyfer cyfieithu pan ddewiswch „Peiriant cyfieithu > Model defnyddiwr (.gguf)“.\n\nPryd y bydd yn weithredol: daw'r model newydd i rym o fewn tua 1 munud fan bellaf (ar ôl i'r peiriant segur gau). Gall ceisiadau a wnaed cyn hynny ddefnyddio'r model blaenorol o hyd.",
     .user_gguf_bundled_duplicate_body = L"Mae'r model hwn eisoes wedi'i adeiladu i mewn i Emebala Chat. Nid oes angen cofrestru; gellir dewis y peiriant cyfieithu lleol adeiledig yn uniongyrchol.",
@@ -21088,6 +21385,9 @@ const LocalizedStrings kStringsWelsh = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"Awtomatig: lleol ar gyfer ieithoedd â chefnogaeth, cwmwl ar gyfer y gweddill",
 };
 // 62. Irish (ga)
@@ -21098,7 +21398,7 @@ const LocalizedStrings kStringsIrish = {
     .menu_status_paused = L"Stádas: ar sos (F9: atosaigh)",
     .menu_engine = L"Inneall aistriúcháin",
     .menu_engine_google = L"Aistritheoir Google (saor in aisce / gan suiteáil)",
-    .menu_engine_local = L"Inneall áitiúil ionsuite (Hy-MT2-1.8B as líne)",
+    .menu_engine_local = L"Inneall áitiúil ionsuite (Hy-MT 1.8B as líne)",
     .menu_source_lang = L"Teanga fhoinse (ionchur)",
     .menu_target_lang = L"Teanga sprice (aschur)",
     .menu_swap_langs = L"Babhtáil foinse ⇄ sprioc (cliceáil dhúbailte)",
@@ -21185,7 +21485,7 @@ const LocalizedStrings kStringsIrish = {
     .menu_engine_user_gguf = L"Samhail a shonraíonn an t-úsáideoir (.gguf)",
     .menu_browse_gguf_file = L"Cláraigh samhail .gguf eile…",
     .user_gguf_quality_title = L"Fógra cáilíochta aistriúcháin",
-    .user_gguf_quality_body = L"Ní Hy-MT2 an tsamhail roghnaithe. Úsáideann an leagan reatha an leid Hy-MT2 amháin, mar sin ní ráthaítear cáilíocht an aistriúcháin leis an tsamhail seo. Lean ort?",
+    .user_gguf_quality_body = L"Ní Hy-MT an tsamhail roghnaithe. Úsáideann an leagan reatha an leid Hy-MT amháin, mar sin ní ráthaítear cáilíocht an aistriúcháin leis an tsamhail seo. Lean ort?",
     .user_gguf_registered_title = L"Samhail cláraithe",
     .user_gguf_registered_body = L"Cláraíodh an tsamhail roghnaithe leis an inneall áitiúil.\n\nÚsáidfear an tsamhail seo le haghaidh aistriúcháin nuair a roghnaíonn tú „Inneall aistriúcháin > Samhail úsáideora (.gguf)“.\n\nCathain a thagann sé i bhfeidhm: tagann an tsamhail nua i bhfeidhm laistigh de thart ar 1 nóiméad ar a mhéad (tar éis don inneall díomhaoin dúnadh). Féadfaidh iarratais a rinneadh roimhe sin an tsamhail roimhe a úsáid fós.",
     .user_gguf_bundled_duplicate_body = L"Tá an tsamhail seo ionsuite in Emebala Chat cheana féin. Ní gá clárú; is féidir an t-inneall aistriúcháin áitiúil ionsuite a roghnú go díreach.",
@@ -21403,6 +21703,9 @@ const LocalizedStrings kStringsIrish = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"Uathoibríoch: áitiúil do na teangacha tacaithe, néal don chuid eile",
 };
 // 63. Basque (eu)
@@ -21413,7 +21716,7 @@ const LocalizedStrings kStringsBasque = {
     .menu_status_paused = L"Egoera: pausatuta (F9: jarraitu)",
     .menu_engine = L"Itzultzeko motorra",
     .menu_engine_google = L"Google Itzultzailea (doan / instalaziorik gabe)",
-    .menu_engine_local = L"Tokiko motor integratua (Hy-MT2-1.8B lineaz kanpo)",
+    .menu_engine_local = L"Tokiko motor integratua (Hy-MT 1.8B lineaz kanpo)",
     .menu_source_lang = L"Iturburu-hizkuntza (sarrera)",
     .menu_target_lang = L"Helburu-hizkuntza (irteera)",
     .menu_swap_langs = L"Trukatu iturburua ⇄ helburua (klik bikoitza)",
@@ -21500,7 +21803,7 @@ const LocalizedStrings kStringsBasque = {
     .menu_engine_user_gguf = L"Erabiltzaileak zehaztutako modeloa (.gguf)",
     .menu_browse_gguf_file = L"Erregistratu beste .gguf modelo bat…",
     .user_gguf_quality_title = L"Itzulpen-kalitatearen oharra",
-    .user_gguf_quality_body = L"Hautatutako modeloa ez da Hy-MT2. Bertsio honek Hy-MT2rako soilik den gida erabiltzen du, beraz, modelo honekin itzulpen-kalitatea ez dago bermatuta. Jarraitu?",
+    .user_gguf_quality_body = L"Hautatutako modeloa ez da Hy-MT. Bertsio honek Hy-MTrako soilik den gida erabiltzen du, beraz, modelo honekin itzulpen-kalitatea ez dago bermatuta. Jarraitu?",
     .user_gguf_registered_title = L"Modeloa erregistratuta",
     .user_gguf_registered_body = L"Hautatutako modeloa tokiko motorean erregistratu da.\n\nModelo hau itzultzeko erabiliko da „Itzultzeko motorra > Erabiltzaile-modeloa (.gguf)“ aukeratzen duzunean.\n\nNoiz aplikatzen den: modelo berria gutxi gorabehera minutu 1ean sartuko da indarrean (motor inaktiboa itxi ondoren). Lehenago egindako eskaerek aurreko modeloa erabil dezakete oraindik.",
     .user_gguf_bundled_duplicate_body = L"Modelo hau jada Emebala Chat-en integratuta dago. Ez da erregistratu behar; tokiko itzultze-motor integratua zuzenean aukeratu daiteke.",
@@ -21718,6 +22021,9 @@ const LocalizedStrings kStringsBasque = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"Automatikoa: onartutako hizkuntzetarako tokikoa, gainerakoetarako hodeia",
 };
 // 261119_0001 phase-3 batch 3: UI-language-89 locale table (MT draft + human review pending). Fully designated, 199 fields in struct order.
@@ -21726,7 +22032,7 @@ const LocalizedStrings kStringsGalician = {
     .menu_status_paused = L"Estado: en pausa (F9: reanudar)",
     .menu_engine = L"Motor de tradución",
     .menu_engine_google = L"Google Tradutor (gratuíto / sen instalación)",
-    .menu_engine_local = L"Motor local integrado (Hy-MT2-1.8B offline)",
+    .menu_engine_local = L"Motor local integrado (Hy-MT 1.8B offline)",
     .menu_source_lang = L"Lingua de orixe (entrada)",
     .menu_target_lang = L"Lingua de destino (saída)",
     .menu_swap_langs = L"Intercambiar orixe ⇄ destino (dobre clic)",
@@ -21813,7 +22119,7 @@ const LocalizedStrings kStringsGalician = {
     .menu_engine_user_gguf = L"Modelo especificado polo usuario (.gguf)",
     .menu_browse_gguf_file = L"Rexistrar outro modelo .gguf…",
     .user_gguf_quality_title = L"Aviso sobre a calidade da tradución",
-    .user_gguf_quality_body = L"O modelo seleccionado non é Hy-MT2. Esta versión usa o prompt só para Hy-MT2, polo que a calidade da tradución con este modelo non está garantida. Continuar?",
+    .user_gguf_quality_body = L"O modelo seleccionado non é Hy-MT. Esta versión usa o prompt só para Hy-MT, polo que a calidade da tradución con este modelo non está garantida. Continuar?",
     .user_gguf_registered_title = L"Modelo rexistrado",
     .user_gguf_registered_body = L"O modelo seleccionado rexistrouse no motor local.\n\n"
     L"Este modelo úsase para traducir cando escolles \"Motor de tradución > Modelo de usuario (.gguf)\".\n\n"
@@ -22033,6 +22339,9 @@ const LocalizedStrings kStringsGalician = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"Auto: local para as linguas admitidas, nube para as demais",
 };
 // 261119_0001 phase-3 batch 3: UI-language-89 locale table (MT draft + human review pending). Fully designated, 199 fields in struct order.
@@ -22041,7 +22350,7 @@ const LocalizedStrings kStringsSwahili = {
     .menu_status_paused = L"Hali: Imesitishwa (F9: Endelea)",
     .menu_engine = L"Injini ya kutafsiri",
     .menu_engine_google = L"Google Translate (bure / bila usakinishaji)",
-    .menu_engine_local = L"Injini ya ndani iliyojengewa (Hy-MT2-1.8B offline)",
+    .menu_engine_local = L"Injini ya ndani iliyojengewa (Hy-MT 1.8B offline)",
     .menu_source_lang = L"Lugha ya chanzo (ingizo)",
     .menu_target_lang = L"Lugha lengwa (toleo)",
     .menu_swap_langs = L"Badilisha chanzo ⇄ lengwa (bofya mara mbili)",
@@ -22128,7 +22437,7 @@ const LocalizedStrings kStringsSwahili = {
     .menu_engine_user_gguf = L"Modeli iliyobainishwa na mtumiaji (.gguf)",
     .menu_browse_gguf_file = L"Sajili modeli nyingine ya .gguf…",
     .user_gguf_quality_title = L"Taarifa ya ubora wa tafsiri",
-    .user_gguf_quality_body = L"Modeli uliyochagua si Hy-MT2. Toleo hili linatumia prompt ya Hy-MT2 pekee, kwa hiyo ubora wa tafsiri kwa modeli hii haujahakikishiwa. Endelea?",
+    .user_gguf_quality_body = L"Modeli uliyochagua si Hy-MT. Toleo hili linatumia prompt ya Hy-MT pekee, kwa hiyo ubora wa tafsiri kwa modeli hii haujahakikishiwa. Endelea?",
     .user_gguf_registered_title = L"Modeli imesajiliwa",
     .user_gguf_registered_body = L"Modeli uliyochagua imesajiliwa kwenye injini ya ndani.\n\n"
     L"Modeli hii inatumika kutafsiri unapochagua \"Injini ya kutafsiri > Modeli ya mtumiaji (.gguf)\".\n\n"
@@ -22348,6 +22657,9 @@ const LocalizedStrings kStringsSwahili = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"Otomatiki: ndani kwa lugha zinazotumika, wingu kwa zilizobaki",
 };
 // 261119_0001 phase-3 batch 3: UI-language-89 locale table (MT draft + human review pending). Fully designated, 199 fields in struct order.
@@ -22356,7 +22668,7 @@ const LocalizedStrings kStringsHaitianCreole = {
     .menu_status_paused = L"Estat: Kanpe (F9: Rekòmanse)",
     .menu_engine = L"Motè tradiksyon",
     .menu_engine_google = L"Google Tradui (gratis / san enstalasyon)",
-    .menu_engine_local = L"Motè lokal entegre (Hy-MT2-1.8B offline)",
+    .menu_engine_local = L"Motè lokal entegre (Hy-MT 1.8B offline)",
     .menu_source_lang = L"Lang sous (antre)",
     .menu_target_lang = L"Lang sib (sòti)",
     .menu_swap_langs = L"Echanje sous ⇄ sib (de-klike)",
@@ -22443,7 +22755,7 @@ const LocalizedStrings kStringsHaitianCreole = {
     .menu_engine_user_gguf = L"Modèl itilizatè espesifye (.gguf)",
     .menu_browse_gguf_file = L"Anrejistre yon lòt modèl .gguf…",
     .user_gguf_quality_title = L"Nòt sou kalite tradiksyon",
-    .user_gguf_quality_body = L"Modèl ou chwazi a pa Hy-MT2. Vèsyon sa a itilize entènèl sèlman pou Hy-MT2, kidonk kalite tradiksyon ak modèl sa a pa garanti. Kontinye?",
+    .user_gguf_quality_body = L"Modèl ou chwazi a pa Hy-MT. Vèsyon sa a itilize entènèl sèlman pou Hy-MT, kidonk kalite tradiksyon ak modèl sa a pa garanti. Kontinye?",
     .user_gguf_registered_title = L"Modèl anrejistre",
     .user_gguf_registered_body = L"Modèl ou chwazi a anrejistre ak motè lokal la.\n\n"
     L"Modèl sa a itilize pou tradui lè ou chwazi \"Motè tradiksyon > Modèl itilizatè (.gguf)\".\n\n"
@@ -22663,6 +22975,9 @@ const LocalizedStrings kStringsHaitianCreole = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"Otomatik: lokal pou lang ki sipòte yo, nwaj pou rès yo",
 };
 // 261119_0001 phase-3 batch 3: UI-language-89 locale table (MT draft + human review pending). Fully designated, 199 fields in struct order.
@@ -22671,7 +22986,7 @@ const LocalizedStrings kStringsUzbek = {
     .menu_status_paused = L"Holat: pauzada (F9: davom ettirish)",
     .menu_engine = L"Tarjima dvigeli",
     .menu_engine_google = L"Google Translate (bepul / oʻrnatishsiz)",
-    .menu_engine_local = L"Ichki mahalliy dvigatel (Hy-MT2-1.8B offlayn)",
+    .menu_engine_local = L"Ichki mahalliy dvigatel (Hy-MT 1.8B offlayn)",
     .menu_source_lang = L"Manba tili (kirish)",
     .menu_target_lang = L"Maqsadli tili (chiqish)",
     .menu_swap_langs = L"Manba ⇄ maqsadni almashtirish (ikki marta bosish)",
@@ -22758,7 +23073,7 @@ const LocalizedStrings kStringsUzbek = {
     .menu_engine_user_gguf = L"Foydalanuvchi koʻrsatgan model (.gguf)",
     .menu_browse_gguf_file = L"Boshqa .gguf modelini roʻyxatdan oʻtkazish…",
     .user_gguf_quality_title = L"Tarjima sifati haqida ogohlantirish",
-    .user_gguf_quality_body = L"Tanlangan model Hy-MT2 emas. Ushbu versiya faqat Hy-MT2 uchun prompt ishlatadi, shuning uchun bu model bilan tarjima sifati kafolatlanmaydi. Davom etasizmi?",
+    .user_gguf_quality_body = L"Tanlangan model Hy-MT emas. Ushbu versiya faqat Hy-MT uchun prompt ishlatadi, shuning uchun bu model bilan tarjima sifati kafolatlanmaydi. Davom etasizmi?",
     .user_gguf_registered_title = L"Model roʻyxatdan oʻtgan",
     .user_gguf_registered_body = L"Tanlangan model mahalliy dvigatelda roʻyxatdan oʻtkazildi.\n\n"
     L"Bu model \"Tarjima dvigeli > Foydalanuvchi modeli (.gguf)\" ni tanlaganda tarjima uchun ishlatiladi.\n\n"
@@ -22978,6 +23293,9 @@ const LocalizedStrings kStringsUzbek = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"Avto: qoʻllab-quvvatlanadigan tillarda mahalliy, qolganlarida bulut",
 };
 // 261119_0001 phase-3 batch 3: UI-language-89 locale table (MT draft + human review pending). Fully designated, 199 fields in struct order.
@@ -22986,7 +23304,7 @@ const LocalizedStrings kStringsAzerbaijani = {
     .menu_status_paused = L"Vəziyyət: fasilədə (F9: davam et)",
     .menu_engine = L"Tərcümə mühərriki",
     .menu_engine_google = L"Google Translate (pulsuz / quraşdırmasız)",
-    .menu_engine_local = L"Daxili yerli mühərrik (Hy-MT2-1.8B oflayn)",
+    .menu_engine_local = L"Daxili yerli mühərrik (Hy-MT 1.8B oflayn)",
     .menu_source_lang = L"Mənbə dil (giriş)",
     .menu_target_lang = L"Hədəf dil (çıxış)",
     .menu_swap_langs = L"Mənbə ⇄ hədəf dəyişməsi (iki dəfə klik)",
@@ -23073,7 +23391,7 @@ const LocalizedStrings kStringsAzerbaijani = {
     .menu_engine_user_gguf = L"İstifadəçi göstərilmiş model (.gguf)",
     .menu_browse_gguf_file = L"Başqa bir .gguf modeli qeydiyyatdan keçirin…",
     .user_gguf_quality_title = L"Tərcümə keyfiyyəti haqqında bildiriş",
-    .user_gguf_quality_body = L"Seçilmiş model Hy-MT2 deyil. Bu versiya yalnız Hy-MT2 üçün prompt istifadə edir, ona görə bu model ilə tərcümə keyfiyyəti zəmanətli deyil. Davam edirsiniz?",
+    .user_gguf_quality_body = L"Seçilmiş model Hy-MT deyil. Bu versiya yalnız Hy-MT üçün prompt istifadə edir, ona görə bu model ilə tərcümə keyfiyyəti zəmanətli deyil. Davam edirsiniz?",
     .user_gguf_registered_title = L"Model qeydiyyatdan keçdi",
     .user_gguf_registered_body = L"Seçilmiş model yerli mühərrikdə qeydiyyatdan keçirildi.\n\n"
     L"Bu model \"Tərcümə mühərriki > İstifadəçi modeli (.gguf)\" seçdiyiniz zaman tərcümə üçün istifadə olunur.\n\n"
@@ -23293,6 +23611,9 @@ const LocalizedStrings kStringsAzerbaijani = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"Avto: dəstəklənən dillərdə yerli, qalanlarda bulud",
 };
 // 261119_0001 phase-3 batch 3: UI-language-89 locale table (MT draft + human review pending). Fully designated, 199 fields in struct order.
@@ -23301,7 +23622,7 @@ const LocalizedStrings kStringsBelarusian = {
     .menu_status_paused = L"Стан: прыпынены (F9: працягнуць)",
     .menu_engine = L"Перакладчыцкі рухавік",
     .menu_engine_google = L"Google Translate (бясплатна / без устаноўкі)",
-    .menu_engine_local = L"Убудаваны лакальны рухавік (Hy-MT2-1.8B афлайн)",
+    .menu_engine_local = L"Убудаваны лакальны рухавік (Hy-MT 1.8B афлайн)",
     .menu_source_lang = L"Крынічная мова (увод)",
     .menu_target_lang = L"Мэтавая мова (вывад)",
     .menu_swap_langs = L"Памяняць крынічную ⇄ мэтавую (двойчы пстрыкнуць)",
@@ -23388,7 +23709,7 @@ const LocalizedStrings kStringsBelarusian = {
     .menu_engine_user_gguf = L"Мадэль, пазначаная карыстальнікам (.gguf)",
     .menu_browse_gguf_file = L"Зарэгістраваць яшчэ адну мадэль .gguf…",
     .user_gguf_quality_title = L"Паведамленне пра якасць перакладу",
-    .user_gguf_quality_body = L"Абраная мадэль не Hy-MT2. Гэтая версія выкарыстоўвае падказку толькі для Hy-MT2, таму якасць перакладу з гэтай мадэллю не гарантуецца. Працягнуць?",
+    .user_gguf_quality_body = L"Абраная мадэль не Hy-MT. Гэтая версія выкарыстоўвае падказку толькі для Hy-MT, таму якасць перакладу з гэтай мадэллю не гарантуецца. Працягнуць?",
     .user_gguf_registered_title = L"Мадэль зарэгістравана",
     .user_gguf_registered_body = L"Абраная мадэль зарэгістравана ў лакальным рухавіку.\n\n"
     L"Гэтая мадэль выкарыстоўваецца для перакладу, калі вы выбіраеце «Перакладчыцкі рухавік > Мадэль карыстальніка (.gguf)».\n\n"
@@ -23608,6 +23929,9 @@ const LocalizedStrings kStringsBelarusian = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"Аўта: лакальны для падтрымліваных моў, воблака для астатніх",
 };
 // 261119_0001 phase-3 batch 3: UI-language-89 locale table (MT draft + human review pending). Fully designated, 199 fields in struct order.
@@ -23616,7 +23940,7 @@ const LocalizedStrings kStringsKyrgyz = {
     .menu_status_paused = L"Абал: токтотулду (F9: улантуу)",
     .menu_engine = L"Котормо кыймылдеткичи",
     .menu_engine_google = L"Google Translate (акысыз / орнотусуз)",
-    .menu_engine_local = L"Курулмадагы жергиликтүү кыймылдеткич (Hy-MT2-1.8B оффлайн)",
+    .menu_engine_local = L"Курулмадагы жергиликтүү кыймылдеткич (Hy-MT 1.8B оффлайн)",
     .menu_source_lang = L"Баштапкы тил (киргизүү)",
     .menu_target_lang = L"Максаттуу тил (чыгаруу)",
     .menu_swap_langs = L"Баштапкы ⇄ максаттуу алмаштыруу (эки жолу баскыч)",
@@ -23703,7 +24027,7 @@ const LocalizedStrings kStringsKyrgyz = {
     .menu_engine_user_gguf = L"Колдонуучу көрсөткөн модель (.gguf)",
     .menu_browse_gguf_file = L"Башка .gguf моделин каттоо…",
     .user_gguf_quality_title = L"Котормо сапаты жөнүндө эскертүү",
-    .user_gguf_quality_body = L"Тандалган модель Hy-MT2 эмес. Бул версия Hy-MT2 үчүн гана тапшырма колдонот, ошондуктан бул модель менен котормо сапаты кепилденбейт. Улантуу?",
+    .user_gguf_quality_body = L"Тандалган модель Hy-MT эмес. Бул версия Hy-MT үчүн гана тапшырма колдонот, ошондуктан бул модель менен котормо сапаты кепилденбейт. Улантуу?",
     .user_gguf_registered_title = L"Модель катталды",
     .user_gguf_registered_body = L"Тандалган модель жергиликтүү кыймылдеткичте катталды.\n\n"
     L"Бул модель «Котормо кыймылдеткичи > Колдонуучу модели (.gguf)» тандаганда которуу үчүн колдонулат.\n\n"
@@ -23923,6 +24247,9 @@ const LocalizedStrings kStringsKyrgyz = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"Авто: колдоого алынган тилдерде жергиликтүү, калгандарында булут",
 };
 // 261119_0001 phase-3 batch 3: UI-language-89 locale table (MT draft + human review pending). Fully designated, 199 fields in struct order.
@@ -23931,7 +24258,7 @@ const LocalizedStrings kStringsTajik = {
     .menu_status_paused = L"Ҳолат: таваққуфшуда (F9: идома)",
     .menu_engine = L"Мошини тарҷума",
     .menu_engine_google = L"Google Translate (ройгон / бидуни насб)",
-    .menu_engine_local = L"Мошини маҳаллии дарунсохт (Hy-MT2-1.8B оффлайн)",
+    .menu_engine_local = L"Мошини маҳаллии дарунсохт (Hy-MT 1.8B оффлайн)",
     .menu_source_lang = L"Забони манбаъ (вуруд)",
     .menu_target_lang = L"Забони мақсаднок (хуруҷ)",
     .menu_swap_langs = L"Иваз кардани манбаъ ⇄ мақсад (дубл-клик)",
@@ -24018,7 +24345,7 @@ const LocalizedStrings kStringsTajik = {
     .menu_engine_user_gguf = L"Модели муайянкардаи корбар (.gguf)",
     .menu_browse_gguf_file = L"Сабти модели дигари .gguf…",
     .user_gguf_quality_title = L"Огоҳӣ дар бораи сифати тарҷума",
-    .user_gguf_quality_body = L"Модели интихобшуда Hy-MT2 нест. Ин версия фақат барои Hy-MT2 дида баромадааст, бинобар ин сифати тарҷума бо ин модел кафолат дода намешавад. Идома медиҳед?",
+    .user_gguf_quality_body = L"Модели интихобшуда Hy-MT нест. Ин версия фақат барои Hy-MT дида баромадааст, бинобар ин сифати тарҷума бо ин модел кафолат дода намешавад. Идома медиҳед?",
     .user_gguf_registered_title = L"Модел сабт шуд",
     .user_gguf_registered_body = L"Модели интихобшуда дар мошини маҳаллӣ сабт шуд.\n\n"
     L"Ин модел вақте барои тарҷума истифода мешавад, ки шумо «Мошини тарҷума > Модели корбар (.gguf)»-ро интихоб мекунед.\n\n"
@@ -24238,6 +24565,9 @@ const LocalizedStrings kStringsTajik = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"Авто: маҳаллӣ барои забонҳои дастгиршуда, абр барои боқимонда",
 };
 // 261119_0001 phase-3 batch 3: UI-language-89 locale table (MT draft + human review pending). Fully designated, 199 fields in struct order.
@@ -24246,7 +24576,7 @@ const LocalizedStrings kStringsEsperanto = {
     .menu_status_paused = L"Stato: paŭzita (F9: daŭrigi)",
     .menu_engine = L"Tradukmotoro",
     .menu_engine_google = L"Google Translate (senpaga / sen instalaĵo)",
-    .menu_engine_local = L"Enkonstruita loka motoro (Hy-MT2-1.8B eksterrete)",
+    .menu_engine_local = L"Enkonstruita loka motoro (Hy-MT 1.8B eksterrete)",
     .menu_source_lang = L"Fonta lingvo (enigo)",
     .menu_target_lang = L"Cela lingvo (eligo)",
     .menu_swap_langs = L"Interŝanĝi fonton ⇄ celon (duobla alklako)",
@@ -24333,7 +24663,7 @@ const LocalizedStrings kStringsEsperanto = {
     .menu_engine_user_gguf = L"Modelo indikita de la uzanto (.gguf)",
     .menu_browse_gguf_file = L"Registri alian .gguf-modelon…",
     .user_gguf_quality_title = L"Noto pri tradukkvalito",
-    .user_gguf_quality_body = L"La elektita modelo ne estas Hy-MT2. Ĉi tiu versio uzas instrukcion nur por Hy-MT2, do tradukkvalito kun ĉi tiu modelo ne estas garantiita. Ĉu daŭrigi?",
+    .user_gguf_quality_body = L"La elektita modelo ne estas Hy-MT. Ĉi tiu versio uzas instrukcion nur por Hy-MT, do tradukkvalito kun ĉi tiu modelo ne estas garantiita. Ĉu daŭrigi?",
     .user_gguf_registered_title = L"Modelo registrita",
     .user_gguf_registered_body = L"La elektita modelo estas registrita ĉe la loka motoro.\n\n"
     L"Ĉi tiu modelo estas uzata por traduki kiam vi elektas \"Tradukmotoro > Uzanta modelo (.gguf)\".\n\n"
@@ -24553,6 +24883,9 @@ const LocalizedStrings kStringsEsperanto = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"Aŭto: loka por subtenataj lingvoj, nubo por la ceteraj",
 };
 // 261119_0001 phase-3 batch 3: UI-language-89 locale table (MT draft + human review pending). Fully designated, 199 fields in struct order.
@@ -24561,7 +24894,7 @@ const LocalizedStrings kStringsArmenian = {
     .menu_status_paused = L"Կարգավիճակ՝ դադարեցված (F9՝ շարունակել)",
     .menu_engine = L"Թարգմանության շարժիչ",
     .menu_engine_google = L"Google Translate (անվճար / առանց տեղադրման)",
-    .menu_engine_local = L"Ներկառուցված տեղային շարժիչ (Hy-MT2-1.8B օֆլայն)",
+    .menu_engine_local = L"Ներկառուցված տեղային շարժիչ (Hy-MT 1.8B օֆլայն)",
     .menu_source_lang = L"Աղբյուրի լեզու (մուտք)",
     .menu_target_lang = L"Թիրախային լեզու (ելք)",
     .menu_swap_langs = L"Փոխել աղբյուրը ⇄ թիրախը (կրկնակի սեղմում)",
@@ -24648,7 +24981,7 @@ const LocalizedStrings kStringsArmenian = {
     .menu_engine_user_gguf = L"Օգտատիրոջ նշված մոդել (.gguf)",
     .menu_browse_gguf_file = L"Գրանցել ևս մեկ .gguf մոդել…",
     .user_gguf_quality_title = L"Ծանուցում թարգմանության որակի մասին",
-    .user_gguf_quality_body = L"Ընտրված մոդելը Hy-MT2 չէ. Այս տարբերակը օգտագործում է միայն Hy-MT2-ի համար նախատեսված հրահանգ, այնպես որ այս մոդելի հետ թարգմանության որակը երաշխավորված չէ. Շարունակե՞լ.",
+    .user_gguf_quality_body = L"Ընտրված մոդելը Hy-MT չէ. Այս տարբերակը օգտագործում է միայն Hy-MT-ի համար նախատեսված հրահանգ, այնպես որ այս մոդելի հետ թարգմանության որակը երաշխավորված չէ. Շարունակե՞լ.",
     .user_gguf_registered_title = L"Մոդելը գրանցված է",
     .user_gguf_registered_body = L"Ընտրված մոդելը գրանցվել է տեղային շարժիչում.\n\n"
     L"Այս մոդելն օգտագործվում է թարգմանելու, երբ ընտրում եք «Թարգմանության շարժիչ > Օգտատիրոջ մոդել (.gguf)».\n\n"
@@ -24868,6 +25201,9 @@ const LocalizedStrings kStringsArmenian = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"Ինքնավար՝ տեղային աջակցվող լեզուների համար, ամպ՝ մնացածի համար",
 };
 // 261119_0001 phase-3 batch 3: UI-language-89 locale table (MT draft + human review pending). Fully designated, 199 fields in struct order.
@@ -24876,7 +25212,7 @@ const LocalizedStrings kStringsGeorgian = {
     .menu_status_paused = L"სტატუსი: პაუზა (F9: გაგრძელება)",
     .menu_engine = L"თარგმნის ძრავა",
     .menu_engine_google = L"Google Translate (უფასო / ინსტალაციის გარეშე)",
-    .menu_engine_local = L"ჩაშენებული ლოკალური ძრავა (Hy-MT2-1.8B ოფლაინ)",
+    .menu_engine_local = L"ჩაშენებული ლოკალური ძრავა (Hy-MT 1.8B ოფლაინ)",
     .menu_source_lang = L"წყაროს ენა (შეყვანა)",
     .menu_target_lang = L"სამიზნე ენა (გამოტანა)",
     .menu_swap_langs = L"წყარო ⇄ სამიზნის შეცვლა (ორმაგი დაწკაპუნება)",
@@ -24963,7 +25299,7 @@ const LocalizedStrings kStringsGeorgian = {
     .menu_engine_user_gguf = L"მომხმარებლის მითითებული მოდელი (.gguf)",
     .menu_browse_gguf_file = L"სხვა .gguf მოდელის რეგისტრაცია…",
     .user_gguf_quality_title = L"შეტყობინება თარგმნის ხარისხზე",
-    .user_gguf_quality_body = L"არჩეული მოდელი არ არის Hy-MT2. ეს ვერსია იყენებს მხოლოდ Hy-MT2-ისთვის განკუთვნილ ინსტრუქციას, ამიტომ ამ მოდელით თარგმნის ხარისხი არ არის გარანტირებული. გააგრძელებთ?",
+    .user_gguf_quality_body = L"არჩეული მოდელი არ არის Hy-MT. ეს ვერსია იყენებს მხოლოდ Hy-MT-ისთვის განკუთვნილ ინსტრუქციას, ამიტომ ამ მოდელით თარგმნის ხარისხი არ არის გარანტირებული. გააგრძელებთ?",
     .user_gguf_registered_title = L"მოდელი დარეგისტრირდა",
     .user_gguf_registered_body = L"არჩეული მოდელი ლოკალურ ძრავაში დარეგისტრირდა.\n\n"
     L"ეს მოდელი თარგმნისთვის გამოიყენება, როდესაც აირჩევთ „თარგმნის ძრავა > მომხმარებლის მოდელი (.gguf)“-ს.\n\n"
@@ -25183,6 +25519,9 @@ const LocalizedStrings kStringsGeorgian = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"ავტო: მხარდაჭერილი ენებისთვის ლოკალური, დანარჩენისთვის ღრუბელი",
 };
 // 261119_0001 phase-3 batch 3: UI-language-89 locale table (MT draft + human review pending). Fully designated, 199 fields in struct order.
@@ -25191,7 +25530,7 @@ const LocalizedStrings kStringsSinhala = {
     .menu_status_paused = L"තත්ත්වය: නවතින ලදී (F9: නැවත අරඹන්න)",
     .menu_engine = L"පරිවර්තන යන්ත්‍රය",
     .menu_engine_google = L"Google Translate (නොමිලේ / ස්ථාපනයකින් තොරව)",
-    .menu_engine_local = L"ඒකාබද්ධ දේශීය යන්ත්‍රය (Hy-MT2-1.8B ඕෆ්ලයින්)",
+    .menu_engine_local = L"ඒකාබද්ධ දේශීය යන්ත්‍රය (Hy-MT 1.8B ඕෆ්ලයින්)",
     .menu_source_lang = L"මූලාශ්‍ර භාෂාව (ආදාන)",
     .menu_target_lang = L"ඉලක්ක භාෂාව (ප්‍රතිදාන)",
     .menu_swap_langs = L"මූලාශ්‍ර ⇄ ඉලක්ක හුවාදීම (ද්විත්ව ක්ලික්)",
@@ -25278,7 +25617,7 @@ const LocalizedStrings kStringsSinhala = {
     .menu_engine_user_gguf = L"පරිශීලක සඳහන් කළ ආකෘතිය (.gguf)",
     .menu_browse_gguf_file = L"තවත් .gguf ආකෘතියක් ලියාපදිංචි කරන්න…",
     .user_gguf_quality_title = L"පරිවර්තන ගුණත්ව නිවේදනය",
-    .user_gguf_quality_body = L"තේරූ ආකෘතිය Hy-MT2 නොවේ. මෙම අනුවාදය භාවිත කරන්නේ Hy-MT2 සඳහා පමණක් වූ උපදෙස් නිසා, මෙම ආකෘතිය සමඟ පරිවර්තන ගුණත්වය සහතික නොවේ. ඉදිරියට යන්නද?",
+    .user_gguf_quality_body = L"තේරූ ආකෘතිය Hy-MT නොවේ. මෙම අනුවාදය භාවිත කරන්නේ Hy-MT සඳහා පමණක් වූ උපදෙස් නිසා, මෙම ආකෘතිය සමඟ පරිවර්තන ගුණත්වය සහතික නොවේ. ඉදිරියට යන්නද?",
     .user_gguf_registered_title = L"ආකෘතිය ලියාපදිංචි වුණා",
     .user_gguf_registered_body = L"තේරූ ආකෘතිය දේශීය යන්ත්‍රයේ ලියාපදිංචි කළේය.\n\n"
     L"මෙම ආකෘතිය \"පරිවර්තන යන්ත්‍රය > පරිශීලක ආකෘතිය (.gguf)\" තෝරන විට පරිවර්තනය සඳහා භාවිත වේ.\n\n"
@@ -25498,6 +25837,9 @@ const LocalizedStrings kStringsSinhala = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"ස්වයං: සහාය වන භාෂාවලදී දේශීය, අනෙකුත්වලදී වලාකුළු",
 };
 // 261119_0001 phase-3 batch 3: UI-language-89 locale table (MT draft + human review pending). Fully designated, 199 fields in struct order.
@@ -25506,7 +25848,7 @@ const LocalizedStrings kStringsMalayalam = {
     .menu_status_paused = L"സ്ഥിതി: നിർത്തി (F9: തുടരുക)",
     .menu_engine = L"വിവർത്തന എഞ്ചിൻ",
     .menu_engine_google = L"Google Translate (സൗജന്യം / ഇൻസ്റ്റാളേഷനില്ലാതെ)",
-    .menu_engine_local = L"ബിൽറ്റ്-ഇൻ ലോക്കൽ എഞ്ചിൻ (Hy-MT2-1.8B ഓഫ്‌ലൈൻ)",
+    .menu_engine_local = L"ബിൽറ്റ്-ഇൻ ലോക്കൽ എഞ്ചിൻ (Hy-MT 1.8B ഓഫ്‌ലൈൻ)",
     .menu_source_lang = L"സ്രോതസ്സ് ഭാഷ (ഇൻപുട്ട്)",
     .menu_target_lang = L"ലക്ഷ്യ ഭാഷ (ഔട്ട്പുട്ട്)",
     .menu_swap_langs = L"സ്രോതസ്സ് ⇄ ലക്ഷ്യ മാറ്റം (ഇരട്ട ക്ലിക്ക്)",
@@ -25593,7 +25935,7 @@ const LocalizedStrings kStringsMalayalam = {
     .menu_engine_user_gguf = L"ഉപയോക്താവ് നൽകിയ മോഡൽ (.gguf)",
     .menu_browse_gguf_file = L"മറ്റൊരു .gguf മോഡൽ രജിസ്റ്റർ ചെയ്യുക…",
     .user_gguf_quality_title = L"വിവർത്തന ഗുണനിലവാര അറിയിപ്പ്",
-    .user_gguf_quality_body = L"തിരഞ്ഞെടുത്ത മോഡൽ Hy-MT2 അല്ല. ഈ പതിപ്പ് Hy-MT2-ന് മാത്രമുള്ള പ്രോംപ്റ്റ് ഉപയോഗിക്കുന്നതിനാൽ, ഈ മോഡലിൽ വിവർത്തന ഗുണനിലവാരം ഉറപ്പില്ല. തുടരണോ?",
+    .user_gguf_quality_body = L"തിരഞ്ഞെടുത്ത മോഡൽ Hy-MT അല്ല. ഈ പതിപ്പ് Hy-MT-ന് മാത്രമുള്ള പ്രോംപ്റ്റ് ഉപയോഗിക്കുന്നതിനാൽ, ഈ മോഡലിൽ വിവർത്തന ഗുണനിലവാരം ഉറപ്പില്ല. തുടരണോ?",
     .user_gguf_registered_title = L"മോഡൽ രജിസ്റ്റർ ചെയ്തു",
     .user_gguf_registered_body = L"തിരഞ്ഞെടുത്ത മോഡൽ ലോക്കൽ എഞ്ചിനിൽ രജിസ്റ്റർ ചെയ്തു.\n\n"
     L"\"വിവർത്തന എഞ്ചിൻ > ഉപയോക്തൃ മോഡൽ (.gguf)\" തിരഞ്ഞെടുക്കുമ്പോൾ ഈ മോഡലാണ് വിവർത്തനത്തിന് ഉപയോഗിക്കുന്നത്.\n\n"
@@ -25813,6 +26155,9 @@ const LocalizedStrings kStringsMalayalam = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"ഓട്ടോ: പിന്തുണയ്ക്കുന്ന ഭാഷകൾക്ക് ലോക്കൽ, ബാക്കി ക്ലൗഡ്",
 };
 // 261119_0001 phase-3 batch 4 (FINAL): UI-language-89 Kannada (kn) locale table
@@ -25822,7 +26167,7 @@ const LocalizedStrings kStringsKannada = {
     .menu_status_paused = L"ಸ್ಥಿತಿ: ವಿರಾಮ (F9: ಮುಂದುವರಿಸು)",
     .menu_engine = L"ಅನುವಾದ ಎಂಜಿನ್",
     .menu_engine_google = L"Google ಅನುವಾದ (ಉಚಿತ / ಸ್ಥಾಪನೆ ಇಲ್ಲದೆ)",
-    .menu_engine_local = L"ಒಳಗೊಂಡ ಸ್ಥಳೀಯ ಎಂಜಿನ್ (Hy-MT2-1.8B ಆಫ್ಲೈನ್)",
+    .menu_engine_local = L"ಒಳಗೊಂಡ ಸ್ಥಳೀಯ ಎಂಜಿನ್ (Hy-MT 1.8B ಆಫ್ಲೈನ್)",
     .menu_source_lang = L"ಮೂಲ ಭಾಷೆ (ಇನ್ಪುಟ್)",
     .menu_target_lang = L"ಗುರಿ ಭಾಷೆ (ಔಟ್ಪುಟ್)",
     .menu_swap_langs = L"ಮೂಲ ⇄ ಗುರಿ ಬದಲಾಯಿಸಿ (ಡಬಲ್-ಕ್ಲಿಕ್)",
@@ -25916,7 +26261,7 @@ const LocalizedStrings kStringsKannada = {
     .menu_engine_user_gguf = L"ಬಳಕೆದಾರ-ನಿರ್ದಿಷ್ಟ ಮಾದರಿ (.gguf)",
     .menu_browse_gguf_file = L"ಇನ್ನೊಂದು .gguf ಮಾದರಿ ನೋಂದಣಿ ಮಾಡಿ…",
     .user_gguf_quality_title = L"ಅನುವಾದ ಗುಣಮಟ್ಟದ ಸೂಚನೆ",
-    .user_gguf_quality_body = L"ಆಯ್ದ ಮಾದರಿ Hy-MT2 ಅಲ್ಲ. ಪ್ರಸ್ತುತ ಆವೃತ್ತಿ Hy-MT2-ಮಾತ್ರ ಪ್ರಾಂಪ್ಟ್ ಬಳಸುತ್ತದೆ, ಆದ್ದರಿಂದ ಈ ಮಾದರಿಯೊಂದಿಗೆ ಅನುವಾದ ಗುಣಮಟ್ಟ ಖಾತರಿಯಿಲ್ಲ. ಮುಂದುವರಿಸುವುದೇ?",
+    .user_gguf_quality_body = L"ಆಯ್ದ ಮಾದರಿ Hy-MT ಅಲ್ಲ. ಪ್ರಸ್ತುತ ಆವೃತ್ತಿ Hy-MT-ಮಾತ್ರ ಪ್ರಾಂಪ್ಟ್ ಬಳಸುತ್ತದೆ, ಆದ್ದರಿಂದ ಈ ಮಾದರಿಯೊಂದಿಗೆ ಅನುವಾದ ಗುಣಮಟ್ಟ ಖಾತರಿಯಿಲ್ಲ. ಮುಂದುವರಿಸುವುದೇ?",
     .user_gguf_registered_title = L"ಮಾದರಿ ನೋಂದಣಿಯಾಗಿದೆ",
     .user_gguf_registered_body = L"ಆಯ್ದ ಮಾದರಿಯನ್ನು ಸ್ಥಳೀಯ ಎಂಜಿನ್ನೊಂದಿಗೆ ನೋಂದಣಿ ಮಾಡಲಾಗಿದೆ.\n"
     L"\n"
@@ -26138,6 +26483,9 @@ const LocalizedStrings kStringsKannada = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"ಸ್ವಯಂ: ಬೆಂಬಲಿತ ಭಾಷೆಗಳಿಗೆ ಸ್ಥಳೀಯ, ಉಳಿದವಕ್ಕೆ ಕ್ಲೌಡ್",
 };
 
@@ -26148,7 +26496,7 @@ const LocalizedStrings kStringsPunjabi = {
     .menu_status_paused = L"ਸਥਿਤੀ: ਰੋਕਿਆ (F9: ਜਾਰੀ ਰੱਖੋ)",
     .menu_engine = L"ਅਨੁਵਾਦ ਇੰਜਣ",
     .menu_engine_google = L"Google ਅਨੁਵਾਦ (ਮੁਫ਼ਤ / ਬਿਨਾਂ ਇੰਸਟਾਲ)",
-    .menu_engine_local = L"ਬਿਲਟ-ਇਨ ਸਥਾਨਕ ਇੰਜਣ (Hy-MT2-1.8B ਆਫ਼ਲਾਈਨ)",
+    .menu_engine_local = L"ਬਿਲਟ-ਇਨ ਸਥਾਨਕ ਇੰਜਣ (Hy-MT 1.8B ਆਫ਼ਲਾਈਨ)",
     .menu_source_lang = L"ਸਰੋਤ ਭਾਸ਼ਾ (ਇਨਪੁਟ)",
     .menu_target_lang = L"ਟਾਰਗਿਟ ਭਾਸ਼ਾ (ਆਉਟਪੁਟ)",
     .menu_swap_langs = L"ਸਰੋਤ ⇄ ਟਾਰਗਿਟ ਬਦਲੋ (ਡਬਲ-ਕਲਿੱਕ)",
@@ -26242,7 +26590,7 @@ const LocalizedStrings kStringsPunjabi = {
     .menu_engine_user_gguf = L"ਵਰਤੋਂਕਾਰ-ਨਿਰਧਾਰਿਤ ਮਾਡਲ (.gguf)",
     .menu_browse_gguf_file = L"ਹੋਰ .gguf ਮਾਡਲ ਰਜਿਸਟਰ ਕਰੋ…",
     .user_gguf_quality_title = L"ਅਨੁਵਾਦ ਗੁਣਵੱਤਾ ਸੂਚਨਾ",
-    .user_gguf_quality_body = L"ਚੁਣਿਆ ਮਾਡਲ Hy-MT2 ਨਹੀਂ ਹੈ। ਮੌਜੂਦਾ ਸੰਸਕਰਣ ਸਿਰਫ਼ Hy-MT2 ਪ੍ਰੋਂਪਟ ਵਰਤਦਾ ਹੈ, ਇਸ ਲਈ ਇਸ ਮਾਡਲ ਨਾਲ ਅਨੁਵਾਦ ਗੁਣਵੱਤਾ ਦੀ ਗਾਰੰਟੀ ਨਹੀਂ। ਜਾਰੀ ਰੱਖਣਾ ਹੈ?",
+    .user_gguf_quality_body = L"ਚੁਣਿਆ ਮਾਡਲ Hy-MT ਨਹੀਂ ਹੈ। ਮੌਜੂਦਾ ਸੰਸਕਰਣ ਸਿਰਫ਼ Hy-MT ਪ੍ਰੋਂਪਟ ਵਰਤਦਾ ਹੈ, ਇਸ ਲਈ ਇਸ ਮਾਡਲ ਨਾਲ ਅਨੁਵਾਦ ਗੁਣਵੱਤਾ ਦੀ ਗਾਰੰਟੀ ਨਹੀਂ। ਜਾਰੀ ਰੱਖਣਾ ਹੈ?",
     .user_gguf_registered_title = L"ਮਾਡਲ ਰਜਿਸਟਰ ਹੋ ਗਿਆ",
     .user_gguf_registered_body = L"ਚੁਣਿਆ ਮਾਡਲ ਸਥਾਨਕ ਇੰਜਣ ਨਾਲ ਰਜਿਸਟਰ ਹੋ ਗਿਆ ਹੈ।\n"
     L"\n"
@@ -26464,6 +26812,9 @@ const LocalizedStrings kStringsPunjabi = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"ਆਟੋ: ਸਮਰਥਿਤ ਭਾਸ਼ਾਵਾਂ ਲਈ ਸਥਾਨਕ, ਬਾਕੀ ਲਈ ਕਲਾਊਡ",
 };
 
@@ -26474,7 +26825,7 @@ const LocalizedStrings kStringsOdia = {
     .menu_status_paused = L"ସ୍ଥିତି: ବିରାମ (F9: ପୁନଃ ଆରମ୍ଭ)",
     .menu_engine = L"ଅନୁବାଦ ଇଞ୍ଜିନ୍",
     .menu_engine_google = L"Google ଅନୁବାଦ (ମାଗଣା / ସ୍ଥାପନ ବିନା)",
-    .menu_engine_local = L"ଅନ୍ତର୍ନିହିତ ସ୍ଥାନୀୟ ଇଞ୍ଜିନ୍ (Hy-MT2-1.8B ଅଫଲାଇନ୍)",
+    .menu_engine_local = L"ଅନ୍ତର୍ନିହିତ ସ୍ଥାନୀୟ ଇଞ୍ଜିନ୍ (Hy-MT 1.8B ଅଫଲାଇନ୍)",
     .menu_source_lang = L"ଉତ୍ସ ଭାଷା (ଇନପୁଟ୍)",
     .menu_target_lang = L"ଲକ୍ଷ୍ୟ ଭାଷା (ଆଉଟପୁଟ୍)",
     .menu_swap_langs = L"ଉତ୍ସ ⇄ ଲକ୍ଷ୍ୟ ବଦଳାନ୍ତୁ (ଡବଲ୍-କ୍ଲିକ୍)",
@@ -26568,7 +26919,7 @@ const LocalizedStrings kStringsOdia = {
     .menu_engine_user_gguf = L"ବ୍ୟବହାରକାରୀ-ନିର୍ଦ୍ଦିଷ୍ଟ ମଡେଲ୍ (.gguf)",
     .menu_browse_gguf_file = L"ଅନ୍ୟ .gguf ମଡେଲ୍ ପଞ୍ଜୀକରଣ କରନ୍ତୁ…",
     .user_gguf_quality_title = L"ଅନୁବାଦ ଗୁଣବତ୍ତା ସୂଚନା",
-    .user_gguf_quality_body = L"ଚୟନିତ ମଡେଲ୍ Hy-MT2 ନୁହେଁ। ସାମ୍ପ୍ରତିକ ସଂସ୍କରଣ କେବଳ Hy-MT2 ପ୍ରମ୍ପ୍ଟ ବ୍ୟବହାର କରେ, ତେଣୁ ଏହି ମଡେଲ୍ ସହିତ ଅନୁବାଦ ଗୁଣବତ୍ତା ନିଶ୍ଚିତ ନୁହେଁ। ଜାରି ରଖିବେ?",
+    .user_gguf_quality_body = L"ଚୟନିତ ମଡେଲ୍ Hy-MT ନୁହେଁ। ସାମ୍ପ୍ରତିକ ସଂସ୍କରଣ କେବଳ Hy-MT ପ୍ରମ୍ପ୍ଟ ବ୍ୟବହାର କରେ, ତେଣୁ ଏହି ମଡେଲ୍ ସହିତ ଅନୁବାଦ ଗୁଣବତ୍ତା ନିଶ୍ଚିତ ନୁହେଁ। ଜାରି ରଖିବେ?",
     .user_gguf_registered_title = L"ମଡେଲ୍ ପଞ୍ଜୀକୃତ ହେଲା",
     .user_gguf_registered_body = L"ଚୟନିତ ମଡେଲ୍ ସ୍ଥାନୀୟ ଇଞ୍ଜିନ୍ ସହିତ ପଞ୍ଜୀକୃତ ହୋଇଛି।\n"
     L"\n"
@@ -26790,6 +27141,9 @@ const LocalizedStrings kStringsOdia = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"ସ୍ୱଚାଳିତ: ସମର୍ଥିତ ଭାଷା ପାଇଁ ସ୍ଥାନୀୟ, ଅନ୍ୟ ପାଇଁ କ୍ଲାଉଡ୍",
 };
 
@@ -26800,7 +27154,7 @@ const LocalizedStrings kStringsAmharic = {
     .menu_status_paused = L"ሁኔታ: ቆሟል (F9: ቀጥል)",
     .menu_engine = L"የትርጉም ሞተር",
     .menu_engine_google = L"Google ትርጉም (ነፃ / ያለ ጭነት)",
-    .menu_engine_local = L"አብሮ የተካተተ የአካባቢ ሞተር (Hy-MT2-1.8B ከመስመር ውጭ)",
+    .menu_engine_local = L"አብሮ የተካተተ የአካባቢ ሞተር (Hy-MT 1.8B ከመስመር ውጭ)",
     .menu_source_lang = L"ምንጭ ቋንቋ (ግብዓት)",
     .menu_target_lang = L"ዒላማ ቋንቋ (ውጤት)",
     .menu_swap_langs = L"ምንጭ ⇄ ዒላማ ቀይር (ሁለቴ ጠቅ)",
@@ -26894,7 +27248,7 @@ const LocalizedStrings kStringsAmharic = {
     .menu_engine_user_gguf = L"በተጠቃሚ የተወሰነ ሞዴል (.gguf)",
     .menu_browse_gguf_file = L"ሌላ .gguf ሞዴል መዝግብ…",
     .user_gguf_quality_title = L"የትርጉም ጥራት ማስታወቂያ",
-    .user_gguf_quality_body = L"የተመረጠው ሞዴል Hy-MT2 አይደለም። የአሁኑ ስሪት የHy-MT2-ብቻ ጥያቄ ይጠቀማል, ስለዚህ በዚህ ሞዴል የትርጉም ጥራት ዋስትና የለውም። ቀጥል?",
+    .user_gguf_quality_body = L"የተመረጠው ሞዴል Hy-MT አይደለም። የአሁኑ ስሪት የHy-MT-ብቻ ጥያቄ ይጠቀማል, ስለዚህ በዚህ ሞዴል የትርጉም ጥራት ዋስትና የለውም። ቀጥል?",
     .user_gguf_registered_title = L"ሞዴሉ ተመዝግቧል",
     .user_gguf_registered_body = L"የተመረጠው ሞዴል በአካባቢው ሞተር ተመዝግቧል።\n"
     L"\n"
@@ -27116,6 +27470,9 @@ const LocalizedStrings kStringsAmharic = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"ራስ-ሰር: ለሚደገፉ ቋንቋዎች በአካባቢ, ለቀሪዎቹ በደመና",
 };
 
@@ -27126,7 +27483,7 @@ const LocalizedStrings kStringsTigrinya = {
     .menu_status_paused = L"ኩነታት: ተዓጽዩ (F9: ቀጽል)",
     .menu_engine = L"ትርጉም ሞተር",
     .menu_engine_google = L"Google ትርጉም (ነጻ / ብዘይ ምጥያስ)",
-    .menu_engine_local = L"ኣብ ውሽጢ ዝርከብ ከባቢ ሞተር (Hy-MT2-1.8B ብዘይ መስመር)",
+    .menu_engine_local = L"ኣብ ውሽጢ ዝርከብ ከባቢ ሞተር (Hy-MT 1.8B ብዘይ መስመር)",
     .menu_source_lang = L"ምንጪ ቋንቋ (ኣእታ)",
     .menu_target_lang = L"ዕላማ ቋንቋ (ውጽኢት)",
     .menu_swap_langs = L"ምንጪ ⇄ ዕላማ ቀያይር (ክልተ ጠውቕ)",
@@ -27220,7 +27577,7 @@ const LocalizedStrings kStringsTigrinya = {
     .menu_engine_user_gguf = L"ብተጠቃሚ ዝተወሰነ ሞዴል (.gguf)",
     .menu_browse_gguf_file = L"ካልእ .gguf ሞዴል መዝግብ…",
     .user_gguf_quality_title = L"ሓበሬታ ዓቐን ትርጉም",
-    .user_gguf_quality_body = L"እቲ ዝተመርጸ ሞዴል Hy-MT2 ኣይኮነን። እቲ ሕጂ ዘሎ ስሪት ናይ Hy-MT2-ጥራይ ጥያቄ ይጥቀም, ስለዚ ብዚ ሞዴል ዓቐን ትርጉም ዋስትና የብሉን። ቀጽል?",
+    .user_gguf_quality_body = L"እቲ ዝተመርጸ ሞዴል Hy-MT ኣይኮነን። እቲ ሕጂ ዘሎ ስሪት ናይ Hy-MT-ጥራይ ጥያቄ ይጥቀም, ስለዚ ብዚ ሞዴል ዓቐን ትርጉም ዋስትና የብሉን። ቀጽል?",
     .user_gguf_registered_title = L"ሞዴል ተመዝጊቡ",
     .user_gguf_registered_body = L"እቲ ዝተመርጸ ሞዴል ብከባቢ ሞተር ተመዝጊቡ።\n"
     L"\n"
@@ -27442,6 +27799,9 @@ const LocalizedStrings kStringsTigrinya = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"ብኡንብኡ: ንዝድገፉ ቋንቋታት ከባቢ, ንተረፍቲ ደመና",
 };
 
@@ -27452,7 +27812,7 @@ const LocalizedStrings kStringsPashto = {
     .menu_status_paused = L"حالت: ځنډول شوی (F9: دوام)",
     .menu_engine = L"د ژباړې انجن",
     .menu_engine_google = L"Google ژباړه (وړیا / پرته له نصب)",
-    .menu_engine_local = L"جوړ شوی ځایي انجن (Hy-MT2-1.8B آفلاین)",
+    .menu_engine_local = L"جوړ شوی ځایي انجن (Hy-MT 1.8B آفلاین)",
     .menu_source_lang = L"سرچینه ژبه (ننوتل)",
     .menu_target_lang = L"هدف ژبه (وتل)",
     .menu_swap_langs = L"سرچینه ⇄ هدف بدل کړئ (دوه ځله کلیک)",
@@ -27546,7 +27906,7 @@ const LocalizedStrings kStringsPashto = {
     .menu_engine_user_gguf = L"د کارونکي ټاکل شوی ماډل (.gguf)",
     .menu_browse_gguf_file = L"بل .gguf ماډل ثبت کړئ…",
     .user_gguf_quality_title = L"د ژباړې کیفیت خبرتیا",
-    .user_gguf_quality_body = L"ټاکل شوی ماډل Hy-MT2 نه دی. اوسنی نسخه یوازې Hy-MT2 پرامپټ کاروي، نو د دې ماډل سره د ژباړې کیفیت تضمین نه دی. دوام ورکړئ؟",
+    .user_gguf_quality_body = L"ټاکل شوی ماډل Hy-MT نه دی. اوسنی نسخه یوازې Hy-MT پرامپټ کاروي، نو د دې ماډل سره د ژباړې کیفیت تضمین نه دی. دوام ورکړئ؟",
     .user_gguf_registered_title = L"ماډل ثبت شو",
     .user_gguf_registered_body = L"ټاکل شوی ماډل د ځایي انجن سره ثبت شو.\n"
     L"\n"
@@ -27768,6 +28128,9 @@ const LocalizedStrings kStringsPashto = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"اتومات: د ملاتړ شوو ژبو لپاره ځایي، د نورو لپاره کلاوډ",
 };
 
@@ -27778,7 +28141,7 @@ const LocalizedStrings kStringsSindhi = {
     .menu_status_paused = L"حالت: روڪيل (F9: جاري رکو)",
     .menu_engine = L"ترجمي جو انجن",
     .menu_engine_google = L"Google ترجمو (مفت / بغير انسٽال)",
-    .menu_engine_local = L"شامل ٿيل مقامي انجن (Hy-MT2-1.8B آف لائين)",
+    .menu_engine_local = L"شامل ٿيل مقامي انجن (Hy-MT 1.8B آف لائين)",
     .menu_source_lang = L"ذريعو ٻولي (اِن پٽ)",
     .menu_target_lang = L"هدف ٻولي (آئوٽ پٽ)",
     .menu_swap_langs = L"ذريعو ⇄ هدف مٽايو (ٻه ڀيرا ڪلڪ)",
@@ -27872,7 +28235,7 @@ const LocalizedStrings kStringsSindhi = {
     .menu_engine_user_gguf = L"استعمال ڪندڙ جو مقرر ڪيل ماڊل (.gguf)",
     .menu_browse_gguf_file = L"ٻيو .gguf ماڊل رجسٽر ڪريو…",
     .user_gguf_quality_title = L"ترجمي جي معيار جو اطلاع",
-    .user_gguf_quality_body = L"چونڊيل ماڊل Hy-MT2 ناهي. موجوده ورزن رڳو Hy-MT2 پرامپٽ استعمال ڪري ٿو، ان ڪري هن ماڊل سان ترجمي جي معيار جي ضمانت ناهي. جاري رکون؟",
+    .user_gguf_quality_body = L"چونڊيل ماڊل Hy-MT ناهي. موجوده ورزن رڳو Hy-MT پرامپٽ استعمال ڪري ٿو، ان ڪري هن ماڊل سان ترجمي جي معيار جي ضمانت ناهي. جاري رکون؟",
     .user_gguf_registered_title = L"ماڊل رجسٽر ٿي ويو",
     .user_gguf_registered_body = L"چونڊيل ماڊل مقامي انجن سان رجسٽر ٿي ويو.\n"
     L"\n"
@@ -28094,6 +28457,9 @@ const LocalizedStrings kStringsSindhi = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"خودڪار: حمايتي ٻولين لاءِ مقامي، باقي لاءِ ڪلائوڊ",
 };
 
@@ -28104,7 +28470,7 @@ const LocalizedStrings kStringsNepali = {
     .menu_status_paused = L"स्थिति: रोकिएको (F9: जारी राख्नुहोस्)",
     .menu_engine = L"अनुवाद इन्जिन",
     .menu_engine_google = L"Google अनुवाद (निःशुल्क / स्थापना बिना)",
-    .menu_engine_local = L"अन्तर्निहित स्थानीय इन्जिन (Hy-MT2-1.8B अफलाइन)",
+    .menu_engine_local = L"अन्तर्निहित स्थानीय इन्जिन (Hy-MT 1.8B अफलाइन)",
     .menu_source_lang = L"स्रोत भाषा (इनपुट)",
     .menu_target_lang = L"लक्ष्य भाषा (आउटपुट)",
     .menu_swap_langs = L"स्रोत ⇄ लक्ष्य साट्नुहोस् (डबल-क्लिक)",
@@ -28198,7 +28564,7 @@ const LocalizedStrings kStringsNepali = {
     .menu_engine_user_gguf = L"प्रयोगकर्ता-निर्दिष्ट मोडेल (.gguf)",
     .menu_browse_gguf_file = L"अर्को .gguf मोडेल दर्ता गर्नुहोस्…",
     .user_gguf_quality_title = L"अनुवाद गुणस्तर सूचना",
-    .user_gguf_quality_body = L"छानिएको मोडेल Hy-MT2 होइन। हालको संस्करणले Hy-MT2-मात्र प्रम्प्ट प्रयोग गर्छ, त्यसैले यो मोडेलसँग अनुवाद गुणस्तरको ग्यारेन्टी छैन। जारी राख्ने?",
+    .user_gguf_quality_body = L"छानिएको मोडेल Hy-MT होइन। हालको संस्करणले Hy-MT-मात्र प्रम्प्ट प्रयोग गर्छ, त्यसैले यो मोडेलसँग अनुवाद गुणस्तरको ग्यारेन्टी छैन। जारी राख्ने?",
     .user_gguf_registered_title = L"मोडेल दर्ता भयो",
     .user_gguf_registered_body = L"छानिएको मोडेल स्थानीय इन्जिनसँग दर्ता भयो।\n"
     L"\n"
@@ -28420,6 +28786,9 @@ const LocalizedStrings kStringsNepali = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"स्वतः: समर्थित भाषाका लागि स्थानीय, बाँकीका लागि क्लाउड",
 };
 
@@ -28430,7 +28799,7 @@ const LocalizedStrings kStringsAssamese = {
     .menu_status_paused = L"স্থিতি: বিৰামত (F9: পুনৰ আৰম্ভ)",
     .menu_engine = L"অনুবাদ ইঞ্জিন",
     .menu_engine_google = L"Google অনুবাদ (বিনামূলীয়া / ইনষ্টল নোহোৱাকৈ)",
-    .menu_engine_local = L"অন্তৰ্নিৰ্মিত স্থানীয় ইঞ্জিন (Hy-MT2-1.8B অফলাইন)",
+    .menu_engine_local = L"অন্তৰ্নিৰ্মিত স্থানীয় ইঞ্জিন (Hy-MT 1.8B অফলাইন)",
     .menu_source_lang = L"উৎস ভাষা (ইনপুট)",
     .menu_target_lang = L"লক্ষ্য ভাষা (আউটপুট)",
     .menu_swap_langs = L"উৎস ⇄ লক্ষ্য সলনি কৰক (ডাবল-ক্লিক)",
@@ -28524,7 +28893,7 @@ const LocalizedStrings kStringsAssamese = {
     .menu_engine_user_gguf = L"ব্যৱহাৰকাৰী-নির্দিষ্ট মডেল (.gguf)",
     .menu_browse_gguf_file = L"আন এটা .gguf মডেল পঞ্জীয়ন কৰক…",
     .user_gguf_quality_title = L"অনুবাদৰ গুণমানৰ জাননী",
-    .user_gguf_quality_body = L"বাছনি কৰা মডেলটো Hy-MT2 নহয়। বর্তমান সংস্কৰণে কেৱল Hy-MT2 প্ৰম্প্ট ব্যৱহাৰ কৰে, সেয়ে এই মডেলৰ সৈতে অনুবাদৰ গুণমানৰ নিশ্চয়তা নাই। আগবাঢ়িবনে?",
+    .user_gguf_quality_body = L"বাছনি কৰা মডেলটো Hy-MT নহয়। বর্তমান সংস্কৰণে কেৱল Hy-MT প্ৰম্প্ট ব্যৱহাৰ কৰে, সেয়ে এই মডেলৰ সৈতে অনুবাদৰ গুণমানৰ নিশ্চয়তা নাই। আগবাঢ়িবনে?",
     .user_gguf_registered_title = L"মডেল পঞ্জীয়ন হ'ল",
     .user_gguf_registered_body = L"বাছনি কৰা মডেলটো স্থানীয় ইঞ্জিনৰ সৈতে পঞ্জীয়ন হ'ল।\n"
     L"\n"
@@ -28746,6 +29115,9 @@ const LocalizedStrings kStringsAssamese = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"চালিত: সমৰ্থিত ভাষাৰ বাবে স্থানীয়, বাকীৰ বাবে ক্লাউড",
 };
 
@@ -28756,7 +29128,7 @@ const LocalizedStrings kStringsDzongkha = {
     .menu_status_paused = L"གནས་ཚུལ: མཚམས་བཞག་པ (F9: སླར་འགོ་འཛུགས)",
     .menu_engine = L"སྐད་བསྒྱུར་འཕྲུལ་ཆས",
     .menu_engine_google = L"Google སྐད་བསྒྱུར (རིན་མེད / གཞི་བཙུགས་མི་དགོས)",
-    .menu_engine_local = L"ནང་འཁོད་ཀྱི་ས་གནས་འཕྲུལ་ཆས (Hy-MT2-1.8B དྲ་མེད)",
+    .menu_engine_local = L"ནང་འཁོད་ཀྱི་ས་གནས་འཕྲུལ་ཆས (Hy-MT 1.8B དྲ་མེད)",
     .menu_source_lang = L"འབྱུང་ཁུངས་ཀྱི་སྐད་ཡིག (ནང་འཇུག)",
     .menu_target_lang = L"དམིགས་ཡུལ་སྐད་ཡིག (ཕྱིར་འདོན)",
     .menu_swap_langs = L"འབྱུང་ཁུངས ⇄ དམིགས་ཡུལ་བརྗེ། (ཐེངས་གཉིས་མནན)",
@@ -28850,7 +29222,7 @@ const LocalizedStrings kStringsDzongkha = {
     .menu_engine_user_gguf = L"བེད་སྤྱོད་མཁན་གྱིས་གཏན་འཁེལ་བའི་དཔེ་དེབ (.gguf)",
     .menu_browse_gguf_file = L"དཔེ་དེབ་ .gguf གཞན་ཅིག་ཐོ་འགོད་བྱོས…",
     .user_gguf_quality_title = L"བསྒྱུར་བའི་སྤུས་ཚད་ཀྱི་བརྡ་ཐོ",
-    .user_gguf_quality_body = L"འདེམས་པའི་དཔེ་དེབ་དེ་ Hy-MT2 མིན། ད་ལྟའི་པར་གཞིས Hy-MT2 ཁོ་ནའི་བརྡ་རྟགས་བཀོལ་སྤྱོད་བྱེད་པས། དཔེ་དེབ་འདི་དང་མཉམ་དུ་བསྒྱུར་བའི་སྤུས་ཚད་ཀྱི་ཁག་འཛིན་མེད། མུ་མཐུད་དགོས་སམ?",
+    .user_gguf_quality_body = L"འདེམས་པའི་དཔེ་དེབ་དེ་ Hy-MT མིན། ད་ལྟའི་པར་གཞིས Hy-MT ཁོ་ནའི་བརྡ་རྟགས་བཀོལ་སྤྱོད་བྱེད་པས། དཔེ་དེབ་འདི་དང་མཉམ་དུ་བསྒྱུར་བའི་སྤུས་ཚད་ཀྱི་ཁག་འཛིན་མེད། མུ་མཐུད་དགོས་སམ?",
     .user_gguf_registered_title = L"དཔེ་དེབ་ཐོ་འགོད་བྱས",
     .user_gguf_registered_body = L"འདེམས་པའི་དཔེ་དེབ་དེ་ས་གནས་ཀྱི་འཕྲུལ་ཆས་དང་མཉམ་དུ་ཐོ་འགོད་བྱས།\n"
     L"\n"
@@ -29072,6 +29444,9 @@ const LocalizedStrings kStringsDzongkha = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"རང་བཞིན: རྒྱབ་སྐྱོར་ཡོད་པའི་སྐད་ཡིག་ལ་ས་གནས། ལྷག་མ་ལ་སྤྲིན",
 };
 
@@ -29082,7 +29457,7 @@ const LocalizedStrings kStringsSanskrit = {
     .menu_status_paused = L"स्थितिः: स्थगितः (F9: पुनः आरभताम्)",
     .menu_engine = L"अनुवादयन्त्रम्",
     .menu_engine_google = L"Google अनुवादः (निःशुल्कः / संस्थापनं विना)",
-    .menu_engine_local = L"अन्तर्निहितं स्थानीययन्त्रम् (Hy-MT2-1.8B अफलाइन)",
+    .menu_engine_local = L"अन्तर्निहितं स्थानीययन्त्रम् (Hy-MT 1.8B अफलाइन)",
     .menu_source_lang = L"स्रोतोभाषा (निवेशः)",
     .menu_target_lang = L"लक्ष्यभाषा (निर्गमः)",
     .menu_swap_langs = L"स्रोतः ⇄ लक्ष्यं परिवर्तयतु (द्विचिक्लिक्)",
@@ -29176,7 +29551,7 @@ const LocalizedStrings kStringsSanskrit = {
     .menu_engine_user_gguf = L"उपयोक्त्रा निर्दिष्टं प्रतिरूपम् (.gguf)",
     .menu_browse_gguf_file = L"अन्यत् .gguf प्रतिरूपं पञ्जीकुरु…",
     .user_gguf_quality_title = L"अनुवादगुणवत्तासूचना",
-    .user_gguf_quality_body = L"चयनितं प्रतिरूपं Hy-MT2 नास्ति। वर्तमानः संस्करणः केवलं Hy-MT2 सङ्केतं उपयुङ्क्ते, अतः अनेन प्रतिरूपेण अनुवादगुणवत्तायाः निश्चयः नास्ति। अनुवर्तेताम्?",
+    .user_gguf_quality_body = L"चयनितं प्रतिरूपं Hy-MT नास्ति। वर्तमानः संस्करणः केवलं Hy-MT सङ्केतं उपयुङ्क्ते, अतः अनेन प्रतिरूपेण अनुवादगुणवत्तायाः निश्चयः नास्ति। अनुवर्तेताम्?",
     .user_gguf_registered_title = L"प्रतिरूपं पञ्जीकृतम्",
     .user_gguf_registered_body = L"चयनितं प्रतिरूपं स्थानीययन्त्रेण सह पञ्जीकृतम्।\n"
     L"\n"
@@ -29398,6 +29773,9 @@ const LocalizedStrings kStringsSanskrit = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"स्वयम्: समर्थितासु भाषासु स्थानीयम्, शेषासु मेघः",
 };
 
@@ -29408,7 +29786,7 @@ const LocalizedStrings kStringsMaithili = {
     .menu_status_paused = L"स्थिति: रोकल (F9: जारी राखू)",
     .menu_engine = L"अनुवाद इन्जिन",
     .menu_engine_google = L"Google अनुवाद (निःशुल्क / बिना स्थापना)",
-    .menu_engine_local = L"अन्तर्निहित स्थानीय इन्जिन (Hy-MT2-1.8B अफलाइन)",
+    .menu_engine_local = L"अन्तर्निहित स्थानीय इन्जिन (Hy-MT 1.8B अफलाइन)",
     .menu_source_lang = L"स्रोत भाषा (इनपुट)",
     .menu_target_lang = L"लक्ष्य भाषा (आउटपुट)",
     .menu_swap_langs = L"स्रोत ⇄ लक्ष्य बदलू (डबल-क्लिक)",
@@ -29502,7 +29880,7 @@ const LocalizedStrings kStringsMaithili = {
     .menu_engine_user_gguf = L"उपयोगकर्ता-निर्दिष्ट मॉडल (.gguf)",
     .menu_browse_gguf_file = L"आन .gguf मॉडल दर्ता करू…",
     .user_gguf_quality_title = L"अनुवाद गुणवत्ता सूचना",
-    .user_gguf_quality_body = L"चुनल मॉडल Hy-MT2 नहि अछि। वर्तमान संस्करण केवल Hy-MT2 प्रॉम्प्ट उपयोग करैत अछि, तें ई मॉडल सँ अनुवाद गुणवत्ताक गारंटी नहि अछि। जारी राखब?",
+    .user_gguf_quality_body = L"चुनल मॉडल Hy-MT नहि अछि। वर्तमान संस्करण केवल Hy-MT प्रॉम्प्ट उपयोग करैत अछि, तें ई मॉडल सँ अनुवाद गुणवत्ताक गारंटी नहि अछि। जारी राखब?",
     .user_gguf_registered_title = L"मॉडल दर्ता भेल",
     .user_gguf_registered_body = L"चुनल मॉडल स्थानीय इन्जिन सँ दर्ता भेल।\n"
     L"\n"
@@ -29724,6 +30102,9 @@ const LocalizedStrings kStringsMaithili = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"स्वतः: समर्थित भाषाक लेल स्थानीय, बाँकीक लेल क्लाउड",
 };
 
@@ -29734,7 +30115,7 @@ const LocalizedStrings kStringsKonkaniGoan = {
     .menu_status_paused = L"स्थिती: थांबयलां (F9: पुन्हा सुरू कर)",
     .menu_engine = L"अणकार इंजिन",
     .menu_engine_google = L"Google अणकार (मेकळो / इन्स्टॉल विरयत)",
-    .menu_engine_local = L"आंतर्गत थळावो इंजिन (Hy-MT2-1.8B ऑफलायन)",
+    .menu_engine_local = L"आंतर्गत थळावो इंजिन (Hy-MT 1.8B ऑफलायन)",
     .menu_source_lang = L"स्रोत भास (इनपुट)",
     .menu_target_lang = L"लक्ष्य भास (आउटपुट)",
     .menu_swap_langs = L"स्रोत ⇄ लक्ष्य बदल (डबल-क्लिक)",
@@ -29828,7 +30209,7 @@ const LocalizedStrings kStringsKonkaniGoan = {
     .menu_engine_user_gguf = L"वापरप्यान थारायिल्लें मॉडेल (.gguf)",
     .menu_browse_gguf_file = L"आनीक .gguf मॉडेल नोंद कर…",
     .user_gguf_quality_title = L"अणकार गुणवत्तेची सूचना",
-    .user_gguf_quality_body = L"निवडिल्लें मॉडेल Hy-MT2 न्हय. सद्याची आवृत्ती फकत Hy-MT2 प्रॉम्प्ट वापरता, देखून ह्या मॉडेलाकडेन अणकाराच्या गुणवत्तेची हमी ना. फुडें वचूंक?",
+    .user_gguf_quality_body = L"निवडिल्लें मॉडेल Hy-MT न्हय. सद्याची आवृत्ती फकत Hy-MT प्रॉम्प्ट वापरता, देखून ह्या मॉडेलाकडेन अणकाराच्या गुणवत्तेची हमी ना. फुडें वचूंक?",
     .user_gguf_registered_title = L"मॉडेल नोंद जालें",
     .user_gguf_registered_body = L"निवडिल्लें मॉडेल थळाव्या इंजिनाकडेन नोंद जालें.\n"
     L"\n"
@@ -30050,6 +30431,9 @@ const LocalizedStrings kStringsKonkaniGoan = {
     .settings_reset_scope = L"Resets the UI language, translation pairs, drag pins, and theme to their defaults",
     .settings_user_lang_empty = L"No languages added yet. Use \"Add my language…\" to add one",
     .settings_user_lang_manage = L"Manage my languages…",
+    .model_dl_upgrade_body = L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
+    .model_dl_upgrade_note = L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
+
     .language_search_auto_chip = L"स्वयंचलित: आदार दिल्ल्या भासांक थळावें, उरिल्ल्यांक क्लाउड",
 };
 
@@ -30793,6 +31177,35 @@ std::wstring I18n::Get(StringId id) {
         case StringId::SettingsResetScope:      return s.settings_reset_scope;
         case StringId::SettingsUserLangEmpty:   return s.settings_user_lang_empty;
         case StringId::SettingsUserLangManage:  return s.settings_user_lang_manage;
+        // 261203_0001 MT3 phase 5b (U5b-i18n): the legacy-upgrade consent pair
+        // (enum ids at the enum tail right before EnumCount, members ahead of
+        // the AUTO chip; switch order is irrelevant).
+        case StringId::ModelDlUpgradeBody:      return s.model_dl_upgrade_body;
+        case StringId::ModelDlUpgradeNote:      return s.model_dl_upgrade_note;
+        case StringId::SystemPromptEditorTitle: return s.system_prompt_editor_title;
+        case StringId::SystemPromptEditorAction: return s.system_prompt_editor_action;
+        case StringId::SystemPromptScopeLabel: return s.system_prompt_scope_label;
+        case StringId::SystemPromptScopeCommon: return s.system_prompt_scope_common;
+        case StringId::SystemPromptScopeOpenAi: return s.system_prompt_scope_openai;
+        case StringId::SystemPromptScopeLocal: return s.system_prompt_scope_local;
+        case StringId::SystemPromptScopeUserGguf: return s.system_prompt_scope_user_gguf;
+        case StringId::SystemPromptModeLabel: return s.system_prompt_mode_label;
+        case StringId::SystemPromptModeInherit: return s.system_prompt_mode_inherit;
+        case StringId::SystemPromptModeCustom: return s.system_prompt_mode_custom;
+        case StringId::SystemPromptModeEmpty: return s.system_prompt_mode_empty;
+        case StringId::SystemPromptModeBuiltin: return s.system_prompt_mode_builtin;
+        case StringId::SystemPromptTextLabel: return s.system_prompt_text_label;
+        case StringId::SystemPromptPlaceholderHint: return s.system_prompt_placeholder_hint;
+        case StringId::SystemPromptPlaintextWarning: return s.system_prompt_plaintext_warning;
+        case StringId::SystemPromptCounter: return s.system_prompt_counter;
+        case StringId::SystemPromptReset: return s.system_prompt_reset;
+        case StringId::SystemPromptApply: return s.system_prompt_apply;
+        case StringId::SystemPromptEffective: return s.system_prompt_effective;
+        case StringId::SystemPromptTooLong: return s.system_prompt_too_long;
+        case StringId::SystemPromptSaved: return s.system_prompt_saved;
+        case StringId::SystemPromptSaveFailed: return s.system_prompt_save_failed;
+        case StringId::SystemPromptLoadTruncated: return s.system_prompt_load_truncated;
+        case StringId::SystemPromptHostUnsupported: return s.system_prompt_host_unsupported;
 
         case StringId::EnumCount:
         default: return L""; // empty by design - the completeness test skips it

@@ -12,7 +12,7 @@
 // search palette consumes.
 //
 // The DATA lives in the generated src/language_alias.cpp (CLDR-derived
-// 89-locale x 89-target matrix + the hand-curated script-name table + the
+// 107-target x 89-locale matrix + the hand-curated script-name table + the
 // fold table; generator: tools/generate_language_aliases.py with a provenance
 // header). The LOGIC below is hand-written and deliberately OUTSIDE the
 // generated file, so regeneration can never clobber reviewed code.
@@ -80,7 +80,7 @@ struct LanguageAliasTable {
     const LanguageAliasAtom* atoms;         // grouped by language, registry order
     std::size_t atom_count;
     const LanguageAliasGroup* groups;       // registry order, contiguous slices
-    std::size_t group_count;                // 90 = AUTO + 89 targets
+    std::size_t group_count;                // 108 = AUTO + 107 targets
     const LanguageAliasFoldEntry* fold;     // codepoint -> ASCII, sorted
     std::size_t fold_count;
 };

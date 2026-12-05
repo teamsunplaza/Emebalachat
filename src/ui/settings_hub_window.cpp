@@ -35,6 +35,9 @@
 namespace emebalachat {
 namespace settings_hub {
 
+SystemPromptScopeState NormalizeSystemPromptUiState(const SystemPromptScopeState& input);
+SystemPromptEditorDraft MakeSystemPromptEditorDraft(const AppConfig& config);
+
 // ---- SECTION A: the pure plan -------------------------------------------
 
 namespace {
@@ -73,7 +76,7 @@ bool EqualsAsciiNoCase(std::string_view a, std::string_view b) {
 
 // Replaces the FIRST occurrence of `token` in `text`, once (the repo-wide
 // "{n}"/"{s}" convention - there is no printf layer anywhere in i18n).
-std::wstring ReplaceTokenOnce(std::wstring text, std::wstring_view token,
+std::wstring PromptReplaceTokenOnce(std::wstring text, std::wstring_view token,
                               std::wstring_view value) {
     if (token.empty()) return text;
     const std::size_t pos = text.find(token);
@@ -451,7 +454,7 @@ std::wstring ComposeDeclaredLanguagesSummary(
     const std::vector<std::string>& declared) {
     if (declared.empty()) return std::wstring();
     const std::wstring count = std::to_wstring(declared.size());
-    return ReplaceTokenOnce(I18n::Get(StringId::LanguageSearchCount), L"{n}", count);
+    return PromptReplaceTokenOnce(I18n::Get(StringId::LanguageSearchCount), L"{n}", count);
 }
 
 std::wstring DescribeUiLanguageValue(std::string_view persisted) {
@@ -508,6 +511,7 @@ const WORD kHotkeyEditIds[4] = {kIdHotkeyToggle, kIdHotkeyLang, kIdHotkeyMode,
 struct HubDialogState {
     AppConfig* config = nullptr;
     HubActions actions; // deep copy of the injection slot at open time
+    SystemPromptEditorActions system_prompt_actions;
     HubRuntimeState runtime;
     HubDraft seed; // what [취소] would leave untouched
     HWND hwnd = nullptr;
@@ -533,17 +537,25 @@ struct HubDialogState {
 HubActions g_actions;
 HubDialogState* g_live = nullptr;
 
-void SetCtrlText(HWND dlg, int id, std::wstring_view text) {
+void PromptSetCtrlText(HWND dlg, int id, std::wstring_view text) {
     if (HWND c = ::GetDlgItem(dlg, id)) {
         const std::wstring value(text);
         ::SetWindowTextW(c, value.c_str());
     }
 }
 
-void SetCtrlEnabled(HWND dlg, int id, bool enabled) {
+void PromptSetCtrlEnabled(HWND dlg, int id, bool enabled) {
     if (HWND c = ::GetDlgItem(dlg, id)) {
         ::EnableWindow(c, enabled ? TRUE : FALSE);
     }
+}
+
+void SetCtrlText(HWND dlg, int id, std::wstring_view text) {
+    PromptSetCtrlText(dlg, id, text);
+}
+
+void SetCtrlEnabled(HWND dlg, int id, bool enabled) {
+    PromptSetCtrlEnabled(dlg, id, enabled);
 }
 
 bool IsChecked(HWND dlg, int id) {
@@ -575,12 +587,12 @@ int ReadComboIndex(HWND dlg, int id, int fallback) {
 // declared reset) can move them while the window stays open.
 void RefreshDerivedLabels(HWND dlg, const AppConfig& config) {
     const AppConfig::Snapshot snap = config.GetSnapshot();
-    SetCtrlText(dlg, kIdUiLanguageValue,
+    PromptSetCtrlText(dlg, kIdUiLanguageValue,
                 settings_hub::DescribeUiLanguageValue(snap.ui_language));
-    SetCtrlText(dlg, kIdTypingPairValue,
+    PromptSetCtrlText(dlg, kIdTypingPairValue,
                 settings_hub::ComposePairSummary(snap.type_source_language,
                                                  snap.type_target_language));
-    SetCtrlText(dlg, kIdDragPairValue,
+    PromptSetCtrlText(dlg, kIdDragPairValue,
                 settings_hub::ComposePairSummary(snap.drag_source_language,
                                                  snap.drag_target_language));
     // 261129_0200 (Proposal B unit 4, S7): an EMPTY user-language list renders
@@ -596,16 +608,16 @@ void RefreshDerivedLabels(HWND dlg, const AppConfig& config) {
         if (user_langs.empty()) {
             user_langs = I18n::Get(StringId::SettingsUserLangEmpty);
         }
-        SetCtrlText(dlg, kIdUserLangSummary, user_langs);
+        PromptSetCtrlText(dlg, kIdUserLangSummary, user_langs);
     }
-    SetCtrlText(dlg, kIdDeclaredSummary,
+    PromptSetCtrlText(dlg, kIdDeclaredSummary,
                 settings_hub::ComposeDeclaredLanguagesSummary(
                     config.openai_declared_languages));
 }
 
 void SyncWarmupDesc(HWND dlg) {
     const int index = ReadComboIndex(dlg, kIdWarmupCombo, 0);
-    SetCtrlText(dlg, kIdWarmupDesc,
+    PromptSetCtrlText(dlg, kIdWarmupDesc,
                 I18n::Get(HubComboIndexWarmup(index) ? StringId::LoadModeWarmupDesc
                                                      : StringId::LoadModeOnUseDesc));
 }
@@ -650,7 +662,7 @@ void SyncSamplingStatus(HWND dlg) {
         ParseHubFloat(ReadEditUtf8(dlg, kIdTemperature), kHubTemperatureMin,
                       kHubTemperatureMax, temperature) &&
         temperature == 0.0f;
-    SetCtrlText(dlg, kIdSamplingStatus,
+    PromptSetCtrlText(dlg, kIdSamplingStatus,
                 I18n::Get(HubSamplingStatusId(g_sampling_sync_failed, token,
                                               temperature_zero,
                                               g_config_save_failed)));
@@ -739,8 +751,8 @@ void SyncSamplingGates(HWND dlg, const HubActions& actions) {
         ParseHubFloat(ReadEditUtf8(dlg, kIdTemperature), kHubTemperatureMin,
                       kHubTemperatureMax, temperature) &&
         temperature == 0.0f;
-    SetCtrlEnabled(dlg, kIdTemperature, extras && !engine_blocks);
-    SetCtrlEnabled(dlg, kIdRepPenalty, extras && !engine_blocks);
+    PromptSetCtrlEnabled(dlg, kIdTemperature, extras && !engine_blocks);
+    PromptSetCtrlEnabled(dlg, kIdRepPenalty, extras && !engine_blocks);
     // 261201_0001 (settings-live-paint follow-up): greedy (temperature == 0)
     // LOCKS top_p/top_k through the read-only mechanism, NOT WS_DISABLED.
     // The values are the preset's own (the Accurate table ships temperature 0,
@@ -751,13 +763,13 @@ void SyncSamplingGates(HWND dlg, const HubActions& actions) {
     // stays reserved for the engine-blocked case (openai/google), whose
     // graytext face pair is pinned by the 261129 ncf A-section - a genuinely
     // unusable block keeps the honest classic signal.
-    SetCtrlEnabled(dlg, kIdTopP, extras && !engine_blocks);
-    SetCtrlEnabled(dlg, kIdTopK, extras && !engine_blocks);
+    PromptSetCtrlEnabled(dlg, kIdTopP, extras && !engine_blocks);
+    PromptSetCtrlEnabled(dlg, kIdTopK, extras && !engine_blocks);
     const bool presets = extras && !engine_blocks;
-    SetCtrlEnabled(dlg, kIdPresetAccurate, presets);
-    SetCtrlEnabled(dlg, kIdPresetNatural, presets);
-    SetCtrlEnabled(dlg, kIdPresetBalanced, presets);
-    SetCtrlEnabled(dlg, kIdPresetCustom, presets);
+    PromptSetCtrlEnabled(dlg, kIdPresetAccurate, presets);
+    PromptSetCtrlEnabled(dlg, kIdPresetNatural, presets);
+    PromptSetCtrlEnabled(dlg, kIdPresetBalanced, presets);
+    PromptSetCtrlEnabled(dlg, kIdPresetCustom, presets);
     // The named-preset lock. Only the radio state decides it, so a read-only
     // quad can never be mistaken for an engine-disabled one (the engine case
     // has already set WS_DISABLED above, which wins the rendered face).
@@ -794,10 +806,10 @@ void ApplyPresetToControls(HWND dlg, int preset) {
     g_syncing_controls = true;
     // FormatHubFloat already answers std::wstring (SetCtrlText takes a
     // wstring_view); only the integer top_k needs the UTF conversion.
-    SetCtrlText(dlg, kIdTemperature, FormatHubFloat(values.temperature));
-    SetCtrlText(dlg, kIdTopP, FormatHubFloat(values.top_p));
-    SetCtrlText(dlg, kIdTopK, ToUtf16(std::to_string(values.top_k)));
-    SetCtrlText(dlg, kIdRepPenalty, FormatHubFloat(values.repetition_penalty));
+    PromptSetCtrlText(dlg, kIdTemperature, FormatHubFloat(values.temperature));
+    PromptSetCtrlText(dlg, kIdTopP, FormatHubFloat(values.top_p));
+    PromptSetCtrlText(dlg, kIdTopK, ToUtf16(std::to_string(values.top_k)));
+    PromptSetCtrlText(dlg, kIdRepPenalty, FormatHubFloat(values.repetition_penalty));
     g_syncing_controls = false;
 }
 
@@ -830,7 +842,7 @@ void SyncControlsFromDraft(HWND dlg, const HubDraft& draft) {
                      draft.ui_theme == "monolith" ? BST_CHECKED : BST_UNCHECKED);
 
     for (int i = 0; i < 4; ++i) {
-        SetCtrlText(dlg, kHotkeyEditIds[i],
+        PromptSetCtrlText(dlg, kHotkeyEditIds[i],
                     ToUtf16(draft.hotkey[i].valid ? draft.hotkey[i].canonical
                                                   : draft.hotkey[i].raw));
     }
@@ -859,10 +871,10 @@ void SyncControlsFromDraft(HWND dlg, const HubDraft& draft) {
                      draft.diag_log_enabled ? BST_CHECKED : BST_UNCHECKED);
     ::CheckDlgButton(dlg, kIdDiagLogContent,
                      draft.diag_log_content ? BST_CHECKED : BST_UNCHECKED);
-    SetCtrlText(dlg, kIdTemperature, ToUtf16(draft.temperature));
-    SetCtrlText(dlg, kIdTopP, ToUtf16(draft.top_p));
-    SetCtrlText(dlg, kIdTopK, ToUtf16(draft.top_k));
-    SetCtrlText(dlg, kIdRepPenalty, ToUtf16(draft.repetition_penalty));
+    PromptSetCtrlText(dlg, kIdTemperature, ToUtf16(draft.temperature));
+    PromptSetCtrlText(dlg, kIdTopP, ToUtf16(draft.top_p));
+    PromptSetCtrlText(dlg, kIdTopK, ToUtf16(draft.top_k));
+    PromptSetCtrlText(dlg, kIdRepPenalty, ToUtf16(draft.repetition_penalty));
     // The preset radio mirrors the DRAFT slot (MakeHubDraft derived it from
     // the quad); out-of-range falls to custom so a bad seed cannot render an
     // all-unchecked radio group.
@@ -926,44 +938,51 @@ HubDraft ReadDraftFromControls(HWND dlg, const HubDraft& seed) {
 // Enables exactly the controls whose backing callback exists. A half-wired
 // build shows a greyed row instead of a button that silently does nothing.
 void SyncActionGates(HWND dlg, const HubActions& actions) {
-    SetCtrlEnabled(dlg, kIdUiLanguageSearch,
+    PromptSetCtrlEnabled(dlg, kIdUiLanguageSearch,
                    static_cast<bool>(actions.open_ui_language_picker));
-    SetCtrlEnabled(dlg, kIdTypingPairChange,
+    PromptSetCtrlEnabled(dlg, kIdTypingPairChange,
                    static_cast<bool>(actions.change_typing_pair));
-    SetCtrlEnabled(dlg, kIdDragPairChange,
+    PromptSetCtrlEnabled(dlg, kIdDragPairChange,
                    static_cast<bool>(actions.change_drag_pair));
-    SetCtrlEnabled(dlg, kIdOpenAi, static_cast<bool>(actions.open_openai));
-    SetCtrlEnabled(dlg, kIdGgufManager,
+    PromptSetCtrlEnabled(dlg, kIdOpenAi, static_cast<bool>(actions.open_openai));
+    PromptSetCtrlEnabled(dlg, kIdGgufManager,
                    static_cast<bool>(actions.open_gguf_manager));
-    SetCtrlEnabled(dlg, kIdModelDownload,
+    PromptSetCtrlEnabled(dlg, kIdModelDownload,
                    static_cast<bool>(actions.open_model_download));
-    SetCtrlEnabled(dlg, kIdUserLangAdd,
+    PromptSetCtrlEnabled(dlg, kIdUserLangAdd,
                    static_cast<bool>(actions.open_user_language));
-    SetCtrlEnabled(dlg, kIdUserLangManage,
+    PromptSetCtrlEnabled(dlg, kIdUserLangManage,
                    static_cast<bool>(actions.open_user_language_manager));
-    SetCtrlEnabled(dlg, kIdCheckUpdates, static_cast<bool>(actions.check_updates));
-    SetCtrlEnabled(dlg, kIdResetDefaults, static_cast<bool>(actions.reset_defaults));
-    SetCtrlEnabled(dlg, kIdCheatSheet, static_cast<bool>(actions.open_cheat_sheet));
-    SetCtrlEnabled(dlg, kIdBadge, static_cast<bool>(actions.set_badge_visible));
+    PromptSetCtrlEnabled(dlg, kIdCheckUpdates, static_cast<bool>(actions.check_updates));
+    PromptSetCtrlEnabled(dlg, kIdResetDefaults, static_cast<bool>(actions.reset_defaults));
+    PromptSetCtrlEnabled(dlg, kIdCheatSheet, static_cast<bool>(actions.open_cheat_sheet));
+    PromptSetCtrlEnabled(dlg, kIdBadge, static_cast<bool>(actions.set_badge_visible));
 
     // The remaining extra fields (drag / cloud fallback) have no AppConfig verb
     // and stay with the caller's apply_extra; the hotkey/sampling/diag fields
     // moved to the locked config verbs in the V10F-R1 F-02 round.
     const bool extras = static_cast<bool>(actions.apply_extra);
-    for (int i = 0; i < 4; ++i) SetCtrlEnabled(dlg, kHotkeyEditIds[i], extras);
-    SetCtrlEnabled(dlg, kIdTemperature, extras);
-    SetCtrlEnabled(dlg, kIdTopP, extras);
-    SetCtrlEnabled(dlg, kIdTopK, extras);
-    SetCtrlEnabled(dlg, kIdRepPenalty, extras);
-    SetCtrlEnabled(dlg, kIdDragToTranslate, extras);
-    SetCtrlEnabled(dlg, kIdCloudFallbackEngines, extras);
+    for (int i = 0; i < 4; ++i) PromptSetCtrlEnabled(dlg, kHotkeyEditIds[i], extras);
+    PromptSetCtrlEnabled(dlg, kIdTemperature, extras);
+    PromptSetCtrlEnabled(dlg, kIdTopP, extras);
+    PromptSetCtrlEnabled(dlg, kIdTopK, extras);
+    PromptSetCtrlEnabled(dlg, kIdRepPenalty, extras);
+    PromptSetCtrlEnabled(dlg, kIdDragToTranslate, extras);
+    PromptSetCtrlEnabled(dlg, kIdCloudFallbackEngines, extras);
     // 261128_0001: the engine selection rides extra.active_engine to the
     // caller (which persists it through SetEngineTypeName), so an unwired
     // build greys the combo like every other extra-backed control. The
     // engine/temperature SAMPLING gates stack on top in SyncSamplingGates,
     // called right after this function at init and on every relevant event.
-    SetCtrlEnabled(dlg, kIdActiveEngineCombo, extras);
+    PromptSetCtrlEnabled(dlg, kIdActiveEngineCombo, extras);
 }
+
+// 261203_0001 (hub paint persistence): the ACTIVE page host owns the
+// decoration pixels now, so every path that changes them must repaint the host
+// as well as the dialog. Defined next to the host paint subclass below;
+// declared here because ShowPage and the hotkey-capture transitions
+// (which run earlier in the file) are its callers.
+void InvalidateHubDecorationHost(HWND dlg);
 
 void ShowPage(HWND dlg, int tab) {
     const int active = (tab >= 0 && tab < kHubTabCount) ? tab : 0;
@@ -985,6 +1004,10 @@ void ShowPage(HWND dlg, int tab) {
         }
     }
     ::InvalidateRect(dlg, nullptr, TRUE);
+    // 261203_0001: the newly shown host paints the page face AND the
+    // decorations in one pass, so it needs the invalidation the parent gets -
+    // SW_SHOW alone does not repaint a window USER still considers valid.
+    InvalidateHubDecorationHost(dlg);
 }
 
 // The live tab of the runtime strip (-1 when the strip is missing or answers
@@ -1067,6 +1090,16 @@ void CreateTabStrip(HWND dlg) {
     ::SendMessageW(tab, TCM_SETCURSEL, 0, 0);
 }
 
+// 261203_0001 (hub paint persistence): the host paint subclass, defined after
+// PaintHubDecorations (it borrows that pass). Declared here because
+// CreatePageHosts registers it on every host it materializes. The id is the
+// SetWindowSubclass/RemoveWindowSubclass match key - the ref data stays 0, so
+// removal can never miss the way the chrome stack's danger/radio refs once
+// did (settings_hub_chrome.hpp R2-10).
+constexpr UINT_PTR kHubPageHostSubclassId = 1;
+LRESULT CALLBACK HubPageHostSubclass(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
+                                     UINT_PTR uid, DWORD_PTR ref);
+
 // 261129_0200 (Proposal B unit 2, ADR-2): the four RUNTIME page backdrop
 // hosts - one opaque card surface per page, created right after the tab
 // strip (so the ApplyHubChrome tree walk below covers them) and pushed to
@@ -1111,6 +1144,21 @@ void CreatePageHosts(HWND dlg) {
         // bottom (mutual host order is irrelevant - only one shows at a time).
         ::SetWindowPos(host, HWND_BOTTOM, 0, 0, 0, 0,
                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        // 261203_0001 (hub paint persistence): the host OWNS the card fill and
+        // the decorations in ONE paint pass. The parent's own WM_PAINT route
+        // (PaintHubDecorations on the dialog DC) is still walked, but the
+        // opaque host paints LAST on a shown window, so the swatch chips, the
+        // capture ring and the Advanced danger frame it had drawn were
+        // overpainted by the host's surface_card fill (the swatches vanished
+        // on first show; tab switches and theme clicks repainted them back
+        // only until the next host cycle). Registration failure is fail-soft:
+        // the host keeps its plain face and the parent route is unchanged.
+        if (::SetWindowSubclass(host, HubPageHostSubclass,
+                                kHubPageHostSubclassId, 0) != TRUE) {
+            DIAG_F("UI/SettingsHub/016: page host %zu paint subclass "
+                   "registration failed (GLE %lu)\n",
+                   p, ::GetLastError());
+        }
     }
 }
 
@@ -1167,12 +1215,14 @@ void StartHotkeyCapture(HWND dlg, HubDialogState* st, WORD id) {
     st->capture = HubHotkeyCaptureState{};
     st->capture.active = true;
     st->capture_invalid = false;
-    SetCtrlText(dlg, id, I18n::Get(StringId::SettingsHotkeyCapturePrompt));
-    SetCtrlText(dlg, kHotkeyMsgIds[slot], L"");
+    PromptSetCtrlText(dlg, id, I18n::Get(StringId::SettingsHotkeyCapturePrompt));
+    PromptSetCtrlText(dlg, kHotkeyMsgIds[slot], L"");
     if (HWND edit = ::GetDlgItem(dlg, id)) {
         ::SendMessageW(edit, EM_SETSEL, 0, -1); // the prompt reads as one unit
     }
     ::InvalidateRect(dlg, nullptr, TRUE); // the focus ring follows
+    // 261203_0001: the ring lives on the page host's own paint pass.
+    InvalidateHubDecorationHost(dlg);
 }
 
 // Silent cancel (Esc / kill-focus): the EDIT springs back to the last valid
@@ -1180,12 +1230,13 @@ void StartHotkeyCapture(HWND dlg, HubDialogState* st, WORD id) {
 void CancelHotkeyCaptureIfAny(HWND dlg, HubDialogState* st) {
     if (st->capture_slot < 0) return;
     const int slot = st->capture_slot;
-    SetCtrlText(dlg, kHotkeyEditIds[slot], ToUtf16(st->hotkey_last_valid[slot]));
-    SetCtrlText(dlg, kHotkeyMsgIds[slot], L"");
+    PromptSetCtrlText(dlg, kHotkeyEditIds[slot], ToUtf16(st->hotkey_last_valid[slot]));
+    PromptSetCtrlText(dlg, kHotkeyMsgIds[slot], L"");
     st->capture = HubHotkeyCaptureState{};
     st->capture_slot = -1;
     st->capture_invalid = false;
     ::InvalidateRect(dlg, nullptr, TRUE);
+    InvalidateHubDecorationHost(dlg); // 261203_0001: host-owned ring
 }
 
 // Enter: resolve the accumulated chord through the parser authority. Valid
@@ -1204,21 +1255,24 @@ void CommitHotkeyCapture(HWND dlg, HubDialogState* st) {
     const HubHotkeyCaptureCommit commit = HubHotkeyCaptureFinish(st->capture);
     if (!commit.ok) {
         st->capture_invalid = true;
-        SetCtrlText(dlg, kHotkeyMsgIds[slot],
+        PromptSetCtrlText(dlg, kHotkeyMsgIds[slot],
                     I18n::Get(StringId::SettingsHotkeyCaptureInvalid));
         st->capture.has_main_key = false; // the next main key is the retry
         st->capture.main_key = 0;
         ::InvalidateRect(dlg, nullptr, TRUE); // the danger ring follows
+        // 261203_0001: the invalid ring lives on the page host's pass too.
+        InvalidateHubDecorationHost(dlg);
         return;
     }
     st->hotkey_last_valid[slot] = commit.canonical;
-    SetCtrlText(dlg, kHotkeyEditIds[slot], ToUtf16(commit.canonical));
-    SetCtrlText(dlg, kHotkeyMsgIds[slot],
+    PromptSetCtrlText(dlg, kHotkeyEditIds[slot], ToUtf16(commit.canonical));
+    PromptSetCtrlText(dlg, kHotkeyMsgIds[slot],
                 I18n::Get(StringId::SettingsHotkeyCaptureSuccess));
     st->capture.has_main_key = false;
     st->capture.main_key = 0;
     st->capture_invalid = false;
     ::InvalidateRect(dlg, nullptr, TRUE);
+    InvalidateHubDecorationHost(dlg); // 261203_0001: host-owned ring
 }
 
 // The thin EDIT subclass: only active while a capture session owns THIS
@@ -1792,7 +1846,7 @@ void DrawCaptureAndDangerChrome(HWND dlg, HDC dc, const HubDialogState* st) {
     }
     RECT dz = HubControlRect(dlg, kIdResetDefaults);
     if (dz.right > dz.left) {
-        ::InflateRect(&dz, 2, 2);
+        ::InflateRect(&dz, kHubDangerFrameInflate, kHubDangerFrameInflate);
         HPEN pen = ::CreatePen(PS_SOLID, 1, HubGdiColor(tokens.danger_stroke));
         HGDIOBJ old_pen = ::SelectObject(dc, pen);
         HGDIOBJ old_brush = ::SelectObject(dc, ::GetStockObject(HOLLOW_BRUSH));
@@ -1803,13 +1857,19 @@ void DrawCaptureAndDangerChrome(HWND dlg, HDC dc, const HubDialogState* st) {
         // alpha, so the raw token was a pure #FFFFFF line on Fluent. Composite
         // it over the surface it sits on first (ui::BlendOver, theme.hpp's own
         // rule for GDI consumers).
+        // 261203_0001 fix round 4 (R4-01): the drop rides the shared
+        // kHubDangerSeparatorDrop, and the Advanced flow above reserves that
+        // same reach (+1 px) under the scope sentence - the row the line needs
+        // is no longer inside an opaque STATIC, which erased it (337 px
+        // parent-only vs 2 px in the full composite).
         const COLORREF sep_color = HubGdiColor(ui::BlendOver(
             tokens.border_subtle, tokens.border_subtle_alpha,
             tokens.surface_card));
+        const int sep_y = dz.top - kHubDangerSeparatorDrop;
         HPEN sep_pen = ::CreatePen(PS_SOLID, 1, sep_color);
         ::SelectObject(dc, sep_pen);
-        ::MoveToEx(dc, dz.left, dz.top - 3, nullptr);
-        ::LineTo(dc, dz.right, dz.top - 3);
+        ::MoveToEx(dc, dz.left, sep_y, nullptr);
+        ::LineTo(dc, dz.right, sep_y);
         ::SelectObject(dc, old_brush);
         ::SelectObject(dc, old_pen);
         ::DeleteObject(sep_pen);
@@ -1837,6 +1897,162 @@ void PaintHubDecorations(HWND dlg, HDC dc, const HubDialogState* st) {
     }
     if (HubOwnVisible(host_general) || HubOwnVisible(host_advanced)) {
         DrawCaptureAndDangerChrome(dlg, dc, st); // + its own edit/reset guards
+    }
+}
+
+// 261203_0001 (hub paint persistence): the page host's OWN paint pass.
+//
+// WHY THIS EXISTS: the parent paints the swatch rail, the capture ring and the
+// danger frame into the DIALOG's DC, but each host is an OPAQUE STATIC at the
+// BOTTOM of the z-order, and USER paints the bottom-most child last. On a
+// shown window the host's surface_card fill therefore lands ON TOP of every
+// decoration the parent just drew in the page band. WS_CLIPSIBLINGS clips the
+// host against its siblings' RECTANGLES only - the gutter pixels between them
+// (where the chips live, by design: chip.left == radio.right + gap) and the
+// ring/frame strips around the controls are not covered by any sibling, so
+// they were erased. Captures stayed green because the test walk composites
+// bottom-up (host first, parent decorations were never overpainted there).
+//
+// THE FIX: the host paints the card face AND the decorations in ONE DC pass,
+// so no later fill can erase them, on every route that can produce them:
+// first show, tab switch, theme click (RestyleHub's RDW_ALLCHILDREN) and both
+// capture walks. The parent route is kept untouched - it still owns the
+// non-host surfaces and every existing pin reads it.
+//
+// COORDINATES (the trap, measured 261203_0001 on a private desktop):
+// PaintHubDecorations draws in DIALOG-CLIENT space, while the host DC's
+// viewport origin depends on the route it arrived by:
+//   * real WM_PAINT: GetViewportOrgEx answers (0,0) - the host's paint DC is
+//     host-local (probe: org=(0,0), rcPaint=(0,0,400,300) for a 400x300 host).
+//     A client-rect FillRect therefore paints the HOST and never the dialog
+//     corner, and (0 - host_pos) is the translation to dialog space.
+//   * the parent's WM_PRINT child walk: the DIALOG PROC has ALREADY set the
+//     origin to the host's position in dialog-client space (the PRF_CHILDREN
+//     arm above; probe: org=(40,30) for a host at dialog (40,30)), so
+//     (org - host_pos) is (0,0) - already dialog space.
+// Both routes therefore need exactly the same RELATIVE expression, which also
+// preserves any transform a caller supplied. Pixel-verified: a decoration at
+// dialog (200,150) drawn through this transform lands on that pixel on BOTH
+// routes. Forcing the origin to -host_pos (the naive absolute form) would put
+// it at twice the offset on the print route and one host-offset away on the
+// paint route.
+//
+// High Contrast delegates EVERY message (erase included) so the system palette
+// owns the host pixels end to end, matching the chrome stack's first branch.
+// 261203_0001 R1-07: the WM_NCDESTROY self-removal runs ABOVE that branch -
+// RemoveWindowSubclass is palette-neutral, so the subclass must not outlive
+// its host on ANY desktop palette. The DefSubclassProc tail and the
+// kHubPageHostSubclassId match key are unchanged.
+LRESULT CALLBACK HubPageHostSubclass(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
+                                     UINT_PTR /*uid*/, DWORD_PTR /*ref*/) {
+    // 261203_0001 R1-07: self-removal FIRST, before the High Contrast
+    // delegation. RemoveWindowSubclass is palette-neutral and must run on
+    // every desktop palette: the old order sent WM_NCDESTROY straight to
+    // DefSubclassProc on an HC system and skipped the removal, so the
+    // lifecycle contract held only on the themed path. The id match key
+    // (kHubPageHostSubclassId) and the DefSubclassProc tail are unchanged.
+    if (msg == WM_NCDESTROY) {
+        ::RemoveWindowSubclass(hwnd, HubPageHostSubclass,
+                               kHubPageHostSubclassId);
+        return ::DefSubclassProc(hwnd, msg, wp, lp);
+    }
+    if (ui::chrome::ShouldUseSystemHighContrastColors()) {
+        return ::DefSubclassProc(hwnd, msg, wp, lp);
+    }
+    if (msg == WM_ERASEBKGND) {
+        // Themed: the paint body below fills the WHOLE client rect, so the
+        // classic STATIC erase would only flash the parent brush between the
+        // two passes. Suppressed ONLY when that fill can actually happen -
+        // a missing brush falls through to the native erase instead of
+        // leaving the host unpainted (fail-soft, never a blank band).
+        if (HubDarkBrushes().dlg != nullptr) return TRUE;
+        return ::DefSubclassProc(hwnd, msg, wp, lp);
+    }
+    const bool is_paint = msg == WM_PAINT;
+    if (!is_paint && msg != WM_PRINTCLIENT && msg != WM_PRINT) {
+        return ::DefSubclassProc(hwnd, msg, wp, lp);
+    }
+    // WM_PRINT honours the caller's flags like the chrome subclasses do: the
+    // face answers PRF_ERASEBKGND/PRF_CLIENT, the decorations are content and
+    // need PRF_CLIENT (WM_PAINT / WM_PRINTCLIENT always mean "paint the
+    // client", so they carry it implicitly).
+    DWORD flags = 0;
+    if (msg == WM_PRINT) {
+        flags = static_cast<DWORD>(lp);
+        if ((flags & (PRF_CLIENT | PRF_ERASEBKGND)) == 0) {
+            return TRUE; // neither the face nor the content was requested
+        }
+    }
+    PAINTSTRUCT ps{};
+    bool began = false;
+    HDC dc = reinterpret_cast<HDC>(wp);
+    if (is_paint) {
+        dc = ::BeginPaint(hwnd, &ps);
+        began = true;
+    }
+    const bool want_decor =
+        msg != WM_PRINT || (flags & PRF_CLIENT) != 0;
+    if (dc != nullptr) {
+        RECT client{};
+        if (::GetClientRect(hwnd, &client) != FALSE) {
+            // The SAME brush WM_CTLCOLORSTATIC hands the dialog and its labels,
+            // so the host face can never drift from the card it sits on.
+            HBRUSH face = HubDarkBrushes().dlg;
+            if (face != nullptr) ::FillRect(dc, &client, face);
+            // Fill FIRST, then translate: the face covers the host rect in the
+            // caller's own space, the decorations below are dialog-relative.
+            HWND dlg = want_decor ? ::GetParent(hwnd) : nullptr;
+            if (dlg != nullptr) {
+                const auto* st = reinterpret_cast<const HubDialogState*>(
+                    ::GetWindowLongPtrW(dlg, GWLP_USERDATA));
+                RECT host_rc{};
+                ::GetWindowRect(hwnd, &host_rc);
+                ::MapWindowPoints(HWND_DESKTOP, dlg,
+                                  reinterpret_cast<POINT*>(&host_rc), 2);
+                POINT org{};
+                if (::GetViewportOrgEx(dc, &org) != FALSE) {
+                    // RELATIVE (measured): the paint DC answers (0,0) for a
+                    // host-local surface, the parent's WM_PRINT walk answers
+                    // the host's dialog position - subtracting the host
+                    // position yields dialog space from EITHER starting point
+                    // and preserves a caller-supplied transform.
+                    ::SetViewportOrgEx(dc, org.x - host_rc.left,
+                                       org.y - host_rc.top, nullptr);
+                    PaintHubDecorations(dlg, dc, st);
+                    ::SetViewportOrgEx(dc, org.x, org.y, nullptr);
+                }
+                // Origin query failure is fail-soft: the face above still
+                // landed, and the parent route still draws the decorations.
+            }
+        }
+    }
+    if (began) ::EndPaint(hwnd, &ps);
+    return is_paint ? 0 : 1;
+}
+
+// 261203_0001 (hub paint persistence): the ACTIVE page host owns the
+// decoration pixels now, so every path that changes them must repaint the host
+// as well as the dialog. The parent InvalidateRect calls stay (the parent route
+// still draws the non-host surfaces and the pre-show state); this adds the
+// surface the user actually reads. Never invalidates a hidden host: a hidden
+// window receives no WM_PAINT at all, so only the active host's surface can go
+// stale - and PaintHubDecorations gates every draw on the hosts' OWN
+// visibility (HubOwnVisible), so only the shown page's chrome ever renders.
+// There is no activeness check in the paint body; those two facts are what
+// make the single-host invalidation correct (261203_0001 R1-05: rationale
+// reworded - the old text described a paint-side page gate that no code path
+// implements). Repainting the three hidden hosts per keystroke would be pure
+// waste.
+void InvalidateHubDecorationHost(HWND dlg) {
+    HWND tab = ::GetDlgItem(dlg, kIdTab);
+    int active = tab != nullptr
+                     ? static_cast<int>(::SendMessageW(tab, TCM_GETCURSEL, 0, 0))
+                     : 0;
+    if (active < 0 || active >= static_cast<int>(kHubPageHostCount)) {
+        active = 0;
+    }
+    if (HWND host = ::GetDlgItem(dlg, kHubPageHostIds[active])) {
+        ::InvalidateRect(host, nullptr, FALSE); // the paint body fills
     }
 }
 
@@ -2187,7 +2403,19 @@ void ApplyHubMeasuredLayout(HWND dlg) {
         int y = HubDluY(dlg, 200);
         y = HubApplyPairRow(dlg, kIdOpenConfigFolder, kIdCheckUpdates, folder_cx,
                             update_cx, y, m) +
-            m.section_gap;
+            m.row_gap;
+        if (HWND prompt = ::GetDlgItem(dlg, kIdSystemPromptEditor)) {
+            ::SetWindowPos(prompt, nullptr, m.page_left, y,
+                           m.page_right - m.page_left, row_h,
+                           SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+        y += row_h + m.row_gap;
+        if (HWND status = ::GetDlgItem(dlg, kIdSystemPromptStatus)) {
+            ::SetWindowPos(status, nullptr, m.page_left, y,
+                           m.page_right - m.page_left, m.line_h,
+                           SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+        y += m.line_h + m.row_gap;
         // The scope sentence + the danger-zone button flow under the pair
         // (stacking above must never collide with them).
         if (HWND scope = ::GetDlgItem(dlg, kIdResetScopeLabel)) {
@@ -2195,7 +2423,13 @@ void ApplyHubMeasuredLayout(HWND dlg) {
                            m.page_right - m.page_left, 2 * m.line_h,
                            SWP_NOZORDER | SWP_NOACTIVATE);
         }
-        y += 2 * m.line_h + m.gap;
+        // 261203_0001 fix round 4 (R4-01): reserve the danger chrome's own
+        // reach below the sentence instead of one bare flow gap. With only
+        // m.gap the separator row (button.top - 5) fell INSIDE the label rect,
+        // and the opaque STATIC erased it on every full repaint (measured:
+        // 337 px parent-only vs 2 px in the full composite). The clearance
+        // keeps that row clear of the label on every theme and DPI.
+        y += 2 * m.line_h + HubDangerZoneClearancePx(m.gap);
         if (HWND reset = ::GetDlgItem(dlg, kIdResetDefaults)) {
             const int w = HubFitWidthFor(reset_cx, m.text_pad, HubDluX(dlg, 190),
                                          (m.page_right - m.page_left) / 2);
@@ -2826,6 +3060,13 @@ INT_PTR CALLBACK SettingsHubDialogProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
             RefreshDerivedLabels(dlg, *st->config);
             return TRUE;
         }
+        case kIdSystemPromptEditor:
+            if (code == BN_CLICKED) {
+                ShowSystemPromptEditor(*st->config, st->system_prompt_actions,
+                                       SystemPromptScope::kCommon, dlg);
+                return TRUE;
+            }
+            return FALSE;
         case kIdOpenConfigFolder:
             if (code == BN_CLICKED) {
                 OpenConfigFolder(dlg);
@@ -3337,6 +3578,9 @@ void BuildSettingsHubTemplate(TemplateBuilder& tb) {
                I18n::Get(StringId::OpenConfigFolder));
     tb.AddItem(BTN, 204, 200, 190, 16, kIdCheckUpdates, BTN_CLS,
                I18n::Get(StringId::UpdateCheck));
+    tb.AddItem(BTN, 8, 219, 404, 16, kIdSystemPromptEditor, BTN_CLS,
+               I18n::Get(StringId::SystemPromptEditorAction));
+    tb.AddItem(LBL, 8, 239, 404, 10, kIdSystemPromptStatus, STATIC_CLS, L"");
     // hub-interaction: the DESTRUCTIVE reset moved out of the 2x2 action
     // grid into its own danger zone - a permanent scope sentence above it,
     // a parent-painted danger frame + separator around it (position + label
@@ -3381,6 +3625,7 @@ HWND CreateSettingsHubForTest(AppConfig& config, const HubRuntimeState& runtime,
     state = HubDialogState{};
     state.config = &config;
     state.actions = g_actions; // deep copy: a later SetHubActions cannot swap it
+    state.system_prompt_actions.save_config = state.actions.save_config;
     state.runtime = runtime;
     state.seed = MakeHubDraft(config, runtime);
     state.hwnd = nullptr;
@@ -3434,6 +3679,7 @@ void OpenSettingsHub(AppConfig& config, const HubRuntimeState& runtime,
 
 bool TrySettingsHubIsDialogMessage(MSG& msg) {
     using namespace settings_hub;
+    if (TrySystemPromptEditorIsDialogMessage(msg)) return true;
     // fix-r1 (R1-01): the modeless prefilter. Only the LIVE hub claims
     // dialog semantics; with no hub (or a dead hwnd) the answer is false and
     // the caller's native Translate/Dispatch path is untouched.
@@ -3442,6 +3688,649 @@ bool TrySettingsHubIsDialogMessage(MSG& msg) {
         return false;
     }
     return ::IsDialogMessageW(g_live->hwnd, &msg) != FALSE;
+}
+
+// ---- 261203_0001 SP-3a: system-prompt editor -------------------------------
+
+SystemPromptScopeState GetSystemPromptScope(const AppConfig& config,
+                                            SystemPromptScope scope) {
+    switch (scope) {
+    case SystemPromptScope::kOpenAi: return config.openai_prompt;
+    case SystemPromptScope::kLocal: return config.local_prompt;
+    case SystemPromptScope::kUserGguf: return config.user_gguf_prompt;
+    case SystemPromptScope::kCommon:
+    default: return config.common_system_prompt;
+    }
+}
+
+SystemPromptEditorDraft MakeSystemPromptEditorDraft(const AppConfig& config) {
+    SystemPromptEditorDraft draft;
+    for (std::size_t i = 0; i < draft.scope.size(); ++i) {
+        draft.scope[i] = NormalizeSystemPromptUiState(
+            GetSystemPromptScope(config, static_cast<SystemPromptScope>(i)));
+    }
+    return draft;
+}
+
+StringId SystemPromptScopeCaptionId(SystemPromptScope scope) {
+    return scope == SystemPromptScope::kOpenAi ? StringId::SystemPromptScopeOpenAi
+           : scope == SystemPromptScope::kLocal ? StringId::SystemPromptScopeLocal
+           : scope == SystemPromptScope::kUserGguf ? StringId::SystemPromptScopeUserGguf
+                                                  : StringId::SystemPromptScopeCommon;
+}
+
+std::wstring SystemPromptScopeLabel(SystemPromptScope scope) {
+    return I18n::Get(SystemPromptScopeCaptionId(scope));
+}
+
+SystemPromptScopeState NormalizeSystemPromptUiState(const SystemPromptScopeState& input) {
+    SystemPromptScopeState out;
+    out.mode = input.mode;
+    out.touched = input.touched;
+    if (out.mode == SystemPromptMode::Custom ||
+        out.mode == SystemPromptMode::Empty) {
+        out.text = input.text;
+    }
+    if (out.mode == SystemPromptMode::Empty) out.text.clear();
+    if (out.mode != SystemPromptMode::Custom && out.mode != SystemPromptMode::Empty) {
+        out.text.clear();
+    }
+    return out;
+}
+
+SystemPromptScopeState SystemPromptStateFromText(std::string_view text,
+                                                std::size_t utf16_length,
+                                                SystemPromptMode mode) {
+    SystemPromptScopeState out;
+    out.mode = mode;
+    out.touched = true;
+    if (mode == SystemPromptMode::Custom && !text.empty()) out.text = text;
+    if (mode == SystemPromptMode::Empty || (mode == SystemPromptMode::Custom && text.empty())) {
+        out.mode = SystemPromptMode::Empty;
+    }
+    if (utf16_length > kSystemPromptUiCharCap) out.mode = SystemPromptMode::Inherit;
+    return out;
+}
+
+// 261203_0001 SP-3a designer F1 (sp-ui-r1): the UNFOLDED read-back builder.
+// The choke above canonicalizes a COMMITTED state (Custom+"" -> Empty, over-cap
+// -> Inherit); the editor's typing/radio path must not canonicalize before the
+// explicit apply or a first-time Custom click lands on the folded Empty with
+// the edit greyed out (the SP-3b contrast probe: its radio path never folds).
+// Custom keeps the payload verbatim (over-cap included - the apply gate is the
+// refusal point); every other mode drops a stale payload, as the choke does.
+SystemPromptScopeState SystemPromptStateFromUiText(std::string_view text,
+                                                   SystemPromptMode mode) {
+    SystemPromptScopeState out;
+    out.mode = mode;
+    out.touched = true;
+    if (mode == SystemPromptMode::Custom) out.text = text;
+    return out;
+}
+
+// 261203_0001 SP-3a designer F2 (sp-ui-r1): the 4000 UI cap counts UTF-16 code
+// units (wchar_t units, what EM_SETLIMITTEXT and the live counter count), NOT
+// UTF-8 bytes - a full Korean prompt at the cap is 12000 bytes and must still
+// apply. One choke point so the gate, the counter and the load notice cannot
+// drift back to byte counting.
+std::size_t SystemPromptUtf16Units(std::string_view utf8) {
+    return ToUtf16(utf8).size();
+}
+
+bool SystemPromptStatesEqual(const SystemPromptScopeState& a,
+                             const SystemPromptScopeState& b) {
+    return a.mode == b.mode && a.text == b.text;
+}
+
+bool SystemPromptDraftsEqual(const SystemPromptEditorDraft& a,
+                             const SystemPromptEditorDraft& b) {
+    for (std::size_t i = 0; i < a.scope.size(); ++i) {
+        if (!SystemPromptStatesEqual(a.scope[i], b.scope[i])) return false;
+    }
+    return true;
+}
+
+void ApplySystemPromptDraft(AppConfig& config, const SystemPromptEditorDraft& draft) {
+    for (std::size_t i = 0; i < draft.scope.size(); ++i) {
+        const SystemPromptScopeState state =
+            NormalizeSystemPromptUiState(draft.scope[i]);
+        switch (static_cast<SystemPromptScope>(i)) {
+        case SystemPromptScope::kOpenAi: config.SetOpenAiSystemPrompt(state); break;
+        case SystemPromptScope::kLocal: config.SetLocalSystemPrompt(state); break;
+        case SystemPromptScope::kUserGguf: config.SetUserGgufSystemPrompt(state); break;
+        case SystemPromptScope::kCommon:
+        default: config.SetCommonSystemPrompt(state); break;
+        }
+    }
+}
+
+std::wstring SystemPromptEffectiveSummary(const AppConfig& config,
+                                          const SystemPromptEditorDraft& draft,
+                                          SystemPromptScope scope) {
+    const std::size_t scope_index = static_cast<std::size_t>(scope);
+    if (scope_index >= draft.scope.size()) return {};
+    const SystemPromptEditorDraft seed = MakeSystemPromptEditorDraft(config);
+    const SystemPromptScopeState& common =
+        SystemPromptStatesEqual(seed.scope[0], draft.scope[0])
+            ? config.common_system_prompt : draft.scope[0];
+    const SystemPromptScopeState& own =
+        SystemPromptStatesEqual(seed.scope[scope_index], draft.scope[scope_index])
+            ? GetSystemPromptScope(config, scope) : draft.scope[scope_index];
+    const SystemPromptScopeState resolved = own.mode == SystemPromptMode::Inherit
+        ? (scope == SystemPromptScope::kCommon ? SystemPromptScopeState{} : common)
+        : own;
+    std::wstring source;
+    if (own.mode != SystemPromptMode::Inherit) {
+        source = SystemPromptScopeLabel(scope);
+    } else if (scope != SystemPromptScope::kCommon && common.mode != SystemPromptMode::Inherit) {
+        source = SystemPromptScopeLabel(SystemPromptScope::kCommon);
+    }
+    if (source.empty()) source = I18n::Get(StringId::SystemPromptModeBuiltin);
+    std::wstring text = settings_hub::PromptReplaceTokenOnce(
+        I18n::Get(StringId::SystemPromptEffective), L"{s}", source);
+    switch (resolved.mode) {
+    case SystemPromptMode::Custom:
+    case SystemPromptMode::Empty:
+        text += L" · " + I18n::Get(resolved.mode == SystemPromptMode::Empty
+                                      ? StringId::SystemPromptModeEmpty
+                                      : StringId::SystemPromptModeCustom);
+        break;
+    case SystemPromptMode::Builtin:
+        text += L" · " + I18n::Get(StringId::SystemPromptModeBuiltin);
+        break;
+    default: break;
+    }
+    return text;
+}
+
+std::wstring SystemPromptLoadTruncationText(const AppConfig& config,
+                                            const SystemPromptEditorDraft& draft) {
+    const SystemPromptEditorDraft seed = MakeSystemPromptEditorDraft(config);
+    bool truncated = false;
+    for (std::size_t i = 0; i < draft.scope.size(); ++i) {
+        const auto& saved = seed.scope[i];
+        if (saved.mode == SystemPromptMode::Custom &&
+            SystemPromptUtf16Units(saved.text) > kSystemPromptUiCharCap) {
+            truncated = true;
+        }
+    }
+    return truncated ? I18n::Get(StringId::SystemPromptLoadTruncated) : std::wstring();
+}
+
+namespace {
+
+using settings_hub::PromptReplaceTokenOnce;
+using settings_hub::PromptSetCtrlEnabled;
+using settings_hub::PromptSetCtrlText;
+
+struct PromptDialogState {
+    AppConfig* config = nullptr;
+    SystemPromptEditorActions actions;
+    SystemPromptEditorDraft seed;
+    SystemPromptEditorDraft draft;
+    SystemPromptScope scope = SystemPromptScope::kCommon;
+    HWND hwnd = nullptr;
+    bool syncing = false;
+};
+
+PromptDialogState g_prompt;
+bool g_prompt_chrome_guard = false;
+
+std::wstring PromptPromptReplaceTokenOnce(std::wstring text, std::wstring_view token,
+                                     std::wstring_view value) {
+    if (token.empty()) return text;
+    const std::size_t pos = text.find(token);
+    if (pos != std::wstring::npos) text.replace(pos, token.size(), value);
+    return text;
+}
+
+RECT PromptMapDluRect(HWND dlg, short x, short y, short w, short h) {
+    RECT rc{x, y, static_cast<short>(x + w), static_cast<short>(y + h)};
+    ::MapDialogRect(dlg, &rc);
+    return rc;
+}
+
+COLORREF PromptGdiColor(UINT32 rgb) {
+    return static_cast<COLORREF>(((rgb & 0xFF0000) >> 16) |
+                                 (rgb & 0x00FF00) |
+                                 ((rgb & 0x0000FF) << 16));
+}
+
+ui::chrome::DarkDialogBrushes& PromptDarkBrushes() {
+    static ui::chrome::DarkDialogBrushes brushes;
+    return brushes;
+}
+
+std::wstring PromptEditText() {
+    const int count = ::GetWindowTextLengthW(::GetDlgItem(g_prompt.hwnd, kIdPromptEdit));
+    std::wstring text(static_cast<std::size_t>(count), L'\0');
+    if (count > 0) {
+        ::GetWindowTextW(::GetDlgItem(g_prompt.hwnd, kIdPromptEdit), text.data(), count + 1);
+    }
+    return text;
+}
+
+void PromptSelectMode(HWND dlg, SystemPromptMode mode) {
+    const WORD ids[] = {kIdPromptInherit, kIdPromptCustom, kIdPromptEmpty, kIdPromptBuiltin};
+    const std::size_t index = static_cast<std::size_t>(mode);
+    const WORD selected = index < sizeof(ids) / sizeof(ids[0]) ? ids[index] : 0;
+    for (WORD id : ids) {
+        ::CheckDlgButton(dlg, id, id == selected ? BST_CHECKED : BST_UNCHECKED);
+    }
+}
+
+void PromptRefresh(HWND dlg) {
+    if (g_prompt.syncing) return;
+    g_prompt.syncing = true;
+    const std::size_t index = static_cast<std::size_t>(g_prompt.scope);
+    if (index >= g_prompt.draft.scope.size()) {
+        g_prompt.syncing = false;
+        PromptSetCtrlText(dlg, kIdPromptStatus, I18n::Get(StringId::SettingsSaveFailed));
+        return;
+    }
+    const SystemPromptScopeState& state = g_prompt.draft.scope[index];
+    ::SendMessageW(::GetDlgItem(dlg, kIdPromptScope), CB_SETCURSEL,
+                   static_cast<WPARAM>(index), 0);
+    PromptSelectMode(dlg, state.mode);
+    PromptSetCtrlText(dlg, kIdPromptEdit, ToUtf16(state.text));
+    PromptSetCtrlEnabled(dlg, kIdPromptEdit, state.mode == SystemPromptMode::Custom);
+    PromptSetCtrlText(dlg, kIdPromptCounter, PromptReplaceTokenOnce(
+        I18n::Get(StringId::SystemPromptCounter), L"{n}",
+        std::to_wstring(SystemPromptUtf16Units(state.text))));
+    PromptSetCtrlText(dlg, kIdPromptEffective,
+        state.mode == SystemPromptMode::Invalid
+            ? I18n::Get(StringId::SettingsSaveFailed)
+            : SystemPromptEffectiveSummary(*g_prompt.config, g_prompt.draft, g_prompt.scope));
+    PromptSetCtrlText(dlg, kIdPromptStatus,
+        state.mode == SystemPromptMode::Invalid
+            ? I18n::Get(StringId::SettingsSaveFailed)
+            : SystemPromptLoadTruncationText(*g_prompt.config, g_prompt.draft));
+    ::RedrawWindow(dlg, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN);
+    g_prompt.syncing = false;
+}
+
+void PromptReadCurrent(HWND dlg) {
+    if (g_prompt.syncing) return;
+    const std::size_t index = static_cast<std::size_t>(g_prompt.scope);
+    if (index >= g_prompt.draft.scope.size()) return;
+    const WORD ids[] = {kIdPromptInherit, kIdPromptCustom, kIdPromptEmpty, kIdPromptBuiltin};
+    SystemPromptMode mode = SystemPromptMode::Inherit;
+    for (std::size_t i = 0; i < sizeof(ids) / sizeof(ids[0]); ++i) {
+        if (::IsDlgButtonChecked(dlg, ids[i]) == BST_CHECKED) mode = static_cast<SystemPromptMode>(i);
+    }
+    const bool has_radio = mode != SystemPromptMode::Inherit ||
+        ::IsDlgButtonChecked(dlg, kIdPromptInherit) == BST_CHECKED;
+    if (!has_radio && g_prompt.draft.scope[index].mode == SystemPromptMode::Invalid) {
+        mode = SystemPromptMode::Invalid;
+    }
+    const std::wstring text = PromptEditText();
+    const std::string utf8 = ToUtf8(text);
+    // 261203_0001 SP-3a designer F1 (sp-ui-r1): the read-back is the UNFOLDED
+    // UI state - the Custom+"" -> Empty fold belongs to the explicit apply
+    // (PromptApply), so the radio the user clicked is never re-rendered as
+    // Empty with a greyed-out edit before then.
+    g_prompt.draft.scope[index] = SystemPromptStateFromUiText(utf8, mode);
+    PromptSetCtrlText(dlg, kIdPromptCounter, PromptReplaceTokenOnce(
+        I18n::Get(StringId::SystemPromptCounter), L"{n}", std::to_wstring(text.size())));
+    PromptSetCtrlText(dlg, kIdPromptEffective,
+        mode == SystemPromptMode::Invalid
+            ? I18n::Get(StringId::SettingsSaveFailed)
+            : SystemPromptEffectiveSummary(*g_prompt.config, g_prompt.draft, g_prompt.scope));
+    PromptSetCtrlEnabled(dlg, kIdPromptEdit, mode == SystemPromptMode::Custom);
+    PromptSetCtrlText(dlg, kIdPromptStatus,
+        mode == SystemPromptMode::Invalid
+            ? I18n::Get(StringId::SettingsSaveFailed)
+            : text.size() > kSystemPromptUiCharCap
+                ? I18n::Get(StringId::SystemPromptTooLong) : std::wstring());
+}
+
+void PromptApply(HWND dlg) {
+    PromptReadCurrent(dlg);
+    const std::size_t current_index = static_cast<std::size_t>(g_prompt.scope);
+    if (current_index >= g_prompt.draft.scope.size()) {
+        PromptSetCtrlText(dlg, kIdPromptStatus, I18n::Get(StringId::SettingsSaveFailed));
+        return;
+    }
+    const bool current_invalid = g_prompt.draft.scope[current_index].mode == SystemPromptMode::Invalid;
+    // 261203_0001 SP-3a designer F2 (sp-ui-r1): the 4000 bound is UTF-16 code
+    // units (EM_SETLIMITTEXT / counter parity), never UTF-8 bytes. A full
+    // Korean prompt at the cap applies; an over-cap payload is refused with
+    // the honest notice in EVERY scope before anything is written.
+    for (const auto& state : g_prompt.draft.scope) {
+        if (state.mode == SystemPromptMode::Custom &&
+            SystemPromptUtf16Units(state.text) > kSystemPromptUiCharCap) {
+            PromptSetCtrlText(dlg, kIdPromptStatus, I18n::Get(StringId::SystemPromptTooLong));
+            return;
+        }
+    }
+    // 261203_0001 SP-3a designer F1 (sp-ui-r1): the shared choke fold runs
+    // ONLY here - the explicit apply (the SP-3b SpEditorClose parity). A
+    // staged Custom+"" therefore commits as the explicit Empty, and never
+    // folds on the read-back path before the user applies.
+    SystemPromptEditorDraft folded = g_prompt.draft;
+    for (auto& state : folded.scope) {
+        const bool touched = state.touched;
+        state = SystemPromptStateFromText(state.text, SystemPromptUtf16Units(state.text),
+                                          state.mode);
+        state.touched = touched;
+    }
+    if (current_invalid) {
+        const bool saved = g_prompt.actions.save_config
+            ? g_prompt.actions.save_config(*g_prompt.config)
+            : g_prompt.config->SaveToFile();
+        (void)saved;
+        PromptRefresh(dlg);
+        PromptSetCtrlText(dlg, kIdPromptStatus, I18n::Get(StringId::SettingsSaveFailed));
+        return;
+    }
+    if (SystemPromptDraftsEqual(folded, g_prompt.seed)) {
+        g_prompt.draft = folded;
+        PromptRefresh(dlg);
+        PromptSetCtrlText(dlg, kIdPromptStatus, I18n::Get(StringId::SystemPromptSaved));
+        return;
+    }
+    const SystemPromptEditorDraft before = MakeSystemPromptEditorDraft(*g_prompt.config);
+    ApplySystemPromptDraft(*g_prompt.config, folded);
+    const bool saved = g_prompt.actions.save_config
+        ? g_prompt.actions.save_config(*g_prompt.config)
+        : g_prompt.config->SaveToFile();
+    if (!saved) {
+        ApplySystemPromptDraft(*g_prompt.config, before);
+        PromptRefresh(dlg);
+        PromptSetCtrlText(dlg, kIdPromptStatus, I18n::Get(StringId::SettingsSaveFailed));
+        return;
+    }
+    g_prompt.seed = folded;
+    g_prompt.draft = folded;
+    PromptRefresh(dlg);
+    if (g_prompt.actions.after_apply) g_prompt.actions.after_apply(folded);
+    PromptSetCtrlText(dlg, kIdPromptStatus, I18n::Get(StringId::SystemPromptSaved));
+}
+
+INT_PTR CALLBACK SystemPromptDialogProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
+    switch (msg) {
+    case WM_INITDIALOG: {
+        g_prompt = *reinterpret_cast<PromptDialogState*>(lp);
+        g_prompt.hwnd = dlg;
+        ::SetWindowLongPtrW(dlg, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&g_prompt));
+        if (HWND combo = ::GetDlgItem(dlg, kIdPromptScope)) {
+            for (int i = 0; i < static_cast<int>(SystemPromptScope::kCount); ++i) {
+                ::SendMessageW(combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(
+                    SystemPromptScopeLabel(static_cast<SystemPromptScope>(i)).c_str()));
+            }
+            ::SendMessageW(combo, CB_SETDROPPEDWIDTH, 300, 0);
+        }
+        ::SendMessageW(::GetDlgItem(dlg, kIdPromptEdit), EM_SETLIMITTEXT,
+                       kSystemPromptUiCharCap, 0);
+        PromptRefresh(dlg);
+        const ui::ThemeTokens& t = ui::GetActiveTheme();
+        PromptDarkBrushes().SetColors(PromptGdiColor(t.surface_card),
+                                      PromptGdiColor(t.surface_elevated),
+                                      PromptGdiColor(t.text_primary),
+                                      PromptGdiColor(t.text_secondary));
+        ui::chrome::ApplyDialogDarkChrome(dlg, PromptGdiColor(t.surface_canvas),
+                                          PromptGdiColor(t.border_outer));
+        ui::chrome::ApplyDarkExplorerThemeTree(dlg);
+        return TRUE;
+    }
+    case WM_COMMAND: {
+        const WORD id = LOWORD(wp);
+        const WORD code = HIWORD(wp);
+        if (id == kIdPromptScope && code == CBN_SELCHANGE) {
+            PromptReadCurrent(dlg);
+            const int sel = static_cast<int>(::SendMessageW(::GetDlgItem(dlg, kIdPromptScope), CB_GETCURSEL, 0, 0));
+            if (sel >= 0 && sel < static_cast<int>(SystemPromptScope::kCount)) {
+                g_prompt.scope = static_cast<SystemPromptScope>(sel);
+            }
+            PromptRefresh(dlg);
+            return TRUE;
+        }
+        if (id == kIdPromptEdit && code == EN_CHANGE) {
+            PromptReadCurrent(dlg);
+            return TRUE;
+        }
+        if (code == BN_CLICKED) {
+            if (id >= kIdPromptInherit && id <= kIdPromptBuiltin) {
+                const WORD ids[] = {kIdPromptInherit, kIdPromptCustom, kIdPromptEmpty, kIdPromptBuiltin};
+                for (WORD radio : ids) ::CheckDlgButton(dlg, radio, radio == id ? BST_CHECKED : BST_UNCHECKED);
+                PromptReadCurrent(dlg);
+                PromptRefresh(dlg);
+                return TRUE;
+            }
+            if (id == kIdPromptReset) {
+                const std::size_t index = static_cast<std::size_t>(g_prompt.scope);
+                if (index >= g_prompt.draft.scope.size()) return TRUE;
+                g_prompt.draft.scope[index] = SystemPromptScopeState{};
+                PromptRefresh(dlg);
+                return TRUE;
+            }
+            if (id == kIdPromptApply) {
+                PromptApply(dlg);
+                return TRUE;
+            }
+            if (id == kIdPromptCancel || id == IDCANCEL) {
+                ::DestroyWindow(dlg);
+                return TRUE;
+            }
+        }
+        if (id == IDOK) { PromptApply(dlg); return TRUE; }
+        return FALSE;
+    }
+    case WM_CTLCOLORDLG:
+    case WM_CTLCOLORSTATIC:
+    case WM_CTLCOLORBTN:
+    case WM_CTLCOLOREDIT: {
+        if (ui::chrome::ShouldUseSystemHighContrastColors()) return FALSE;
+        HBRUSH brush = PromptDarkBrushes().HandleCtlColor(
+            msg, reinterpret_cast<HDC>(wp), reinterpret_cast<HWND>(lp));
+        return brush ? reinterpret_cast<INT_PTR>(brush) : FALSE;
+    }
+    case WM_THEMECHANGED:
+    case WM_SETTINGCHANGE: {
+        if (g_prompt_chrome_guard) return TRUE;
+        g_prompt_chrome_guard = true;
+        const ui::ThemeTokens& t = ui::GetActiveTheme();
+        PromptDarkBrushes().SetColors(PromptGdiColor(t.surface_card),
+                                      PromptGdiColor(t.surface_elevated),
+                                      PromptGdiColor(t.text_primary),
+                                      PromptGdiColor(t.text_secondary));
+        ui::chrome::ApplyDialogDarkChrome(dlg, PromptGdiColor(t.surface_canvas),
+                                          PromptGdiColor(t.border_outer));
+        ui::chrome::ApplyDarkExplorerThemeTree(dlg);
+        ::RedrawWindow(dlg, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN);
+        g_prompt_chrome_guard = false;
+        return TRUE;
+    }
+    case WM_PRINTCLIENT: {
+        HDC dc = reinterpret_cast<HDC>(wp);
+        RECT rc{};
+        ::GetClientRect(dlg, &rc);
+        HBRUSH bg = ::CreateSolidBrush(PromptGdiColor(ui::GetActiveTheme().surface_canvas));
+        ::FillRect(dc, &rc, bg);
+        ::DeleteObject(bg);
+        return TRUE;
+    }
+    case WM_PRINT: {
+        HDC dc = reinterpret_cast<HDC>(wp);
+        RECT rc{};
+        ::GetClientRect(dlg, &rc);
+        HBRUSH bg = ::CreateSolidBrush(PromptGdiColor(ui::GetActiveTheme().surface_canvas));
+        ::FillRect(dc, &rc, bg);
+        ::DeleteObject(bg);
+        if ((lp & PRF_CHILDREN) != 0) {
+            HWND children[64] = {};
+            std::size_t count = 0;
+            struct PromptChildrenCtx { HWND* out; std::size_t count; };
+            PromptChildrenCtx ctx{children, 0};
+            ::EnumChildWindows(dlg, [](HWND child, LPARAM param) -> BOOL {
+                auto* c = reinterpret_cast<PromptChildrenCtx*>(param);
+                if (c->count < 64) c->out[c->count++] = child;
+                return TRUE;
+            }, reinterpret_cast<LPARAM>(&ctx));
+            count = ctx.count;
+            for (std::size_t i = count; i-- > 0;) {
+                if ((::GetWindowLongW(children[i], GWL_STYLE) & WS_VISIBLE) == 0) continue;
+                RECT cr{};
+                ::GetWindowRect(children[i], &cr);
+                ::MapWindowPoints(HWND_DESKTOP, dlg, reinterpret_cast<POINT*>(&cr), 2);
+                POINT old{};
+                ::SetViewportOrgEx(dc, cr.left, cr.top, &old);
+                ::SendMessageW(children[i], WM_PRINT, wp, lp);
+                ::SetViewportOrgEx(dc, old.x, old.y, nullptr);
+            }
+        }
+        return TRUE;
+    }
+    case WM_DESTROY:
+        g_prompt.hwnd = nullptr;
+        return TRUE;
+    }
+    return FALSE;
+}
+
+} // namespace
+
+using emebalachat::AppConfig;
+using emebalachat::I18n;
+using emebalachat::StringId;
+using emebalachat::SystemPromptMode;
+using emebalachat::SystemPromptScopeState;
+using emebalachat::TemplateBuilder;
+using emebalachat::ToUtf16;
+using emebalachat::ToUtf8;
+using emebalachat::kIdPromptApply;
+using emebalachat::kIdPromptBuiltin;
+using emebalachat::kIdPromptCancel;
+using emebalachat::kIdPromptCounter;
+using emebalachat::kIdPromptCustom;
+using emebalachat::kIdPromptEdit;
+using emebalachat::kIdPromptEffective;
+using emebalachat::kIdPromptEmpty;
+using emebalachat::kIdPromptHint;
+using emebalachat::kIdPromptInherit;
+using emebalachat::kIdPromptModeLabel;
+using emebalachat::kIdPromptReset;
+using emebalachat::kIdPromptScope;
+using emebalachat::kIdPromptStatus;
+using emebalachat::kIdPromptTextLabel;
+using emebalachat::kIdPromptTemplateItemCount;
+using emebalachat::kIdPromptWarning;
+using emebalachat::kPromptDialogHeightDlu;
+using emebalachat::kPromptDialogWidthDlu;
+using emebalachat::kSystemPromptUiCharCap;
+using emebalachat::SystemPromptEditorActions;
+using emebalachat::SystemPromptEditorDraft;
+using emebalachat::SystemPromptScope;
+using emebalachat::ui::GetActiveTheme;
+using emebalachat::ui::chrome::ApplyDarkExplorerThemeTree;
+using emebalachat::ui::chrome::ApplyDialogDarkChrome;
+using emebalachat::ui::chrome::DarkDialogBrushes;
+using emebalachat::ui::chrome::ShouldUseSystemHighContrastColors;
+
+void BuildSystemPromptEditorTemplate(TemplateBuilder& tb) {
+    const DWORD LBL = WS_CHILD | WS_VISIBLE;
+    const DWORD BTN = WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON;
+    const DWORD RDO = WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTORADIOBUTTON;
+    const DWORD EDT = WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_BORDER |
+                      ES_MULTILINE | ES_WANTRETURN | ES_AUTOVSCROLL | WS_VSCROLL;
+    const WORD STATIC_CLS = 0x0082;
+    const WORD BTN_CLS = 0x0080;
+    const WORD EDIT_CLS = 0x0081;
+    const WORD COMBO_CLS = 0x0085;
+    tb.AddItem(LBL, 8, 10, 70, 10, kIdPromptScopeLabel, STATIC_CLS,
+               I18n::Get(StringId::SystemPromptScopeLabel));
+    tb.AddItem(LBL, 8, 32, 70, 10, kIdPromptModeLabel, STATIC_CLS,
+               I18n::Get(StringId::SystemPromptModeLabel));
+    tb.AddItem(RDO, 86, 30, 80, 11, kIdPromptInherit, BTN_CLS,
+               I18n::Get(StringId::SystemPromptModeInherit));
+    tb.AddItem(RDO, 170, 30, 90, 11, kIdPromptCustom, BTN_CLS,
+               I18n::Get(StringId::SystemPromptModeCustom));
+    tb.AddItem(RDO, 264, 30, 160, 11, kIdPromptEmpty, BTN_CLS,
+               I18n::Get(StringId::SystemPromptModeEmpty));
+    tb.AddItem(RDO, 86, 45, 150, 11, kIdPromptBuiltin, BTN_CLS,
+               I18n::Get(StringId::SystemPromptModeBuiltin));
+    tb.AddItem(LBL, 8, 64, 100, 10, kIdPromptTextLabel, STATIC_CLS,
+               I18n::Get(StringId::SystemPromptTextLabel));
+    tb.AddItem(LBL, 330, 64, 94, 10, kIdPromptCounter, STATIC_CLS, L"");
+    tb.AddItem(LBL, 8, 80, 416, 14, kIdPromptHint, STATIC_CLS,
+               I18n::Get(StringId::SystemPromptPlaceholderHint));
+    tb.AddItem(LBL, 8, 98, 416, 32, kIdPromptWarning, STATIC_CLS,
+               I18n::Get(StringId::SystemPromptPlaintextWarning));
+    tb.AddItem(LBL, 8, 134, 416, 14, kIdPromptEffective, STATIC_CLS, L"");
+    tb.AddItem(BTN, 8, 218, 150, 14, kIdPromptReset, BTN_CLS,
+               I18n::Get(StringId::SystemPromptReset));
+    tb.AddItem(LBL, 8, 238, 416, 32, kIdPromptStatus, STATIC_CLS, L"");
+    tb.AddItem(BTN | WS_VISIBLE | BS_DEFPUSHBUTTON, 8, 296, 90, 14,
+               kIdPromptApply, BTN_CLS, I18n::Get(StringId::SystemPromptApply));
+    tb.AddItem(BTN | WS_VISIBLE, 104, 296, 90, 14, kIdPromptCancel, BTN_CLS,
+               I18n::Get(StringId::DialogCancel));
+    tb.AddItem(WS_CHILD | WS_VISIBLE | WS_TABSTOP | CBS_DROPDOWNLIST |
+                   WS_VSCROLL, 86, 6, 338, 100, kIdPromptScope, COMBO_CLS, L"");
+    tb.AddItem(EDT, 8, 150, 416, 62, kIdPromptEdit, EDIT_CLS, L"");
+}
+
+HWND CreateSystemPromptEditorImpl(AppConfig& config,
+                                     const SystemPromptEditorActions& actions,
+                                     SystemPromptScope initial_scope, HWND parent) {
+    if (g_prompt.hwnd && ::IsWindow(g_prompt.hwnd)) return g_prompt.hwnd;
+    PromptDialogState state;
+    state.config = &config;
+    state.actions = actions;
+    state.seed = MakeSystemPromptEditorDraft(config);
+    state.draft = state.seed;
+    state.scope = initial_scope;
+    TemplateBuilder tb;
+    tb.Begin(I18n::Get(StringId::SystemPromptEditorTitle),
+             kPromptDialogWidthDlu, kPromptDialogHeightDlu, kIdPromptTemplateItemCount);
+    BuildSystemPromptEditorTemplate(tb);
+    HWND dlg = ::CreateDialogIndirectParamW(::GetModuleHandleW(nullptr), tb.Get(),
+        parent, SystemPromptDialogProc, reinterpret_cast<LPARAM>(&state));
+    if (dlg) ::ShowWindow(dlg, SW_HIDE);
+    return dlg;
+}
+
+void ShowSystemPromptEditorImpl(AppConfig& config, const SystemPromptEditorActions& actions,
+                            SystemPromptScope initial_scope, HWND parent) {
+    HWND dlg = CreateSystemPromptEditorImpl(config, actions, initial_scope, parent);
+    if (dlg) { ::ShowWindow(dlg, SW_SHOW); ::SetForegroundWindow(dlg); }
+}
+
+bool TrySystemPromptEditorIsDialogMessageImpl(MSG& msg) {
+    if (!g_prompt.hwnd || !::IsWindow(g_prompt.hwnd)) return false;
+    if (::IsDialogMessageW(g_prompt.hwnd, &msg)) return true;
+    if (msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE) {
+        ::SendMessageW(g_prompt.hwnd, WM_COMMAND, IDCANCEL, 0);
+        return true;
+    }
+    return false;
+}
+
+void CloseSystemPromptEditorForTestImpl() {
+    if (g_prompt.hwnd && ::IsWindow(g_prompt.hwnd)) ::DestroyWindow(g_prompt.hwnd);
+    g_prompt.hwnd = nullptr;
+}
+
+using emebalachat::AppConfig;
+using emebalachat::SystemPromptEditorActions;
+using emebalachat::SystemPromptScope;
+
+HWND CreateSystemPromptEditorForTest(AppConfig& config,
+                                     const SystemPromptEditorActions& actions,
+                                     SystemPromptScope initial_scope, HWND parent) {
+    return CreateSystemPromptEditorImpl(config, actions, initial_scope, parent);
+}
+
+void ShowSystemPromptEditor(AppConfig& config, const SystemPromptEditorActions& actions,
+                            SystemPromptScope initial_scope, HWND parent) {
+    ShowSystemPromptEditorImpl(config, actions, initial_scope, parent);
+}
+
+bool TrySystemPromptEditorIsDialogMessage(MSG& msg) {
+    return TrySystemPromptEditorIsDialogMessageImpl(msg);
+}
+
+void CloseSystemPromptEditorForTest() {
+    CloseSystemPromptEditorForTestImpl();
 }
 
 } // namespace emebalachat

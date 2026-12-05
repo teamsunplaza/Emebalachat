@@ -301,6 +301,12 @@ void TestP1U4BackendFixes() {
     }
 
     // ---- E3 (pin): BundledModelIdCached caches only a non-empty id ----------
+    // 261203_0001 M1R2-11: the cache is now keyed on registry.json's
+    // (present, mtime, size) signature — the same invalidation source the
+    // host refresh (StatRegistryFileSig) and the REQ-055 live pin use — so an
+    // accepted MT3 migration (M1-09 mtime bump) no longer pins the legacy
+    // bundled id for the app-process lifetime (/057 false mismatch until
+    // restart). The V10F empty-re-read contract is unchanged.
     {
         const std::filesystem::path eng_path2 = ResolveRepoFile(L"src\\engine.cpp");
         TEST_CHECK(!eng_path2.empty(), "E3: src/engine.cpp resolvable");
@@ -314,13 +320,17 @@ void TestP1U4BackendFixes() {
                 const size_t fn_end = eng_src.find("\n}\n", fn);
                 const std::string body =
                     fn_end == std::string::npos ? eng_src.substr(fn) : eng_src.substr(fn, fn_end - fn);
-                // The session cache exists...
-                TEST_CHECK(body.find("static const std::string id") != std::string::npos,
-                           "E3: the session-scoped cache is still the fast path");
+                // The session cache invalidates on the document signature...
+                TEST_CHECK(body.find("GetFileAttributesExW") != std::string::npos &&
+                               body.find("cached_mtime") != std::string::npos,
+                           "E3: the bundled-id cache is keyed on the registry "
+                           "document's (mtime,size) signature (M1R2-11)");
+                TEST_CHECK(eng_src.find("M1R2-11") != std::string::npos,
+                           "E3: the M1R2-11 invalidation annotation is present");
                 // ...but only a NON-empty id is latched: the empty path re-reads
                 // the registry AFTER the cache check (an absent registry.json on
                 // the first call no longer pins "" for the whole session).
-                const size_t cache_check = body.find("if (!id.empty())");
+                const size_t cache_check = body.find("if (!cached_id.empty()");
                 TEST_CHECK(cache_check != std::string::npos,
                            "E3: a non-empty guard sits on the cached value");
                 TEST_CHECK(cache_check != std::string::npos &&

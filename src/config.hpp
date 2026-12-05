@@ -33,7 +33,7 @@ struct LanguageInfo {
     // the user default locale instead). Deliberately distinct from B-3's
     // LocaleMapping.bcp47_full: that table is UiLocale-keyed (UI chrome),
     // this field is translation-language-keyed (content). Two owners, two
-    // purposes — cross-reference prevents drift. Non-empty for all 90 rows
+    // purposes — cross-reference prevents drift. Non-empty for all 108 rows (261203_0001 U7a)
     // (pinned by TestReq038B2RegistryBcp47). const char* per the design's
     // B-2 row: static-literal storage, no allocation, copy-safe.
     const char* bcp47;          // e.g. "en", "ko", "zh-CN", "ar", "fil", "my"
@@ -41,10 +41,13 @@ struct LanguageInfo {
     // 261116_0003 P2 (language-menu redesign, plan §4 / decision D7): the
     // per-engine capability bits this row is offerable under. Static data
     // column following the bcp47 precedent (constexpr bit constants, no
-    // allocation). kLangHyMt2 marks the Hy-MT2 OFFICIAL 38-target set (the
-    // model card fetched 2026-11-16, plan §2): the local built-in engine
-    // offers exactly those rows (D7 — no custom row, no probe; OOD quality is
-    // the reason). kLangGoogle marks rows Google's published table serves
+    // allocation). kLangHyMt2 keeps its frozen bit value and marks the built-in
+    // local model's maximum official 102-target set (Hy-MT3 card, 261203_0001
+    // U7a). A retained Hy-MT2 is narrowed to its official 38 rows by the served-
+    // model snapshot below; this static bit stays the upper bound for both.
+    // MT3 zh-TR maps to ZH-TW, nb to NO, kk-Cyrl to KK and mn-Cyrl to MN;
+    // KK/MN are the Cyrillic variants, while appended KK-ARAB/MN-MONG are
+    // the publisher Arabic Kazakh / Traditional Mongolian forms. kLangGoogle marks rows Google's published table serves
     // (cloud.google.com/translate/docs/languages, fetched 2026-11-16): BO
     // (Tibetan) is absent from that table and therefore carries NO Google
     // bit. kLangOpenAi / kLangUserGguf mark rows the free-form prompt engines
@@ -58,7 +61,8 @@ struct LanguageInfo {
 
 // 261116_0003 P2: the per-engine capability bits for LanguageInfo::engine_mask
 // (values frozen; new engines append new bits).
-inline constexpr std::uint32_t kLangHyMt2    = 1u << 0; // built-in local Hy-MT2 official set
+inline constexpr std::uint32_t kLangHyMt2    = 1u << 0; // built-in local official set (102)
+inline constexpr std::uint32_t kLangHyMt3    = kLangHyMt2; // 261203_0001 U7a family alias
 inline constexpr std::uint32_t kLangGoogle   = 1u << 1; // Google Translate cloud
 inline constexpr std::uint32_t kLangOpenAi   = 1u << 2; // OpenAI-compatible cloud
 inline constexpr std::uint32_t kLangUserGguf = 1u << 3; // user-registered .gguf model
@@ -70,12 +74,22 @@ inline constexpr std::uint32_t kLangUserGguf = 1u << 3; // user-registered .gguf
 // can pass their engine selection through verbatim; it resolves to the HyMt2
 // view because auto prefers local (plan §4 "Routing").
 enum class LanguageEngine : unsigned char {
-    HyMt2,     // the built-in local Hy-MT2 model (official 38 target names)
+    HyMt2,     // the built-in local model (102 targets, or 38 when MT2 is served)
     Google,    // Google Translate cloud
     OpenAi,    // OpenAI-compatible cloud
     UserGguf,  // user-registered .gguf model
     Auto,      // resolves to the HyMt2 view (auto prefers local)
 };
+
+// 261205_0002: the built-in model's language capability, published by engine.cpp
+// from ChooseServedBuiltinModel. Unknown/absent keeps Mt3's full upper bound.
+enum class BuiltinLanguageModel : unsigned char {
+    Mt3,
+    Mt2,
+};
+
+void PublishBuiltinLanguageModel(BuiltinLanguageModel model);
+BuiltinLanguageModel BuiltinLanguageModelSnapshot();
 
 // ---- 261116_0003 P9a (plan §3 D5/D6, §5 P9): user-defined languages ----
 //
@@ -499,10 +513,10 @@ LanguageMenuView BuildLanguageMenuView(LanguageEngine engine,
                                       bool include_auto,
                                       const std::vector<UserLanguage>& user_languages);
 
-// Returns the full list of 90 language entries (AUTO + 89 supported languages).
+// Returns the full list of 108 language entries (AUTO + 107 targets).
 const std::vector<LanguageInfo>& GetSupportedLanguages();
 
-// Returns the list of 89 target languages (excluding AUTO).
+// Returns the list of 107 target languages (excluding AUTO).
 const std::vector<LanguageInfo>& GetTargetLanguages();
 
 // 261116_0003 P2 (plan §4): an engine-filtered VIEW into the global registry
@@ -510,10 +524,11 @@ const std::vector<LanguageInfo>& GetTargetLanguages();
 // kAllLanguages rows, stable for the process lifetime (the registry is const
 // after init). include_auto=false drops the AUTO row (target menus); true
 // keeps it (source menus). LanguageEngine::Auto resolves to the HyMt2 view
-// (auto prefers local). Validation stays registry-global on purpose
-// (NormalizeLanguageCode / PlanLanguageSync / BuildPrompt do NOT filter), so
-// a cloud-picked pin survives an engine switch — the menus filter, the
-// validator does not (research-report §8 items 3/5).
+// (auto prefers local). When the served-model snapshot names legacy Hy-MT2,
+// the local/Auto view is narrowed to its official 38 targets. Validation stays
+// registry-global on purpose (NormalizeLanguageCode / PlanLanguageSync /
+// BuildPrompt do NOT filter), so a cloud-picked pin survives an engine switch
+// — the menus filter, the validator does not (research-report §8 items 3/5).
 const std::vector<const LanguageInfo*>& GetLanguagesForEngine(LanguageEngine engine,
                                                               bool include_auto);
 
@@ -559,7 +574,7 @@ const std::vector<const LanguageInfo*>& GetLanguagesForEngine(LanguageEngine eng
 // (through BuildLanguageMenuView), the tooltip's two dropdowns, the search
 // picker's pool and the Ctrl+F9 cycle set can never disagree about what the
 // endpoint declares.
-inline constexpr std::size_t kMaxOpenAiDeclaredLanguages = 89;
+inline constexpr std::size_t kMaxOpenAiDeclaredLanguages = 107;
 inline constexpr std::size_t kMaxOpenAiDeclaredLanguageCodeBytes = 16;
 
 // Canonicalizes ONE declared token (ASCII-trimmed; registry code / English /
@@ -585,6 +600,95 @@ std::vector<std::string> PublishOpenAiDeclaredLanguages(
 // (the filter itself lives in GetLanguagesForEngine).
 bool OpenAiLanguagesDeclared();
 bool OpenAiLanguageDeclared(std::string_view code);
+
+// ---- 261203_0001 SP-1 (Option 2 system prompt, architect-report-system-prompt
+// §3.1/§3.2): the scope-state grammar + pure resolution core ----
+//
+// The CEO-approved Option 2 feature (decisions.md:676-677) gives every prompt
+// scope (common / openai global / each openai_profiles entry / local /
+// user_gguf) the SAME two-key grammar in config.json:
+//
+//   "system_prompt":          "<text, <= 16 KiB UTF-8, JSON-escaped>"
+//   "system_prompt_override": "custom" | "builtin"    // omitted = inherit
+//
+// Four explicit states (the string enum + absent = inherit encodes "custom
+// text OR an intentional empty/built-in" — a bool could not, assumption A1):
+//   both keys absent                       -> Inherit (walk down the chain)
+//   override:"custom" + system_prompt text -> Custom  (text verbatim, then
+//                                            {source}/{target} render)
+//   override:"custom" + system_prompt:""   -> Empty   (SEND NO system prompt;
+//                                            distinct from Inherit)
+//   override:"builtin"                     -> Builtin (the engine's own
+//                                            default prompt)
+// A LONE "system_prompt" key (a hand-edited file) reads as Custom/Empty, the
+// lenient posture and exactly the PR #2 wire meaning. A PRESENT unrecognized
+// override or a payload over 16 KiB reads as Invalid, stopping inheritance and
+// refusing every save until the file is repaired. Invalid never becomes Custom
+// and never persists a shortened payload. A PRESENT EMPTY override token is
+// likewise Invalid, not an absent-key Inherit or a Custom payload. Byte-identity contract:
+// every scope starts Inherit+untouched and the writer emits the pair ONLY
+// while the resolved mode is not Inherit, so a pre-SP-1 config.json
+// round-trips byte-identical and default request/prompt bytes are unchanged
+// (absent-key migration).
+enum class SystemPromptMode : std::uint8_t { Inherit, Custom, Empty, Builtin, Invalid };
+
+// One scope's stored state. `touched` is the fold record: set by the locked
+// write verbs and by the load path when the scope's key(s) were PRESENT (the
+// openai_profiles_set precedent); never serialized itself. The writer gates
+// on `mode != Inherit`, so a Reset-to-inherit verb clears the fold and the
+// keys disappear on the next save.
+struct SystemPromptScopeState {
+    SystemPromptMode mode = SystemPromptMode::Inherit;
+    std::string text;  // the custom payload ("" for Inherit/Empty/Builtin)
+    bool touched = false;
+};
+
+// Load/request cap on ONE stored system-prompt payload: 16384 UTF-8 bytes.
+// Load rejects an over-cap payload as Invalid instead of truncating user data;
+// locked writes cap their input on a code-point boundary (far above the
+// 4000-char UI editor cap). SaveToFile refuses while any loaded scope is Invalid.
+inline constexpr std::size_t kMaxSystemPromptConfigBytes = 16384;
+
+// "custom" -> Custom, "builtin" -> Builtin, ANYTHING else (including "") ->
+// Inherit. ASCII case-insensitive so a hand-edited "Custom" still resolves.
+// This helper does not distinguish an absent key from a malformed present key;
+// MakeSystemPromptScopeState uses key-presence flags for that fail-closed rule.
+SystemPromptMode SystemPromptModeFromToken(std::string_view token);
+
+// The persisted override token: "custom" (Custom AND Empty — Empty is
+// custom+"" on the wire), "builtin", "" for Inherit (the key is omitted).
+// Invalid has no token and is never serialized.
+std::string SystemPromptModeToken(SystemPromptMode mode);
+
+// The shared parse choke for ONE scope's raw block text (the nested "openai"
+// object, the top-level "local" object, the top-level "user_gguf" object —
+// whatever the top-level reader captured verbatim). Absent keys -> Inherit;
+// a malformed object or an over-cap payload -> Invalid+touched, so inheritance
+// cannot resurrect a built-in/custom prompt and SaveToFile refuses to persist
+// the damaged scope. An explicit unknown or empty override is Invalid, never
+// treated as an absent token.
+SystemPromptScopeState ParseSystemPromptPair(std::string_view raw_block);
+
+// Precedence chains (pure). OpenAI request: active-profile pair -> openai
+// global pair -> common pair -> Inherit (the caller then uses the engine's
+// built-in prompt). Local (built-in Hy-MT) and user-GGUF routes: scope pair
+// -> common pair -> Inherit (no system message). The FIRST non-inherit scope
+// wins verbatim; an all-inherit chain returns Inherit, never a guess.
+SystemPromptScopeState ResolveOpenAiSystemPrompt(const SystemPromptScopeState& profile,
+                                                 const SystemPromptScopeState& global,
+                                                 const SystemPromptScopeState& common);
+SystemPromptScopeState ResolveLocalSystemPrompt(const SystemPromptScopeState& scope,
+                                                const SystemPromptScopeState& common);
+
+// {source}/{target} replace-all on a custom payload. Language names resolve
+// through the SAME ladder as BuildOpenAiSystemPrompt (NormalizeLanguageCode ->
+// FindLanguageByCode -> name_en; anything unresolvable normalizes to AUTO and
+// resolves to the AUTO row), so a rendered custom prompt can never disagree
+// with the built-in prompt's language names. Pure: no config access, no
+// network.
+std::string RenderSystemPromptPlaceholders(std::string_view text,
+                                           std::string_view source_lang,
+                                           std::string_view target_lang);
 
 // ---- 261122_0001 B-U1 (OpenAI 설정 창 프로필 재설계, design-pick §1/§2/§7):
 // the OpenAI-compatible PROFILE LIBRARY ----
@@ -665,6 +769,13 @@ struct OpenAiProfile {
     // boundary), the http_consent_origin precedent.
     bool send_temperature = false;
     float temperature = 0.2f;
+    // 261203_0001 SP-1: the profile's OWN system-prompt scope (grammar above).
+    // The pair is emitted inside the entry ONLY while the scope is non-
+    // inherit, keeping pre-SP-1 entries on the historical shape. It rides the
+    // entry through every profile save/select/delete path wholesale (the
+    // send_temperature pair contract) and through the load-time migration
+    // synthesis.
+    SystemPromptScopeState prompt;
 };
 
 // Bounds for the library (the reader caps the block instead of trusting it).
@@ -824,7 +935,7 @@ struct SystemDefaultLanguages {
 SystemDefaultLanguages ComputeSystemDefaultLanguages();
 
 // Cycles to the next target language given current code or name, wrapping around.
-// Cycles the FULL registry target list (all 89 targets); the engine-filtered
+// Cycles the FULL registry target list (all 107 targets); the engine-filtered
 // overload below is the Ctrl+F9-under-an-active-engine variant.
 std::string CycleTargetLanguage(std::string_view current_code_or_name);
 
@@ -928,7 +1039,8 @@ LanguageSyncPlan PlanLanguageSync(LanguageContext ctx,
                                   const std::vector<UserLanguage>& user_languages);
 
 // R6 Phase 4 (B2, architect plan §4.1 item 1+2) + Task 1 (session 260910_0004) + Condition C (Tencent 100% Official Full SFT template):
-// Formats translation prompt for the Hy-MT2 model.
+// Formats translation prompt for the built-in Hy-MT family. 261203_0001 U5:
+// MT3 keeps the frozen hymt2-official body/ref and all existing language logic.
 //
 // target_lang / source_lang accept ANY form (ISO code, English name, or native
 // name). The language name INJECTED into the instruction is form-matched to the
@@ -992,25 +1104,24 @@ std::string BuildPrompt(std::string_view source_text,
 //   resolved source: "Translate this from <src_en> to <tgt_en>:\n<src_en>: <text>\n<tgt_en>:"
 //   AUTO / absent / unresolvable source: "Translate into <tgt_en>:\n<text>\n<tgt_en>:"
 // The instruction language is always English (no Chinese branch — this form
-// exists for Gemma-style third-party models, not the Hy-MT2 SFT template).
+// exists for Gemma-style third-party models, not the built-in Hy-MT SFT template).
 std::string BuildCompletionPrompt(std::string_view source_text,
                                   std::string_view target_lang,
                                   std::string_view source_lang = {});
 
 // R6 Phase 4 (B2, architect plan §4.1 item 3): supported-pair policy for the
-// LOCAL Hy-MT2 engine, revived as a REAL capability gate by 261116_0003 P2
+// LOCAL built-in engine, revived as a REAL capability gate by 261116_0003 P2
 // (plan §4 "Routing", decision D7). The rule reads the SAME
 // LanguageInfo::engine_mask data the menus filter by (single source of
 // truth — no second hardcoded list):
-//   target in the Hy-MT2 official set AND (source AUTO OR source in the set).
+//   target in the built-in 102-target set AND (source AUTO OR source in the set).
 // This REVIVES the auto->cloud branch of PlanTranslationRouting
-// (src/engine.cpp): a pair the local model was never trained for (the 51
-// cloud-only rows — the 8 pre-existing LO/HU/SV/EL/RO/DA/FI/NO plus the 43
-// P3 tranche A+B rows) now routes to Google under
+// (src/engine.cpp): a pair the local model was never trained for (the five
+// cloud-only rows BS/TI/DZ/MAI/GOM after 261203_0001 U7a) routes to Google under
 // engine_type=auto, and under an explicit local pin it stays on-device
 // unless the user granted cloud consent. The F1 AUTO-source guard is kept
 // as a SOURCE-side relaxation only (261116_0003 P2 fix round 2, PR2-04):
-// Hy-MT2's built-in language ID decides for auto-detected text, so AUTO -> an
+// the model's built-in language ID decides for auto-detected text, so AUTO -> an
 // OFFICIAL target stays local, while AUTO -> a cloud-only target is still
 // unreliable (the target side is not the language ID's decision to make), and
 // the target check runs FIRST to match plan §4's formula.
@@ -1020,7 +1131,9 @@ std::string BuildCompletionPrompt(std::string_view source_text,
 // path; with the registry grown beyond the model's official set that
 // blanket-true made the routing branch dead code (research-report §8 item
 // 13), so the capability distinction returned. src/tgt accept any form
-// (code or name). Pure function: the whole pair matrix is unit-tested
+// (code or name). The served-model snapshot narrows the official set to
+// Hy-MT2's 38 rows while the legacy model is retained. Thread-safe, but not
+// pure in the served identity. The whole pair matrix is unit-tested
 // (TestR6P4LanguageRouting).
 bool LocalPairReliable(std::string_view src_code, std::string_view tgt_code);
 
@@ -1083,9 +1196,11 @@ struct AppConfig {
     std::string ui_language = "auto";
     std::string ui_theme = "fluent"; // "fluent" (Direction A), "editorial" (Direction B), "monolith" (Direction C)
     std::string engine_type = "auto";
-    std::string model_path = "models/Hy-MT2-1.8B-Q8_0.gguf";
+    // 261203_0001 U5: fresh defaults identify canonical MT3. Existing config
+    // values and the legacy path passthrough are not migrated or rewritten.
+    std::string model_path = "models/Hy-MT3-1.8B-Q8_0.gguf";
     // REQ-045 P4-5 (item 3a-2, design §A.3): the registry id of the user's
-    // third-party .gguf model ("" = the pinned Hy-MT2 default). Written ONLY by
+    // third-party .gguf model ("" = the resolved built-in Hy-MT default). Written ONLY by
     // the tray "사용자 선택(.gguf)…" registration pipeline (main.cpp) and read
     // by the engine host at ITS boot time (host_main.cpp g_user_model_id).
     // 261123_0001 (Bug A): the field now ALSO rides the I4 Snapshot
@@ -1259,6 +1374,35 @@ struct AppConfig {
     // default (false) still changes no request bytes.
     bool openai_send_temperature = false;
     float openai_temperature = 0.2f;
+
+    // ---- 261203_0001 SP-1: the Option 2 system-prompt scope states --------
+    // (grammar + helpers documented above the SystemPromptMode enum.)
+    //
+    // common_system_prompt: the TOP-LEVEL "system_prompt" +
+    //   "system_prompt_override" pair — the common default every chain falls
+    //   back to before its engine's built-in prompt.
+    // openai_prompt: the openai-GLOBAL pair, persisted INSIDE the "openai"
+    //   block (the http_consent_origin / temperature-pair file-boundary rule:
+    //   OpenAiConfig's shape is owned by src/openai_compatible_client.hpp,
+    //   so the block-affine extras live on AppConfig and ride the raw block).
+    // local_prompt / user_gguf_prompt: NEW top-level "local" / "user_gguf"
+    //   objects whose only members are the pair (assumption A2).
+    //
+    // WRITE RULE (the fix-E / I4 discipline): every runtime write goes through
+    // the locked verbs SetCommonSystemPrompt / SetOpenAiSystemPrompt /
+    // SetLocalSystemPrompt / SetUserGgufSystemPrompt below — the same mutex_
+    // ToJsonStringLocked()/SaveToFile() hold while they serialise these
+    // scopes. Each verb applies the 16 KiB code-point-boundary WRITE cap, so a
+    // verb-written value survives save/load unchanged. An over-cap or malformed
+    // LOAD is Invalid and SaveToFile refuses until explicitly repaired. Direct member assignment
+    // stays legal only before threads exist (startup seeding, unit tests) and
+    // in the FromJsonString load path (already under mutex_). Default file
+    // and request semantics are unchanged: every scope is Inherit+untouched
+    // by default, so the writer emits NOTHING new until a scope is edited.
+    SystemPromptScopeState common_system_prompt;
+    SystemPromptScopeState openai_prompt;
+    SystemPromptScopeState local_prompt;
+    SystemPromptScopeState user_gguf_prompt;
 
     // 261116_0003 P9c-1a: the optional "이 모델이 지원하는 언어" declaration for
     // the OpenAI-compatible endpoint - the CANONICAL set (registry codes,
@@ -1538,6 +1682,19 @@ struct AppConfig {
     bool GetOpenAiSendTemperature() const;
     float GetOpenAiTemperature() const;
 
+    // 261203_0001 SP-1: locked write of ONE system-prompt scope (member
+    // contract next to the members — the same mutex_ the serialiser holds
+    // while it emits these scopes, the fix-E discipline). Each verb applies
+    // the 16 KiB code-point-boundary write cap. Passing a default/Inherit
+    // state is the per-scope Reset: the fold clears and the keys disappear
+    // on the next save. Load-invalid scopes must be replaced explicitly.
+    // HasInvalidSystemPrompts mirrors the fail-closed save gate.
+    bool HasInvalidSystemPrompts() const;
+    void SetCommonSystemPrompt(SystemPromptScopeState state);
+    void SetOpenAiSystemPrompt(SystemPromptScopeState state);
+    void SetLocalSystemPrompt(SystemPromptScopeState state);
+    void SetUserGgufSystemPrompt(SystemPromptScopeState state);
+
     // V10F-R1 F-02: locked writes of the settings-hub-applied fields (the same
     // mutex_ the whole-config serialiser holds — the BUG-08 / fix-E class: the
     // hub's apply_extra and the hub diag writes run on the GUI thread while an
@@ -1635,10 +1792,13 @@ struct AppConfig {
     static std::filesystem::path GetLocalAppDataConfigPath();
 
     // Loads configuration from file. If file does not exist, saves defaults to disk.
-    // If JSON is invalid, retains existing defaults without throwing.
+    // If JSON is invalid, retains existing defaults without throwing. A malformed
+    // or over-cap system-prompt scope loads as Invalid and SaveToFile then refuses
+    // until that scope is explicitly repaired, preserving the source document.
     bool LoadFromFile(const std::filesystem::path& path = "");
 
     // Saves current configuration to JSON file. Thread-safe: serialized under mutex_.
+    // Returns false without touching the file while a loaded prompt scope is Invalid.
     bool SaveToFile(const std::filesystem::path& path = "") const;
 
     // Serializes config to a formatted JSON string. Thread-safe (takes mutex_).
@@ -1658,6 +1818,7 @@ private:
     mutable std::mutex mutex_;
     std::string ToJsonStringLocked() const;
     bool SaveToFileLocked(const std::filesystem::path& target_path) const;
+    bool HasInvalidSystemPromptsLocked() const;
 
     // 261116_0003 P9b-3: the forward-compat carrier state for callers that
     // ALREADY hold mutex_ (the public accessor takes it; the write verbs do).

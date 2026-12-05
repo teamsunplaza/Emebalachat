@@ -2,7 +2,7 @@
 """261116_0003 P4 (language-menu redesign) - generate src/language_alias.cpp.
 
 WHAT THIS EMITS
-    The CLDR-derived multi-locale alias matrix (89 UI locales x 89 registry
+    The CLDR-derived multi-locale alias matrix (89 UI locales x 107 registry
     targets + the AUTO pseudo-language), the hand-curated script-name table
     (plan D4), and the folded-text lookup table used by the search matcher
     (src/language_alias.hpp). The emitted file is static `const` data only: no
@@ -252,7 +252,7 @@ CONFIG_ROW_RE = re.compile(
 # kLocaleMappings row: { UiLocale::Korean, "ko", L"ko", nullptr, L"ko-KR", LANG_KOREAN, true },
 I18N_ROW_RE = re.compile(r'^\s*\{\s*UiLocale::([A-Za-z]+)\s*,\s*"([^"\\]+)"\s*,')
 
-EXPECTED_TARGET_COUNT = 89
+EXPECTED_TARGET_COUNT = 107
 EXPECTED_UI_LOCALE_COUNT = 89
 
 # config_code (i18n LocaleMapping.config_code) -> cldr-localenames directory id.
@@ -364,14 +364,18 @@ CLDR_LOCALE_FOR_CONFIG_CODE = {
     "gom": "gom",
 }
 
-# registry code -> CLDR language key.  Derived from LanguageInfo::bcp47 (the
-# CLDR key IS the bcp47 subtag for 86 of the 89 targets); every divergence is
-# enumerated here and re-verified by `verify_key_overrides` at run time.
+# registry code -> CLDR language key. Derived from LanguageInfo::bcp47; every
+# divergence is enumerated here and re-verified by `verify_key_overrides` at run time.
 CLDR_KEY_OVERRIDES = {
     # CLDR splits Chinese by SCRIPT, not by region: the bcp47 tags we feed to
     # DWrite ("zh-CN"/"zh-TW") are not CLDR keys, the script keys are.
     "ZH-CN": "zh-Hans",
     "ZH-TW": "zh-Hant",
+    # CLDR indexes language names by base language, not the script-variant
+    # registry rows. The verified macro keys supply exonyms; Script atoms keep
+    # Arabic Kazakh distinct from Cyrillic KK and Traditional Mongolian from MN.
+    "KK-ARAB": "kk",
+    "MN-MONG": "mn",
     # YUE's LanguageInfo::bcp47 is the DWrite tag "zh-HK" (the 261116_0002
     # locale-probe trap), which is not a CLDR language key; CLDR carries
     # Cantonese under "yue".
@@ -500,6 +504,36 @@ SCRIPT_ALIASES = {
     "SA": ["devanagari", "देवनागरी"],
     "MAI": ["devanagari", "देवनागरी"],
     "GOM": ["devanagari", "देवनागरी"],
+    # 261203_0001 U7a: MT3 rows. Script terms follow the registry script
+    # handoff; the two publisher-script variants keep their own distinct terms.
+    "NN": [],
+    "GD": [],
+    "LB": [],
+    "MT": [],
+    "YI": ["hebrew script", "hebrew alphabet", "כתב עברי"],
+    "TK": [],
+    "TT": ["cyrillic", "кириллица"],
+    "BA": ["cyrillic", "кириллица"],
+    "JV": [],
+    "SU": [],
+    "CEB": [],
+    "WAR": [],
+    "SO": [],
+    "MG": [],
+    "KU": [],
+    "CKB": ARABIC_SCRIPT_TERMS,
+    "KK-ARAB": ARABIC_SCRIPT_TERMS + ["arabic kazakh"],
+    "MN-MONG": ["mongolian script", "traditional mongolian script", "ᠮᠣᠩᠭᠣᠯ ᠪᠢᠴᠢᠭ"],
+}
+
+# Publisher spellings resolved by FindLanguageByCode (261203_0001 U7a).
+# Search must reach the same canonical row as the config lookup; these are
+# query aliases, not additional languages or CLDR locale ids.
+PUBLISHER_CODE_ALIASES = {
+    "ZH-TW": ["zh-TR"],
+    "NO": ["nb"],
+    "KK": ["kk-Cyrl"],
+    "MN": ["mn-Cyrl"],
 }
 
 # Extra English-tier spellings for the AUTO pseudo-language (the registry name
@@ -1176,6 +1210,8 @@ def render(repo_root, snapshot_dir):
         if (code != "AUTO" and bcp47 and
                 fold_text(bcp47, FOLD_TABLE) != fold_text(code, FOLD_TABLE)):
             add(bcp47, "code")
+        for publisher_code in PUBLISHER_CODE_ALIASES.get(code, []):
+            add(publisher_code, "code")
         add(name_native, "native")
         add(name_en, "english")
         for extra in EXTRA_ENGLISH.get(code, []):

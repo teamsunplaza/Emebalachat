@@ -316,8 +316,9 @@ void TestHubFunctional() {
         // Mechanical: the template emits exactly kHubItemCount AddItem calls
         // (67 = 65 page controls + the two footer buttons) and the page-control
         // table carries no duplicate id (the 4840-collision class).
-        TEST_CHECK(CountOccurrences(hub_cpp, "tb.AddItem(") ==
-                       static_cast<int>(sh::kHubItemCount),
+        const int hub_additems = CountOccurrences(
+            hub_cpp.substr(0, hub_cpp.find("void SetHubActions")), "tb.AddItem(");
+        TEST_CHECK(hub_additems == static_cast<int>(sh::kHubItemCount),
                    "261128 hub: the template emits exactly kHubItemCount rows");
     }
     {

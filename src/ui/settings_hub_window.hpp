@@ -74,6 +74,7 @@
 // save plan headlessly (zero windows, the p9b3 / p2_c split).
 // ---------------------------------------------------------------------------
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -253,6 +254,10 @@ enum : WORD {
     kIdPageHostEngines,   // 4879
     kIdPageHostLanguages, // 4880
     kIdPageHostAdvanced,  // 4881
+
+    // 261203_0001 SP-3a: appended entry, no landed id or host moves.
+    kIdSystemPromptEditor,
+    kIdSystemPromptStatus,
 };
 
 // DLU geometry. The strip is a header band only (y 6..30): the page controls
@@ -269,7 +274,7 @@ inline constexpr RECT kHubTabStripDlu{8, 6, 412, 30};
 // hub-interaction: General gained the four hotkey inline-message rows + the
 // cheat-sheet button MOVED up from Advanced (28), Advanced gained the reset
 // scope label (+1): 65 -> 70 page controls, 67 -> 72 template items.
-inline constexpr WORD kHubItemCount = 72;
+inline constexpr WORD kHubItemCount = 74;
 
 // Every page control, in creation order. The ShowPage loop walks THIS table, so
 // a control added to the template but forgotten here stays hidden (and the
@@ -305,6 +310,7 @@ inline constexpr WORD kHubPageControlIds[] = {
     kIdPresetCustom, kIdTemperatureLabel, kIdTemperature, kIdTopPLabel, kIdTopP,
     kIdTopKLabel, kIdTopK, kIdRepPenaltyLabel, kIdRepPenalty, kIdSamplingStatus,
     kIdOpenConfigFolder, kIdCheckUpdates, kIdResetScopeLabel, kIdResetDefaults,
+    kIdSystemPromptEditor, kIdSystemPromptStatus,
 };
 inline constexpr std::size_t kHubPageControlCount =
     sizeof(kHubPageControlIds) / sizeof(kHubPageControlIds[0]);
@@ -330,6 +336,7 @@ constexpr int HubControlTab(WORD id) {
            : (id >= kIdTypingPairLabel && id <= kIdUserLangManage) ? 2
            : (id >= kIdDiagLogEnabled && id <= kIdSamplingStatus) ? 3
            : id == kIdResetScopeLabel                            ? 3
+           : (id == kIdSystemPromptEditor || id == kIdSystemPromptStatus) ? 3
                                                                  : -1;
 }
 
@@ -1242,6 +1249,33 @@ constexpr int HubFitWidthFor(int caption_cx, int text_pad, int min_w,
     return w;
 }
 
+// 261203_0001 fix round 4 (R4-01): the danger zone's own chrome footprint
+// ABOVE its button. DrawCaptureAndDangerChrome inflates the button rect by
+// kHubDangerFrameInflate for the red frame and drops the separator line
+// kHubDangerSeparatorDrop rows above that frame's top edge, so the decoration
+// reaches (inflate + drop) px over the button. These two numbers are the ONE
+// authority the painter and the measured layout share.
+inline constexpr int kHubDangerFrameInflate = 2;
+inline constexpr int kHubDangerSeparatorDrop = 3;
+
+// The air the flow must leave between the scope sentence's rect and the danger
+// button so the separator row lands BELOW the sentence instead of inside it.
+//
+// The defect this exists for: the Advanced flow reserved only `m.gap` (4 DIP)
+// under the 2-line scope label, while the separator rides 5 px above the
+// button. The label is a STATIC above the page host in z-order and its
+// WM_CTLCOLORSTATIC brush is opaque, so at every full repaint it filled that
+// last row with surface_card and erased the hairline (measured: 337 separator
+// px in the parent-only capture, 2 in the full composite - the two left of the
+// label's rect). The clearance is 1 px more than the decoration's own reach, so
+// the line has a row of its own on every theme and DPI; a caller that already
+// spaced the row wider keeps its own value.
+constexpr int HubDangerZoneClearancePx(int flow_gap) {
+    constexpr int kChromeAbove = kHubDangerFrameInflate + kHubDangerSeparatorDrop;
+    const int need = kChromeAbove + 1;
+    return flow_gap > need ? flow_gap : need;
+}
+
 // 261129_0200 fix-r2 (review R2-1): the Languages page's pair-summary row -
 // label | value | change button, left to right on one vertical center. The
 // value cell is the label-right -> button-left span the design specifies; the
@@ -1524,6 +1558,63 @@ void SetHubActions(HubActions actions);
 // global and must not outlive the next SetHubActions.
 const HubActions& GetHubActions();
 
+// ---- 261203_0001 SP-3a: system-prompt editor -------------------------------
+
+inline constexpr std::size_t kSystemPromptUiCharCap = 4000;
+
+enum class SystemPromptScope : int {
+    kCommon = 0,
+    kOpenAi = 1,
+    kLocal = 2,
+    kUserGguf = 3,
+    kCount = 4,
+};
+
+struct SystemPromptEditorDraft {
+    std::array<SystemPromptScopeState, static_cast<std::size_t>(SystemPromptScope::kCount)> scope;
+};
+
+SystemPromptEditorDraft MakeSystemPromptEditorDraft(const AppConfig& config);
+std::wstring SystemPromptScopeLabel(SystemPromptScope scope);
+StringId SystemPromptScopeCaptionId(SystemPromptScope scope);
+SystemPromptScopeState NormalizeSystemPromptUiState(const SystemPromptScopeState& input);
+// Invalid and future unknown modes are not radio indexes. The mode is preserved
+// so read-back cannot silently turn it into Inherit, while its raw text is never
+// exposed as an editable or effective prompt.
+SystemPromptScopeState SystemPromptStateFromText(std::string_view text,
+                                                std::size_t utf16_length,
+                                                SystemPromptMode mode);
+// 261203_0001 SP-3a designer F1 (sp-ui-r1): the READ-BACK builder used by the
+// hub editor's typing/radio path. It never folds: the explicit mode the user
+// chose is preserved verbatim (Custom on an empty scope stays Custom and
+// editable; an over-cap payload stays visible for the apply gate to refuse).
+// The SystemPromptStateFromText choke (Custom+"" -> Empty, over-cap -> Inherit)
+// runs ONLY at the explicit apply (PromptApply / SP-3b SpEditorClose), so both
+// surfaces still commit identical states.
+SystemPromptScopeState SystemPromptStateFromUiText(std::string_view text,
+                                                   SystemPromptMode mode);
+// 261203_0001 SP-3a designer F2 (sp-ui-r1): the ONE 4000-cap metric - UTF-16
+// code units (EM_SETLIMITTEXT / counter parity), never UTF-8 bytes. A full
+// Korean prompt at the cap applies; only true over-cap is refused.
+std::size_t SystemPromptUtf16Units(std::string_view utf8);
+bool SystemPromptStatesEqual(const SystemPromptScopeState& a,
+                             const SystemPromptScopeState& b);
+bool SystemPromptDraftsEqual(const SystemPromptEditorDraft& a,
+                             const SystemPromptEditorDraft& b);
+void ApplySystemPromptDraft(AppConfig& config, const SystemPromptEditorDraft& draft);
+std::wstring SystemPromptEffectiveSummary(const AppConfig& config,
+                                          const SystemPromptEditorDraft& draft,
+                                          SystemPromptScope scope);
+std::wstring SystemPromptLoadTruncationText(const AppConfig& config,
+                                            const SystemPromptEditorDraft& draft);
+SystemPromptScopeState GetSystemPromptScope(const AppConfig& config,
+                                            SystemPromptScope scope);
+
+struct SystemPromptEditorActions {
+    std::function<bool(AppConfig&)> save_config;
+    std::function<void(const SystemPromptEditorDraft&)> after_apply;
+};
+
 // ---- SECTION B: the window ----------------------------------------------
 
 // Production item-set emission, split out of OpenSettingsHub so the unit suite
@@ -1559,5 +1650,43 @@ bool TrySettingsHubIsDialogMessage(MSG& msg);
 HWND CreateSettingsHubForTest(AppConfig& config,
                               const HubRuntimeState& runtime = HubRuntimeState{},
                               HWND parent = nullptr);
+
+enum : WORD {
+    kIdPromptScope = 5000,
+    kIdPromptScopeLabel,
+    kIdPromptModeLabel,
+    kIdPromptInherit,
+    kIdPromptCustom,
+    kIdPromptEmpty,
+    kIdPromptBuiltin,
+    kIdPromptTextLabel,
+    kIdPromptEdit,
+    kIdPromptCounter,
+    kIdPromptHint,
+    kIdPromptWarning,
+    kIdPromptEffective,
+    kIdPromptReset,
+    kIdPromptStatus,
+    kIdPromptApply,
+    kIdPromptCancel,
+    kIdPromptTemplateItemCount = 17,
+};
+inline constexpr short kPromptDialogWidthDlu = 440;
+inline constexpr short kPromptDialogHeightDlu = 330;
+
+void BuildSystemPromptEditorTemplate(TemplateBuilder& tb);
+
+// Message-only modeless editor used by tests: hidden immediately, no owner
+// activation, no ShowWindow/SetForegroundWindow call in the creation seam.
+HWND CreateSystemPromptEditorForTest(
+    AppConfig& config, const SystemPromptEditorActions& actions = {},
+    SystemPromptScope initial_scope = SystemPromptScope::kCommon,
+    HWND parent = nullptr);
+void ShowSystemPromptEditor(
+    AppConfig& config, const SystemPromptEditorActions& actions = {},
+    SystemPromptScope initial_scope = SystemPromptScope::kCommon,
+    HWND parent = nullptr);
+bool TrySystemPromptEditorIsDialogMessage(MSG& msg);
+void CloseSystemPromptEditorForTest();
 
 } // namespace emebalachat

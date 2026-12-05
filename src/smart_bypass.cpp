@@ -141,6 +141,31 @@ inline bool IsEthiopicCodePoint(uint32_t cp) {
     return (cp >= 0x1200 && cp <= 0x137F);
 }
 
+// 261203_0001 U2d (MT3 phase D): Traditional Mongolian (mn-Mong). The U2a
+// registry append landed the MN-MONG row with a Mongolian script class and a
+// mask bit but NO text predicate anywhere, so the wrong-script gate failed
+// CLOSED for it: a correct Traditional-Mongolian answer carried no detectable
+// target bit and could be rejected as "wrong script", and Mongolian-script
+// INPUT was not even linguistic content (HasLinguisticContent answered false,
+// so ShouldTranslate refused it before any engine call).
+//
+// LETTERS AND MARKS ONLY, the IsArabicCodePoint contract (V10F): the block's
+// punctuation U+1800-U+180A, its Cf vowel separator U+180E and its digits
+// U+1810-U+1819 are EXCLUDED, so a date plus one Mongolian word is not read as
+// pure Mongolian-script text on the strength of its own digits and full stop.
+// The four Mongolian Free Variation Selectors (U+180B-U+180D, U+180F) are
+// combining marks that only ever follow a Mongolian letter, so they stay
+// inside the predicate - the same treatment IsArabicCodePoint gives the
+// harakat. The ceiling is U+18AA, the last ASSIGNED letter/mark of the
+// Mongolian block (U+1800-U+18AF): U+18B0-U+18F5 belongs to Unified Canadian
+// Aboriginal Syllabics Extended and must never count as Mongolian.
+inline bool IsMongolianCodePoint(uint32_t cp) {
+    if (cp >= 0x180B && cp <= 0x180D) return true; // FVS 1-3 (Mn)
+    if (cp == 0x180F) return true;                 // FVS 4 (Mn; U+180E is Cf, excluded)
+    if (cp >= 0x1820 && cp <= 0x18AA) return true; // letters (Lo/Lm 1843) + marks (Mn 1885/1886, 18A9)
+    return false;
+}
+
 // F1 (session 260908_0003, verify 220010 root cause R1): VIETNAMESE-SPECIFIC
 // codepoints only. The previous implementation also accepted the shared
 // Latin-1 accented letters (0x00E0-0x00FD / 0x00C0-0x00DD: a-grave through
@@ -415,7 +440,14 @@ inline bool IsLinguisticCodePoint(uint32_t cp) {
         IsArmenianCodePoint(cp) || IsGeorgianCodePoint(cp) ||
         IsSinhalaCodePoint(cp) || IsMalayalamCodePoint(cp) ||
         IsKannadaCodePoint(cp) || IsGurmukhiCodePoint(cp) ||
-        IsOdiaCodePoint(cp) || IsEthiopicCodePoint(cp)) {
+        IsOdiaCodePoint(cp) || IsEthiopicCodePoint(cp) ||
+        // 261203_0001 U2d (MT3 phase D, same CR-02 pattern): Traditional
+        // Mongolian joins the explicit list now that MN-MONG is a registry
+        // row. Without it, Mongolian-script input is not linguistic content at
+        // all (the GetStringTypeW fallback below is locale-dependent and the
+        // chat runs under the "C" locale), so HasLinguisticContent answered
+        // false and ShouldTranslate dropped the whole selection silently.
+        IsMongolianCodePoint(cp)) {
         return true;
     }
 
@@ -627,6 +659,14 @@ bool ContainsOdia(std::wstring_view text) {
 
 bool ContainsEthiopic(std::wstring_view text) {
     return ContainsCodePointMatching(text, IsEthiopicCodePoint);
+}
+
+// 261203_0001 U2d (MT3 phase D): the 1 new predicate for the U2a-appended
+// MN-MONG row. Declared in smart_bypass.hpp; engine_core's TextScriptClasses
+// calls it through the shared support library and win32_input.hpp's
+// ScriptMaskOfText mirrors it (the ws2 parity pin compares both sides).
+bool ContainsMongolian(std::wstring_view text) {
+    return ContainsCodePointMatching(text, IsMongolianCodePoint);
 }
 
 bool HasLinguisticContent(std::wstring_view text) {
@@ -1114,6 +1154,14 @@ enum class ScriptFamily {
     Gurmukhi,
     Odia,
     Ethiopic,
+    // 261203_0001 U2d (MT3 phase D): Traditional Mongolian leaves Other. It is
+    // placed immediately BEFORE Latin so the registration order still reads
+    // "every named script, then Latin, then Other" - the shape the priority
+    // chain below uses. This shifts the file-local ordinals of Latin/Other/
+    // Count by one; that is safe because this enum is never serialized and its
+    // only external appearance is the %d in DetectLanguage's DIAG_F line, but
+    // the shift is stated here rather than silently assumed.
+    Mongolian,
     Latin,
     Other,      // other alphabetic code points outside the registered scripts
     Count
@@ -1154,6 +1202,8 @@ ScriptFamily ScriptFamilyOfCodePoint(uint32_t cp) {
     if (IsGurmukhiCodePoint(cp)) return ScriptFamily::Gurmukhi;
     if (IsOdiaCodePoint(cp)) return ScriptFamily::Odia;
     if (IsEthiopicCodePoint(cp)) return ScriptFamily::Ethiopic;
+    // 261203_0001 U2d (MT3 phase D): Traditional Mongolian leaves Other.
+    if (IsMongolianCodePoint(cp)) return ScriptFamily::Mongolian;
     if (IsLatinCodePoint(cp)) return ScriptFamily::Latin;
     return ScriptFamily::Other;
 }
@@ -1307,6 +1357,13 @@ std::string LabelForScriptFamily(ScriptFamily family, std::wstring_view text) {
         case ScriptFamily::Gurmukhi: return "Punjabi";
         case ScriptFamily::Odia: return "Odia";
         case ScriptFamily::Ethiopic: return "Amharic";
+        // 261203_0001 U2d (MT3 phase D): Traditional Mongolian's registry
+        // name_en. Using the exact name_en (not a short "Mongolian") matters:
+        // ShouldTranslate's step-5/step-7 already-target comparison is a direct
+        // string compare against target_info->name_en, and this label must also
+        // resolve back through NormalizeLanguageCode to the MN-MONG row ("MN"
+        // is the Cyrillic row and must never be reached from Mongolian text).
+        case ScriptFamily::Mongolian: return "Mongolian (Traditional)";
         case ScriptFamily::Latin:
             // Vietnamese shares the Latin script and is confirmed by its
             // VI-exclusive code points (RC-6 rule, unchanged); every other
@@ -1376,6 +1433,13 @@ std::string DetectLanguageByScriptPriority(std::wstring_view trimmed) {
     if (ContainsGurmukhi(trimmed)) return "Punjabi";
     if (ContainsOdia(trimmed)) return "Odia";
     if (ContainsEthiopic(trimmed)) return "Amharic";
+
+    // 261203_0001 U2d (MT3 phase D, CR-02 pattern): Traditional Mongolian joins
+    // the explicit chain after Ethiopic and before the Latin family. Without
+    // this branch Mongolian-script text fell through to "Unknown", so the
+    // already-target bypass never fired and the engine prompt carried no source
+    // token for a script the model CAN identify.
+    if (ContainsMongolian(trimmed)) return "Mongolian (Traditional)";
 
     // F1 (session 260908_0003, verify 220010 root cause R2): Latin is a SCRIPT
     // family, not a language. The old unconditional `return "English"` here
@@ -1564,6 +1628,24 @@ bool MatchesTargetScriptCodePoint(uint32_t cp, std::string_view target_code) {
     if (code == "BE" || code == "KY" || code == "TG" || code == "BG" || code == "MK")
         return IsCyrillicCodePoint(cp);
     if (code == "SR" || code == "UZ") return IsCyrillicCodePoint(cp) || IsLatinCodePoint(cp);
+    // 261203_0001 U2d (MT3 phase D): the 18 U2a-appended rows. Before these
+    // branches every one of them fell through to the Latin catch-all below,
+    // which made the already-target gate answer WRONG in both directions: the
+    // six non-Latin rows (YI/TT/BA/CKB/KK-ARAB/MN-MONG) never accepted their
+    // own native script, and every row accepted Latin letters as "target
+    // script" (the WS2 third-copy grid measured exactly that: 6 positive
+    // offenders + 306 over-claim pairs). The 12 Latin rows keep riding the
+    // catch-all deliberately - that IS their script - but they are listed here
+    // in registry order so a future edit cannot re-point one of them at
+    // another family through the catch-all.
+    if (code == "NN" || code == "GD" || code == "LB" || code == "MT" ||
+        code == "TK" || code == "JV" || code == "SU" || code == "CEB" ||
+        code == "WAR" || code == "SO" || code == "MG" || code == "KU")
+        return IsLatinCodePoint(cp);
+    if (code == "YI") return IsHebrewScriptCodePoint(cp);
+    if (code == "TT" || code == "BA") return IsCyrillicCodePoint(cp);
+    if (code == "CKB" || code == "KK-ARAB") return IsArabicCodePoint(cp);
+    if (code == "MN-MONG") return IsMongolianCodePoint(cp);
     return IsLatinCodePoint(cp); // the Latin-script family targets
 }
 

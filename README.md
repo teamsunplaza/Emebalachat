@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/teamsunplaza/Emebalachat/releases"><img src="https://img.shields.io/badge/Release-v0.10.11-blue.svg?style=flat-square" alt="Release" /></a>
+  <a href="https://github.com/teamsunplaza/Emebalachat/releases"><img src="https://img.shields.io/badge/Release-v0.10.12-blue.svg?style=flat-square" alt="Release" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-green.svg?style=flat-square" alt="License: MIT" /></a>
   <a href="https://microsoft.com/windows"><img src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20x64-0078D6.svg?style=flat-square&logo=windows" alt="Platform" /></a>
   <a href="https://teamsunplaza.gumroad.com/l/emebala"><img src="https://img.shields.io/badge/Sponsor-Gumroad-FF90A0.svg?style=flat-square&logo=gumroad&logoColor=white" alt="Sponsor" /></a>
@@ -42,7 +42,7 @@ Type naturally in your native language, press <kbd>Enter</kbd>, and the text you
 | Step | What happens |
 |:-----|:-------------|
 | **Type** | Type naturally in your native language (Discord, Slack, in-game chat, browser, anywhere; editor/IDE windows are deliberately excluded from the Enter pipeline). |
-| **Translate** | Offline local AI (**Hy-MT2-1.8B** via llama.cpp) or a cloud engine (Google Translate with no API key, or any OpenAI-compatible API you configure yourself). |
+| **Translate** | Offline local AI (**Tencent Hy-MT3-1.8B** via llama.cpp, with a consent-gated legacy Hy-MT2 fallback) or a cloud engine (Google Translate with no API key, or any OpenAI-compatible API you configure yourself). |
 | **Replace** | Your original keystrokes are automatically erased and replaced with the translated text, right where your cursor is. In **Auto-Send** mode (or in chat apps where <kbd>Enter</kbd> sends), the translated text is sent too. |
 
 ## What it is — and what it is not
@@ -53,7 +53,7 @@ Traditional desktop translation utilities suffer from clunky Electron wrappers, 
 
 - **Instantaneous Native Performance** — Built in pure C++20 with MSVC static runtime (`/MT`), linking directly against Win32, Direct2D, DirectWrite, and WinHTTP.
 - **Multi-Engine Flexibility**:
-  - **Local AI Engine**: Powered by [llama.cpp](https://github.com/ggerganov/llama.cpp) tag `v1.0.0` (build `b12359`) loading Tencent's **Hy-MT2-1.8B** (Q8_0 quantized model, ~1.9 GB). GPU offload (`n_gpu_layers = 99`, CUDA sm_75+), with automatic CPU-only fallback when CUDA hardware or drivers are absent. Local translations are served by a shared background engine system installed per-user under `%LOCALAPPDATA%\Emebala\Common\engine\`: an orchestrator process, `Emebala.Engine.exe`, keeps a single GPU-resident copy of the model that every installed Emebala app reuses and delegates each translation job to a dedicated translation worker process.
+  - **Local AI Engine**: Powered by [llama.cpp](https://github.com/ggerganov/llama.cpp) tag `v1.0.0` (build `b12359`) loading Tencent's **Hy-MT3-1.8B** (Q8_0 quantized model, ~1.9 GB, Apache-2.0). GPU offload (`n_gpu_layers = 99`, CUDA sm_75+), with automatic CPU-only fallback when CUDA hardware or drivers are absent. Local translations are served by a shared background engine system installed per-user under `%LOCALAPPDATA%\Emebala\Common\engine\`: an orchestrator process, `Emebala.Engine.exe`, keeps a single GPU-resident copy of the model that every installed Emebala app reuses and delegates each translation job to a dedicated translation worker process.
   - **Cloud Engines**: a built-in, high-speed asynchronous WinHTTP Google Translate client that requires **zero API keys and zero external runtime DLLs** (consent-gated and structurally disclosed before first serve), and an OpenAI-compatible client that talks only to the endpoint you configure (see [Privacy & Data Handling](#privacy--data-handling-technical)).
 - **Invisible In-Place Translation** — Type naturally in your native language, press <kbd>Enter</kbd>, and watch the text instantly transform—working in any chat, form, or document field. By default the translated text only **replaces** what you typed; toggling Auto-Send (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Enter</kbd>) makes the app also **send** it for you.
 - **Hardware-Accelerated Minimalist UI** — Non-intrusive floating pill badge rendered via hardware Direct2D displaying real-time translation state and language pairs.
@@ -62,11 +62,11 @@ Traditional desktop translation utilities suffer from clunky Electron wrappers, 
 
 ## Download (Windows 10 / 11 x64)
 
-Download **`Emebalachat_Setup_0.10.11.exe`** from [**Releases**](https://github.com/teamsunplaza/Emebalachat/releases) and run it. The installer offers:
+Download **`Emebalachat_Setup_0.10.12.exe`** from [**Releases**](https://github.com/teamsunplaza/Emebalachat/releases) and run it. The installer offers:
 
 - Automatic installation to `%ProgramFiles%\Emebalachat`
 - Optional auto-start with Windows login
-- Automatic download of the `Hy-MT2-1.8B-Q8_0.gguf` model from Hugging Face into the shared per-user store `%LOCALAPPDATA%\Emebala\Common\models\`, verified against the SHA-256 hash pinned in `EXPECTED_MODEL_SHA256` (a pre-existing model file that fails verification triggers an explicit delete-and-redownload / keep decision). When upgrading from 0.10.0 or earlier, the legacy per-app copy in the install folder (`{app}\models\`) is removed — it is not migrated — and is re-downloaded only if the shared store does not already hold the pinned model
+- Automatic download of the `Hy-MT3-1.8B-Q8_0.gguf` model from a revision-pinned Hugging Face URL into the shared per-user store `%LOCALAPPDATA%\Emebala\Common\models\`, verified against the SHA-256 hash pinned in `EXPECTED_MODEL_SHA256`. When a legacy Hy-MT2 model is present and no valid Hy-MT3 exists, setup asks before migration. Accept switches to Hy-MT3; decline or any download/verification failure keeps Hy-MT2 usable and untouched. Silent installs keep the existing model unless `/MT3REPLACE=1` is passed. The old model file is never silently deleted. A pre-existing model file that fails verification triggers an explicit delete-and-redownload / keep decision. When upgrading from 0.10.0 or earlier, the legacy per-app copy in the install folder (`{app}\models\`) is removed, it is not migrated, and is re-downloaded only if the shared store does not already hold the pinned model
 - **Silent installation of the shared inference host** `Emebala.Engine.exe` and translation worker into `%LOCALAPPDATA%\Emebala\Common\engine\` — no separate engine install step. Missing or stale owned components are repaired. When an existing engine differs and the install is interactive, setup asks **Replace** (default, recommended) or **Keep**; a newer installed engine is always kept, and `/SILENT` runs use those same defaults without showing the page. Shared files are removed on uninstall only when no other Emebala app remains installed, no Emebala process is running, and you explicitly confirm the deletion (No/preserve is the default; silent uninstalls always keep them)
 - A generated `config.json` in the install folder; when the model download is skipped or declined, it starts with `engine_type: "google"` — cloud mode. This is safe by construction: the app's blocking first-run privacy notice discloses the Google transmission and no translation is served until you acknowledge it (see [Privacy & Data Handling](#privacy--data-handling-technical) §4).
 - Bundling of this `README.md` into the install folder (`{app}\README.md`), so the first-run notice's "re-read this in the README file" guidance is actionable on a clean machine
@@ -89,7 +89,10 @@ If it enhances your daily workflow: [**Sponsor on Gumroad**](https://teamsunplaz
 
 - **Local AI Engine**:
   - Local inference runs in the shared engine's llama.cpp worker (tag `v1.0.0`, build `b12359`); the Chat executable itself links no llama.cpp code.
-  - Employs **Tencent Hy-MT2-1.8B** (Q8_0 quantization, ~1.9 GB) across the 38 target languages listed below (its official set; the cloud engines offer more).
+  - Employs **Tencent Hy-MT3-1.8B** (Q8_0 quantization, ~1.9 GB) across the publisher's 102 target languages listed below. A retained legacy Hy-MT2 model keeps its original 38-target set. These are capability counts, not uniform per-pair translation-quality guarantees.
+  - The bundled model is `Hy-MT3-1.8B-Q8_0.gguf`, 1,908,528,448 bytes, verified against publisher SHA-256 `03e246991a57d31fe01ac203331e032eabd327ffd0098e570411b811f6119af8` and downloaded from a revision-pinned URL. Hy-MT2 remains supported as a legacy identity with publisher SHA-256 `5c3fe0b1408a5ceb0143184ef247b11b579c525f4b02b060e6c851bb76fef1a4` and as a valid `hymt2-official` prompt alias.
+  - On upgrade, migration is offered only when the legacy Hy-MT2 model is present and no valid Hy-MT3 exists. Accept downloads, verifies, and switches the bundled slot; decline or download failure keeps Hy-MT2 usable. The legacy file is never silently deleted. Silent installs keep the existing model unless `/MT3REPLACE=1` is passed. The app's model-download dialog offers the same consent-gated migration.
+  - The Apache-2.0 model license and Tencent attribution ship beside the model as `LICENSE_Hy-MT3.txt` and in `{app}\licenses`. The Chat application itself remains MIT-licensed. Advanced GGUF variants are not activated by this migration.
   - GPU offload via CUDA (`n_gpu_layers = 99`, Compute Capability 7.5+ / Turing and newer), automatically falling back to a CPU-only model load when CUDA hardware or drivers are absent.
   - Model file integrity is verified with a SHA-256 hash (cached in a `<model>.sha256ok` marker keyed on size, mtime and a content sample of three fixed 1 MiB windows, so a same-size model swap triggers a full re-hash) before the model is handed to llama.cpp.
   - **On-demand model download (0.10.2+)**: if the model was skipped at setup, choosing the built-in engine offers a consent + progress download from Hugging Face — SHA-256 verified against the pinned hash and atomically installed into the shared store, in all 89 interface languages.
@@ -144,81 +147,90 @@ Avoids wasting compute or generating corrupted translations on non-translatable 
 
 ### 6. Supported Languages (per engine)
 
-The language registry holds **89 translation targets plus Auto Detect**, and each engine offers its own view of it. A language appears in a menu only when the active engine can translate it:
+The language registry holds **107 translation targets plus Auto Detect** in 108 rows, and each engine offers its own view of it. A language appears in a menu only when the active engine can translate it:
 
 | Engine | Targets offered | Menus show | Why the difference |
 |:-------|:----------------|:-----------|:-------------------|
-| **Built-in local model** (Hy-MT2-1.8B) | **38** | 38 targets + Auto Detect | The model's official language set. |
-| **Google Translate** (built-in cloud) | **88** | 88 targets + Auto Detect | Google's published language table has no Tibetan (`BO`), the one registry target it does not offer. |
-| **OpenAI-compatible / your own `.gguf`** | **89** | 89 targets + Auto Detect | Free-form prompt engines: every registered target is offered, or the declared subset when the optional settings declaration is active (see [My languages](#my-languages-user-defined-0108)). |
+| **Built-in local model** (Hy-MT3-1.8B, or legacy Hy-MT2 after a declined migration) | **102 or 38** | Hy-MT3: 102 targets + Auto Detect; retained Hy-MT2: 38 targets + Auto Detect | Hy-MT3's official capability set. Bosnian (`BS`), Tigrinya (`TI`), Dzongkha (`DZ`), Maithili (`MAI`), and Goan Konkani (`GOM`) are cloud-only rows the local model does not serve. A retained Hy-MT2 model keeps its original 38-target capability set. |
+| **Google Translate** (built-in cloud) | **102** | 102 targets + Auto Detect | Google has no exact entry for Norwegian Nynorsk (`NN`), Waray (`WAR`), Kazakh Arabic (`KK-ARAB`), or Mongolian Traditional (`MN-MONG`), and carries no capability bit for Tibetan (`BO`). |
+| **OpenAI-compatible / your own `.gguf`** | **107** | 107 targets + Auto Detect | Free-form prompt engines: every registered target is offered, or the declared subset when the optional settings declaration is active (see [My languages](#my-languages-user-defined-0108)). |
 
-With the `auto` engine the menus show the **Google** list (88), because auto may serve a pair from either engine; the picker's engine chip always names the list you are looking at.
+With the `auto` engine the menus show the **Google** list (102), because auto may serve a pair from either engine; the picker's engine chip always names the list you are looking at. Kazakh (`KK`) and Mongolian (`MN`) remain the Cyrillic rows; `KK-ARAB` and `MN-MONG` are separate script-variant rows. Yiddish (`YI`), Central Kurdish (`CKB`), and Kazakh Arabic (`KK-ARAB`) are right-to-left. `WAR` has no exact Google entry and therefore carries no Google capability bit.
 
 Every language menu (typing and drag source/target in the tray and badge menu, plus both tooltip dropdowns) starts with a **Search…** (검색…) row and lists the active engine's languages:
 
 - **Search** — the picker matches the language code, the native name, the English name, the name in each of the other interface languages that publish a CLDR name list (86 exonym columns from the generated 89-locale alias matrix; English and ht/gom contribute none), and script aliases (`한글`, `漢字`, `kana`, `Cyrillic`, …). Matching folds case and diacritics, so `KO`, `korean`, `Koreanisch`, `한국어` and `한글` all rank Korean first, and `tieng viet` finds Vietnamese.
-- **Engine chip** — the picker header names the engine whose list is on screen and how many languages it holds (for example `Google · 88 languages` for a target list; a source list counts Auto Detect too, so it shows one more), and the number is the list size, not the number of search hits, so typing never makes the engine look poorer than it is. Under the `auto` engine the chip instead carries a dedicated label, `Auto - local for supported languages, cloud for the rest`, with no count: the list on screen is the cloud one, and the label names both legs instead of implying everything is local.
+- **Engine chip** — the picker header names the engine whose list is on screen and how many languages it holds (for example `Google · 102 languages` for a target list; a source list counts Auto Detect too, so it shows one more), and the number is the list size, not the number of search hits, so typing never makes the engine look poorer than it is. Under the `auto` engine the chip instead carries a dedicated label, `Auto - local for supported languages, cloud for the rest`, with no count: the list on screen is the cloud one, and the label names both legs instead of implying everything is local.
 - **Ghost row** — a language you pinned stays pinned when you switch engines: if the new engine does not offer it, the menu keeps the row at the top, greyed and checked, and your value is preserved and still sent to the engine as-is instead of being silently reset.
 - **`auto` routing** — under the `auto` engine, a pair outside the local model's set is sent to the cloud engine (choosing `auto` is the consent). Pinning `local` keeps that pair on-device and shows the degradation notice instead.
 
 <details>
-<summary><strong>Show the 38 built-in local model languages</strong></summary>
+<summary><strong>Show the 102 built-in local model languages</strong></summary>
 
 | Code | English Name | Native Name | Code | English Name | Native Name |
 |:----:|:-------------|:------------|:----:|:-------------|:------------|
-| `EN` | English | English | `BN` | Bengali | বাংলা |
-| `KO` | Korean | 한국어 | `TR` | Turkish | Türkçe |
-| `VI` | Vietnamese | Tiếng Việt | `PL` | Polish | Polski |
-| `ZH-CN` | Chinese Simplified | 简体中文 | `NL` | Dutch | Nederlands |
-| `ZH-TW` | Chinese Traditional | 繁體中文 | `UK` | Ukrainian | Українська |
-| `JA` | Japanese | 日本語 | `FA` | Persian | فارسی |
-| `ES` | Spanish | Español | `UR` | Urdu | اردو |
-| `FR` | French | Français | `HE` | Hebrew | עברית |
-| `DE` | German | Deutsch | `CS` | Czech | Čeština |
-| `RU` | Russian | Русский | `MY` | Burmese | မြန်မာစာ |
-| `TH` | Thai | ไทย | `GU` | Gujarati | ગુજરાતી |
-| `AR` | Arabic | العربية | `TE` | Telugu | తెలుగు |
-| `PT` | Portuguese | Português | `MR` | Marathi | मराठी |
-| `IT` | Italian | Italiano | `TA` | Tamil | தமிழ் |
-| `ID` | Indonesian | Bahasa Indonesia | `BO` | Tibetan | བོད་ཡིག |
-| `MS` | Malay | Bahasa Melayu | `KK` | Kazakh | Қазақ тілі |
-| `FIL` | Filipino | Filipino | `MN` | Mongolian | Монгол |
-| `KM` | Khmer | ភាសាខ្មែរ | `UG` | Uyghur | ئۇيغۇرچە |
-| `HI` | Hindi | हिन्दी | `YUE` | Cantonese | 廣東話 |
+| `EN` | English | English | `KO` | Korean | 한국어 |
+| `VI` | Vietnamese | Tiếng Việt | `ZH-CN` | Chinese Simplified | 简体中文 |
+| `ZH-TW` | Chinese Traditional | 繁體中文 | `JA` | Japanese | 日本語 |
+| `ES` | Spanish | Español | `FR` | French | Français |
+| `DE` | German | Deutsch | `RU` | Russian | Русский |
+| `TH` | Thai | ไทย | `AR` | Arabic | العربية |
+| `PT` | Portuguese | Português | `IT` | Italian | Italiano |
+| `ID` | Indonesian | Bahasa Indonesia | `MS` | Malay | Bahasa Melayu |
+| `FIL` | Filipino | Filipino | `KM` | Khmer | ភាសាខ្មែរ |
+| `LO` | Lao | ພາສາລາວ | `HI` | Hindi | हिन्दी |
+| `BN` | Bengali | বাংলা | `TR` | Turkish | Türkçe |
+| `PL` | Polish | Polski | `NL` | Dutch | Nederlands |
+| `UK` | Ukrainian | Українська | `FA` | Persian | فارسی |
+| `UR` | Urdu | اردو | `HE` | Hebrew | עברית |
+| `CS` | Czech | Čeština | `HU` | Hungarian | Magyar |
+| `SV` | Swedish | Svenska | `EL` | Greek | Ελληνικά |
+| `RO` | Romanian | Română | `DA` | Danish | Dansk |
+| `FI` | Finnish | Suomi | `NO` | Norwegian | Norsk |
+| `MY` | Burmese | မြန်မာစာ | `GU` | Gujarati | ગુજરાતી |
+| `TE` | Telugu | తెలుగు | `MR` | Marathi | मराठी |
+| `TA` | Tamil | தமிழ் | `BO` | Tibetan | བོད་ཡིག |
+| `KK` | Kazakh | Қазақ тілі | `MN` | Mongolian | Монгол |
+| `UG` | Uyghur | ئۇيغۇرچە | `YUE` | Cantonese | 廣東話 |
+| `SR` | Serbian | Српски | `HR` | Croatian | Hrvatski |
+| `SL` | Slovenian | Slovenščina | `SK` | Slovak | Slovenčina |
+| `BG` | Bulgarian | Български | `LT` | Lithuanian | Lietuvių |
+| `LV` | Latvian | Latviešu | `ET` | Estonian | Eesti |
+| `AF` | Afrikaans | Afrikaans | `CA` | Catalan | Català |
+| `IS` | Icelandic | Íslenska | `SQ` | Albanian | Shqip |
+| `MK` | Macedonian | Македонски | `CY` | Welsh | Cymraeg |
+| `GA` | Irish | Gaeilge | `EU` | Basque | Euskara |
+| `GL` | Galician | Galego | `SW` | Swahili | Kiswahili |
+| `HT` | Haitian Creole | Kreyòl Ayisyen | `UZ` | Uzbek | Oʻzbekcha |
+| `AZ` | Azerbaijani | Azərbaycanca | `BE` | Belarusian | Беларуская |
+| `KY` | Kyrgyz | Кыргызча | `TG` | Tajik | Тоҷикӣ |
+| `EO` | Esperanto | Esperanto | `HY` | Armenian | Հայերեն |
+| `KA` | Georgian | ქართული | `SI` | Sinhala | සිංහල |
+| `ML` | Malayalam | മലയാളം | `KN` | Kannada | ಕನ್ನಡ |
+| `PA` | Punjabi | ਪੰਜਾਬੀ | `OR` | Odia | ଓଡ଼ିଆ |
+| `AM` | Amharic | አማርኛ | `PS` | Pashto | پښتو |
+| `SD` | Sindhi | سنڌي | `NE` | Nepali | नेपाली |
+| `AS` | Assamese | অসমীয়া | `SA` | Sanskrit | संस्कृतम् |
+| `NN` | Norwegian Nynorsk | Nynorsk | `GD` | Scottish Gaelic | Gàidhlig |
+| `LB` | Luxembourgish | Lëtzebuergesch | `MT` | Maltese | Malti |
+| `YI` | Yiddish | ייִדיש | `TK` | Turkmen | Türkmen |
+| `TT` | Tatar | Татар | `BA` | Bashkir | Башҡорт |
+| `JV` | Javanese | Basa Jawa | `SU` | Sundanese | Basa Sunda |
+| `CEB` | Cebuano | Binisaya | `WAR` | Waray | Winaray |
+| `SO` | Somali | Soomaali | `MG` | Malagasy | Malagasy |
+| `KU` | Kurdish | Kurdî | `CKB` | Central Kurdish | کوردیی ناوەندی |
+| `KK-ARAB` | Kazakh (Arabic) | قازاقشا | `MN-MONG` | Mongolian (Traditional) | ᠮᠣᠩᠭᠣᠯ |
 
 </details>
 
 <details>
-<summary><strong>Show the 51 cloud-only languages (88 on Google, 89 on OpenAI-compatible / your own model)</strong></summary>
+<summary><strong>Show the 5 cloud-only languages (not on the built-in local model; served by Google and OpenAI-compatible / your own model)</strong></summary>
 
 | Code | English Name | Native Name | Code | English Name | Native Name |
 |:----:|:-------------|:------------|:----:|:-------------|:------------|
-| `LO` | Lao | ພາສາລາວ | `SW` | Swahili | Kiswahili |
-| `HU` | Hungarian | Magyar | `HT` | Haitian Creole | Kreyòl Ayisyen |
-| `SV` | Swedish | Svenska | `UZ` | Uzbek | Oʻzbekcha |
-| `EL` | Greek | Ελληνικά | `AZ` | Azerbaijani | Azərbaycanca |
-| `RO` | Romanian | Română | `BE` | Belarusian | Беларуская |
-| `DA` | Danish | Dansk | `KY` | Kyrgyz | Кыргызча |
-| `FI` | Finnish | Suomi | `TG` | Tajik | Тоҷикӣ |
-| `NO` | Norwegian | Norsk | `EO` | Esperanto | Esperanto |
-| `BS` | Bosnian | Bosanski | `HY` | Armenian | Հայերեն |
-| `SR` | Serbian | Српски | `KA` | Georgian | ქართული |
-| `HR` | Croatian | Hrvatski | `SI` | Sinhala | සිංහල |
-| `SL` | Slovenian | Slovenščina | `ML` | Malayalam | മലയാളം |
-| `SK` | Slovak | Slovenčina | `KN` | Kannada | ಕನ್ನಡ |
-| `BG` | Bulgarian | Български | `PA` | Punjabi | ਪੰਜਾਬੀ |
-| `LT` | Lithuanian | Lietuvių | `OR` | Odia | ଓଡ଼ିଆ |
-| `LV` | Latvian | Latviešu | `AM` | Amharic | አማርኛ |
-| `ET` | Estonian | Eesti | `TI` | Tigrinya | ትግርኛ |
-| `AF` | Afrikaans | Afrikaans | `PS` | Pashto | پښتو |
-| `CA` | Catalan | Català | `SD` | Sindhi | سنڌي |
-| `IS` | Icelandic | Íslenska | `NE` | Nepali | नेपाली |
-| `SQ` | Albanian | Shqip | `AS` | Assamese | অসমীয়া |
-| `MK` | Macedonian | Македонски | `DZ` | Dzongkha | རྫོང་ཁ |
-| `CY` | Welsh | Cymraeg | `SA` | Sanskrit | संस्कृतम् |
-| `GA` | Irish | Gaeilge | `MAI` | Maithili | मैथिली |
-| `EU` | Basque | Euskara | `GOM` | Goan Konkani | कोंकणी |
-| `GL` | Galician | Galego | | | |
+| `BS` | Bosnian | Bosanski | `TI` | Tigrinya | ትግርኛ |
+| `DZ` | Dzongkha | རྫོང་ཁ | `MAI` | Maithili | मैथिली |
+| `GOM` | Goan Konkani | कोंकणी | | | |
 
 </details>
 
@@ -226,10 +238,10 @@ Every language menu (typing and drag source/target in the tray and badge menu, p
 
 ### My languages (user-defined, 0.10.8+)
 
-The 89-target registry covers the mainstream set, but it cannot know what a free-form prompt engine (OpenAI-compatible, or a `.gguf` model you registered yourself) can actually serve. The app lets you register your own languages and judges them by evidence:
+The 107-target registry covers the mainstream set, but it cannot know what a free-form prompt engine (OpenAI-compatible, or a `.gguf` model you registered yourself) can actually serve. The app lets you register your own languages and judges them by evidence:
 
 - **Adding one.** The tray menu rows **Add my language…** and **My languages…** (directly below the typing and drag language groups) open the add dialog. You type the native name (required) and, optionally, the English name; the app then resolves a registry language code on its own (the built-in alias matrix first, then the language names of your installed Windows locales) and infers the script from the typed name, showing both next to the fields. A name that spells the app's own Auto Detect row, or one the registry already offers, is refused up front.
-- **Where it appears.** Your entries form a **My languages** group at the top of the cloud language menus (tray typing source/target, tray drag source/target, and both tooltip dropdowns). The built-in local engine offers no custom rows: its official 38-target set is fixed. An entry whose code resolved appears in the Google menu only when Google serves that code; the OpenAI-compatible and your-own-`.gguf` engines list every entry, and an entry with no code is served by those two alone. Under `auto` the menus show the cloud list, so the group appears there too.
+- **Where it appears.** Your entries form a **My languages** group at the top of the cloud language menus (tray typing source/target, tray drag source/target, and both tooltip dropdowns). The built-in local engine offers no custom rows: its official 102-target Hy-MT3 set is fixed (or 38 targets when the legacy Hy-MT2 model is retained). An entry whose code resolved appears in the Google menu only when Google serves that code; the OpenAI-compatible and your-own-`.gguf` engines list every entry, and an entry with no code is served by those two alone. Under `auto` the menus show the cloud list, so the group appears there too.
 - **Capability probe.** The first time you translate into one of your languages on the OpenAI-compatible or your-own-`.gguf` engine, the app sends one fixed probe sentence (never anything you typed), checks the reply (a reply was received, it differs from the input, it carries the expected script), and caches the verdict for that engine and model. Google is publisher-declared and never probed. A cached verdict or your own override already answers the question, so the automatic test fires only once per engine, model, and language.
 - **Badges, evidence, retest, override.** Menu rows carry the cached verdict: Checking while the probe runs, then ✓ Supported or ✗ Possibly unsupported, plus a "Set by you" marker when the displayed verdict is your own. The manager dialog (**My languages…**) shows the shape-only evidence string behind the verdict (for example `nonempty=1 differs=1 script=1 expected=latin detected=latin`), re-runs the test on request, and lets you mark the language supported or unsupported yourself or clear your override. Support is a capability signal, not a quality score, and the dialog says so up front.
 - **Declaring what your OpenAI-compatible model supports (0.10.8+).** The OpenAI settings window carries an optional **Languages this model supports** checklist. Tick the languages your endpoint actually serves and the OpenAI-compatible menus (and the picker) then offer only that set; leave it empty and the menus keep offering the full set — the checklist never widens what the engine can serve, it only narrows. The declaration lives in `config.json` as `openai_declared_languages` and takes effect immediately; it changes nothing about what is sent to the endpoint.
@@ -242,7 +254,7 @@ The 89-target registry covers the mainstream set, but it cannot know what a free
 | Trigger | Action | Description |
 |:--------|:-------|:------------|
 | <kbd>F9</kbd> | **Toggle Active / Paused** | Enables or pauses real-time translation with audio chime + on-screen notice (default `hotkey_toggle` value; configurable, see below) |
-| <kbd>Ctrl</kbd> + <kbd>F9</kbd> | **Cycle Target Language** | Cycles forward through the target list of the **typing** pair for the **active engine**, the same view the language menu shows (38 targets on the local engine, 88 on Google, all 89 on the free-form engines, or the declared subset when a declaration is active); a current target outside that list restarts the cycle at its first entry, and a pinned language the active engine does not offer stays usable through the routing rules above |
+| <kbd>Ctrl</kbd> + <kbd>F9</kbd> | **Cycle Target Language** | Cycles forward through the target list of the **typing** pair for the **active engine**, the same view the language menu shows (102 targets with Hy-MT3 or 38 with retained Hy-MT2, 102 on Google, all 107 on the free-form engines, or the declared subset when a declaration is active); a current target outside that list restarts the cycle at its first entry, and a pinned language the active engine does not offer stays usable through the routing rules above |
 | <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>T</kbd> | **Translate Selection** | Translates the current selection and replaces it in place (0.10.10+), bypassing line-block heuristics; does not fire while paused. Configurable as `hotkey_selection_translate`. |
 | <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Enter</kbd> | **Toggle Auto-Send Mode** | Toggles whether <kbd>Enter</kbd> is automatically sent (chat apps) / a newline injected (editors) after translation |
 | <kbd>Enter</kbd> | **Translate & Replace** | Intercepts the bare Enter, translates the current input block (only the block being typed after your last manual newline), replaces the text in place, and sends only when Auto-Send allows it |
@@ -265,9 +277,11 @@ Open **Settings…** from the tray menu to edit runtime options without hand-edi
 - **General**: auto-send, previous-sentence context pilot, floating back-translation, sound, badge visibility, start with Windows, drag-to-translate, UI language, theme, and all four hotkeys.
 - **Translation engines**: active engine, cloud-fallback consent, global local-model load policy, and entry points for OpenAI settings, the GGUF manager, model download, and declared-language reset.
 - **Languages**: typing and drag language pairs plus Add / Manage My languages.
-- **Advanced**: diagnostic-log switches, sampling presets, the config folder, update check, reset to defaults, and the hotkey guide.
+- **Advanced**: diagnostic-log switches, optional system prompts, sampling presets, the config folder, update check, reset to defaults, and the hotkey guide.
 
 **Apply** validates the whole draft before saving. A validation or sampling-policy failure keeps the window open, reveals the tab that owns the error, and leaves Cancel available to discard the pending edits. If saving `config.json` itself fails after other changes have reached their runtime stores, the status row says that some settings were not saved and some changes may already be active; Cancel closes the dialog but cannot roll those changes back. Hotkey, theme, engine, and diagnostic-log changes take effect in the running session; diagnostic consent follows the live logger gates even when saving the settings file fails. The hub uses native Win32 controls with custom themed painting, not a Direct2D rewrite, so keyboard navigation, IME, and UI Automation behavior remain native.
+
+**Optional system prompts (0.10.12).** Advanced contains a common default plus OpenAI, local, user-GGUF, and named-profile overrides. Each scope offers Inherit, Custom, Empty (send none), or Built-in. Custom text supports `{source}` and `{target}`, with a 4000 UTF-16 code-unit editor limit and a 16,384-byte UTF-8 config cap. Resolution is profile > OpenAI global > common > built-in, or local/user-GGUF scope > common > built-in. Absent keys retain Inherit and preserve legacy request and prompt bytes. A present empty, unknown, or mistyped override is Invalid and refuses saves while preserving the original file until repaired. Text is stored in plaintext in `config.json` and sent to the selected engine/provider with every request; never enter passwords, API keys, or other secrets. Google never receives a system prompt. The additive `system_prompt_v1` engine capability enables this only when the host supports it.
 
 Long translation cards also support progressive chunk output, automatic width changes, pinning, independent back-translation scrolling, and an in-memory editor for correction and re-translation. The editor history holds at most 10 entries and is never written to disk.
 
@@ -283,7 +297,7 @@ The canonical config file is `%LOCALAPPDATA%\Emebalachat\config.json`. On first 
   "ui_language": "auto",
   "ui_theme": "fluent",
   "engine_type": "auto",
-  "model_path": "models/Hy-MT2-1.8B-Q8_0.gguf",
+  "model_path": "models/Hy-MT3-1.8B-Q8_0.gguf",
   "source_language": "Auto Detect",
   "target_language": "English",
   "user_languages_version": 1,
@@ -316,7 +330,7 @@ The canonical config file is `%LOCALAPPDATA%\Emebalachat\config.json`. On first 
 <details>
 <summary><strong>Parameter details (all keys)</strong></summary>
 
-- `ui_language`: Interface language (`"auto"` = follow Windows display language, or a locale code such as `"ko"`, `"en"`, `"ja"`, `"zh-CN"`, `"zh-TW"`). All 89 translation targets are selectable as interface languages, and every locale carries a complete string table. 63 of the 278 string fields — the ones added for the 0.10.10+ settings hub, the tooltip/editor actions, the model-load notices, and the cheat-sheet gestures — still hold English text in all 87 locales other than Korean and English, pending the follow-up translation pass, so a non-Korean UI can mix translated and English labels. Changeable live from the tray menu: **UI 언어** > **Auto** or **검색…** opens a searchable picker (type a code, an endonym, an English name, or the name in any interface language).
+- `ui_language`: Interface language (`"auto"` = follow Windows display language, or a locale code such as `"ko"`, `"en"`, `"ja"`, `"zh-CN"`, `"zh-TW"`). All 89 locales that carry UI string tables are selectable as interface languages, and every one of them carries a complete string table. 70 of the 304 `StringId` fields (`EnumCount` in `src/i18n.hpp`), including the host-unsupported system-prompt notice added in v0.10.12 and the strings added for the 0.10.10+ settings hub, tooltip/editor actions, model-load notices, and cheat-sheet gestures, still hold English text in all 87 locales other than Korean and English (89 minus those two), pending the follow-up translation pass, so a non-Korean UI can mix translated and English labels. Changeable live from the tray menu: **UI 언어** > **Auto** or **검색…** opens a searchable picker (type a code, an endonym, an English name, or the name in any interface language).
 - `ui_theme` (0.10.5+): UI design theme: `"fluent"` (default, Fluent Craft), `"editorial"` (Warm Editorial), or `"monolith"` (Refined Monolith). Changeable live from the tray **UI Theme** submenu or the 3-pill switcher at the top of the About window; the picked value persists in this key. Unknown values fall back to `"fluent"`.
 - `engine_type`:
   - `"auto"` (default): Prefers local LLM if the model exists; falls back to Google Translate when the model is absent or a local attempt fails.
@@ -324,7 +338,7 @@ The canonical config file is `%LOCALAPPDATA%\Emebalachat\config.json`. On first 
   - `"google"`: Strictly forces Google Translate via WinHTTP.
   - `"openai"` (0.10.1+): Strictly uses the OpenAI-compatible API configured in the `openai` block below; there is no fallback to the local model or Google while it is pinned.
   - `"user_gguf"` (0.10.1+): Uses a `.gguf` model you registered yourself (tray > Translation engine > User-selected (.gguf)). It is served through the same shared engine host as `"local"`, with the registered id kept in `user_model_id`.
-- `model_path`: Legacy key, kept only for migrating older configs. Since 0.10.1 the local engine is the shared engine host, which always loads the pinned model from the shared store (`%LOCALAPPDATA%\Emebala\Common\models\Hy-MT2-1.8B-Q8_0.gguf`); the value of this key drives no serving decision anymore. The installer still records the shared-store absolute path here so existing configs stay valid, but editing it has no effect.
+- `model_path`: Legacy key, kept only for migrating older configs. Since 0.10.1 the local engine is the shared engine host, which always loads the pinned model from the shared store (`%LOCALAPPDATA%\Emebala\Common\models\Hy-MT3-1.8B-Q8_0.gguf`, or the legacy Hy-MT2 filename when an upgrade is declined); the value of this key drives no serving decision anymore. The installer still records the shared-store absolute path here so existing configs stay valid, but editing it has no effect.
 - `source_language` / `target_language`: Legacy single pair, kept only for migrating older configs. The runtime uses the two context pairs below.
 - `drag_source_language` / `drag_target_language`: Language pair for **drag-to-translate** (tooltip/drag icon). Defaults on first install: source `Auto Detect`, target = your Windows display language (the OS language at the moment config.json is first created). Once a config.json exists the pair is sticky and later launches keep the stored values.
 - `type_source_language` / `type_target_language`: Language pair for **typing** translation. Defaults: source `Auto Detect`, target `English`.
@@ -344,13 +358,14 @@ The canonical config file is `%LOCALAPPDATA%\Emebalachat\config.json`. On first 
 - `openai` (0.10.1+): Settings for the OpenAI Compatible engine — `base_url`, `model`, and the API key, stored Windows-user-encrypted as `api_key_dpapi` plus an `api_key_sha256` integrity digest (never in cleartext). Normally written for you by the settings dialog; `http_consent_given` records your explicit consent before a plaintext `http://` endpoint is used. Since 0.10.11 the block also carries an opt-in temperature pair: `send_temperature` (default `false`) and `temperature` (default `0.2`, clamped into `[0, 2]` at load and at write). While the switch is `false` — the shipped default — the request body is byte-for-byte what older builds sent: no `temperature` key at all, so the server applies its own default ("Auto (server default)" in the dialog). Setting it to `true` ("Custom") adds `"temperature": <value>` to every chat request; the value is a finite JSON number, never `nan`/`inf`, and exactly `true` (case-sensitive) enables the send — anything else reads as `false`. The pair travels with the named profile: each `openai_profiles` entry keeps its own copy, and profile activation refills the dialog. The switch is deliberately opt-in and `top_p` / `top_k` / `repetition_penalty` are **never** sent to an OpenAI-compatible endpoint. Reasoning models (o1, o3, gpt-5, DeepSeek-R1, QwQ, …) reject a temperature request: the dialog warns you when Custom is on, the client additionally omits the key for a known reasoning model name, and if a server still answers HTTP 400 the app retries once without the temperature key (the extra retry attempt exists only while the switch is on, so default request volume is unchanged).
 - `user_model_id` (0.10.1+): Registry id of the `.gguf` model you registered in the user model manager; this is what `engine_type: "user_gguf"` serves.
 - `user_languages_version` / `user_languages` (0.10.8+): Your own registered languages (the **My languages** group) and their cached capability-probe verdicts. App-managed through the tray add/manager dialogs; the block-local version is 1, an absent key reads as 1, and a block from a newer schema version is preserved verbatim and refused for editing. The entry/probe schema and every byte cap are documented in `config.example.json`.
+- `system_prompt` / `system_prompt_override` (0.10.12): optional at the common top level, inside `openai`, inside `local`, inside `user_gguf`, and inside each `openai_profiles[]` entry. Absent keys mean Inherit. A lone text key preserves legacy Custom behavior; `custom` with empty text means Empty (send none); `builtin` selects the built-in prompt. Custom renders `{source}` and `{target}` per request. Invalid, empty, unknown, whitespace-suffixed, or mistyped override tokens refuse saves until repaired. Text is plaintext and sent to the selected engine/provider with every request; Google is excluded.
 - `diag_log_enabled`: **Master switch** for the diagnostic log FILE. Default `false` — a shipped build writes no log file at all (the file is opened lazily, only on the first enabled write). Tick **Diagnostic log** in Settings → Advanced and press [확인] to start logging in the current session; hand-editing this key in `config.json` takes effect at the next start instead. See [Privacy & Data Handling](#privacy--data-handling-technical) §6.
 - `diag_log_content`: Diagnostic-log privacy gate, **subordinate to `diag_log_enabled`**. When `false` (default, and while the master switch is off), logs record **shape only** — key codes, lengths, timings, window class. Set `true` to additionally record user content (typed characters, window titles, captured text, translation output). **Applies through the settings hub immediately in both directions** — un-ticking it stops content recording for the rest of the run, no restart needed (hand-edited, the key follows `diag_log_enabled` at the next start). If the settings file itself cannot be written, the in-session gates **keep** the values the checkboxes show (consent fails CLOSED: a withdrawn content consent stays off for the rest of the run and is never silently re-enabled; 261128_0001 fix round 4, R2-16), while the in-memory config pair reverts to the surviving file, so a restart re-applies the last **saved** consent pair exactly as the file holds it (never an unsaved draft) and the next start cannot silently reverse the decision, and a settings hub reopened afterwards ticks the boxes from those live runtime gates instead of the reverted file values, so the dialog never contradicts what is actually being recorded (261128_0001 fix round 5, R5-03). The dialog stays open with the status row naming the save failure in its own dedicated localized message (261128_0001 final-completion, R2-15 caption). `content: true` with `enabled: false` still writes nothing. Only enable while actively troubleshooting: your typed content will be written to disk.
 - `privacy_notice_shown`: One-shot record of the blocking first-run privacy notice. Default `false` — a fresh install shows the notice once; dismissing it sets the flag to `true` so it never re-appears. Do not set this by hand unless you understand what the notice says.
 - `drag_hotkey`: Drag-capture gesture pattern; only `"double_ctrl_c"` is supported.
 - `hotkey_toggle` / `hotkey_lang` / `hotkey_mode` / `hotkey_selection_translate` (0.10.10+): Trigger combos in `Mod+Key` form (defaults `F9`, `Ctrl+F9`, `Ctrl+Shift+Enter`, `Ctrl+Alt+T`; invalid values fall back to defaults). Selection translation replaces the current selection in place and does not run while paused. Editing the file by hand needs a restart; applying through the settings hub re-installs the keyboard hook in-session (§ "Customizing hotkeys via `config.json`").
-- `temperature` / `top_p` / `top_k` / `repetition_penalty`: Sampling parameters for the local and user-`.gguf` engines. These keys have been in `config.json` for a long time, but **since 0.10.11 they actually take effect**: at every app start, and again whenever the settings hub applies a change, the app merges them into the shared engine policy file (`%LOCALAPPDATA%\Emebala\Common\engine_client_policy.json`, under `clients → emebala-chat → sampling`; `repetition_penalty` maps onto the file's `rep_pen` key). The merge rewrites only those four values — the sections belonging to the other Emebala apps and any unknown keys are preserved — and the engine picks the new values up on its next policy read without a restart. The settings hub offers four presets (0.10.11): **Accurate** (the shipped defaults `0 / 0.6 / 20 / 1.0`, deterministic), **Natural** (`0.7 / 0.6 / 20 / 1.05`, Tencent Hy-MT2's official recommendation), **Balanced** (`0.3 / 0.85 / 40 / 1.05`) and **Custom** (the four edit fields). The hub's status line tells you which engines the values apply to: they do nothing on the Google and OpenAI-compatible engines, and at temperature 0 the engine serves greedy translation so `top_p`/`top_k` are ignored. **If the policy file cannot be written** (unreadable/corrupt document, wrong schema version, another app's section not an object, a document — or a merged rewrite — over the 1 MiB size cap, a reparse point in the path, or an I/O failure) the hub refuses the whole apply, jumps the dialog to the Advanced tab so the line "could not save the sampling settings to the engine policy file" is actually visible and focused, and keeps the dialog open so [취소] still means discard; a failed sync at startup never blocks the app — it is logged shape-only and the engine keeps serving with the last policy it read. A per-model override wins over these values: see `user_model_id` and the model registry profiles below.
-- Per-model sampling profiles (0.10.11, engine side): a user-registered `.gguf` model may carry its own `profiles` block in the shared model registry (`%LOCALAPPDATA%\Emebala\Common\models\registry.json`). When the chat engine translates with such a model, the precedence is **model profile → the `emebala-chat` policy values above → compiled-in defaults**, and every model added through the app since 0.10.11 is seeded with the Balanced profile automatically (existing profiles are never touched, and a profile is only used when all four values are inside the valid ranges). The bundled Hy-MT2 model carries no profile, so it is served by the policy values above.
+- `temperature` / `top_p` / `top_k` / `repetition_penalty`: Sampling parameters for the local and user-`.gguf` engines. These keys have been in `config.json` for a long time, but **since 0.10.11 they actually take effect**: at every app start, and again whenever the settings hub applies a change, the app merges them into the shared engine policy file (`%LOCALAPPDATA%\Emebala\Common\engine_client_policy.json`, under `clients → emebala-chat → sampling`; `repetition_penalty` maps onto the file's `rep_pen` key). The merge rewrites only those four values — the sections belonging to the other Emebala apps and any unknown keys are preserved — and the engine picks the new values up on its next policy read without a restart. The settings hub offers four presets (0.10.11): **Accurate** (the shipped defaults `0 / 0.6 / 20 / 1.0`, deterministic), **Natural** (`0.7 / 0.6 / 20 / 1.05`, the Tencent Hy-MT model card recommendation; the publisher card and GGUF metadata disagree on `top_p`, so existing presets are unchanged), **Balanced** (`0.3 / 0.85 / 40 / 1.05`) and **Custom** (the four edit fields). The hub's status line tells you which engines the values apply to: they do nothing on the Google and OpenAI-compatible engines, and at temperature 0 the engine serves greedy translation so `top_p`/`top_k` are ignored. **If the policy file cannot be written** (unreadable/corrupt document, wrong schema version, another app's section not an object, a document — or a merged rewrite — over the 1 MiB size cap, a reparse point in the path, or an I/O failure) the hub refuses the whole apply, jumps the dialog to the Advanced tab so the line "could not save the sampling settings to the engine policy file" is actually visible and focused, and keeps the dialog open so [취소] still means discard; a failed sync at startup never blocks the app — it is logged shape-only and the engine keeps serving with the last policy it read. A per-model override wins over these values: see `user_model_id` and the model registry profiles below.
+- Per-model sampling profiles (0.10.11, engine side): a user-registered `.gguf` model may carry its own `profiles` block in the shared model registry (`%LOCALAPPDATA%\Emebala\Common\models\registry.json`). When the chat engine translates with such a model, the precedence is **model profile → the `emebala-chat` policy values above → compiled-in defaults**, and every model added through the app since 0.10.11 is seeded with the Balanced profile automatically (existing profiles are never touched, and a profile is only used when all four values are inside the valid ranges). The bundled Hy-MT3 model carries no profile, so it is served by the policy values above. MT3 and MT2 share the same chat template and 8192 context length; the migration changes neither sampling presets nor context size.
 - `badge_x` / `badge_y`: Screen coordinates of the floating badge (`-1` places it at the bottom-right of the primary monitor, above the taskbar).
 
 </details>
@@ -372,13 +387,13 @@ with no internet access.
 - **External communication happens only when you turn it on.** The complete list of every case in which the app talks to the outside world:
   - **Cloud translation, behind the consent gate.** The Google Translate client (§3) sends exactly one thing: the single string you asked to translate, and only under the consent rules of §4. Pinning `engine_type: "local"` with `cloud_fallback_enabled: false` (the default) sends nothing at all.
   - **A user-configured OpenAI-compatible engine.** Requests go only to the base URL you entered yourself, and only after you configured that engine; the app never falls back to it implicitly (its key is stored DPAPI-protected and shown back only masked, see [Key Features §2](#2-translation-engines-and-routes)).
-  - **Update and model downloads, on your explicit request.** The About window's **Check for updates** (0.10.2+) fetches the GitHub release metadata and, when you ask it to, downloads the installer; the in-app model download fetches the pinned Hy-MT2 GGUF from Hugging Face. Those two verify the SHA-256 of what they downloaded before anything is run or served. The `.gguf` manager's own **Add from Hugging Face** download (same window family as the model list) is a third, separate request to the URL you entered: it validates the downloaded file's GGUF structure before registering it rather than a pinned hash. Neither runs in the background.
+  - **Update and model downloads, on your explicit request.** The About window's **Check for updates** (0.10.2+) fetches the GitHub release metadata and, when you ask it to, downloads the installer; the in-app model download fetches the pinned Hy-MT3 GGUF from its revision-pinned Hugging Face URL. Those two verify the SHA-256 of what they downloaded before anything is run or served. The `.gguf` manager's own **Add from Hugging Face** download (same window family as the model list) is a third, separate request to the URL you entered: it validates the downloaded file's GGUF structure before registering it rather than a pinned hash. Neither runs in the background.
   - Nothing else. The About window's three links open your *browser*; the app itself fetches nothing from them.
 - **Diagnostic logging is OFF by default** (§6): a shipped, untouched install writes no log file at all, and logs are shape-only unless you explicitly opt in to content.
 
 ### 2. Translation pipelines — know which one you are on
 
-**(a) Local model → zero egress.** With the `Hy-MT2-1.8B` GGUF model present and the
+**(a) Local model → zero egress.** With the `Hy-MT3-1.8B` GGUF model present (or the retained legacy Hy-MT2 model after a declined migration) and the
 engine set to `local` (or `auto`, which prefers the local model when it exists),
 translation runs entirely on your own CPU/GPU via llama.cpp. This path makes
 **zero network calls** — the inference is a pure on-device computation, and no text
@@ -582,7 +597,7 @@ The output binaries will be placed in `build\`:
 
 ### Running Unit Tests
 
-Emebala Chat includes a self-contained unit test suite. The released 0.10.11 tree recorded **17,897 checks, 0 failures**. The total is environment-conditional and can vary by a few between machines (for example, console-attachment checks), but failures must always be 0. The suite verifies every core module:
+Emebala Chat includes a self-contained unit test suite. The v0.10.12 full suite measured **19,412 checks, 0 failures** (session 261205_0002, 2026-12-05). The total is environment-conditional and can vary by a few between machines (for example, console-attachment checks), but failures must always be 0. The suite verifies every core module:
 
 ```powershell
 .\build\run_tests.exe
@@ -601,7 +616,7 @@ Expected output (excerpt):
 [RUN] Testing Smart Bypass...
 [PASS] Smart Bypass tests completed.
 ...
-Total Checks: 17897
+Total Checks: 19412
 Failures:     0
 ========================================
 >>> ALL CORE TESTS PASSED SUCCESSFULLY! <<<
@@ -622,7 +637,7 @@ To package Emebala Chat into a single, self-extracting Windows installer:
 The compiled installer will be output to:
 
 ```text
-installer\output\Emebalachat_Setup_0.10.11.exe
+installer\output\Emebalachat_Setup_0.10.12.exe
 ```
 
 </details>
@@ -637,13 +652,13 @@ C:\path\to\Emebalachat\
 ├── CMakeLists.txt              # Chat build; consumes the sibling engine repo (llama.cpp FetchContent)
 ├── LICENSE                     # MIT Permissive Open-Source License
 ├── README.md                   # This documentation
-├── CHANGELOG.md                # Release history through v0.10.11
+├── CHANGELOG.md                # Release history through v0.10.12
 ├── CHANGELOG.txt               # Legacy mirror; the installer ships this copy into {app}
 ├── AGENTS.md                   # Project guidance for coding agents
 ├── config.example.json         # Reference configuration template
 ├── installer\                  # Inno Setup 6.x packaging scripts
 │   ├── README.md               # Installer build guide
-│   ├── setup.iss               # Inno Setup installer script (0.10.11)
+│   ├── setup.iss               # Inno Setup installer script (0.10.12)
 │   ├── languages\              # Bundled non-default .isl files (Chinese S/T)
 │   ├── assets\                 # Optional setup icons & wizard graphics
 │   └── output\                 # Compiled installer binaries
@@ -651,7 +666,7 @@ C:\path\to\Emebalachat\
 │   ├── app.manifest            # Per-Monitor V2, ComCtl32 v6, asInvoker
 │   ├── app_icon.rc             # App icon + embedded manifest resource
 │   ├── bidi_utils.hpp/.cpp     # RTL classification & first-strong direction detection
-│   ├── config.hpp/.cpp         # Config serialization & 90-row registry (engine masks)
+│   ├── config.hpp/.cpp         # Config serialization & 108-row registry (engine masks)
 │   ├── diag_logger.hpp/.cpp    # Per-run diagnostic log (shape-only by default)
 │   ├── engine.hpp/.cpp         # Router: shared engine host / Google / OpenAI-compatible
 │   ├── engine_client_policy_sync.hpp/.cpp # Shared sampling-policy merge writer
@@ -706,7 +721,7 @@ C:\path\to\Emebalachat\
 │       └── window_chrome.hpp   # DWM/uxtheme native dark-chrome helpers
 └── tests\                      # Native unit test suite (run_tests.cpp + the
                                 # per-feature *.inc suites it includes)
-    └── run_tests.cpp           # 17,897 released-tree checks
+    └── run_tests.cpp           # 19,412 measured v0.10.12 full-suite checks
 ```
 
 ### Architecture
@@ -734,7 +749,7 @@ flowchart TB
     subgraph Translation_Engines ["Translation Routes"]
         ROUTER{"Engine Router\n(auto / local / google / openai / user_gguf)"}
         HOST["Shared Emebala.Engine.exe\nNamed Pipe (current-user ACL)"]
-        WORKER["Emebala.Engine.ggml-translate.exe\nllama.cpp b12359 / Hy-MT2 or user GGUF\nCUDA / CPU"]
+        WORKER["Emebala.Engine.ggml-translate.exe\nllama.cpp b12359 / Hy-MT3 (or legacy MT2) or user GGUF\nCUDA / CPU"]
         GTRANS["Google: WinHTTP Client\nConsent-Gated"]
         OPENAI["OpenAI-Compatible: WinHTTP\nUser Endpoint + DPAPI Key"]
     end
@@ -793,7 +808,7 @@ Your support directly fuels local AI model performance tuning, new language feat
 
 - **Team Sunplaza** — Architectural design, native Win32/C++20 development, UI/UX, and maintenance.
 - **[llama.cpp](https://github.com/ggerganov/llama.cpp)** by Georgi Gerganov and contributors — High-performance cross-platform LLM inference engine.
-- **[Tencent Hunyuan](https://github.com/Tencent/HunyuanTranslation)** — Creator of the superb **Hy-MT2-1.8B** high-speed multilingual translation model.
+- **[Tencent Hunyuan](https://github.com/Tencent/HunyuanTranslation)** — Creator of the **Hy-MT3-1.8B** high-speed multilingual translation model, licensed under Apache-2.0.
 
 ## License
 

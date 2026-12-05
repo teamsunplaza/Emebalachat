@@ -1,3 +1,80 @@
+v0.10.12 - 2026-12-05
+====================
+
+One hundred and two local targets, a consent-gated Hy-MT3 migration, and
+optional per-request system prompts. Existing models and default request
+bytes remain usable when the new model or prompt is declined.
+
+What's new in this build
+------------------------
+* Hy-MT3 offline model with 102 local targets. Fresh installs download
+  Tencent Hy-MT3-1.8B Q8_0 (~1.9 GB) from a revision-pinned URL and verify
+  publisher SHA-256 03e246991a57d31fe01ac203331e032eabd327ffd0098e570411b811f6119af8.
+  A retained legacy Hy-MT2 model keeps its original 38-target set.
+  The app registry grows to 107 targets plus Auto Detect. New rows include
+  Norwegian Nynorsk, Scottish Gaelic, Luxembourgish, Maltese, Yiddish,
+  Turkmen, Tatar, Bashkir, Javanese, Sundanese, Cebuano, Waray, Somali,
+  Malagasy, Kurdish, Central Kurdish, Kazakh Arabic, and Mongolian
+  Traditional. Kazakh and Mongolian retain separate script variants;
+  Yiddish, Central Kurdish, and Kazakh Arabic are right-to-left.
+* Consent-gated migration. The prompt appears only when legacy Hy-MT2 is
+  present and no valid Hy-MT3 exists. Accept downloads, verifies, and
+  switches the bundled slot. Decline or failure keeps Hy-MT2 usable.
+  Silent installs keep the current model unless /MT3REPLACE=1 is passed.
+  The old file is never silently deleted. The app offers the same upgrade
+  later from its model-download dialog.
+* Optional system prompts in Settings > Advanced, with common, OpenAI,
+  local, user-GGUF, and named-profile scopes, enabled by the additive
+  system_prompt_v1 engine capability. Inherit, Custom, Empty (send
+  none), and Built-in are available. Custom text supports {source} and
+  {target}, 4000 UTF-16 code units in the editor, and a 16,384-byte UTF-8
+  config cap. Resolution is profile > OpenAI global > common > built-in,
+  or local/user-GGUF scope > common > built-in. Absent keys keep legacy
+  bytes. Invalid or mistyped overrides refuse saves and preserve the
+  original file until repaired. Text is plaintext and sent to the selected
+  engine/provider with every request; never enter passwords, API keys, or
+  other secrets. Google never receives a system prompt.
+* Apache-2.0 Hy-MT3 license and attribution ship beside the model as
+  LICENSE_Hy-MT3.txt and in {app}\licenses. The Chat app remains MIT.
+
+What's fixed
+------------
+* Context translation no longer leaks <context> or
+  <context_translation> blocks into translated output.
+* Settings-hub swatches, the hotkey-capture ring, and the Advanced
+  danger-zone frame stay visible after painting. The danger-zone separator
+  and clipped Search-button text are repaired.
+* The decode time floor for long user-registered GGUF jobs rises from 20 s
+  to 30 s.
+* The installer records the bundled model size and hash in the shared
+  model registry, ending recurring ENGINEHOST/Registry/101 warnings.
+* Invalid prompt scopes no longer index past the editor mode table,
+  become Inherit silently, or overwrite malformed source files. The hub
+  and profile editor preserve Invalid and show the save refusal.
+* Installer external handle/pointer parameters use Integer instead of
+  Int64, backed by a static gate and C++ scanner self-tests.
+
+Engine and verification
+-----------------------
+* Shared engine stamp 0.10.12.r21, llama.cpp b12359 unchanged. Hy-MT3 shares
+  Hy-MT2's chat template. Sampling presets and 8192 context length are
+  unchanged, hymt2-official remains valid, and served-model display names
+  the model actually resolved.
+* v0.10.12 full-suite gate: 19,412 checks, 0 failures (session
+  261205_0002, measured 2026-12-05). Counts can vary by
+  a few with the environment; failures must always be 0.
+* Installer gates cover encoding, display text, uninstall contract, and
+  tools/check_installer_mt3_state.py external declaration/state checks.
+
+Known limitations
+-----------------
+* The local engine offers 102 targets with Hy-MT3, or the original 38-target
+  set when legacy Hy-MT2 is retained. These are capability counts, not a
+  per-pair quality promise.
+* Publisher materials disagree on Hy-MT top_p; existing presets stay put.
+* Accepted migration leaves the inactive legacy Hy-MT2 file on disk.
+* System-prompt text is plaintext and transmitted with every request.
+
 v0.10.11 - 2026-11-28
 ====================
 

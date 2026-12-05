@@ -766,6 +766,11 @@ inline constexpr std::uint32_t kScriptMaskKannada = 1u << 22;
 inline constexpr std::uint32_t kScriptMaskGurmukhi = 1u << 23;
 inline constexpr std::uint32_t kScriptMaskOdia = 1u << 24;
 inline constexpr std::uint32_t kScriptMaskEthiopic = 1u << 25;
+// 261203_0001 U2b (MT3 phase B): the 1 new class for the U2a-appended MN-MONG
+// row. The bit number continues after kScriptMaskEthiopic (25) and MUST equal
+// engine_core's ScriptClass ordinal (translation_common.hpp);
+// tests/ws2_capture_tests.inc pins the equality AND the literal value.
+inline constexpr std::uint32_t kScriptMaskMongolian = 1u << 26;
 
 // Script mask of every class present in `text` (bitwise OR). Same predicates
 // and same OR order as engine_core's TextScriptClasses, so the two agree by
@@ -800,6 +805,10 @@ inline std::uint32_t ScriptMaskOfText(std::wstring_view text) {
     if (ContainsGurmukhi(text)) mask |= kScriptMaskGurmukhi;
     if (ContainsOdia(text)) mask |= kScriptMaskOdia;
     if (ContainsEthiopic(text)) mask |= kScriptMaskEthiopic;
+    // 261203_0001 U2e: the MN-MONG class (the U2d handoff's proven two-line
+    // wiring, chat half). Same predicate, same OR position as engine_core's
+    // TextScriptClasses so the parity chain above stays exact.
+    if (ContainsMongolian(text)) mask |= kScriptMaskMongolian;
     return mask;
 }
 
@@ -859,6 +868,30 @@ inline std::uint32_t ScriptMaskForLanguageCode(std::string_view code) {
     if (eq("DZ")) return kScriptMaskTibetan;
     if (eq("BG") || eq("MK") || eq("BE") || eq("KY") || eq("TG")) return kScriptMaskCyrillic;
     if (eq("SR") || eq("UZ")) return kScriptMaskCyrillic | kScriptMaskLatin;
+    // 261203_0001 U2b (MT3 phase B): the 18 rows the U2a registry appended
+    // after GOM, in REGISTRY order (mirrors engine_core's kLanguageScriptTable
+    // one for one; the ws2 parity pin compares both for every registry code,
+    // so a row missing on EITHER side fails the suite). Latin: NN/GD/LB/MT/TK/
+    // JV/SU/CEB/WAR/SO/MG/KU. Cyrillic: TT/BA (KK/MN above stay Cyrillic).
+    // Hebrew: YI. Arabic: CKB/KK-ARAB. Mongolian: MN-MONG (the U2b class).
+    if (eq("NN")) return kScriptMaskLatin;
+    if (eq("GD")) return kScriptMaskLatin;
+    if (eq("LB")) return kScriptMaskLatin;
+    if (eq("MT")) return kScriptMaskLatin;
+    if (eq("YI")) return kScriptMaskHebrew;
+    if (eq("TK")) return kScriptMaskLatin;
+    if (eq("TT")) return kScriptMaskCyrillic;
+    if (eq("BA")) return kScriptMaskCyrillic;
+    if (eq("JV")) return kScriptMaskLatin;
+    if (eq("SU")) return kScriptMaskLatin;
+    if (eq("CEB")) return kScriptMaskLatin;
+    if (eq("WAR")) return kScriptMaskLatin;
+    if (eq("SO")) return kScriptMaskLatin;
+    if (eq("MG")) return kScriptMaskLatin;
+    if (eq("KU")) return kScriptMaskLatin;
+    if (eq("CKB")) return kScriptMaskArabic;
+    if (eq("KK-ARAB")) return kScriptMaskArabic;
+    if (eq("MN-MONG")) return kScriptMaskMongolian;
     if (eq("EN") || eq("VI") || eq("ES") || eq("FR") || eq("DE") || eq("PT") ||
         eq("IT") || eq("ID") || eq("MS") || eq("FIL") || eq("TR") || eq("PL") ||
         eq("NL") || eq("CS") || eq("HU") || eq("SV") || eq("RO") || eq("DA") ||

@@ -132,7 +132,7 @@ iscc.exe setup.iss
 After a successful compile, the installer will be created at:
 
 ```
-output\Emebalachat_Setup_0.10.11.exe
+output\Emebalachat_Setup_0.10.12.exe
 ```
 
 ## Optional: Custom Icons and Images
@@ -166,13 +166,21 @@ output\Emebalachat_Setup_0.10.11.exe
    The Shared Engine wizard page (shown right after About, REQ-048 F1)
    explains the decision. A running host is stopped best-effort (`taskkill`)
    only on the replace path so its exe is not locked.
-5. Downloads the AI translation model `Hy-MT2-1.8B-Q8_0.gguf` (file size 1.9 GB;
+5. Downloads the AI translation model `Hy-MT3-1.8B-Q8_0.gguf` (file size 1,908,528,448 bytes;
    the wizard UI rounds it to "about 2 GB" and declares `ExtraDiskSpaceRequired`
-   = 2.1 GB) from Hugging Face into the **shared common store**
+   = 2.1 GB) from a revision-pinned Hugging Face URL into the **shared common store**
    `%LOCALAPPDATA%\Emebala\Common\models\`, verifying its SHA-256 against the
-   pinned `EXPECTED_MODEL_SHA256` constant in `setup.iss`. An existing
-   common-store file with a **matching** pin skips the download. The legacy
-   per-app copy `{app}\models\Hy-MT2-1.8B-Q8_0.gguf` from pre-0.10.1 installs
+   pinned `EXPECTED_MODEL_SHA256` constant in `setup.iss`. **Upgrade consent (0.10.12):**
+   when the legacy `Hy-MT2-1.8B-Q8_0.gguf` is present and no valid MT3 exists, the
+   wizard asks before migrating — accepting downloads, verifies, and rewrites the
+   publisher-owned bundled registry slot to MT3 only on the completed-download latch;
+   declining, or any download/verification failure, keeps the MT2 row and file
+   byte-verbatim and fully usable. The legacy file is **never silently deleted**
+   (`/MT3REPLACE=1` opts a silent install into the migration explicitly). The Tencent
+   Hy-MT3 Apache-2.0 license ships to `{app}\licenses` and, beside the model in the
+   store, as the `LICENSE_Hy-MT3.txt` sidecar (the same sidecar name the in-app
+   downloader installs). An existing common-store file with a **matching** pin skips the download.
+   The legacy per-app copy `{app}\models\` from pre-0.10.1 installs
    is **deleted at install time, never migrated** (M1 decision #2): the delete
    runs before the download and is independent of its outcome, so the shared
    store is pin-checked and the model re-downloaded when needed.
@@ -240,11 +248,15 @@ The downloaded model's SHA-256 is checked against the `EXPECTED_MODEL_SHA256`
 constant in `setup.iss`:
 
 - **Non-empty (current release state)** — pinned to
-  `5c3fe0b1408a5ceb0143184ef247b11b579c525f4b02b060e6c851bb76fef1a4`: the download
+  `03e246991a57d31fe01ac203331e032eabd327ffd0098e570411b811f6119af8`: the download
   page aborts on any hash mismatch, the temp file is deleted, and the user is
   offered Retry / Skip / Cancel. The hash is re-checked (Inno Setup 6.3+) before
   the file is moved into `%LOCALAPPDATA%\Emebala\Common\models` (REQ-043; the
-  destination was `{app}\models` before 0.10.1).
+  destination was `{app}\models` before 0.10.1). The engine repo pins the legacy
+  Hy-MT2 publisher hash (`5c3fe0b1…f1a4`) as the second row of the fixed
+  known-model identity table, so a declined/failed MT3 upgrade keeps its MT2
+  verifying and serving; registry-stated identity remains metadata and a
+  cross-check, never a trust whitelist.
 - **Empty string** → verification is skipped. Intended only for development builds.
 
 If the exact file hosted at `MODEL_URL` ever changes, recompute the hash and
@@ -252,12 +264,12 @@ update the constant:
 
 ```powershell
 # PowerShell
-(Get-FileHash .\Hy-MT2-1.8B-Q8_0.gguf -Algorithm SHA256).Hash
+(Get-FileHash .\Hy-MT3-1.8B-Q8_0.gguf -Algorithm SHA256).Hash
 ```
 
 ```cmd
 :: or certutil
-certutil -hashfile "Hy-MT2-1.8B-Q8_0.gguf" SHA256
+certutil -hashfile "Hy-MT3-1.8B-Q8_0.gguf" SHA256
 ```
 
 Pre-existing model files left by earlier installs are hash-checked too. On
@@ -308,10 +320,12 @@ languages; the rest fall back to English by design to avoid mojibake, while the
 standard wizard chrome (Next/Cancel/etc.) is fully translated by the 32 official
 ISL files.
 
-> Note: installer UI languages are separate from the 89 in-app translation
-> targets (38 on the built-in local model) and the 89 UI locales the app
-> carries string tables for (since 0.10.8; see the root README). 63 of the 278
-> string fields, the ones added for 0.10.10+ surfaces (settings hub,
+> Note: installer UI languages are separate from the 107 in-app translation
+> targets (102 with Hy-MT3, or the original 38 when legacy Hy-MT2 is retained)
+> and the 89 UI locales the app carries string tables for (since 0.10.8; see
+> the root README). 70 of the 304 `StringId` fields, including the
+> host-unsupported notice added in v0.10.12 and the strings added for 0.10.10+
+> surfaces (settings hub,
 > tooltip/editor actions, model-load notices, cheat-sheet gestures), still
 > hold English text in the 87 locales other than Korean and English pending
 > the follow-up translation pass, so a translated UI can mix the two.

@@ -19,8 +19,9 @@ What it does
    transplant) and compiles a lowest-privilege, payload-free probe wizard
    carrying the same three memo pages as the product installer (About,
    SharedEngine, Guide).
-2. For each /LANG in {korean, japanese, chinesesimplified, chinesetraditional,
-   english}: launches the probe wizard and dumps every TRichEditViewer child
+2. For each /LANG in the 11 authored About/SharedEngine/Guide locales (plus
+   english fallback for the other 21), launches the probe wizard and dumps
+   every TRichEditViewer child
    via WM_GETTEXT. TRichEditViewer parses its RTF at assignment time inside
    InitializeWizard, so all three memo viewers are fully populated (and the
    display conversion is exercised) without needing page navigation — this is
@@ -33,9 +34,21 @@ What it does
      - no mojibake signature: U+FFFD, nor the CP949-misdecode-of-UTF-8 form
        of each body's own non-ASCII seed (the exact bug output);
      - no raw RTF control words leaked into the rendered text.
-   A modal #32770 error dialog (raised InitializeWizard) fails the gate.
+   A modal #32770 error dialog (raised by InitializeWizard) owned by the
+   probe fails the gate.
 3. Exit code 0 = PASS, non-zero = FAIL (fails closed; run before shipping
    alongside tools/check_installer_encoding.py).
+
+Run isolation (R3-03, 261205_0002): each gate invocation compiles its probe
+with a UNIQUE AppName/AppId token (InstDispGate-<pid>-<hex>), and ownership of
+every window this gate reads, closes or kills is bound to the LAUNCHED process
+tree - a Toolhelp32 parent/child walk from the Popen'd probe plus a process
+creation-time guard against PID reuse. A stale or concurrent probe wizard can
+therefore never be selected as "the" wizard, misread as an error/exit dialog,
+or terminated. Cleanup answers the wizard's own "Exit Setup?" confirm dialog
+(posted BM_CLICK on its IDYES/IDOK button) and touches only the run's own
+windows/processes; all interaction is posted messages - no foreground
+activation, no synthetic input (headless rule preserved).
 
 Project rule enforced (installer/README.md):
   - About/SharedEngine/Guide memo bodies MUST be produced by the RTF-safe
@@ -50,8 +63,10 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+import os
 import pathlib
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -70,28 +85,79 @@ WM_GETTEXT = 0x000D
 WM_GETTEXTLENGTH = 0x000E
 WM_CLOSE = 0x0010
 PROCESS_TERMINATE = 0x0001
+BM_CLICK = 0x00F5
+IDOK = 1
+IDYES = 6
+PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+TH32CS_SNAPPROCESS = 0x00000002
+FILETIME_SLACK = 10_000_000  # 1 s, in 100 ns FILETIME units
 
-PROBE_APP_NAME = "InstDispGate"  # appears in the wizard title 'Setup - <name>'
+# Appears in the wizard title 'Setup - <name>'. R3-03 (261205_0002): the name
+# carries a per-run token so a stale or concurrent probe wizard can never share
+# this run's title/AppId; the launched process tree (never the title) is the
+# ownership authority for every window this gate touches.
+PROBE_APP_NAME = f"InstDispGate-{os.getpid():x}-{secrets.token_hex(2)}"
 
 LANGS_DEFAULT = ["korean", "japanese", "chinesesimplified", "chinesetraditional",
-                 "english"]
+                 "english", "spanish", "portuguese", "brazilianportuguese",
+                 "french", "german", "italian"]
 
 # Clean tokens expected in each memo body (verbatim prefixes from
 # installer/setup.iss [CustomMessages]; %n = Inno line break, not matched here).
 EXPECTED_ABOUT = {
-    "korean": ["에메발라 챗 — 텍스트를 입력하는", "핵심 기능", "모든 텍스트 상자"],
-    "japanese": ["エメバラチャット — テキストを入力する", "主な機能"],
-    "chinesesimplified": ["埃梅巴拉 翻译——在您输入的任何地方", "主要功能"],
-    "chinesetraditional": ["埃梅巴拉 翻譯——在您輸入的任何地方", "主要功能"],
+    "korean": ["에메발라 챗 — 텍스트를 입력하는", "핵심 기능", "모든 텍스트 상자",
+               "기본 로컬 모델 102개", "Google 102개", "모델 107개", "GGUF",
+               "Hy-MT3 1.8B", "Apache-2.0", "보장하지 않습니다"],
+    "japanese": ["エメバラチャット — テキストを入力する", "主な機能",
+                 "内蔵ローカルモデル102言語", "Google 102言語", "モデル107言語", "GGUF",
+                 "Hy-MT3 1.8B", "Apache-2.0", "保証するものではありません"],
+    "chinesesimplified": ["埃梅巴拉 翻译——在您输入的任何地方", "主要功能",
+                          "内置本地模型支持102种目标语言", "Google支持102种",
+                          "GGUF模型支持107种", "GGUF", "Hy-MT3 1.8B", "Apache-2.0",
+                          "不代表"],
+    "chinesetraditional": ["埃梅巴拉 翻譯——在您輸入的任何地方", "主要功能",
+                           "內建本機模型支援102種目標語言", "Google支援102種",
+                           "GGUF模型支援107種", "GGUF", "Hy-MT3 1.8B", "Apache-2.0",
+                           "不代表"],
     "english": ["Emebala Chat \u2014 real-time AI translation", "Key features:",
-                "\u2022"],
+                "\u2022", "102 target languages", "102 with Google", "107 with",
+                "Hy-MT3 1.8B", "Apache-2.0", "not a guarantee"],
+    "spanish": ["Emebala Chat \u2014 traducci\u00f3n por IA", "Funciones principales:",
+                "102 idiomas de destino", "102 con Google", "107 con",
+                "Hy-MT3 1.8B", "Apache-2.0", "no garantizan"],
+    "portuguese": ["O Emebala Chat \u2014 tradu\u00e7\u00e3o por IA", "Funcionalidades principais:",
+                   "102 idiomas de destino", "102 com o Google", "107 com",
+                   "Hy-MT3 1.8B", "Apache-2.0", "n\u00e3o garantem"],
+    "brazilianportuguese": ["O Emebala Chat \u2014 tradu\u00e7\u00e3o de IA", "Principais recursos:",
+                            "102 idiomas de destino", "102 com o Google", "107 com",
+                            "Hy-MT3 1.8B", "Apache-2.0", "n\u00e3o garantem"],
+    "french": ["Emebala Chat \u2014 la traduction IA", "Fonctionnalit\u00e9s cl\u00e9s :",
+               "102 langues cibles", "102 avec Google", "107 avec",
+               "Hy-MT3 1.8B", "Apache-2.0", "sans garantir"],
+    "german": ["Emebala Chat \u2014 Echtzeit-KI-\u00dcbersetzung", "Hauptfunktionen:",
+               "102 Zielsprachen", "102 mit Google", "107 mit",
+               "Hy-MT3 1.8B", "Apache-2.0", "garantieren nicht"],
+    "italian": ["Emebala Chat \u2014 traduzione IA", "Funzionalit\u00e0 principali:",
+                "102 lingue di destinazione", "102 con Google", "107 con",
+                "Hy-MT3 1.8B", "Apache-2.0", "non garantiscono"],
 }
 EXPECTED_GUIDE = {
     "korean": ["단축키 (config.json에서 변경 가능)", "번역 켜기/끄기", "\u2014"],
     "japanese": ["ホットキー（config.jsonで変更可能）", "翻訳のオン/オフ", "\u2014"],
     "chinesesimplified": ["快捷键（可在 config.json 中配置）", "开启/关闭翻译", "\u2014"],
     "chinesetraditional": ["快捷鍵（可在 config.json 中設定）", "開啟/關閉翻譯", "\u2014"],
-    "english": ["Hotkeys (configurable in config.json)", "F9 \u2014", "\u2014"],
+    "english": ["Hotkeys (configurable in config.json)", "F9 \u2014", "\u2014",
+                "Enjoy Emebala Chat!"],
+    "spanish": ["Teclas de acceso rápido", "F9 \u2014", "\u2014",
+                "Disfrute de Emebala Chat!"],
+    "portuguese": ["Teclas de atalho", "F9 \u2014", "\u2014",
+                   "Aproveite o Emebala Chat!"],
+    "brazilianportuguese": ["Teclas de atalho", "F9 \u2014", "\u2014",
+                            "Aproveite o Emebala Chat!"],
+    "french": ["Raccourcis clavier", "F9 \u2014", "\u2014",
+               "Profitez d'Emebala Chat !"],
+    "german": ["Tastenk\u00fcrzel", "F9 \u2014", "\u2014", "Viel Spa\u00df mit Emebala Chat!"],
+    "italian": ["Scorciatoie da tastiera", "F9 \u2014", "\u2014", "Goditi Emebala Chat!"],
 }
 EXPECTED_SHARED = {
     "korean": ["다른 Emebala 제품(Reader/Listener)과 공유하는",
@@ -102,6 +168,23 @@ EXPECTED_SHARED = {
                           "（%LOCALAPPDATA%\\Emebala\\Common）", "共享引擎和AI模型就会保留"],
     "chinesetraditional": ["與其他埃梅巴拉產品（Reader/Listener）共用的",
                            "（%LOCALAPPDATA%\\Emebala\\Common）", "共用引擎和AI模型就會保留"],
+    "spanish": ["compartido con otros productos Emebala",
+                "(%LOCALAPPDATA%\\Emebala\\Common)",
+                "el motor compartido y el modelo de IA se conservan"],
+    "portuguese": ["partilhado com outros produtos Emebala",
+                   "(%LOCALAPPDATA%\\Emebala\\Common)",
+                   "o motor partilhado e o modelo de IA s\u00e3o conservados"],
+    "brazilianportuguese": ["compartilhado com outros produtos Emebala",
+                            "(%LOCALAPPDATA%\\Emebala\\Common)",
+                            "o motor compartilhado e o modelo de IA s\u00e3o mantidos"],
+    "french": ["partag\u00e9 avec d'autres produits Emebala",
+               "(%LOCALAPPDATA%\\Emebala\\Common)",
+               "le moteur partag\u00e9 et le mod\u00e8le IA sont conserv\u00e9s"],
+    "german": ["mit anderen Emebala-Produkten", "(%LOCALAPPDATA%\\Emebala\\Common)",
+               "die geteilte Engine und das KI-Modell erhalten"],
+    "italian": ["condiviso con altri prodotti Emebala",
+                "(%LOCALAPPDATA%\\Emebala\\Common)",
+                "il motore condiviso e il modello IA vengono conservati"],
     "english": ["shared with other Emebala products",
                 "(%LOCALAPPDATA%\\Emebala\\Common)",
                 "keeps the shared engine and AI model"],
@@ -115,8 +198,13 @@ def find_inno_dir(override: str | None) -> pathlib.Path | None:
     if override:
         p = pathlib.Path(override)
         return p if p.exists() else None
-    candidates = [
-        pathlib.Path(r"C:\Users\k1yt\AppData\Local\Programs\Inno Setup 6"),
+    candidates = []
+    local_appdata = os.environ.get("LOCALAPPDATA", "")
+    if local_appdata:
+        # 261205_0002 sec-fix: an empty LOCALAPPDATA must not build the relative
+        # candidate "Programs/Inno Setup 6" (CWD-relative execution risk).
+        candidates.append(pathlib.Path(local_appdata) / "Programs" / "Inno Setup 6")
+    candidates += [
         pathlib.Path(r"C:\Program Files (x86)\Inno Setup 6"),
         pathlib.Path(r"C:\Program Files\Inno Setup 6"),
     ]
@@ -189,6 +277,42 @@ def load_bodies(raw: str) -> None:
         BODIES[lang] = {"about": about, "shared": shared, "guide": guide}
 
 
+def check_current_claims(raw: str) -> None:
+    """261203_0001: pin the current About memo in every authored locale."""
+    cm = extract(raw, "CustomMessages")
+    about = {}
+    for line in cm.splitlines():
+        m = re.match(r"(?i)^([a-z]+)\.AboutBody=(.*)$", line)
+        if m:
+            about[m.group(1).lower()] = m.group(2)
+    errors = []
+    if set(about) != set(LANGS_DEFAULT):
+        errors.append(f"AboutBody locales {sorted(about)} != {sorted(LANGS_DEFAULT)}")
+    stale = ("38 languages", "38 idiomas", "38 lingue", "38 langues", "38 Sprachen",
+             "38개", "38言語", "38种", "38種", "88 languages", "88 idiomas",
+             "88 lingue", "88 langues", "88 Sprachen", "88개", "88言語",
+             "88种", "88種", "89 languages", "89 idiomas", "89 lingue",
+             "89 langues", "89 Sprachen", "89개", "89言語", "89种", "89種",
+             "Hy-MT2")
+    for lang in LANGS_DEFAULT:
+        body = about.get(lang, "")
+        if any(token in body for token in stale):
+            errors.append(f"{lang}: stale language count or Hy-MT2 claim")
+        nums = re.findall(r"\d+", body)
+        if nums[:3] != ["102", "102", "107"]:
+            errors.append(f"{lang}: AboutBody counts {nums[:3]} != ['102', '102', '107']")
+        if "GGUF" not in body:
+            errors.append(f"{lang}: AboutBody does not name the GGUF model route")
+        if "Hy-MT3 1.8B" not in body or "Apache-2.0" not in body:
+            errors.append(f"{lang}: AboutBody lost the Hy-MT3 Apache-2.0 attribution")
+        if "%n%n" not in body:
+            errors.append(f"{lang}: AboutBody lost the MessageLines paragraph separator")
+    if errors:
+        raise SystemExit("CURRENT-ABOUT-TEXT-FAIL:\n  " + "\n  ".join(errors))
+    print("CURRENT ABOUT TEXT: PASS - 11 authored locales state 102/102/107, "
+          "Hy-MT3 1.8B, Apache-2.0 and GGUF; no stale 38/88/89 or Hy-MT2.")
+
+
 def mojibake_markers(lang: str) -> list[str]:
     """The bug's own output: body non-ASCII seeds re-encoded UTF-8 -> CP949.
     Only non-ASCII fragments are used (an ASCII seed cannot garble this way)."""
@@ -204,6 +328,7 @@ def mojibake_markers(lang: str) -> list[str]:
 
 def build_probe(inno_dir: pathlib.Path, workdir: pathlib.Path) -> pathlib.Path:
     raw = ISS.read_bytes().decode("utf-8-sig")
+    check_current_claims(raw)
     load_bodies(raw)
     languages = extract(raw, "Languages").replace(
         '"languages\\', f'"{WS}\\installer\\languages\\'
@@ -234,6 +359,7 @@ def build_probe(inno_dir: pathlib.Path, workdir: pathlib.Path) -> pathlib.Path:
         "AppVersion=1.0\n"
         "DefaultDirName={localappdata}\\Programs\\installer_display_gate\n"
         "PrivilegesRequired=lowest\n"
+        "WindowVisible=no\n"
         "DisableProgramGroupPage=yes\n"
         "OutputDir=" + str(workdir / "out").replace("\\", "\\\\") + "\n"
         "OutputBaseFilename=dgate\n"
@@ -283,30 +409,117 @@ def get_text(hwnd) -> str:
     return window_title(hwnd)
 
 
-def probe_wizards() -> list[tuple[int, int]]:
-    """(hwnd, pid) of TWizardForm windows belonging to OUR probe (title match)."""
+# ------------------------------------------------- R3-03 ownership binding
+class PROCESSENTRY32W(ctypes.Structure):
+    _fields_ = [
+        ("dwSize", wintypes.DWORD),
+        ("cntUsage", wintypes.DWORD),
+        ("th32ProcessID", wintypes.DWORD),
+        ("th32DefaultHeapID", ctypes.c_size_t),
+        ("th32ModuleID", wintypes.DWORD),
+        ("cntThreads", wintypes.DWORD),
+        ("th32ParentProcessID", wintypes.DWORD),
+        ("pcPriClassBase", ctypes.c_long),
+        ("dwFlags", wintypes.DWORD),
+        ("szExeFile", ctypes.c_wchar * 260),
+    ]
+
+
+INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
+
+
+def filetime_now() -> int:
+    ft = wintypes.FILETIME()
+    kernel32.GetSystemTimeAsFileTime(ctypes.byref(ft))
+    return (ft.dwHighDateTime << 32) | ft.dwLowDateTime
+
+
+def process_creation_time(pid: int) -> int | None:
+    """Creation FILETIME of `pid`, or None if the process is gone/unreadable.
+    Used to defeat PID reuse when adopting and killing process-tree members."""
+    h = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+    if not h:
+        return None
+    try:
+        c = wintypes.FILETIME()
+        e = wintypes.FILETIME()
+        k = wintypes.FILETIME()
+        x = wintypes.FILETIME()
+        if not kernel32.GetProcessTimes(h, ctypes.byref(c), ctypes.byref(e),
+                                        ctypes.byref(k), ctypes.byref(x)):
+            return None
+        return (c.dwHighDateTime << 32) | c.dwLowDateTime
+    finally:
+        kernel32.CloseHandle(h)
+
+
+def collect_owned_pids(root_pid: int, not_before: int) -> dict[int, int]:
+    """pid -> creation FILETIME for the process TREE rooted at the launched
+    probe (`root_pid`), including only processes created at/after `not_before`
+    (the pre-launch stamp). The tree walk survives the launcher stub exiting:
+    children keep their recorded parent PID. This dict is the gate's ONLY
+    ownership authority - a window is never read, closed or killed unless its
+    PID is in here (and re-verified at kill time)."""
+    owned: dict[int, int] = {}
+    children: dict[int, list[int]] = {}
+    snap = kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
+    if snap in (0, INVALID_HANDLE_VALUE):
+        return owned
+    try:
+        entry = PROCESSENTRY32W()
+        entry.dwSize = ctypes.sizeof(PROCESSENTRY32W)
+        ok = kernel32.Process32FirstW(snap, ctypes.byref(entry))
+        while ok:
+            children.setdefault(entry.th32ParentProcessID, []).append(
+                entry.th32ProcessID)
+            ok = kernel32.Process32NextW(snap, ctypes.byref(entry))
+    finally:
+        kernel32.CloseHandle(snap)
+    pending = [root_pid]
+    seen: set[int] = set()
+    while pending:
+        pid = pending.pop()
+        if pid in seen:
+            continue
+        seen.add(pid)
+        ft = process_creation_time(pid)
+        if ft is None or ft < not_before - FILETIME_SLACK:
+            continue  # dead, unreadable, or a reused PID from an older process
+        owned[pid] = ft
+        pending.extend(children.get(pid, ()))
+    return owned
+
+
+def owned_wizards(owned: dict[int, int]) -> list[tuple[int, int]]:
+    """(hwnd, pid) of TWizardForm windows OWNED by this run's process tree and
+    carrying this run's unique title. Ownership is authoritative; the title is
+    a secondary sanity check - a leftover wizard from another run can match
+    neither."""
     found: list[tuple[int, int]] = []
 
     def cb(h, lp):
-        if get_class(h) == "TWizardForm" and PROBE_APP_NAME in window_title(h):
-            found.append((h, window_pid(h)))
+        pid = window_pid(h)
+        if (get_class(h) == "TWizardForm" and pid in owned
+                and PROBE_APP_NAME in window_title(h)):
+            found.append((h, pid))
         return True
 
     user32.EnumWindows(WNDENUMPROC(cb), 0)
-    return found
+    return sorted(found)
 
 
-def error_dialogs(pids: set[int]) -> list[int]:
+def error_dialogs(owned: dict[int, int]) -> list[int]:
+    """Visible #32770 dialogs OWNED by this run's process tree only."""
     found: list[int] = []
 
     def cb(h, lp):
-        if get_class(h) == "#32770" and window_pid(h) in pids \
-                and user32.IsWindowVisible(h):
+        if (get_class(h) == "#32770" and window_pid(h) in owned
+                and user32.IsWindowVisible(h)):
             found.append(h)
         return True
 
     user32.EnumWindows(WNDENUMPROC(cb), 0)
-    return found
+    return sorted(found)
 
 
 def memo_viewer_texts(wnd) -> list[str]:
@@ -321,32 +534,86 @@ def memo_viewer_texts(wnd) -> list[str]:
     return out
 
 
-def kill_pid(pid: int) -> None:
+def kill_owned(pid: int, adopted_ft: int) -> None:
+    """Terminate a process this gate adopted into its OWN tree - and only if
+    the PID still names the same process instance (creation FILETIME match),
+    so a reused PID can never be killed. Never call this for anything else."""
+    if process_creation_time(pid) != adopted_ft:
+        return
     h = kernel32.OpenProcess(PROCESS_TERMINATE, False, pid)
     if h:
         kernel32.TerminateProcess(h, 1)
         kernel32.CloseHandle(h)
 
 
-# ------------------------------------------------------------------ one lang
+def answer_exit_dialogs(owned: dict[int, int], deadline: float) -> None:
+    """Inno's wizard raises a modal '#32770' confirm ("Exit Setup?") on
+    WM_CLOSE. Dismiss it by posting BM_CLICK to its IDYES/IDOK button (or
+    WM_CLOSE to the dialog) - posted messages only, never foreground input.
+    Only dialogs owned by this run's tree are touched."""
+    while time.time() < deadline:
+        dlgs = error_dialogs(owned)
+        if not dlgs:
+            return
+        for d in dlgs:
+            clicked = []
+
+            def cb(h, lp):
+                if get_class(h) == "Button" and user32.GetDlgCtrlID(h) in (IDOK, IDYES):
+                    clicked.append(h)
+                return True
+
+            user32.EnumChildWindows(d, WNDENUMPROC(cb), 0)
+            if clicked:
+                for b in sorted(clicked):
+                    user32.PostMessageW(b, BM_CLICK, 0, 0)
+            else:
+                user32.PostMessageW(d, WM_CLOSE, 0, 0)
+        time.sleep(0.3)
+
+
+def close_owned_wizards(owned: dict[int, int]) -> None:
+    """Close THIS run's probe wizard(s) and their exit dialogs, then terminate
+    whatever remains of this run's tree. Nothing outside `owned` is touched."""
+    for h, _pid in owned_wizards(owned):
+        user32.PostMessageW(h, WM_CLOSE, 0, 0)
+    answer_exit_dialogs(owned, time.time() + 5.0)
+    time.sleep(0.5)
+    for h, _pid in owned_wizards(owned):
+        user32.PostMessageW(h, WM_CLOSE, 0, 0)
+    answer_exit_dialogs(owned, time.time() + 3.0)
+    for pid, ft in owned.items():
+        kill_owned(pid, ft)
+
+
+# ---------------------------------------------------------- one lang (R3-03)
+# (launch FILETIME, owned pid -> creation FILETIME) per launched probe; the
+# main() safety net reaps only these, never title-matching foreign windows.
+RUN_OWNED_REGISTRY: list[tuple[int, dict[int, int]]] = []
+
+
 def run_language(exe: pathlib.Path, lang: str, failures: list[str]) -> None:
     logf = exe.parent / f"dgate_{lang}.log"
     if logf.exists():
         logf.unlink()
+    launch_ft = filetime_now()
     proc = subprocess.Popen([str(exe), f"/LANG={lang}", f"/LOG={logf}"])
-    tracked_pids = {proc.pid}
+    owned: dict[int, int] = {}
+    RUN_OWNED_REGISTRY.append((launch_ft, owned))
     tmp_dirs: list[pathlib.Path] = []
     try:
         # wait for the wizard window (the extracted temp exe owns it; pid differs
-        # from proc.pid) or an early process exit
+        # from proc.pid) or an early process exit. Ownership is re-collected on
+        # every poll so late children of the launched tree are adopted and a
+        # foreign wizard is never selected.
         wnd = None
         deadline = time.time() + 25
         while time.time() < deadline and wnd is None:
             time.sleep(0.5)
-            wins = probe_wizards()
+            owned.update(collect_owned_pids(proc.pid, launch_ft))
+            wins = owned_wizards(owned)
             if wins:
-                wnd, wpid = wins[0]
-                tracked_pids.add(wpid)
+                wnd = wins[0][0]
             elif proc.poll() is not None:
                 break
         if wnd is None:
@@ -356,7 +623,8 @@ def run_language(exe: pathlib.Path, lang: str, failures: list[str]) -> None:
         viewers: list[str] = []
         deadline = time.time() + 15
         while time.time() < deadline and len(viewers) < 3:
-            errs = error_dialogs(tracked_pids)
+            owned.update(collect_owned_pids(proc.pid, launch_ft))
+            errs = error_dialogs(owned)
             if errs:
                 msg = get_text(errs[0]) or "modal error dialog"
                 failures.append(f"{lang}: setup engine raised an error: {msg[:120]}")
@@ -402,11 +670,10 @@ def run_language(exe: pathlib.Path, lang: str, failures: list[str]) -> None:
                 failures.append(f"{lang}: raw RTF leaked into display")
                 break
     finally:
-        for h, pid in probe_wizards():
-            user32.PostMessageW(h, WM_CLOSE, 0, 0)
-        time.sleep(1.5)
-        for pid in tracked_pids:
-            kill_pid(pid)
+        owned.update(collect_owned_pids(proc.pid, launch_ft))
+        # R3-03: close/answer/kill THIS run's tree only (incl. the wizard's
+        # "Exit Setup?" confirm), never a foreign title-matching window.
+        close_owned_wizards(owned)
         if proc.poll() is None:
             proc.kill()
         proc.wait(timeout=10)
@@ -457,9 +724,12 @@ def main() -> int:
               "clean text for all probed languages.")
         return 0
     finally:
-        for h, pid in probe_wizards():
-            user32.PostMessageW(h, WM_CLOSE, 0, 0)
-            kill_pid(pid)
+        # R3-03 crash safety net: reap only the process trees this gate
+        # launched and adopted. Title-matching windows are NEVER enumerated
+        # here - a stale/concurrent probe or a user window is not this gate's
+        # to close or kill.
+        for reg_ft, reg_owned in RUN_OWNED_REGISTRY:
+            close_owned_wizards(reg_owned)
         if not args.keep:
             shutil.rmtree(workdir, ignore_errors=True)
 

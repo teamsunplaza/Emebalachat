@@ -645,6 +645,20 @@ private:
     bool aborted_ = false;
 };
 
+// M1R2-05 (261203_0001 fix round 2, qwen security F3): how the output leaf is
+// reserved. `TruncateExisting` is the pre-fix behaviour (CREATE_ALWAYS) and
+// stays the DEFAULT, so every existing caller keeps its bytes and contract.
+// `ExclusiveCreate` is the fail-closed staging mode for a leaf whose name this
+// run has not published before: CREATE_NEW refuses a name that already exists
+// (a plant, a stale artifact, a sibling run) and the handle is opened with
+// FILE_FLAG_OPEN_REPARSE_POINT so the caller can prove it did not open a link.
+// Choosing the mode is the CALLER's decision because only the caller knows
+// whether the name is unique to this run.
+enum class DownloadCreateMode {
+    TruncateExisting, // CREATE_ALWAYS: the update path's %TEMP% installer
+    ExclusiveCreate   // CREATE_NEW | OPEN_REPARSE_POINT + handle attribute check
+};
+
 struct DownloadOptions {
     // Absolute byte cap (default: the update path's 2 GiB).
     std::uint64_t absolute_cap = kMaxDownloadBytes;
@@ -660,6 +674,10 @@ struct DownloadOptions {
     // passes its per-transfer DownloadAbortSlot (261122_0002 P2-E RISK-02) and
     // the model downloader publishes its process-wide slot (P2-A).
     DownloadAbortSlot* abort = nullptr;
+    // M1R2-05: how the destination leaf is reserved. Default keeps every
+    // existing caller byte-identical (CREATE_ALWAYS); the model downloader
+    // opts into ExclusiveCreate for its run-scoped staging leaf.
+    DownloadCreateMode create_mode = DownloadCreateMode::TruncateExisting;
 };
 
 } // namespace updatelogic
@@ -982,8 +1000,10 @@ inline bool ComputeFileSha256Hex(const std::wstring& path, std::string& out_hex)
     return true;
 }
 
-// REQ-UC: download + verify. Streams to dest_path (CREATE_ALWAYS truncates a
-// stale partial from a previous attempt), reports progress, honors cancel
+// REQ-UC: download + verify. Streams to dest_path (by default CREATE_ALWAYS
+// truncates a stale partial from a previous attempt; `options.create_mode` can
+// instead request the fail-closed ExclusiveCreate leaf described there),
+// reports progress, honors cancel
 // between chunks, follows redirects EXPLICITLY (session pinned to never-follow;
 // https + GitHub allowlist gate on the initial URL and every hop), enforces
 // the download size cap (absolute 2 GiB + advertised-size cross-check) on both
@@ -1057,7 +1077,9 @@ inline UpdateDownloadStatus DownloadUpdate(
     // SEC Finding 8 note: if the process dies mid-download the worker thread is
     // terminated before this guard can run, leaving an orphaned partial — it
     // is never executed (launch requires full download + verified hash) and
-    // the next attempt's CREATE_ALWAYS truncates it.
+    // the next attempt's CREATE_ALWAYS truncates it. The M1R2-05 exclusive
+    // mode instead relies on the run-scoped name: a fresh run never reuses the
+    // dead run's leaf, so the orphan is swept by the caller's own-prefix pass.
     struct OutFile {
         HANDLE h = INVALID_HANDLE_VALUE;
         std::wstring path;
@@ -1068,12 +1090,40 @@ inline UpdateDownloadStatus DownloadUpdate(
         }
     } out;
     out.path = dest_path;
+    // M1R2-05 (261203_0001 fix round 2, qwen security F3): the disposition is
+    // the caller's choice. TruncateExisting keeps the update path byte-for-byte
+    // (a stale %TEMP% installer from a crashed attempt is truncated and
+    // reused). ExclusiveCreate is the run-scoped staging mode: the leaf is
+    // reserved, never reopened, and the handle opens the leaf itself rather
+    // than following anything planted at the name, so a pre-created symlink or
+    // junction can neither redirect the write nor be truncated through.
+    const bool exclusive = options.create_mode == updatelogic::DownloadCreateMode::ExclusiveCreate;
     out.h = ::CreateFileW(dest_path.c_str(), GENERIC_WRITE, 0, nullptr,
-                          CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+                          exclusive ? CREATE_NEW : CREATE_ALWAYS,
+                          exclusive ? (FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT)
+                                    : FILE_ATTRIBUTE_NORMAL,
+                          nullptr);
     if (out.h == INVALID_HANDLE_VALUE) {
+        // M1R2-05: a failed EXCLUSIVE create means something this run did not
+        // create occupies the staging name (a plant or a sibling's artifact),
+        // so the guard must leave it byte-untouched and no bytes are written.
+        if (exclusive) out.path.clear();
         DIAG_F("UPDATE/Download/001: cannot create '%ls' (GLE %lu)\n",
                dest_path.c_str(), ::GetLastError());
         return UpdateDownloadStatus::Failed;
+    }
+    if (exclusive) {
+        // Defence in depth (mirrors the registry/config atomic writers): with
+        // OPEN_REPARSE_POINT the handle names the leaf, so an attribute read
+        // proves the object we wrote through is a plain file.
+        BY_HANDLE_FILE_INFORMATION info{};
+        if (!::GetFileInformationByHandle(out.h, &info) ||
+            (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+            DIAG_F("UPDATE/Download/010: staging leaf refused (reparse point on the opened "
+                   "handle, attrs=%lx); nothing written\n",
+                   static_cast<unsigned long>(info.dwFileAttributes));
+            return UpdateDownloadStatus::Failed; // OutFile removes the leaf it created
+        }
     }
 
     std::uint64_t received = 0;

@@ -738,6 +738,39 @@ void TestReq048OpenAiTemplateSerialization() {
                                "    L\"Resets the UI language, translation pairs, drag pins, and theme to their defaults\",\n"
                                "    L\"No languages added yet. Use \\\"Add my language\u2026\\\" to add one\",\n"
                                "    L\"Manage my languages\u2026\",\n"
+                               "    // 261203_0001 MT3 phase 5b (U5b-i18n): the legacy-upgrade consent pair\n"
+                               "    // (positional, same MSVC C7556 rule as every other tail block; the AUTO\n"
+                               "    // chip stays this table's LAST initializer per the P9b-3 U5 tail pin).\n"
+                               "    L\"Replace the installed built-in model {o} with {n}? (about {s} network download)\",\n"
+                               "    L\"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.\",\n"
+                               "    // 261203_0001 SP-3a: slots 302..323, before the AUTO chip closer.\n"
+                               "    L\"System prompt\",\n"
+                               "    L\"System prompt…\",\n"
+                               "    L\"Scope\",\n"
+                               "    L\"Common default\",\n"
+                               "    L\"OpenAI\",\n"
+                               "    L\"Local (Hy-MT)\",\n"
+                               "    L\"User .gguf\",\n"
+                               "    L\"Mode\",\n"
+                               "    L\"Inherit\",\n"
+                               "    L\"Custom\",\n"
+                               "    L\"Empty (send none)\",\n"
+                               "    L\"Built-in default\",\n"
+                               "    L\"Custom prompt\",\n"
+                               "    L\"Use {source} and {target} for the language names.\",\n"
+                               "    L\"This text is stored in plain text in config.json and is sent to the selected engine/provider with every request. Do not enter passwords, API keys, or other secrets.\",\n"
+                               "    L\"{n} / 4000\",\n"
+                               "    L\"Reset to inherit\",\n"
+                               "    L\"Apply\",\n"
+                               "    L\"Effective source: {s}\",\n"
+                               "    L\"The prompt exceeds 4000 characters. Shorten it before applying.\",\n"
+                               "    L\"System prompts saved.\",\n"
+                               "    L\"System prompts could not be saved. No prompt changes were kept. Check the config file and try again.\",\n"
+                               "    L\"The saved prompt was shortened to 4000 characters in this editor.\",\n"
+                               "    // 261204 SP1-09: the legacy/no-capability host notice body (positional,\n"
+                               "    // same MSVC C7556 rule as every other tail block; the AUTO chip stays\n"
+                               "    // this table's LAST initializer per the P9b-3 U5 tail pin).\n"
+                               "    L\"The connected engine host may not support custom system prompts (engine 0.10.12 or later is required), so this prompt may not be applied.\",\n"
                                "    L\"Auto - local for supported languages, cloud for the "
                                "rest\",\n"
                                "};") != std::string::npos,
@@ -758,7 +791,7 @@ void TestReq048OpenAiTemplateSerialization() {
         // model-load-failed ids, the 18 261128_0001 sampling-i18n ids, the 1
         // fix-r1 hotkey section-header id, the 4 fix-r1-remaining ids and the 1
         // 261128_0001 final-completion save-failure id now
-        // own the enum tail, so the P5 sentinel pin reads EnumCount - 66), same rule
+        // own the enum tail, so the P5 sentinel pin reads EnumCount - 92), same rule
         // as P9b-1/U5.
         {
             volatile int auto_chip = static_cast<int>(StringId::LanguageSearchAutoChip);
@@ -789,9 +822,9 @@ void TestReq048OpenAiTemplateSerialization() {
             TEST_CHECK(rows == expected_rows,
                         "P9c-1b (iii): the checklist rows are every kLangOpenAi registry row "
                         "but AUTO, in registry order (derived from the registry)");
-            TEST_CHECK(eq_s(rows.size(), 89) &&
+            TEST_CHECK(eq_s(rows.size(), 107) &&
                            std::find(rows.begin(), rows.end(), "AUTO") == rows.end(),
-                       "P9c-1b (iii): 89 unfiltered rows, AUTO excluded (the OpenAI "
+                       "P9c-1b (iii): 107 unfiltered rows, AUTO excluded (the OpenAI "
                        "target-view size)");
             const auto index_of = [&rows](const std::string& code) -> int {
                 for (std::size_t i = 0; i < rows.size(); ++i) {

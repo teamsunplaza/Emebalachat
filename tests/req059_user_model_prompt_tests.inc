@@ -160,10 +160,12 @@ void TestReq059UserModelPrompt() {
 
     // REQ-059 perf constants in the helper header: 20 ms/token worst-case
     // assumption, 45 s ceiling. v0.10.9 (261121_0001 U-D, report §3.1-B item
-    // 6): the ceiling moved 27 s -> 45 s with the 20 s floor, because the
+    // 6): the ceiling moved 27 s -> 45 s with the then-20 s floor, because the
     // generation floor doubled (ScaledMaxGenTokens) and a 2048-token decode
-    // legitimately needs ~41 s at the assumed rate. The C3 client deadline
-    // (V107ClientTimeoutMs = worker deadline + 30 s) stays above it.
+    // legitimately needs ~41 s at the assumed rate. v0.10.12 (261203_0001
+    // issue 3): the floor moved 20 s -> 30 s; the rate and ceiling are
+    // unchanged. The C3 client deadline (V107ClientTimeoutMs = worker
+    // deadline + 30 s) stays above it.
     const std::filesystem::path tc_hpp = ResolveRepoFile(L"src\\engine_core\\translation_common.hpp");
     if (tc_hpp.empty()) {
         std::cout << "[SKIP] src/engine_core/translation_common.hpp not resolvable; "
@@ -177,10 +179,11 @@ void TestReq059UserModelPrompt() {
         TEST_CHECK(src.find("kDecodeWallClockBudgetMaxMs = 45000") != std::string::npos,
                    "REQ-059 (b) / v0.10.9 U-D: kDecodeWallClockBudgetMaxMs is 45000 (the generation "
                    "floor doubled, so the old 27 s ceiling would bind before the budget)");
-        TEST_CHECK(src.find("kDecodeWallClockBudgetMs = 20000") != std::string::npos,
-                   "REQ-059 (b) / v0.10.9 U-D: kDecodeWallClockBudgetMs is 20000 (was 12000)");
+        TEST_CHECK(src.find("kDecodeWallClockBudgetMs = 30000") != std::string::npos,
+                   "REQ-059 (b) / v0.10.12 261203_0001 issue 3: kDecodeWallClockBudgetMs is 30000 "
+                   "(was 20000; the 20 s floor was the binding cutoff on slow user GGUF decodes)");
         TEST_CHECK(src.find("ScaledDecodeWallClockBudgetMs") != std::string::npos,
-                   "REQ-059 (b): the clamp helper exists (v0.10.9 U-D: floor 20 s, ceiling 45 s)");
+                   "REQ-059 (b): the clamp helper exists (v0.10.12: floor 30 s, ceiling 45 s)");
     }
 
     // config.hpp declares the helper.

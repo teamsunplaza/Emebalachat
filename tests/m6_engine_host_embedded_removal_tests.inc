@@ -64,6 +64,10 @@ void TestEngineHostOnlyRouting() {
     wchar_t tmp[MAX_PATH] = {};
     GetTempPathW(MAX_PATH, tmp);
     const std::wstring pid = std::to_wstring(GetCurrentProcessId());
+    const auto empty_store = std::filesystem::path(tmp) /
+        ("eme_t5_empty_store_" + std::to_string(GetCurrentProcessId()));
+    std::filesystem::create_directories(empty_store);
+    ScopedLocalAppData empty_store_env(empty_store);
 
     // (1) No host deployed: strict local + no local source -> honest missing
     //     leg; Auto -> cloud (Zero-Install name). The embedded-engine API
@@ -126,13 +130,13 @@ void TestEngineHostOnlyRouting() {
         auto_mgr.SetEngineHostConfig(on);
         TEST_CHECK(auto_mgr.IsLocalModelAvailable(),
                    "T5: host enabled+present -> local availability true (no model file involved)");
-        TEST_CHECK(auto_mgr.GetActiveEngineName() == "Hy-MT2-1.8B (Shared Host)",
+        TEST_CHECK(auto_mgr.GetActiveEngineName() == "Hy-MT3-1.8B-Q8_0 (Shared Host)",
                    "T5: host enabled+present -> Auto routes the shared-host local leg");
         TEST_CHECK(!auto_mgr.GetModelPath().empty(),
                    "T5: model_path remains a legacy passthrough (GetModelPath non-empty default)");
         TranslationManager strict_on(EngineType::LocalLlama, "");
         strict_on.SetEngineHostConfig(on);
-        TEST_CHECK(strict_on.GetActiveEngineName() == "Hy-MT2-1.8B (Shared Host)",
+        TEST_CHECK(strict_on.GetActiveEngineName() == "Hy-MT3-1.8B-Q8_0 (Shared Host)",
                    "T5: host enabled+present -> strict local is NOT 'Model Missing'");
     }
 

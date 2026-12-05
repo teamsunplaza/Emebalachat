@@ -126,10 +126,9 @@ void TestP3C4RefreshManagerView() {
                "P3-C4 G1: exactly four refresh call sites (cleanup + add-file + "
                "add-HF + delete)");
 
-    // Each mutation handler refreshes AFTER its registry mutation commits. The
-    // add flows reload the store from disk (an external registration may have
-    // written it); delete mutates the in-memory registry directly (candidate +
-    // atomic write), so its commit anchor is the assignment, not a reload.
+    // Each mutation handler refreshes AFTER its registry transaction commits.
+    // Add flows use a fresh reload for activation; delete persists the
+    // transaction's own fresh document, never the dialog's pre-write snapshot.
     struct HandlerCase {
         const char* from;
         const char* to;
@@ -142,7 +141,7 @@ void TestP3C4RefreshManagerView() {
         {"case IDC_MGR_ADD_HF: {", "case IDC_MGR_LIST:",
          "LoadManagerRegistry(dlg, st)", "add-HF"},
         {"case IDC_MGR_DELETE: {", "case IDC_MGR_ACTIVATE: {",
-         "st->registry = std::move(candidate);", "delete"},
+         "st->registry = std::move(persisted);", "delete"},
     };
     for (const HandlerCase& h : handlers) {
         const std::string body = P3C4Slice(mgr, h.from, h.to);
@@ -312,16 +311,18 @@ void TestP3C4FileNameReuseCompare() {
             P3C4Slice(mgr, "bool HfRegisterDownloaded(HWND dlg, HfAddDialogState* st) {",
                       "void HfResetForRetry(HWND dlg, HfAddDialogState* st) {");
         TEST_CHECK(!preflight.empty() &&
-                       preflight.find("ManagerFileNameMatches(m.files[0], filename)") !=
+                       preflight.find("HfScanFreshForFile(fresh, filename)") !=
                            std::string::npos &&
                        preflight.find("m.files[0] != filename") == std::string::npos,
-                   "P3-C4 G3-1: the pre-flight reuse check folds case");
+                   "P3-C4 G3-1: the pre-flight reuse scan runs on the fresh in-gate "
+                   "document and still folds case through the shared scan helper");
         TEST_CHECK(!post.empty() &&
-                       post.find("ManagerFileNameMatches(m.files[0], st->worker_filename)") !=
+                       post.find("HfScanFreshForFile(fresh, st->worker_filename)") !=
                            std::string::npos &&
                        post.find("m.files[0] != st->worker_filename") ==
                            std::string::npos,
-                   "P3-C4 G3-1: the post-download reuse check folds case");
+                   "P3-C4 G3-1: the post-download reuse scan runs on the fresh in-gate "
+                   "document and still folds case through the shared scan helper");
     }
 
     if (g_failed_count == failures_before) {
@@ -826,13 +827,16 @@ void TestP3C4PinSurvival() {
         TEST_CHECK(P3C4Count(mgr, "st->registered = true") >= 3 &&
                        P3C4Count(mgr, "I18n::Get(StringId::HfDone)") >= 2,
                    "P3-C4 survival: REQ-052's every-registration-path pins hold");
-        TEST_CHECK(mgr.find("WriteRegistryAtomically(registry, models_dir)") !=
+        TEST_CHECK(mgr.find("engine_host_registry::UpdateRegistryTransaction(") !=
+                           std::string::npos &&
+                       mgr.find("st->registry = std::move(persisted);") !=
                            std::string::npos &&
                        mgr.find("UI/GgufManager/022: activated registered model ") !=
                            std::string::npos,
-                   "P3-C4 survival: the M7 A-2 atomic write + the shape-only "
-                   "activation log pins hold (261129_0001: the GgufManager/020 "
-                   "policy-toggle line retired with the toggle itself)");
+                   "P3-C4 survival: M7 A-2 now persists through the M1-09 fresh "
+                   "transaction, refreshes only its persisted document, and keeps "
+                   "the shape-only activation log (261129_0001: the "
+                   "GgufManager/020 policy-toggle line retired with the toggle)");
         // 261129_0001: the residency toggle's registry mutation is gone from
         // the manager TU entirely — the eviction string is only READ (the row
         // label suffix), never assigned, and the toggle's diag code no longer

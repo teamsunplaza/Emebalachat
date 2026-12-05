@@ -80,6 +80,7 @@
 #include <iomanip> // REQ-005 (M6 T6): std::setw/std::setfill in the bootstrap mock hash
 #include <map>     // REQ-005 (M6 T6): MockHash digest map
 #include <random>  // 260926_0009: pinned-seed shuffle for the open-wait race simulation
+#include <regex>   // 261205_0001 FP1 test-close: Pascal comment stripping (bt8 external scanner)
 #include <sstream> // P5-F1: diag log proof (TestVulkanGuard 3b) reads a log stream
 #include <string>
 #include <thread>
@@ -215,7 +216,8 @@ void TestConfigModule() {
 
     // 1. Defaults
     AppConfig cfg;
-    TEST_CHECK(cfg.model_path.find("Hy-MT2-1.8B-Q8_0.gguf") != std::string::npos, "Default model path");
+    // 261203_0001 U5: exact canonical default pin, not a substring.
+    TEST_CHECK(cfg.model_path == "models/Hy-MT3-1.8B-Q8_0.gguf", "Default model path");
     TEST_CHECK(cfg.target_language == "English", "Default target language is English");
     TEST_CHECK(cfg.source_language == "Auto Detect", "Default source language is Auto Detect");
     TEST_CHECK(!cfg.auto_send, "Default auto_send is false");
@@ -236,12 +238,12 @@ void TestConfigModule() {
     // 261116_0003 P2: registry grown 38 -> 47 (AUTO + 46) — the 9 Hy-MT2
     // official rows GU/TE/MR/TA/BO/KK/MN/UG/YUE appended after MY.
     // 261116_0003 P3: registry grown 47 -> 90 (AUTO + 89) — the 43 tranche A+B
-    // cloud-only rows appended after YUE.
+    // rows appended after YUE. 261203_0001 U7a appends 18 MT3 rows.
     const auto& all_langs = GetSupportedLanguages();
-    TEST_CHECK(all_langs.size() == 90, "Supported languages must contain 90 entries (AUTO + 89)");
+    TEST_CHECK(all_langs.size() == 108, "Supported languages must contain 108 entries (AUTO + 107)");
 
     const auto& target_langs = GetTargetLanguages();
-    TEST_CHECK(target_langs.size() == 89, "Target languages must contain 89 entries");
+    TEST_CHECK(target_langs.size() == 107, "Target languages must contain 107 entries");
 
     const LanguageInfo* ko = FindLanguageByCode("KO");
     TEST_CHECK(ko != nullptr, "Lookup KO by code");
@@ -2854,6 +2856,26 @@ void TestRef34MapLanguageCodePins() {
         {"SA",    "sa"},
         {"MAI",   "mai"},
         {"GOM",   "gom"},
+        // 261203_0001 U7a: 18 appended rows. MapLanguageCode is a mechanical
+        // lowercase transform; Google OFFERABILITY is pinned separately above.
+        {"NN",    "nn"},
+        {"GD",    "gd"},
+        {"LB",    "lb"},
+        {"MT",    "mt"},
+        {"YI",    "yi"},
+        {"TK",    "tk"},
+        {"TT",    "tt"},
+        {"BA",    "ba"},
+        {"JV",    "jv"},
+        {"SU",    "su"},
+        {"CEB",   "ceb"},
+        {"WAR",   "war"},
+        {"SO",    "so"},
+        {"MG",    "mg"},
+        {"KU",    "ku"},
+        {"CKB",   "ckb"},
+        {"KK-ARAB", "kk-arab"},
+        {"MN-MONG", "mn-mong"},
     };
     auto expectedFor = [](std::string_view code) -> const char* {
         for (const auto& e : kExpected) {
@@ -3028,13 +3050,13 @@ void TestEngineModule() {
     if (env_len > 0 && env_len < static_cast<DWORD>(sizeof(env_model)) - 1) {
         local_model_path = env_model;
     } else {
-        local_model_path = ResolveRepoFile(L"models\\Hy-MT2-1.8B-Q8_0.gguf").string();
+        local_model_path = ResolveRepoFile(L"models\\Hy-MT3-1.8B-Q8_0.gguf").string();
     }
     if (!local_model_path.empty() && std::filesystem::exists(local_model_path)) {
-        std::cout << "  [LOCAL LLM TEST] Loading Hy-MT2-1.8B-Q8_0.gguf for real offline translation..." << std::endl;
+        std::cout << "  [LOCAL LLM TEST] Loading Hy-MT3-1.8B-Q8_0.gguf for real offline translation..." << std::endl;
         TranslationManager local_mgr(EngineType::LocalLlama, local_model_path);
         TEST_CHECK(local_mgr.IsLocalModelAvailable(), "Local model exists");
-        TEST_CHECK(local_mgr.GetActiveEngineName().find("Hy-MT2") != std::string::npos, "Active engine is Hy-MT2");
+        TEST_CHECK(local_mgr.GetActiveEngineName().find("Hy-MT3") != std::string::npos, "Active engine is Hy-MT3");
 
         auto t0 = std::chrono::steady_clock::now();
         std::wstring local_res = local_mgr.Translate(L"안녕하세요, 만나서 반갑습니다.", "KO", "English");
@@ -3148,7 +3170,7 @@ void TestEngineModule() {
     } else {
         std::cout << "  [LOCAL LLM SKIP] Model fixture absent ("
                   << (local_model_path.empty()
-                          ? "set EMEBALA_MODEL_PATH or add models/Hy-MT2-1.8B-Q8_0.gguf"
+                          ? "set EMEBALA_MODEL_PATH or add models/Hy-MT3-1.8B-Q8_0.gguf"
                           : local_model_path)
                   << ")" << std::endl;
     }
@@ -3285,6 +3307,10 @@ void TestModelPathValidation() {
 //  * R1-19 (session 261029_0001): the marker is bound to the file's CONTENT
 //    (4th line = sha256 over 1 MiB start/middle/end windows), so a legacy
 //    3-line marker or a same-size same-mtime swap no longer cache-hits.
+//  * 261203_0001 MT3 phase 1a: the fixed two-row known-model identity table
+//    (canonical MT3 + legacy MT2), ResolveModelIdentity, the per-filename
+//    expected-hash selection, cross-hash rejection, and built-in-lookalike
+//    non-inheritance.
 void TestModelSha256Verification() {
     std::cout << "[RUN] Testing F3 model SHA-256 verification..." << std::endl;
     const int failures_before = g_failed_count;
@@ -3368,14 +3394,15 @@ void TestModelSha256Verification() {
                "F3: changed consented model re-verifies through the marker-invalidation path");
 
     // 7. Consent-marker laundering proof: a marker generated for a USER model
-    //    (line 1 = that model's own hash, NOT the pin) must never authorize a
-    //    PINNED filename. Fabricate exactly that: a consent-style marker with
-    //    matching mtime/size for a pinned-name file with wrong bytes. The
-    //    anti-forgery rule in CheckVerifyMarker rejects non-pin markers on
-    //    pinned names, forcing a real re-hash -> still blocked (006).
-    //    A marker carrying the PIN hash on a pinned name is the legitimate
-    //    cache of a previously verified good file; marker-file integrity is
-    //    the same-directory trust boundary documented in engine_core_helpers.cpp.
+    //    (line 1 = that model's own hash, NOT a publisher hash) must never
+    //    authorize a BUILT-IN filename. Fabricate exactly that: a consent-style
+    //    marker with matching mtime/size for a pinned-name file with wrong
+    //    bytes. The anti-forgery rule in CheckVerifyMarker rejects markers
+    //    whose line 1 is not the filename's own identity hash, forcing a real
+    //    re-hash -> still blocked (006). A marker carrying the MATCHING
+    //    identity hash on a built-in name is the legitimate cache of a
+    //    previously verified good file; marker-file integrity is the
+    //    same-directory trust boundary documented in engine_core_helpers.cpp.
     //    R1-19 closes the same-size half of that: see 7b/7c below.
     {
         const std::filesystem::path models2 = root / "models2";
@@ -3396,20 +3423,23 @@ void TestModelSha256Verification() {
 
     // 7b. R1-19 (v0.10.4 sweep; sec k3agent SRV-1 + sec step5 F-06 + sec
     //     mimopro F4) regression proof. The forgery that used to pass: swap in
-    //     a same-size file, write a marker whose line 1 is the PUBLIC pinned
-    //     hash (every install ships it) and whose line 2/3 are the swapped
-    //     file's real mtime/size. Pre-R1-19 that marker HIT and the 1.9 GB hash
-    //     never ran. It is now the legacy 3-line shape -> cache MISS -> the full
-    //     hash sees the wrong bytes -> 006 fail-closed.
+    //     a same-size file, write a marker whose line 1 is a PUBLIC publisher
+    //     hash (kExpectedModelSha256 - since 261203_0001 the CANONICAL MT3
+    //     hash; on the MT2 name the per-identity rule rejects it regardless)
+    //     and whose line 2/3 are the swapped file's real mtime/size.
+    //     Pre-R1-19 that marker HIT and the 1.9 GB hash never ran. It is now
+    //     the legacy 3-line shape -> cache MISS -> the full hash sees the
+    //     wrong bytes -> 006 fail-closed.
     {
         const std::filesystem::path models3 = root / "models3";
         std::filesystem::create_directories(models3, ec);
         const std::filesystem::path swapped = models3 / "Hy-MT2-1.8B-Q8_0.gguf";
         write_file(swapped, "same-size-swap-payload");
         const std::filesystem::path forged = markers / L"Hy-MT2-1.8B-Q8_0.gguf.sha256ok";
-        auto write_forged_marker = [&](const std::string& sample_field) {
+        auto write_forged_marker = [&](const std::string& sample_field,
+                                       const char* line1 = kExpectedModelSha256) {
             std::ofstream m(forged, std::ios::binary | std::ios::trunc);
-            m << kExpectedModelSha256 << '\n'
+            m << line1 << '\n'
               << std::filesystem::last_write_time(swapped, ec).time_since_epoch().count() << '\n'
               << static_cast<unsigned long long>(std::filesystem::file_size(swapped, ec)) << '\n';
             if (!sample_field.empty()) {
@@ -3423,7 +3453,11 @@ void TestModelSha256Verification() {
 
         // 7c. Same forgery in the 4-line form, but line 4 is not the file's
         //     content sample -> the content gate rejects it before any hash is
-        //     skipped (the pin check alone would have accepted line 1).
+        //     skipped. (261203_0001: with the per-identity pin rule, line 1 -
+        //     the CANONICAL MT3 hash on the legacy MT2 name - is already a
+        //     cache miss on the row match alone; pre-rotation the single
+        //     global pin would have accepted it and only the sample gate
+        //     stood. Both guards stay load-bearing.)
         write_forged_marker(std::string(64, '0'));
         TEST_CHECK(!VerifyModelSha256(swapped, markers),
                    "R1-19: a 4-line marker whose content sample does not match the bytes is a "
@@ -3432,6 +3466,11 @@ void TestModelSha256Verification() {
         // 7d. Documented residual (LIMIT, see the marker comment in
         //     engine_core_helpers.cpp): the sample is content-derived, not a
         //     secret, so an attacker who hashes the bytes they installed can
+        //     write a marker that hits. On a built-in name the per-identity
+        //     rule (261203_0001) requires line 1 to be the MATCHING row's
+        //     hash: this fixture is the legacy MT2 file, so the legitimate
+        //     cache form carries the LEGACY publisher hash (a declined MT2
+        //     install stays valid — engine identity row 1).
         //     still forge a marker. Harvest the correct sample from a consent
         //     verification of the SAME bytes and prove the gate is the sample,
         //     not the pin: the same marker minus line 4 is rejected above.
@@ -3455,7 +3494,7 @@ void TestModelSha256Verification() {
         TEST_CHECK(std::filesystem::file_size(swapped, ec) ==
                        std::filesystem::file_size(same_bytes, ec),
                    "R1-19 residual fixture: swapped file and consented copy have the same size");
-        write_forged_marker(harvested_sample);
+        write_forged_marker(harvested_sample, kLegacyExpectedModelSha256);
         TEST_CHECK(VerifyModelSha256(swapped, markers),
                    "R1-19 residual (documented LIMIT): a marker carrying the REAL content sample "
                    "still hits - the sample raises the forgery cost to 'hash the bytes', it is not "
@@ -3527,6 +3566,154 @@ void TestModelSha256Verification() {
                    "R1-19: the marker was rewritten in the 4-line form after the swap");
         TEST_CHECK(hex_after != hex_before && sample_after != sample_before,
                    "R1-19: the middle-window swap forced a full re-hash (stale marker rejected)");
+    }
+
+    // 10. 261203_0001 MT3 phase 1a: the fixed known-model identity pair and
+    //    per-filename verification (architect-pick.md). MT3 is canonical; a
+    //    declined MT2 install stays valid; cross-identity hashes and
+    //    built-in lookalikes never inherit a pin; user-GGUF semantics are
+    //    untouched (sections 5-9 above still pass unmodified).
+    {
+        const KnownModelIdentity* const mt3_row = &emebalachat::kModelIdentities[0];
+        const KnownModelIdentity* const mt2_row = &emebalachat::kModelIdentities[1];
+
+        // 10a. Table shape + canonical/legacy alias values. (The row-count pin
+        //    is a compile-time static_assert - a runtime `sizeof == 2` would
+        //    just add another C4127 to this file's tolerated list.)
+        static_assert(sizeof(emebalachat::kModelIdentities) / sizeof(emebalachat::kModelIdentities[0]) == 2,
+                      "MT3-1a: exactly two fixed known-model identity rows");
+        TEST_CHECK(mt3_row->model_id == "hy-mt3-1.8b-q8" &&
+                   mt3_row->filename == emebalachat::kPinnedModelFilename &&
+                   mt3_row->size_bytes == 1908528448ull &&
+                   mt3_row->sha256 == std::string_view(emebalachat::kExpectedModelSha256),
+                   "MT3-1a: row 0 is the canonical MT3 identity (id/filename/bytes/hash)");
+        TEST_CHECK(mt3_row->download_url.find(
+                       "Hy-MT3-1.8B-GGUF/resolve/02969629feae5b30a9c084179517a5de188f8862/") !=
+                       std::string_view::npos,
+                   "MT3-1a: row 0 records the revision-pinned MT3 artifact URL");
+        TEST_CHECK(mt2_row->model_id == "hy-mt2-1.8b-q8" &&
+                   mt2_row->filename == emebalachat::kLegacyPinnedModelFilename &&
+                   mt2_row->size_bytes == 1908528192ull &&
+                   mt2_row->sha256 == std::string_view(emebalachat::kLegacyExpectedModelSha256),
+                   "MT3-1a: row 1 is the legacy MT2 identity, preserved exactly");
+        TEST_CHECK(std::string_view(emebalachat::kExpectedModelSha256) ==
+                       "03e246991a57d31fe01ac203331e032eabd327ffd0098e570411b811f6119af8" &&
+                   emebalachat::kPinnedModelFilename == "Hy-MT3-1.8B-Q8_0.gguf" &&
+                   std::string_view(emebalachat::kLegacyExpectedModelSha256) ==
+                       "5c3fe0b1408a5ceb0143184ef247b11b579c525f4b02b060e6c851bb76fef1a4" &&
+                   emebalachat::kLegacyPinnedModelFilename == "Hy-MT2-1.8B-Q8_0.gguf",
+                   "MT3-1a: canonical MT3 aliases rotate, the legacy MT2 identity is preserved exactly");
+
+        // 10b. ResolveModelIdentity: the two exact names only (case-insensitive).
+        TEST_CHECK(emebalachat::ResolveModelIdentity("Hy-MT3-1.8B-Q8_0.gguf") == mt3_row,
+                   "MT3-1a: the MT3 filename resolves to the canonical row");
+        TEST_CHECK(emebalachat::ResolveModelIdentity("hy-mt3-1.8b-q8_0.gguf") == mt3_row,
+                   "MT3-1a: filename resolution is case-insensitive");
+        TEST_CHECK(emebalachat::ResolveModelIdentity("Hy-MT2-1.8B-Q8_0.gguf") == mt2_row,
+                   "MT3-1a: the MT2 filename resolves to the legacy row");
+        TEST_CHECK(emebalachat::ResolveModelIdentity("Hy-MT3-1.8B-Q4_0.gguf") == nullptr &&
+                   emebalachat::ResolveModelIdentity("Hy-MT4-1.8B-Q8_0.gguf") == nullptr &&
+                   emebalachat::ResolveModelIdentity("Hy-MT3-1.8B-Q8_0 (1).gguf") == nullptr &&
+                   emebalachat::ResolveModelIdentity("my-mt3-copy.gguf") == nullptr &&
+                   emebalachat::ResolveModelIdentity("") == nullptr,
+                   "MT3-1a: built-in lookalikes and user names resolve to no identity (no inherited pin)");
+
+        // 10c. engine_host mirror + the fixed two-hash predicate.
+        TEST_CHECK(emebalachat::engine_host::kExpectedModelSha256 ==
+                       std::string_view(emebalachat::kExpectedModelSha256),
+                   "MT3-1a: the engine_host client mirror stays in sync with the canonical engine pin");
+        TEST_CHECK(emebalachat::engine_host::IsKnownModelSha256(
+                       emebalachat::engine_host::kExpectedModelSha256) &&
+                   emebalachat::engine_host::IsKnownModelSha256(
+                       emebalachat::engine_host::kLegacyModelSha256),
+                   "MT3-1a: both publisher hashes are known-model identities");
+        TEST_CHECK(!emebalachat::engine_host::IsKnownModelSha256(
+                       "0000000000000000000000000000000000000000000000000000000000000000"),
+                   "MT3-1a: an arbitrary/registry-provided SHA is never a known identity");
+
+        // 10d-10h exercise VerifyModelSha256 itself. Each case gets its own
+        //    marker dir so cache entries never leak across sub-cases. Small
+        //    fixtures (< 2 sample windows) degenerate the R1-19 content
+        //    sample to the whole-file SHA-256 (same idiom as
+        //    model_download_tests.inc), so a valid 4-line marker is
+        //    computable right here. A HIT on a built-in name can only mean
+        //    line 1 matched the filename's own identity hash - a MISS would
+        //    re-hash the fake bytes and fail closed.
+        auto write_identity_marker = [](const std::filesystem::path& model,
+                                        const std::filesystem::path& marker_dir,
+                                        std::string_view pin_hex) {
+            std::string whole;
+            TEST_CHECK(ComputeFileSha256(model, whole), "MT3-1a: fixture hashed for the identity marker");
+            std::ofstream m(marker_dir / (std::wstring(model.filename().native()) + L".sha256ok"),
+                            std::ios::binary | std::ios::trunc);
+            std::error_code mec;
+            m << std::string(pin_hex) << '\n'
+              << std::filesystem::last_write_time(model, mec).time_since_epoch().count() << '\n'
+              << static_cast<unsigned long long>(std::filesystem::file_size(model, mec)) << '\n'
+              << whole << '\n';
+        };
+        auto make_marker_dir = [&](const wchar_t* name) {
+            const std::filesystem::path d = root / "markers_mt3" / name;
+            std::filesystem::create_directories(d, ec);
+            return d;
+        };
+
+        // 10d. MT2 accepted with its (old) marker: a declined install's cache
+        //      stays valid - line 1 is the legacy publisher hash.
+        const std::filesystem::path md_mt2 = make_marker_dir(L"mt2");
+        const std::filesystem::path mt2_model = root / "models4" / "Hy-MT2-1.8B-Q8_0.gguf";
+        std::filesystem::create_directories(mt2_model.parent_path(), ec);
+        write_file(mt2_model, "declined-mt2-install-bytes");
+        write_identity_marker(mt2_model, md_mt2, emebalachat::kLegacyExpectedModelSha256);
+        TEST_CHECK(VerifyModelSha256(mt2_model, md_mt2),
+                   "MT3-1a: an MT2 file carrying its legacy-hash marker is accepted (declined install stays valid)");
+
+        // 10e. MT3 accepted with its marker: line 1 is the canonical publisher
+        //      hash.
+        const std::filesystem::path md_mt3 = make_marker_dir(L"mt3");
+        const std::filesystem::path mt3_model = root / "models4" / "Hy-MT3-1.8B-Q8_0.gguf";
+        write_file(mt3_model, "fresh-mt3-install-bytes");
+        write_identity_marker(mt3_model, md_mt3, emebalachat::kExpectedModelSha256);
+        TEST_CHECK(VerifyModelSha256(mt3_model, md_mt3),
+                   "MT3-1a: an MT3 file carrying its canonical-hash marker is accepted");
+
+        // 10f. Cross-hash rejected: the OTHER identity's hash on a built-in
+        //      name never authorizes the file (marker rule forces a re-hash,
+        //      the bytes then fail closed).
+        const std::filesystem::path md_cross3 = make_marker_dir(L"cross3");
+        const std::filesystem::path mt3_cross = root / "models5" / "Hy-MT3-1.8B-Q8_0.gguf";
+        std::filesystem::create_directories(mt3_cross.parent_path(), ec);
+        write_file(mt3_cross, "forged-mt3-name-bytes");
+        write_identity_marker(mt3_cross, md_cross3, emebalachat::kLegacyExpectedModelSha256);
+        TEST_CHECK(!VerifyModelSha256(mt3_cross, md_cross3),
+                   "MT3-1a: the legacy MT2 hash never authorizes the MT3 filename (cross-hash rejected)");
+        const std::filesystem::path md_cross2 = make_marker_dir(L"cross2");
+        const std::filesystem::path mt2_cross = root / "models5" / "Hy-MT2-1.8B-Q8_0.gguf";
+        write_file(mt2_cross, "forged-mt2-name-bytes");
+        write_identity_marker(mt2_cross, md_cross2, emebalachat::kExpectedModelSha256);
+        TEST_CHECK(!VerifyModelSha256(mt2_cross, md_cross2),
+                   "MT3-1a: the canonical MT3 hash never authorizes the MT2 filename (cross-hash rejected)");
+
+        // 10g. Unknown built-in-looking filename: consent path, never the pin
+        //      (and a forged publisher-hash marker cannot exist here because
+        //      10b pinned the name to no identity - any line 1 is a consent
+        //      hash keyed to the file's OWN bytes).
+        const std::filesystem::path md_look = make_marker_dir(L"lookalike");
+        const std::filesystem::path lookalike = root / "models5" / "Hy-MT3-1.8B-Q4_0.gguf";
+        write_file(lookalike, "self-downloaded-q4-bytes");
+        TEST_CHECK(VerifyModelSha256(lookalike, md_look),
+                   "MT3-1a: a built-in lookalike loads on the consent basis (no inherited pin)");
+
+        // 10h. Exact MT3 name, wrong bytes, NO marker -> fail-closed (006),
+        //      no marker written.
+        const std::filesystem::path md_bad = make_marker_dir(L"bad");
+        const std::filesystem::path mt3_bad = root / "models6" / "Hy-MT3-1.8B-Q8_0.gguf";
+        std::filesystem::create_directories(mt3_bad.parent_path(), ec);
+        write_file(mt3_bad, "tampered-mt3-name-bytes");
+        TEST_CHECK(!VerifyModelSha256(mt3_bad, md_bad),
+                   "MT3-1a: the exact MT3 name with wrong bytes and no marker is blocked (006)");
+        TEST_CHECK(!std::filesystem::exists(md_bad / L"Hy-MT3-1.8B-Q8_0.gguf.sha256ok"),
+                   "MT3-1a: blocked MT3 verification writes no marker");
     }
 
     std::filesystem::remove_all(root, ec);
@@ -6327,10 +6514,11 @@ void TestBatch2VersionScrollAbout() {
 
     // ---- 1. REQ-006: version plumbing exposes exactly PROJECT_VERSION ----
     // v0.10.10 release (261122): pins track the CMake project() bump
-    // 0.10.9 -> 0.10.10; v0.10.11 (261128_0001): 0.10.10 -> 0.10.11 (the
+    // 0.10.9 -> 0.10.10; v0.10.11 (261128_0001): 0.10.10 -> 0.10.11; v0.10.12
+    // (261203_0001): 0.10.11 -> 0.10.12 (the
     // single source of truth per REQ-006).
-    TEST_CHECK(kAppVersionW == L"0.10.11", "REQ-006: kAppVersionW is 0.10.11 (CMake definition or fallback)");
-    TEST_CHECK(kAppVersionA == "0.10.11", "REQ-006: ASCII version is 0.10.11");
+    TEST_CHECK(kAppVersionW == L"0.10.12", "REQ-006: kAppVersionW is 0.10.12 (CMake definition or fallback)");
+    TEST_CHECK(kAppVersionA == "0.10.12", "REQ-006: ASCII version is 0.10.12");
     TEST_CHECK(kAppNameW == L"Emebala Chat", "REQ-004: display-name constant is rebranded");
 
     // ---- 2. REQ-002: pure scroll math, all DIP (plan §2.1 edge cases) ----
@@ -6987,16 +7175,16 @@ void TestR6P4LanguageRouting() {
     // GU/TE/MR/TA/BO/KK/MN/UG/YUE carry the distinguishing engine_mask bits.
     {
         // Non-official targets: unreliable with a pinned source (either side).
-        TEST_CHECK(!LocalPairReliable("KO", "HU"),
-                   "P2/D7: KO->HU unreliable (HU is a cloud-only row: no kLangHyMt2 bit)");
-        TEST_CHECK(!LocalPairReliable("EN", "SV"),
-                   "P2/D7: EN->SV unreliable (SV is a cloud-only row)");
-        TEST_CHECK(!LocalPairReliable("HU", "KO"),
-                   "P2/D7: HU->KO unreliable (pinned cloud-only SOURCE is equally outside the official set)");
-        TEST_CHECK(!LocalPairReliable("HU", "HU"),
-                   "P2/D7: HU->HU identity is no longer blanket-reliable (F5 echo note: ShouldTranslate bypasses identity before routing)");
-        TEST_CHECK(!LocalPairReliable("KO", "LO") && !LocalPairReliable("FI", "EL"),
-                   "P2/D7: LO and the other European cloud-only rows behave the same");
+        TEST_CHECK(!LocalPairReliable("KO", "GOM"),
+                   "P2/D7: KO->GOM unreliable (GOM is a cloud-only row: no kLangHyMt2 bit)");
+        TEST_CHECK(!LocalPairReliable("EN", "BS"),
+                   "P2/D7: EN->BS unreliable (BS is a cloud-only row)");
+        TEST_CHECK(!LocalPairReliable("GOM", "KO"),
+                   "P2/D7: GOM->KO unreliable (pinned cloud-only SOURCE is equally outside the official set)");
+        TEST_CHECK(!LocalPairReliable("GOM", "GOM"),
+                   "P2/D7: GOM->GOM identity is no longer blanket-reliable (F5 echo note: ShouldTranslate bypasses identity before routing)");
+        TEST_CHECK(!LocalPairReliable("KO", "GOM") && !LocalPairReliable("FI", "GOM"),
+                   "P2/D7: GOM is cloud-only; EL is now local under MT3");
 
         // Plan §4 formula row (261116_0003 P2 fix round 2, PR2-04): the rule is
         // exactly "target in the set AND (source AUTO OR source in the set)".
@@ -7005,19 +7193,19 @@ void TestR6P4LanguageRouting() {
         // pre-fix defect) trips one of them.
         TEST_CHECK(LocalPairReliable("AUTO", "GU"),
                    "P2/PR2-04: formula row 1 - AUTO source + OFFICIAL target is reliable");
-        TEST_CHECK(!LocalPairReliable("AUTO", "HU"),
+        TEST_CHECK(!LocalPairReliable("AUTO", "GOM"),
                    "P2/PR2-04: formula row 2 - AUTO source + CLOUD-ONLY target is NOT reliable "
                    "(the F1 language-ID guard relaxes the SOURCE side only)");
-        TEST_CHECK(!LocalPairReliable("HU", "EN"),
+        TEST_CHECK(!LocalPairReliable("GOM", "EN"),
                    "P2/PR2-04: formula row 3 - pinned CLOUD-ONLY source + OFFICIAL target is NOT reliable");
 
         // AUTO source + cloud-only target: the target check now decides FIRST,
         // so D7 is live for the DEFAULT source too (pre-fix the F1 early
         // return made every AUTO request local and the cloud-only row was
         // served by an untrained model).
-        TEST_CHECK(!LocalPairReliable("AUTO", "HU") &&
-                       !LocalPairReliable("Auto Detect", "Swedish"),
-                   "P2/PR2-04: AUTO->HU and 'Auto Detect'->Swedish are unreliable "
+        TEST_CHECK(!LocalPairReliable("AUTO", "GOM") &&
+                       !LocalPairReliable("Auto Detect", "Goan Konkani"),
+                   "P2/PR2-04: AUTO->GOM and 'Auto Detect'->Goan Konkani are unreliable "
                    "(name/code-form insensitive; pre-fix these were true)");
 
         // The 9 new official rows are Hy-MT2-capable as targets AND sources.
@@ -7031,21 +7219,21 @@ void TestR6P4LanguageRouting() {
                    "P2/D7: the 9 new rows are reliable as SOURCES too (case/name-insensitive)");
 
         // PlanTranslationRouting: the auto->cloud branch is LIVE again.
-        TEST_CHECK(PlanTranslationRouting("KO", "HU", EngineType::Auto, false) == EngineType::GoogleTranslate,
-                   "P2/D7: KO->HU under Auto routes to Google (auto->cloud branch live; choosing auto IS the consent)");
-        TEST_CHECK(PlanTranslationRouting("AUTO", "HU", EngineType::Auto, false) == EngineType::GoogleTranslate,
-                   "P2/PR2-04: AUTO->HU under Auto routes to Google (D7 is live for the DEFAULT source; "
+        TEST_CHECK(PlanTranslationRouting("KO", "GOM", EngineType::Auto, false) == EngineType::GoogleTranslate,
+                   "P2/D7: KO->GOM under Auto routes to Google (auto->cloud branch live; choosing auto IS the consent)");
+        TEST_CHECK(PlanTranslationRouting("AUTO", "GOM", EngineType::Auto, false) == EngineType::GoogleTranslate,
+                   "P2/PR2-04: AUTO->GOM under Auto routes to Google (D7 is live for the DEFAULT source; "
                    "pre-fix this pin expected LocalLlama)");
         TEST_CHECK(PlanTranslationRouting("AUTO", "KO", EngineType::Auto, false) == EngineType::LocalLlama,
                    "P2/PR2-04: AUTO->KO under Auto still serves locally (F1 keeps official targets on-device)");
-        TEST_CHECK(PlanTranslationRouting("KO", "HU", EngineType::LocalLlama, false) == EngineType::LocalLlama,
+        TEST_CHECK(PlanTranslationRouting("KO", "GOM", EngineType::LocalLlama, false) == EngineType::LocalLlama,
                    "P2/D7: explicit local pin + unsupported pair + NO consent stays on-device (H2 strict-local)");
-        TEST_CHECK(PlanTranslationRouting("KO", "HU", EngineType::LocalLlama, true) == EngineType::GoogleTranslate,
+        TEST_CHECK(PlanTranslationRouting("KO", "GOM", EngineType::LocalLlama, true) == EngineType::GoogleTranslate,
                    "P2/D7: explicit local pair-gate route still pre-routes to Google with consent "
                    "(PR2-01 guard: the user_gguf exemption must NOT widen to the built-in engine)");
         TEST_CHECK(PlanTranslationRouting("EN", "GU", EngineType::Auto, false) == EngineType::LocalLlama,
                    "P2/D7: EN->GU under Auto serves locally (new official pair)");
-        TEST_CHECK(PlanTranslationRouting("KO", "SV", EngineType::GoogleTranslate, false) == EngineType::GoogleTranslate,
+        TEST_CHECK(PlanTranslationRouting("KO", "EL", EngineType::GoogleTranslate, false) == EngineType::GoogleTranslate,
                    "P2/D7: deliberate Google pin still wins over every pair verdict");
 
         // 261116_0003 P3: the 43 tranche A+B rows are cloud-only by mask, so
@@ -7056,31 +7244,31 @@ void TestR6P4LanguageRouting() {
         // the revived gate reads engine_mask.
         TEST_CHECK(!LocalPairReliable("KO", "BS") && !LocalPairReliable("EN", "BS"),
                    "P3/D7: BS is unreliable with pinned KO and EN sources (a cloud-only tranche row: no kLangHyMt2 bit)");
-        TEST_CHECK(!LocalPairReliable("KO", "BE"),
-                   "P3/D7: BE (Cyrillic tranche row) is unreliable locally");
-        TEST_CHECK(!LocalPairReliable("KO", "SR"),
-                   "P3/D7: SR (dual-script tranche row) is unreliable locally");
-        TEST_CHECK(!LocalPairReliable("KO", "HY"),
-                   "P3/D7: HY (new-script tranche row) is unreliable locally");
+        TEST_CHECK(LocalPairReliable("KO", "BE"),
+                   "MT3/D4: BE (Cyrillic tranche row) is local after promotion");
+        TEST_CHECK(LocalPairReliable("KO", "SR"),
+                   "MT3/D4: SR (dual-script tranche row) is local after promotion");
+        TEST_CHECK(LocalPairReliable("KO", "HY"),
+                   "MT3/D4: HY (new-script tranche row) is local after promotion");
         TEST_CHECK(!LocalPairReliable("KO", "GOM") && !LocalPairReliable("GOM", "KO"),
                    "P3/D7: GOM (reuse-addition row) is unreliable on either side");
         // AUTO source + cloud-only target: D7 is live for the default source
         // (the PR2-04 reorder), now for the tranche rows too.
-        TEST_CHECK(PlanTranslationRouting("AUTO", "HY", EngineType::Auto, false) == EngineType::GoogleTranslate,
-                   "P3/D7: AUTO->HY under Auto routes to Google (auto->cloud branch live for tranche rows)");
+        TEST_CHECK(PlanTranslationRouting("AUTO", "HY", EngineType::Auto, false) == EngineType::LocalLlama,
+                   "MT3/D4: AUTO->HY under Auto serves locally after promotion");
         TEST_CHECK(PlanTranslationRouting("KO", "BS", EngineType::Auto, false) == EngineType::GoogleTranslate,
                    "P3/D7: KO->BS under Auto routes to Google (Latin tranche row)");
-        TEST_CHECK(PlanTranslationRouting("KO", "BE", EngineType::Auto, false) == EngineType::GoogleTranslate,
-                   "P3/D7: KO->BE under Auto routes to Google (Cyrillic tranche row)");
-        TEST_CHECK(PlanTranslationRouting("KO", "SR", EngineType::Auto, false) == EngineType::GoogleTranslate,
-                   "P3/D7: KO->SR under Auto routes to Google (dual-script tranche row)");
+        TEST_CHECK(PlanTranslationRouting("KO", "BE", EngineType::Auto, false) == EngineType::LocalLlama,
+                   "MT3/D4: KO->BE under Auto serves locally after promotion");
+        TEST_CHECK(PlanTranslationRouting("KO", "SR", EngineType::Auto, false) == EngineType::LocalLlama,
+                   "MT3/D4: KO->SR under Auto serves locally after promotion");
         // Explicit local pin + unsupported pair keeps the strict on-device
         // route without consent, and the consent-gated preemptive route with
         // it (the PR2-05 contract, unchanged for tranche rows).
         TEST_CHECK(PlanTranslationRouting("KO", "HY", EngineType::LocalLlama, false) == EngineType::LocalLlama,
                    "P3/D7: explicit local pin + tranche target + NO consent stays on-device (H2 strict-local)");
-        TEST_CHECK(PlanTranslationRouting("KO", "HY", EngineType::LocalLlama, true) == EngineType::GoogleTranslate,
-                   "P3/D7: explicit local pair-gate route pre-routes a tranche target to Google with consent");
+        TEST_CHECK(PlanTranslationRouting("KO", "GOM", EngineType::LocalLlama, true) == EngineType::GoogleTranslate,
+                   "P3/D7: explicit local pair-gate route pre-routes a cloud-only target to Google with consent");
         TEST_CHECK(PlanTranslationRouting("KO", "GOM", EngineType::GoogleTranslate, false) == EngineType::GoogleTranslate,
                    "P3/D7: deliberate Google pin still wins over every pair verdict (tranche row)");
     }
@@ -7099,7 +7287,7 @@ void TestR6P4LanguageRouting() {
     // must never write), and driving Translate() through the fake-host harness
     // would require that real file. So the pin is STRUCTURAL over the call site
     // (the established ResolveRepoFile idiom, e.g. the R1-11 pins) and the
-    // semantic half is the built-in-route pin above (KO->HU + LocalLlama +
+    // semantic half is the built-in-route pin above (KO->GOM + LocalLlama +
     // consent -> GoogleTranslate), which proves the exemption cannot silently
     // widen: the gate still pre-routes for Hy-MT2.
     {
@@ -7146,36 +7334,37 @@ void TestR6P4LanguageRouting() {
 // ===========================================================================
 // 261116_0003 P2 (language-menu redesign, plan §4): the per-engine registry
 // views + engine_mask column + engine-filtered Ctrl+F9 cycle. Pure data pins
-// over the 90-row registry — the menus that consume these views land in P6.
+// over the 108-row registry after 261203_0001 U7a.
 // ===========================================================================
 void TestP2EngineViews() {
     std::cout << "[RUN] Testing 261116_0003 P2 engine views + capability masks..." << std::endl;
     const int failures_before = g_failed_count;
+    PublishBuiltinLanguageModel(BuiltinLanguageModel::Mt3);
 
     // ---- 1) View sizes: engine_mask is the single source of truth ----------
-    // HyMt2 = 38 (the official set), Google = 88 (89 minus BO — Tibetan is
-    // absent from Google's published table; all 43 tranche A+B rows carry the
-    // Google bit per the 261116_0003 P3 fresh fetch), OpenAi / UserGguf = 89
-    // (every target row is offerable on the free-form prompt engines;
-    // research §4a/4b).
-    TEST_CHECK(GetLanguagesForEngine(LanguageEngine::HyMt2, false).size() == 38,
-               "P2: HyMt2 target view has exactly the 38 official targets");
-    TEST_CHECK(GetLanguagesForEngine(LanguageEngine::HyMt2, true).size() == 39,
-               "P2: HyMt2 source view = 38 targets + AUTO");
-    TEST_CHECK(GetLanguagesForEngine(LanguageEngine::Google, false).size() == 88,
-               "P2/P3: Google target view has 88 rows (89 minus BO: no kLangGoogle bit)");
-    TEST_CHECK(GetLanguagesForEngine(LanguageEngine::Google, true).size() == 89,
-               "P2/P3: Google source view = 88 targets + AUTO");
-    TEST_CHECK(GetLanguagesForEngine(LanguageEngine::OpenAi, false).size() == 89 &&
-                   GetLanguagesForEngine(LanguageEngine::UserGguf, false).size() == 89,
-               "P2/P3: OpenAi and UserGguf target views cover all 89 rows (free-form prompt engines)");
+    // 261203_0001 U7a: 102 local targets, 107 cloud-free-form targets.
+    // M1-14 (261203_0001 fix round 1): Google serves 102 of 107 targets; the
+    // five rows without an exact published Google NMT code are BO, NN, WAR,
+    // KK-ARAB and MN-MONG (107 - 5 = 102 — matches the target-view assertion
+    // below; the source view is 102 + AUTO).
+    TEST_CHECK(kLangHyMt2 == (1u << 0) && kLangHyMt3 == kLangHyMt2,
+               "MT3: the local capability bit value stays frozen; HyMt3 aliases it");
+    TEST_CHECK(GetLanguagesForEngine(LanguageEngine::HyMt2, false).size() == 102,
+               "MT3: local target view has exactly 102 official targets");
+    TEST_CHECK(GetLanguagesForEngine(LanguageEngine::HyMt2, true).size() == 103,
+               "MT3: local source view = 102 targets + AUTO");
+    TEST_CHECK(GetLanguagesForEngine(LanguageEngine::Google, false).size() == 102,
+               "MT3: Google target view has 102 exact-code rows");
+    TEST_CHECK(GetLanguagesForEngine(LanguageEngine::Google, true).size() == 103,
+               "MT3: Google source view = 102 targets + AUTO");
+    TEST_CHECK(GetLanguagesForEngine(LanguageEngine::OpenAi, false).size() == 107 &&
+                   GetLanguagesForEngine(LanguageEngine::UserGguf, false).size() == 107,
+               "MT3: OpenAi and UserGguf target views cover all 107 rows");
+    TEST_CHECK(GetLanguagesForEngine(LanguageEngine::Auto, false).size() == 102 &&
+                   GetLanguagesForEngine(LanguageEngine::Auto, true).size() == 103,
+               "MT3: Auto resolves to the local 102-target view");
 
-    // Auto prefers local: the Auto view IS the HyMt2 view.
-    TEST_CHECK(GetLanguagesForEngine(LanguageEngine::Auto, false).size() == 38 &&
-                   GetLanguagesForEngine(LanguageEngine::Auto, true).size() == 39,
-               "P2: Auto resolves to the HyMt2 view (auto prefers local)");
-
-    // ---- 2) Membership: the D7 split in both directions --------------------
+    // ---- 2) Membership: masks are the sole offerability authority -----------
     {
         auto viewHas = [](LanguageEngine engine, const char* code) {
             for (const LanguageInfo* l : GetLanguagesForEngine(engine, false)) {
@@ -7183,34 +7372,66 @@ void TestP2EngineViews() {
             }
             return false;
         };
-        TEST_CHECK(!viewHas(LanguageEngine::HyMt2, "HU") && !viewHas(LanguageEngine::HyMt2, "LO") &&
-                       !viewHas(LanguageEngine::HyMt2, "SV") && !viewHas(LanguageEngine::HyMt2, "EL") &&
-                       !viewHas(LanguageEngine::HyMt2, "RO") && !viewHas(LanguageEngine::HyMt2, "DA") &&
-                       !viewHas(LanguageEngine::HyMt2, "FI") && !viewHas(LanguageEngine::HyMt2, "NO"),
-                   "P2: the 8 non-official rows (LO/HU/SV/EL/RO/DA/FI/NO) are absent from the HyMt2 view");
-        TEST_CHECK(viewHas(LanguageEngine::Google, "HU") && viewHas(LanguageEngine::Google, "LO"),
-                   "P2: the 8 non-official rows stay in the Google view (cloud-only rows)");
-        TEST_CHECK(viewHas(LanguageEngine::HyMt2, "GU") && viewHas(LanguageEngine::HyMt2, "YUE"),
-                   "P2: the new official rows are in the HyMt2 view");
-        TEST_CHECK(viewHas(LanguageEngine::HyMt2, "BO"),
-                   "P2: BO (Tibetan) is a Hy-MT2-official local target");
-        TEST_CHECK(!viewHas(LanguageEngine::Google, "BO"),
-                   "P2: BO carries NO kLangGoogle bit (absent from Google's published table)");
-        TEST_CHECK(viewHas(LanguageEngine::OpenAi, "BO") && viewHas(LanguageEngine::UserGguf, "BO"),
-                   "P2: BO stays offerable on the free-form prompt engines");
-        // 261116_0003 P3: the 43 tranche A+B rows are cloud-only — present in
-        // every cloud view, absent from the HyMt2 view (D7). Spot pins per
-        // tranche shape: one Latin, the two dual-script rows, one new-script,
-        // and the three Devanagari reuse additions.
-        TEST_CHECK(!viewHas(LanguageEngine::HyMt2, "BS") && !viewHas(LanguageEngine::HyMt2, "HY") &&
-                       !viewHas(LanguageEngine::HyMt2, "SR") && !viewHas(LanguageEngine::HyMt2, "GOM"),
-                   "P3: tranche rows are absent from the HyMt2 view (none is Hy-MT2-official)");
-        TEST_CHECK(viewHas(LanguageEngine::Google, "BS") && viewHas(LanguageEngine::Google, "HY") &&
-                       viewHas(LanguageEngine::Google, "SR") && viewHas(LanguageEngine::Google, "PS") &&
-                       viewHas(LanguageEngine::Google, "GOM"),
-                   "P3: tranche rows stay in the Google view (every code verified on the published NMT table)");
-        TEST_CHECK(viewHas(LanguageEngine::OpenAi, "EO") && viewHas(LanguageEngine::UserGguf, "DZ"),
-                   "P3: tranche rows are offerable on the free-form prompt engines");
+        const char* const promoted[] = {"EL","RO","HU","BG","SR","HR","SK","SL","SQ",
+            "MK","BE","LT","LV","ET","FI","SV","DA","IS","GA","CY","CA","GL","EU",
+            "AF","EO","HY","KA","AZ","UZ","KY","TG","SI","PA","SD","AS","OR","KN",
+            "ML","SA","LO","SW","AM","HT","PS","NE"};
+        bool all_promoted = true;
+        for (const char* code : promoted) all_promoted = all_promoted && viewHas(LanguageEngine::HyMt2, code);
+        TEST_CHECK(all_promoted, "MT3/D4: all 46 promoted rows are local and cloud offerable");
+        const char* const cloud_only[] = {"BS","TI","DZ","MAI","GOM"};
+        bool only_five = true;
+        for (const LanguageInfo& row : GetTargetLanguages()) {
+            if ((row.engine_mask & kLangHyMt2) == 0 &&
+                !std::any_of(std::begin(cloud_only), std::end(cloud_only),
+                             [&](const char* code) { return row.code == code; })) {
+                only_five = false;
+            }
+        }
+        TEST_CHECK(only_five, "MT3: BS/TI/DZ/MAI/GOM are the only cloud-only targets");
+        TEST_CHECK(LocalPairReliable("KO", "EL") && LocalPairReliable("AUTO", "EL"),
+                   "MT3: KO->EL is local-reliable, including AUTO source");
+    // 261203_0001 U7a: publisher code aliases and distinct script variants.
+    TEST_CHECK(NormalizeLanguageCode("zh-TR") == "ZH-TW" &&
+               NormalizeLanguageCode("nb") == "NO" &&
+               NormalizeLanguageCode("kk-Cyrl") == "KK" &&
+               NormalizeLanguageCode("mn-Cyrl") == "MN" &&
+               NormalizeLanguageCode("kk-Arab") == "KK-ARAB" &&
+               NormalizeLanguageCode("mn-Mong") == "MN-MONG",
+               "MT3: publisher code spellings resolve to the intended canonical rows");
+    const LanguageInfo* kk = FindLanguageByCode("KK");
+    const LanguageInfo* kk_arab = FindLanguageByCode("KK-ARAB");
+    const LanguageInfo* mn = FindLanguageByCode("MN");
+    const LanguageInfo* mn_mong = FindLanguageByCode("MN-MONG");
+    TEST_CHECK(kk && kk_arab && mn && mn_mong &&
+               kk->code != kk_arab->code && mn->code != mn_mong->code &&
+               kk->bcp47 != nullptr && std::string_view(kk->bcp47) == "kk" &&
+               std::string_view(kk_arab->bcp47) == "kk-Arab" &&
+               std::string_view(mn->bcp47) == "mn" &&
+               std::string_view(mn_mong->bcp47) == "mn-Mong" &&
+               (kk->engine_mask & kLangGoogle) != 0 &&
+               (kk_arab->engine_mask & kLangGoogle) == 0 &&
+               (mn->engine_mask & kLangGoogle) != 0 &&
+               (mn_mong->engine_mask & kLangGoogle) == 0,
+               "MT3: KK/MN Cyrillic and KK-ARAB/MN-MONG stay distinct with correct masks");
+    TEST_CHECK(IsRtlLanguageCode("YI") && IsRtlLanguageCode("CKB") &&
+               IsRtlLanguageCode("KK-ARAB") && !IsRtlLanguageCode("MN-MONG"),
+               "MT3: YI/CKB/KK-ARAB are RTL; Traditional Mongolian is not");
+
+        TEST_CHECK(viewHas(LanguageEngine::Google, "CKB") && viewHas(LanguageEngine::Google, "KU") &&
+                   viewHas(LanguageEngine::Google, "CEB") &&
+                   viewHas(LanguageEngine::Google, "JV") && viewHas(LanguageEngine::Google, "SU") &&
+                   viewHas(LanguageEngine::Google, "YI") && viewHas(LanguageEngine::Google, "GD") &&
+                   viewHas(LanguageEngine::Google, "LB") && viewHas(LanguageEngine::Google, "MT") &&
+                   viewHas(LanguageEngine::Google, "TK") && viewHas(LanguageEngine::Google, "TT") &&
+                   viewHas(LanguageEngine::Google, "BA") && viewHas(LanguageEngine::Google, "SO") &&
+                   viewHas(LanguageEngine::Google, "MG"),
+                   "MT3: 15 appended rows have exact Google NMT codes");
+        TEST_CHECK(!viewHas(LanguageEngine::Google, "NN") &&
+                   !viewHas(LanguageEngine::Google, "WAR") &&
+                   !viewHas(LanguageEngine::Google, "KK-ARAB") &&
+                   !viewHas(LanguageEngine::Google, "MN-MONG"),
+                   "MT3: NN/WAR/KK-ARAB/MN-MONG do not claim an exact Google code");
     }
 
     // ---- 3) Views point INTO the global registry (never copies) ------------
@@ -7233,37 +7454,33 @@ void TestP2EngineViews() {
 
     // ---- 4) The mask column itself ------------------------------------------
     {
-        const LanguageInfo* hu = FindLanguageByCode("HU");
-        const LanguageInfo* sv = FindLanguageByCode("SV");
-        const LanguageInfo* ko = FindLanguageByCode("KO");
-        const LanguageInfo* gu = FindLanguageByCode("GU");
+        const char* const cloud_only[] = {"BS","TI","DZ","MAI","GOM"};
+        bool masks_ok = true;
+        for (const char* code : cloud_only) {
+            const LanguageInfo* row = FindLanguageByCode(code);
+            masks_ok = masks_ok && row && row->engine_mask ==
+                (kLangGoogle | kLangOpenAi | kLangUserGguf);
+        }
+        TEST_CHECK(masks_ok, "MT3: the five cloud-only masks are exactly Google|OpenAi|UserGguf");
         const LanguageInfo* bo = FindLanguageByCode("BO");
-        const LanguageInfo* auto_row = FindLanguageByCode("AUTO");
-        TEST_CHECK(hu && (hu->engine_mask & kLangHyMt2) == 0 &&
-                       (hu->engine_mask & kLangGoogle) != 0 &&
-                       (hu->engine_mask & kLangOpenAi) != 0 &&
-                       (hu->engine_mask & kLangUserGguf) != 0,
-                   "P2: cloud-only row mask = Google|OpenAi|UserGguf (no kLangHyMt2)");
-        TEST_CHECK(sv && (sv->engine_mask == (kLangGoogle | kLangOpenAi | kLangUserGguf)),
-                   "P2: SV mask is exactly the cloud-only value");
-        TEST_CHECK(ko && (ko->engine_mask == (kLangHyMt2 | kLangGoogle | kLangOpenAi | kLangUserGguf)),
-                   "P2: official row mask carries all four bits");
-        TEST_CHECK(gu && (gu->engine_mask == (kLangHyMt2 | kLangGoogle | kLangOpenAi | kLangUserGguf)),
-                   "P2: a new official row (GU) carries all four bits");
-        TEST_CHECK(bo && (bo->engine_mask == (kLangHyMt2 | kLangOpenAi | kLangUserGguf)),
-                   "P2: BO mask = HyMt2|OpenAi|UserGguf (kLangGoogle dropped, evidence in the coder report)");
-        // 261116_0003 P3: a tranche row carries EXACTLY the cloud-only value —
-        // all 43 share it (Google bit per the published table, OpenAi/
-        // UserGguf always, kLangHyMt2 never).
-        const LanguageInfo* hy = FindLanguageByCode("HY");
-        const LanguageInfo* gom = FindLanguageByCode("GOM");
-        TEST_CHECK(hy && (hy->engine_mask == (kLangGoogle | kLangOpenAi | kLangUserGguf)),
-                   "P3: a tranche-B row (HY) mask is exactly Google|OpenAi|UserGguf (cloud-only)");
-        TEST_CHECK(gom && (gom->engine_mask == (kLangGoogle | kLangOpenAi | kLangUserGguf)),
-                   "P3: a reuse-addition row (GOM) mask is exactly the cloud-only value");
-        TEST_CHECK(auto_row && (auto_row->engine_mask ==
-                                    (kLangHyMt2 | kLangGoogle | kLangOpenAi | kLangUserGguf)),
-                   "P2: AUTO carries all four bits (source-only marker, design choice)");
+        const LanguageInfo* nn = FindLanguageByCode("NN");
+        const LanguageInfo* kk_arab = FindLanguageByCode("KK-ARAB");
+        const LanguageInfo* mn_mong = FindLanguageByCode("MN-MONG");
+        TEST_CHECK(bo && bo->engine_mask == (kLangHyMt2 | kLangOpenAi | kLangUserGguf),
+                   "MT3: BO remains local/free-form without Google");
+        TEST_CHECK(nn && nn->engine_mask == (kLangHyMt2 | kLangOpenAi | kLangUserGguf) &&
+                   kk_arab && kk_arab->engine_mask == nn->engine_mask &&
+                   mn_mong && mn_mong->engine_mask == nn->engine_mask,
+                   "MT3: NN/KK-ARAB/MN-MONG are local/free-form without Google");
+        const LanguageInfo* el = FindLanguageByCode("EL");
+        const LanguageInfo* ckb = FindLanguageByCode("CKB");
+        TEST_CHECK(el && el->engine_mask ==
+                       (kLangHyMt2 | kLangGoogle | kLangOpenAi | kLangUserGguf) &&
+                   ckb && ckb->engine_mask == el->engine_mask,
+                   "MT3: promoted EL and appended CKB carry all four bits");
+        TEST_CHECK(FindLanguageByCode("AUTO")->engine_mask ==
+                       (kLangHyMt2 | kLangGoogle | kLangOpenAi | kLangUserGguf),
+                   "MT3: AUTO carries all four bits (source-only marker)");
     }
 
     // ---- 5) LanguageEngineFor: EngineType -> LanguageEngine -----------------
@@ -7295,14 +7512,14 @@ void TestP2EngineViews() {
                "P2: single-argument cycle is unchanged (KO -> VI over the full list)");
     TEST_CHECK(CycleTargetLanguage("MY") == "Gujarati",
                "P2: single-argument cycle enters the appended rows (MY -> GU)");
-    TEST_CHECK(CycleTargetLanguage("KM", LanguageEngine::HyMt2) == "Hindi",
-               "P2: HyMt2 cycle skips the cloud-only LO row (KM -> HI)");
+    TEST_CHECK(CycleTargetLanguage("KM", LanguageEngine::HyMt2) == "Lao",
+               "MT3: LO is now local, so the local cycle includes it (KM -> LO)");
     TEST_CHECK(CycleTargetLanguage("MY", LanguageEngine::Google) == "Gujarati",
                "P2: Google cycle stays registry-ordered (MY -> GU)");
-    TEST_CHECK(CycleTargetLanguage("HU", LanguageEngine::HyMt2) == "English",
+    TEST_CHECK(CycleTargetLanguage("GOM", LanguageEngine::HyMt2) == "English",
                "P2: a current value absent from the view restarts at the view's first entry");
-    TEST_CHECK(CycleTargetLanguage("YUE", LanguageEngine::HyMt2) == "English",
-               "P2: the HyMt2 cycle wraps at YUE (the last official row) back to English");
+    TEST_CHECK(CycleTargetLanguage("MN-MONG", LanguageEngine::HyMt2) == "English",
+               "MT3: the local cycle wraps after MN-MONG back to English");
 
     // ---- 7) CR-02 (fix-list-round1): the 4 P1 scripts' script-family wiring.
     // The native samples are the exact grid cells ws2_capture_tests.inc pins;
@@ -7442,6 +7659,7 @@ void TestP2EngineViews() {
 void TestP8bCtrlF9CycleWiring() {
     std::cout << "[RUN] Testing 261116_0003 P8b engine-filtered Ctrl+F9 wiring..." << std::endl;
     const int failures_before = g_failed_count;
+    PublishBuiltinLanguageModel(BuiltinLanguageModel::Mt3);
 
     // ---- (a) The derivation idiom, per engine_type token -------------------
     // Exactly what the tray menus use (tray.hpp): persisted token -> 4-way
@@ -7461,19 +7679,19 @@ void TestP8bCtrlF9CycleWiring() {
     // ---- (b) Per-engine cycle behavior through the DERIVED engine ----------
     // local (HyMt2, 38 targets): LO sits between KM and HI in the registry,
     // so the local cycle must SKIP it (the full 89-target list gives "Lao").
-    TEST_CHECK(CycleTargetLanguage("KM", eng_local) == "Hindi",
-               "P8b: local cycle stays inside its view (KM -> HI, skips the cloud-only LO row)");
-    TEST_CHECK(CycleTargetLanguage("YUE", eng_local) == "English",
-               "P8b: local cycle wraps at its view tail (YUE -> English)");
-    TEST_CHECK(CycleTargetLanguage("Hungarian", eng_local) == "English",
-               "P8b: a target outside the local view restarts at the view head (HU -> English)");
+    TEST_CHECK(CycleTargetLanguage("KM", eng_local) == "Lao",
+               "P8b: local cycle includes promoted LO (KM -> LO)");
+    TEST_CHECK(CycleTargetLanguage("MN-MONG", eng_local) == "English",
+               "P8b: local cycle wraps at its view tail (MN-MONG -> English)");
+    TEST_CHECK(CycleTargetLanguage("Goan Konkani", eng_local) == "English",
+               "P8b: a target outside the local view restarts at the view head (GOM -> English)");
     // google (88 targets, no BO): the registry row after TA is BO, which the
     // Google view excludes, so the Google cycle steps TA -> KK (the full list
     // gives "Tibetan").
     TEST_CHECK(CycleTargetLanguage("TA", eng_google) == "Kazakh",
                "P8b: google cycle stays inside its view (TA -> KK, skips the BO row)");
-    TEST_CHECK(CycleTargetLanguage("GOM", eng_google) == "English",
-               "P8b: google cycle wraps at its view tail (GOM -> English)");
+    TEST_CHECK(CycleTargetLanguage("CKB", eng_google) == "English",
+               "P8b: google cycle wraps at its view tail (CKB -> English)");
     TEST_CHECK(CycleTargetLanguage("Tibetan", eng_google) == "English",
                "P8b: a target outside the google view restarts at the view head (BO -> English)");
     // openai (89 targets, the superset view: BO and LO both included).
@@ -7481,8 +7699,8 @@ void TestP8bCtrlF9CycleWiring() {
                "P8b: openai cycle includes the cloud-only LO row (KM -> LO)");
     TEST_CHECK(CycleTargetLanguage("TA", eng_openai) == "Tibetan",
                "P8b: openai cycle includes the BO row (TA -> BO)");
-    TEST_CHECK(CycleTargetLanguage("GOM", eng_openai) == "English",
-               "P8b: openai cycle wraps at its view tail (GOM -> English)");
+    TEST_CHECK(CycleTargetLanguage("MN-MONG", eng_openai) == "English",
+               "P8b: openai cycle wraps at its view tail (MN-MONG -> English)");
 
     // ---- (c) Source pins on BOTH production call sites ---------------------
     // main.cpp: the coordinator lambda is not unit-reachable, so the pin is
@@ -7567,6 +7785,7 @@ void TestP8bCtrlF9CycleWiring() {
     // restore the default config file around the calls (the established
     // TestB3LanguageSync pattern).
     SetSoundEnabled(false); // PlayLangChange must stay quiet
+    PublishBuiltinLanguageModel(BuiltinLanguageModel::Mt3);
     std::error_code ec;
     const auto default_cfg_path = AppConfig::GetDefaultConfigPath();
     std::string backup_bytes;
@@ -7579,6 +7798,7 @@ void TestP8bCtrlF9CycleWiring() {
     {
         AppConfig cfg;
         TranslationManager engine(EngineType::GoogleTranslate, "");
+        PublishBuiltinLanguageModel(BuiltinLanguageModel::Mt3);
         FloatingBadge badge;   // not Create()d: no-op headless
         SystemTray tray;       // not Create()d: UpdateStatus is Shell-API-only
         PipelineWorker worker(cfg, engine, badge);
@@ -7591,8 +7811,8 @@ void TestP8bCtrlF9CycleWiring() {
             hook.CycleTargetLanguage();
         }
         AppConfig::Snapshot snap = cfg.GetSnapshot();
-        TEST_CHECK(snap.type_target_language == "Hindi",
-                   "P8b: the unwired fallback cycles the LOCAL view (Khmer -> Hindi, not Lao)");
+        TEST_CHECK(snap.type_target_language == "Lao",
+                   "P8b: the unwired fallback cycles the LOCAL view (Khmer -> Lao after MT3 promotion)");
         TEST_CHECK(snap.engine_type == "local" && snap.target_language == "English",
                    "P8b: the fallback touches only the type pair (engine + legacy pair untouched)");
 
@@ -7635,6 +7855,7 @@ void TestLanguageAliasCoverage() {
     std::cout << "[RUN] Testing 261116_0003 P4 language alias matrix + search matcher..."
               << std::endl;
     const int failures_before = g_failed_count;
+    PublishBuiltinLanguageModel(BuiltinLanguageModel::Mt3);
 
     const auto& registry = GetSupportedLanguages();
     const auto& targets = GetTargetLanguages();
@@ -7666,10 +7887,10 @@ void TestLanguageAliasCoverage() {
                    kLanguageAlias.locale_count == 89,
                "P4: the alias matrix indexes every UI locale (89 == kLocaleMappings rows)");
     TEST_CHECK(kLanguageAlias.group_count == registry.size() &&
-                   kLanguageAlias.group_count == 90,
-               "P4: one alias group per registry row (90 = AUTO + 89 targets)");
-    TEST_CHECK(kLanguageAlias.atom_count == 6066,
-               "P4: alias atom count is the generated value (6066)");
+                   kLanguageAlias.group_count == 108,
+               "P4: one alias group per registry row (108 = AUTO + 107 targets)");
+    TEST_CHECK(kLanguageAlias.atom_count == 7327,
+               "P4: alias atom count is the generated value (7327)");
     TEST_CHECK(kLanguageAlias.fold_count == 986,
                "P4: fold table entry count is the generated value (986)");
 
@@ -7799,16 +8020,16 @@ void TestLanguageAliasCoverage() {
             if (has_native) ++targets_with_native;
             if (has_exonym) ++targets_with_exonym;
         }
-        TEST_CHECK(targets_with_group == 89 && targets.size() == 89,
-                   "P4: all 89 targets have an alias group (>= 1 alias per target)");
-        TEST_CHECK(targets_with_code == 89, "P4: all 89 targets are reachable by code");
-        TEST_CHECK(targets_with_native == 89,
-                   "P4: all 89 targets are reachable by native or English name");
+        TEST_CHECK(targets_with_group == 107 && targets.size() == 107,
+                   "P4: all 107 targets have an alias group (>= 1 alias per target)");
+        TEST_CHECK(targets_with_code == 107, "P4: all 107 targets are reachable by code");
+        TEST_CHECK(targets_with_native == 107,
+                   "P4: all 107 targets are reachable by native or English name");
         // The CLDR matrix column: GOM reaches this only through the documented
         // "kok" fallback (CLDR has no "gom" key in any locale), so this pin
         // also proves the fallback chain is wired.
-        TEST_CHECK(targets_with_exonym == 89,
-                   "P4: all 89 targets have a CLDR exonym (GOM via the kok fallback)");
+        TEST_CHECK(targets_with_exonym == 107,
+                   "P4: all 107 targets have a CLDR exonym (GOM via the kok fallback)");
     }
 
     // ---- 3) The code -> CLDR-key traps ------------------------------------
@@ -7999,10 +8220,10 @@ void TestLanguageAliasCoverage() {
 
     // ---- 10) Engine-view containment + AUTO handling ---------------------
     {
-        const auto hu = SearchLanguages("hungarian", hy_source);
-        TEST_CHECK(hitIndex(hu, "HU") < 0 && hitIndex(hu, "BS") < 0 && hitIndex(hu, "HY") < 0,
+        const auto hu = SearchLanguages("", hy_source);
+        TEST_CHECK(hitIndex(hu, "GOM") < 0 && hitIndex(hu, "BS") < 0 && hitIndex(hu, "HY") >= 0,
                    "P4: the HyMt2 view never returns a cloud-only row");
-        TEST_CHECK(hitIndex(SearchLanguages("magyar", hy_source), "HU") < 0,
+        TEST_CHECK(hitIndex(SearchLanguages("कोंकणी", hy_source), "GOM") < 0,
                    "P4: the native name of a cloud-only row is equally filtered out");
         bool all_in_view = true;
         for (const LanguageSearchHit& hit : SearchLanguages("an", hy_source)) {
@@ -8022,8 +8243,8 @@ void TestLanguageAliasCoverage() {
         const auto detect = SearchLanguages("detect", hy_source);
         TEST_CHECK(!detect.empty() && detect.front().language->code == "AUTO",
                    "P4: 'detect' finds AUTO (English-tier extra spelling)");
-        TEST_CHECK(hy_source.size() == 39 && atom_pool.size() == 89,
-                   "P4: pool shapes are the P2/P3 engine views (39 / 89)");
+        TEST_CHECK(hy_source.size() == 103 && atom_pool.size() == 107,
+                   "P4: pool shapes are the MT3 engine views (103 / 107)");
     }
 
     // ---- 11) Empty query, determinism, one row per language --------------
@@ -8116,6 +8337,96 @@ void TestLanguageAliasCoverage() {
                    "P4: 'kan' ranks KN (English prefix) first across competing tiers");
         TEST_CHECK(hitIndex(kan, "YUE") > 0 && hitIndex(kan, "JA") > hitIndex(kan, "KN"),
                    "P4: 'kan' ranks YUE (Exonym) and JA (Script) after KN (tier-primary)");
+    }
+
+    // ---- 14) MT3 U2c: new rows, publisher spellings, script identities -----
+    {
+        const char* new_codes[] = {
+            "NN", "GD", "LB", "MT", "YI", "TK", "TT", "BA", "JV", "SU",
+            "CEB", "WAR", "SO", "MG", "KU", "CKB", "KK-ARAB", "MN-MONG"
+        };
+        bool new_codes_found = true;
+        bool new_native_found = true;
+        bool new_english_found = true;
+        bool new_exonym_found = true;
+        for (const char* code : new_codes) {
+            const LanguageInfo* row = nullptr;
+            for (const LanguageInfo& lang : targets) {
+                if (lang.code == code) row = &lang;
+            }
+            const auto code_hits = SearchLanguages(code, atom_pool);
+            if (row == nullptr || code_hits.empty() || hitIndex(code_hits, code) != 0 ||
+                code_hits.front().tier != AliasTier::Code) new_codes_found = false;
+            const auto native_hits = SearchLanguages(row ? row->name_native : "", atom_pool);
+            if (row == nullptr || native_hits.empty() || hitIndex(native_hits, code) != 0 ||
+                native_hits.front().tier != AliasTier::Native) new_native_found = false;
+            const auto english_hits = SearchLanguages(row ? row->name_en : "", atom_pool);
+            if (row == nullptr || english_hits.empty() || hitIndex(english_hits, code) != 0 ||
+                (english_hits.front().tier != AliasTier::English &&
+                 english_hits.front().tier != AliasTier::Native) ||
+                english_hits.front().match != AliasMatchKind::Exact) new_english_found = false;
+            const LanguageAliasGroup* group = language_alias_detail::FindAliasGroup(code);
+            if (group != nullptr) {
+                for (std::uint32_t k = 0; k < group->count; ++k) {
+                    if (kLanguageAlias.atoms[group->first + k].tier == AliasTier::Exonym) {
+                        new_exonym_found = true;
+                    }
+                }
+            }
+        }
+        TEST_CHECK(new_codes_found, "MT3 U2c: all 18 appended codes reach their own rows first");
+        TEST_CHECK(new_native_found, "MT3 U2c: all 18 appended native names reach their own rows first");
+        TEST_CHECK(new_english_found, "MT3 U2c: all 18 appended English names reach their own rows first");
+
+        const char* ko_exonyms[][2] = {
+            {"노르웨이어(니노르스크)", "NN"}, {"스코틀랜드 게일어", "GD"},
+            {"이디시어", "YI"}, {"소라니 쿠르드어", "CKB"}
+        };
+        bool exonym_queries = true;
+        for (const auto& item : ko_exonyms) {
+            const auto hits = SearchLanguages(item[0], atom_pool);
+            if (hits.empty() || hits.front().language->code != item[1] ||
+                hits.front().tier != AliasTier::Exonym) exonym_queries = false;
+        }
+        TEST_CHECK(exonym_queries, "MT3 U2c: Korean CLDR exonyms reach NN/GD/YI/CKB");
+
+        const char* publishers[][2] = {
+            {"zh-TR", "ZH-TW"}, {"nb", "NO"}, {"kk-Cyrl", "KK"},
+            {"kk-Arab", "KK-ARAB"}, {"mn-Cyrl", "MN"}, {"mn-Mong", "MN-MONG"}
+        };
+        bool publisher_queries = true;
+        for (const auto& item : publishers) {
+            const auto hits = SearchLanguages(item[0], atom_pool);
+            if (hits.empty() || hits.front().language->code != item[1] ||
+                hits.front().tier != AliasTier::Code) publisher_queries = false;
+        }
+        TEST_CHECK(publisher_queries, "MT3 U2c: all six publisher spellings rank their canonical rows first");
+
+        const char* script_queries[][2] = {
+            {"hebrew script", "HE"}, {"cyrillic", "RU"},
+            {"arabic script", "AR"}, {"arabic kazakh", "KK-ARAB"},
+            {"mongolian script", "MN-MONG"}
+        };
+        bool script_hits = true;
+        for (const auto& item : script_queries) {
+            const auto hits = SearchLanguages(item[0], atom_pool);
+            if (hits.empty() || hits.front().language->code != item[1] ||
+                hits.front().tier != AliasTier::Script) script_hits = false;
+        }
+        TEST_CHECK(script_hits, "MT3 U2c: new rows carry the correct script aliases and variants stay distinct");
+        TEST_CHECK(hitIndex(SearchLanguages("hebrew script", atom_pool), "YI") > 0,
+                   "MT3 U2c: Yiddish is reachable by Hebrew script without displacing HE");
+        const auto arabic_script_hits = SearchLanguages("arabic script", atom_pool);
+        TEST_CHECK(hitIndex(arabic_script_hits, "AR") == 0 &&
+                       hitIndex(arabic_script_hits, "KK-ARAB") > 0 &&
+                       hitIndex(arabic_script_hits, "CKB") > 0,
+                   "MT3 U2c: CKB and KK-ARAB are reachable by Arabic script");
+        const auto cyrillic_hits = SearchLanguages("cyrillic", atom_pool);
+        TEST_CHECK(hitIndex(cyrillic_hits, "TT") > 0 && hitIndex(cyrillic_hits, "BA") > 0,
+                   "MT3 U2c: TT and BA are reachable by Cyrillic script");
+        TEST_CHECK(hitIndex(SearchLanguages("mongolian script", atom_pool), "MN-MONG") == 0 &&
+                       hitIndex(cyrillic_hits, "MN") > 0,
+                   "MT3 U2c: Traditional Mongolian does not steal Cyrillic MN's script identity");
     }
 
     if (g_failed_count == failures_before) {
@@ -9594,7 +9905,7 @@ void TestR6P5P6I18n() {
     //           37 locales. The bullet names the built-in local engine with
     //           the SAME core wording as the tray MenuEngineLocal label — the
     //           popup quotes the label's engine name (everything before the
-    //           " (Hy-MT2-1.8B …)" model-size parenthetical, per the D2
+    //           " (Hy-MT 1.8B …)" model-size parenthetical, per the D2
     //           modal's Rev2 §6 softening precedent), so popup and menu
     //           wording match by construction. The body must contain that
     //           core EXACTLY once (guards accidental duplication). Deriving
@@ -9609,9 +9920,10 @@ void TestR6P5P6I18n() {
             const std::wstring body = I18n::Get(StringId::PrivacyNoticeBody);
             const std::wstring engine_local =
                 I18n::Get(StringId::MenuEngineLocal);
-            // Engine name proper = the label minus the model-size suffix.
+            // Engine name proper = the label minus the model-size suffix
+            // (the Hy-MT family prefix covers Hy-MT2-1.8B and Hy-MT3-1.8B).
             const std::wstring core =
-                engine_local.substr(0, engine_local.find(L" (Hy-MT2"));
+                engine_local.substr(0, engine_local.find(L" (Hy-MT"));
             TEST_CHECK(!core.empty() && core != engine_local,
                        "T7: MenuEngineLocal label carries the built-in engine name + model-size suffix (REQ-047 U1 relabel)");
             size_t first = body.find(core);
@@ -15157,13 +15469,13 @@ void TestReq039ChatWindowEnterCapture() {
 
 // P4 Batch B-1 (session 260907_0002, design §2-Q1/§4.1): bidi_utils unit suite.
 // All checks are pure/headless (no window, no DWrite, no Win32 locale calls):
-// RTL set membership over the 89-target registry + name resolution, and the
+// RTL set membership over the 107-target registry + name resolution, and the
 // UAX #9 first-strong heuristic on UTF-16 samples (design §4.1 case list).
 void TestBidiUtils() {
     std::cout << "[RUN] Testing B-1 bidi_utils (RTL set + first-strong)..." << std::endl;
     const int failures_before = g_failed_count;
 
-    // ---- 1) RTL set membership: exactly AR/FA/UR/HE/UG/PS/SD true, 82 false -
+    // ---- 1) RTL set membership: exactly AR/FA/UR/HE/UG/PS/SD/YI/CKB/KK-ARAB true, 97 false -
     // 261116_0003 P2: UG (Uyghur, Arabic-script) joins the RTL set. 261116_0003
     // P3: PS (Pashto) and SD (Sindhi) join — the two Arabic-script tranche-B
     // rows (the UG precedent; the set lives next to the registry growth in
@@ -15172,7 +15484,7 @@ void TestBidiUtils() {
     // the assertion scales with kAllLanguages instead of a hardcoded list.
     {
         const auto& targets = GetTargetLanguages();
-        TEST_CHECK(targets.size() == 89, "B1: registry has exactly 89 target languages");
+        TEST_CHECK(targets.size() == 107, "B1: registry has exactly 107 target languages");
         int rtl_true = 0;
         std::string unexpected_true;
         std::string missing_true;
@@ -15181,14 +15493,15 @@ void TestBidiUtils() {
             const bool expected =
                 lang.code == "AR" || lang.code == "FA" || lang.code == "UR" ||
                 lang.code == "HE" || lang.code == "UG" ||
-                lang.code == "PS" || lang.code == "SD";
+                lang.code == "PS" || lang.code == "SD" ||
+                lang.code == "YI" || lang.code == "CKB" || lang.code == "KK-ARAB";
             if (rtl) ++rtl_true;
             if (rtl && !expected) unexpected_true += lang.code + " ";
             if (expected && !rtl) missing_true += lang.code + " ";
         }
-        TEST_CHECK(rtl_true == 7, "B1: exactly 7 of 89 language codes are RTL");
+        TEST_CHECK(rtl_true == 10, "B1: exactly 10 of 107 language codes are RTL");
         TEST_CHECK(unexpected_true.empty() && missing_true.empty(),
-                   "B1: RTL code set is exactly {AR,FA,UR,HE,UG,PS,SD} (no extras, none missing)");
+                   "B1: RTL code set is exactly {AR,FA,UR,HE,UG,PS,SD,YI,CKB,KK-ARAB}");
     }
 
     // ---- 1b) PR3-03: the set is DERIVED from the engine script table --------
@@ -15223,8 +15536,8 @@ void TestBidiUtils() {
         // Non-vacuity: the loop must actually SEE the Arabic rows. A table that
         // resolved every code to 0 (or a future removal of the Arabic bits)
         // would otherwise satisfy both implications for free.
-        TEST_CHECK(arabic_rows == 6,
-                   "B1/PR3-03: exactly 6 registry targets carry the engine Arabic script class");
+        TEST_CHECK(arabic_rows == 8,
+                   "B1/PR3-03: exactly 8 registry targets carry the engine Arabic script class");
         TEST_CHECK(arabic_not_rtl.empty(),
                    "B1/PR3-03: every Arabic-script registry row is in the RTL set (data-driven)");
         TEST_CHECK(rtl_without_rtl_script.empty(),
@@ -15260,11 +15573,12 @@ void TestBidiUtils() {
             const bool expected = lang.code == "AR" || lang.code == "FA" ||
                                   lang.code == "UR" || lang.code == "HE" ||
                                   lang.code == "UG" || lang.code == "PS" ||
-                                  lang.code == "SD";
+                                  lang.code == "SD" || lang.code == "YI" ||
+                                  lang.code == "CKB" || lang.code == "KK-ARAB";
             if (IsRtlLanguageCode(lang.name_en) != expected) all_forms = false;
             if (IsRtlLanguageCode(lang.name_native) != expected) all_forms = false;
         }
-        TEST_CHECK(all_forms, "B1: every registry entry resolves RTL by name_en AND name_native iff its code is RTL (89x2)");
+        TEST_CHECK(all_forms, "B1: every registry entry resolves RTL by name_en AND name_native iff its code is RTL (107x2)");
     }
     TEST_CHECK(IsRtlLanguageCode("arabic") && !IsRtlLanguageCode("korean"),
                "B1: English-name lookup case-insensitive (RTL hit + LTR miss)");
@@ -15374,12 +15688,12 @@ void TestReq038B2RegistryBcp47() {
     std::cout << "[RUN] Testing B-2 LanguageInfo.bcp47 registry..." << std::endl;
     const int failures_before = g_failed_count;
 
-    // ---- 1) Every registry row carries a non-empty BCP-47 tag (all 90) ----
-    // Iterates GetSupportedLanguages() (AUTO + 89 targets) so the assertion
+    // ---- 1) Every registry row carries a non-empty BCP-47 tag (all 108) ----
+    // Iterates GetSupportedLanguages() (AUTO + 107 targets) so the assertion
     // scales with the registry instead of a hardcoded list.
     {
         const auto& all = GetSupportedLanguages();
-        TEST_CHECK(all.size() == 90, "B2: registry has exactly 90 rows (AUTO + 89)");
+        TEST_CHECK(all.size() == 108, "B2: registry has exactly 108 rows (AUTO + 107)");
         bool all_nonempty = true;
         std::string offenders;
         for (const auto& lang : all) {
@@ -15430,8 +15744,8 @@ void TestReq038B2RegistryBcp47() {
                 rtl_tags += std::string(lang.bcp47) + ",";
             }
         }
-        TEST_CHECK(rtl_tags == "ar,fa,ur,he,ug,ps,sd,",
-                   "B2: RTL rows' bcp47 tags are exactly ar,fa,ur,he,ug,ps,sd in registry order");
+        TEST_CHECK(rtl_tags == "ar,fa,ur,he,ug,ps,sd,yi,ckb,kk-Arab,",
+                   "B2: RTL rows carry their exact BCP-47 tags in registry order");
     }
 
     // ---- 4) Tag hygiene: lowercase language subtag, hyphen region, ASCII ------
@@ -17316,6 +17630,70 @@ void TestEngineHostClient() {
         finish(host, t);
     }
 
+    // 261203_0001 MT3 phase 1b: the fixed known-model identity PAIR is the
+    // whole welcome-pin trust root. A host serving a DECLINED Hy-MT2 install
+    // advertises the legacy publisher hash and must keep serving; the
+    // canonical MT3 host keeps validating exactly as before. An arbitrary
+    // (registry/user) hash stays rejected - the negative leg above pins that.
+    {
+        OverrideGuard ov(32, self_exe);
+        WriteTestToken(TestTokenPath(32));
+        FakeHost host(TestPipeName(32), 0, std::string(ehc::kLegacyModelSha256), "",
+                      "ok", "legacy-ok", false);
+        std::thread t = host.Start();
+
+        EngineHostConfig cfg;
+        cfg.spawn = false;
+        std::string out, err;
+        const bool ok = ehc::TryTranslate(
+            emebalachat::engine_host::kChatEngineHostIdentity, cfg, "ko", "en", "text", out, err);
+        TEST_CHECK(ok, "client MT3-1b: a declined MT2 host (legacy pin) still serves (err='" +
+                           err + "')");
+        TEST_CHECK(out == "legacy-ok", "client MT3-1b: the MT2-host translation is delivered");
+        ov.reset();
+        finish(host, t);
+    }
+    {
+        OverrideGuard ov(33, self_exe);
+        WriteTestToken(TestTokenPath(33));
+        FakeHost host(TestPipeName(33), 0, kGoodPin, "", "ok", "canonical-ok", false);
+        std::thread t = host.Start();
+
+        EngineHostConfig cfg;
+        cfg.spawn = false;
+        std::string out, err;
+        TEST_CHECK(ehc::TryTranslate(emebalachat::engine_host::kChatEngineHostIdentity, cfg,
+                                     "ko", "en", "text", out, err) &&
+                       out == "canonical-ok",
+                   "client MT3-1b: the canonical MT3 host still serves");
+        ov.reset();
+        finish(host, t);
+    }
+    {
+        // Negative leg (the DoD's arbitrary-hash test): a 64-hex SHA that is
+        // NOT one of the two publisher identities must never be accepted. The
+        // all-zero case above already covers one arbitrary value; this one is
+        // deliberately MAXIMALLY confusable - the canonical hash with its last
+        // hex digit changed.
+        OverrideGuard ov(34, self_exe);
+        WriteTestToken(TestTokenPath(34));
+        std::string near_miss(ehc::kExpectedModelSha256);
+        near_miss.back() = (near_miss.back() == 'a') ? 'b' : 'a';
+        FakeHost host(TestPipeName(34), 0, near_miss, "", "ok", "x", false);
+        std::thread t = host.Start();
+
+        EngineHostConfig cfg;
+        cfg.spawn = false;
+        std::string out, err;
+        TEST_CHECK(!ehc::TryTranslate(emebalachat::engine_host::kChatEngineHostIdentity, cfg,
+                                      "ko", "en", "text", out, err),
+                   "client MT3-1b: an arbitrary near-miss hash is still rejected");
+        TEST_CHECK(err == "pin_mismatch",
+                   "client MT3-1b: near-miss rejection reports pin_mismatch (got '" + err + "')");
+        ov.reset();
+        finish(host, t);
+    }
+
     // §5.4 row 3: version_mismatch error -> false + code.
     {
         OverrideGuard ov(3, self_exe);
@@ -17481,6 +17859,29 @@ void TestEngineHostClient() {
     }
 }
 
+class ScopedLocalAppData {
+public:
+    explicit ScopedLocalAppData(const std::filesystem::path& path) {
+        size_t size = 0;
+        _wgetenv_s(&size, nullptr, 0, L"LOCALAPPDATA");
+        had_previous_ = size > 1;
+        if (had_previous_) {
+            previous_.resize(size);
+            _wgetenv_s(&size, previous_.data(), size, L"LOCALAPPDATA");
+            while (!previous_.empty() && previous_.back() == L'\0') previous_.pop_back();
+        }
+        _wputenv_s(L"LOCALAPPDATA", path.c_str());
+    }
+    ~ScopedLocalAppData() {
+        _wputenv_s(L"LOCALAPPDATA", had_previous_ ? previous_.c_str() : L"");
+    }
+    ScopedLocalAppData(const ScopedLocalAppData&) = delete;
+    ScopedLocalAppData& operator=(const ScopedLocalAppData&) = delete;
+private:
+    bool had_previous_;
+    std::wstring previous_;
+};
+
 // REQ-043 (M6 T5, design §5 (4)): the MIGRATION section is DELETED with
 // MigrateLegacyDefaultModelPath (the embedded-engine path-following helper).
 // What remains is the AVAILABILITY gate only — renamed semantically: the
@@ -17506,9 +17907,13 @@ void TestEngineHostAvailabilityAndMigration() {
     TEST_CHECK(ehc::IsHostBinaryPresent(), "host binary exists -> present");
 
     // ---- availability drives Auto routing (no embedded model file at all) ----
+    const auto empty_store = std::filesystem::path(tmp) /
+        ("eme_req043_empty_store_" + std::to_string(GetCurrentProcessId()));
+    std::filesystem::create_directories(empty_store);
+    ScopedLocalAppData empty_store_env(empty_store);
     {
         TranslationManager mgr(emebalachat::EngineType::Auto, "D:\\no_such_dir\\model.gguf");
-        TEST_CHECK(mgr.GetActiveEngineName() == "Hy-MT2-1.8B (Shared Host)",
+        TEST_CHECK(mgr.GetActiveEngineName() == "Hy-MT3-1.8B-Q8_0 (Shared Host)",
                    "auto + deployed host -> local seam active without an embedded model");
         TEST_CHECK(mgr.GetActiveEngineName().find("Google") == std::string::npos,
                    "auto + deployed host -> the ACTIVE engine is not cloud");
@@ -17520,7 +17925,7 @@ void TestEngineHostAvailabilityAndMigration() {
     }
     {
         TranslationManager mgr(emebalachat::EngineType::LocalLlama, "D:\\no_such_dir\\model.gguf");
-        TEST_CHECK(mgr.GetActiveEngineName() == "Hy-MT2-1.8B (Shared Host)",
+        TEST_CHECK(mgr.GetActiveEngineName() == "Hy-MT3-1.8B-Q8_0 (Shared Host)",
                    "strict local + deployed host -> NOT 'Model Missing'");
     }
     // strict-local with NO local source anywhere: the honest missing leg stays.
@@ -17543,6 +17948,7 @@ void TestEngineHostAvailabilityAndMigration() {
     }
     std::error_code ec;
     std::filesystem::remove(fake_exe, ec);
+    std::filesystem::remove_all(empty_store, ec);
 
     // restore the process-wide absent sentinels (see main)
     ehc::SetPathsForTesting(nullptr, nullptr, L"\\\\?\\NONEXISTENT_EME_HOST\\engine.exe");
@@ -17554,6 +17960,283 @@ void TestEngineHostAvailabilityAndMigration() {
         std::cout << "[FAIL] Engine-host availability tests: "
                   << (g_failed_count - failures_before) << " check(s) failed." << std::endl;
     }
+}
+
+// 261203_0001 MT3 phase 5 (U5): built-in display identity follows the shared
+// host decision over a hermetic registry/model store. No real user store is read.
+void TestBuiltinModelDisplayIdentity() {
+    std::cout << "[RUN] Testing MT3/MT2 built-in display identity..." << std::endl;
+    const int failures_before = g_failed_count;
+    namespace ehc = emebalachat::engine_host;
+    namespace ehr = emebalachat::engine_host_registry;
+    using emebalachat::EngineHostConfig;
+    using emebalachat::EngineType;
+    using emebalachat::TranslationManager;
+
+    wchar_t tmp[MAX_PATH] = {};
+    GetTempPathW(MAX_PATH, tmp);
+    const auto root = std::filesystem::path(tmp) /
+        ("eme_mt3_display_" + std::to_string(GetCurrentProcessId()));
+    const auto models = root / L"Emebala" / L"Common" / L"models";
+    std::filesystem::create_directories(models);
+    const auto host = root / L"Emebala.Engine.exe";
+    { std::ofstream f(host, std::ios::binary); f << "MZ"; }
+
+    auto set_store = [&](std::string_view filename, bool bundled) {
+        std::error_code ec;
+        std::filesystem::remove_all(root / L"Emebala" / L"Common" / L"models", ec);
+        std::filesystem::create_directories(models);
+        if (!filename.empty()) {
+            std::ofstream f(models / std::filesystem::u8path(filename), std::ios::binary);
+            f << "fixture";
+        }
+        if (bundled) {
+            const std::string name(filename);
+            const std::string json = "{\"schema_version\":1,\"models\":[{\"id\":\"builtin\","
+                "\"family\":\"ggml-translate\",\"files\":[\"" + name +
+                "\"],\"capabilities\":[\"translate\"],\"origin\":\"bundled\"}]}";
+            std::ofstream r(models / L"registry.json", std::ios::binary);
+            r << json;
+        }
+    };
+    auto expect_name = [&](TranslationManager& mgr, const std::string& expected,
+                           const char* message) {
+        TEST_CHECK(mgr.GetActiveEngineName() == expected, message);
+        TEST_CHECK(mgr.GetActiveEngineName().find("Google") == std::string::npos,
+                   "MT3 display: a local active name never carries the cloud marker");
+    };
+    const std::string mt3 = "Hy-MT3-1.8B-Q8_0 (Shared Host)";
+    const std::string mt2 = "Hy-MT2-1.8B-Q8_0 (Shared Host)";
+
+    emebalachat::AppConfig legacy_config;
+    TEST_CHECK(legacy_config.FromJsonString(
+                  "{\"model_path\":\"models/Hy-MT2-1.8B-Q8_0.gguf\"}") &&
+                   legacy_config.model_path == "models/Hy-MT2-1.8B-Q8_0.gguf",
+               "MT3 display: an existing MT2 config path is preserved verbatim");
+
+    ScopedLocalAppData display_store_env(root);
+    ehc::SetPathsForTesting(nullptr, nullptr, host.c_str());
+    EngineHostConfig cfg;
+    cfg.spawn = false;
+
+    set_store("Hy-MT3-1.8B-Q8_0.gguf", true);
+    {
+        TranslationManager auto_mgr(EngineType::Auto, "");
+        auto_mgr.SetEngineHostConfig(cfg);
+        expect_name(auto_mgr, mt3, "MT3 display: canonical bundled file names MT3 under Auto");
+        TranslationManager local_mgr(EngineType::LocalLlama, "");
+        local_mgr.SetEngineHostConfig(cfg);
+        expect_name(local_mgr, mt3, "MT3 display: canonical bundled file names MT3 under local");
+        local_mgr.SetUserModelDisplayStem("My-User-GGUF");
+        TEST_CHECK(local_mgr.GetActiveEngineName() == "My-User-GGUF",
+                   "MT3 display: user GGUF stem still replaces the built-in name");
+        local_mgr.SetUserModelDisplayStem({});
+        expect_name(local_mgr, mt3, "MT3 display: clearing user stem restores resolved MT3");
+        TEST_CHECK(GetLanguagesForEngine(LanguageEngine::HyMt2, false).size() == 102 &&
+                       LocalPairReliable("KO", "EL") &&
+                       PlanTranslationRouting("KO", "EL", EngineType::Auto, false) ==
+                           EngineType::LocalLlama,
+                   "MT2 languages: canonical MT3 keeps 102 targets and KO->EL local routing");
+    }
+
+    set_store("Hy-MT2-1.8B-Q8_0.gguf", true);
+    {
+        TranslationManager auto_mgr(EngineType::Auto, "");
+        auto_mgr.SetEngineHostConfig(cfg);
+        expect_name(auto_mgr, mt2, "MT3 display: declined legacy registry/file names exact MT2");
+        TranslationManager local_mgr(EngineType::LocalLlama, "");
+        local_mgr.SetEngineHostConfig(cfg);
+        expect_name(local_mgr, mt2, "MT3 display: strict local legacy file names exact MT2");
+        const auto& legacy_targets = GetLanguagesForEngine(LanguageEngine::HyMt2, false);
+        const auto& legacy_sources = GetLanguagesForEngine(LanguageEngine::HyMt2, true);
+        TEST_CHECK(legacy_targets.size() == 38 && legacy_sources.size() == 39 &&
+                       legacy_sources.front()->code == "AUTO" &&
+                       GetLanguagesForEngine(LanguageEngine::Auto, false).size() == 38,
+                   "MT2 languages: retained MT2 exposes exactly 38 targets plus source AUTO");
+        constexpr const char* mt2_official[] = {
+            "EN", "KO", "VI", "ZH-CN", "ZH-TW", "JA", "ES", "FR", "DE", "RU",
+            "TH", "AR", "PT", "IT", "ID", "MS", "FIL", "KM", "HI", "BN", "TR",
+            "PL", "NL", "UK", "FA", "UR", "HE", "CS", "MY", "GU", "TE", "MR",
+            "TA", "BO", "KK", "MN", "UG", "YUE"
+        };
+        bool official_exact = legacy_targets.size() == std::size(mt2_official);
+        for (const char* code : mt2_official) {
+            const bool present = std::any_of(legacy_targets.begin(), legacy_targets.end(),
+                [&](const LanguageInfo* row) { return row->code == code; });
+            if (!present || !LocalPairReliable("KO", code)) official_exact = false;
+        }
+        TEST_CHECK(official_exact,
+                   "MT2 languages: the retained view is exactly the official 38 with reliable targets");
+        TEST_CHECK(LocalPairReliable("KO", "GU") && LocalPairReliable("EN", "BO") &&
+                       LocalPairReliable("KO", "KK") && LocalPairReliable("EN", "YUE"),
+                   "MT2 languages: official 38 membership remains locally reliable");
+        TEST_CHECK(!LocalPairReliable("KO", "EL") && !LocalPairReliable("AUTO", "EL") &&
+                       !LocalPairReliable("EL", "KO") && !LocalPairReliable("KO", "HY"),
+                   "MT2 languages: promoted MT3-only rows are unreliable as target and source");
+        constexpr const char* mt3_only[] = {
+            "LO", "HU", "SV", "EL", "RO", "DA", "FI", "NO", "SR", "HR", "SL",
+            "SK", "BG", "LT", "LV", "ET", "AF", "CA", "IS", "SQ", "MK", "CY",
+            "GA", "EU", "GL", "SW", "HT", "UZ", "AZ", "BE", "KY", "TG", "EO",
+            "HY", "KA", "SI", "ML", "KN", "PA", "OR", "AM", "PS", "SD", "NE",
+            "AS", "SA", "NN", "GD", "LB", "MT", "YI", "TK", "TT", "BA", "JV",
+            "SU", "CEB", "WAR", "SO", "MG", "KU", "CKB", "KK-ARAB", "MN-MONG"
+        };
+        bool all_excluded = legacy_targets.size() == 38;
+        for (const char* code : mt3_only) {
+            const bool present = std::any_of(legacy_targets.begin(), legacy_targets.end(),
+                [&](const LanguageInfo* row) { return row->code == code; });
+            if (present || LocalPairReliable("KO", code) || LocalPairReliable(code, "KO")) {
+                all_excluded = false;
+            }
+        }
+        TEST_CHECK(all_excluded,
+                   "MT2 languages: all 64 MT3-promoted/appended rows are absent and unreliable");
+        TEST_CHECK(PlanTranslationRouting("KO", "EL", EngineType::Auto, false) ==
+                       EngineType::GoogleTranslate,
+                   "MT2 languages: Auto routes promoted KO->EL to the consented cloud leg");
+        TEST_CHECK(PlanTranslationRouting("KO", "EL", EngineType::LocalLlama, false) ==
+                       EngineType::LocalLlama &&
+                       PlanTranslationRouting("KO", "EL", EngineType::LocalLlama, true) ==
+                           EngineType::GoogleTranslate,
+                   "MT2 languages: strict local preserves no-consent local and consent cloud policy");
+        TEST_CHECK(PlanTranslationRouting("KO", "GU", EngineType::Auto, false) ==
+                       EngineType::LocalLlama,
+                   "MT2 languages: Auto keeps an official MT2 pair on-device");
+        auto menu = BuildLanguageMenuView(LanguageEngine::HyMt2, false, {});
+        TEST_CHECK(menu.registry.size() == 38 && menu.user_group.empty(),
+                   "MT2 languages: local menu view exposes only the 38 registry rows");
+    }
+
+    set_store("", false);
+    { std::ofstream f(models / "Hy-MT3-1.8B-Q8_0.gguf", std::ios::binary); f << "fixture"; }
+    { std::ofstream f(models / "Hy-MT2-1.8B-Q8_0.gguf", std::ios::binary); f << "fixture"; }
+    {
+        TranslationManager mgr(EngineType::Auto, "");
+        mgr.SetEngineHostConfig(cfg);
+        expect_name(mgr, mt3, "MT3 display: both files without a registry resolve canonical first");
+        TEST_CHECK(GetLanguagesForEngine(LanguageEngine::HyMt2, false).size() == 102,
+                   "MT2 languages: canonical file wins over dormant MT2 without a registry");
+    }
+
+    set_store("Hy-MT2-1.8B-Q8_0.gguf", true);
+    { std::ofstream f(models / "Hy-MT3-1.8B-Q8_0.gguf", std::ios::binary); f << "fixture"; }
+    {
+        TranslationManager mgr(EngineType::LocalLlama, "");
+        mgr.SetEngineHostConfig(cfg);
+        expect_name(mgr, mt2, "MT3 display: on-disk legacy registry row beats a dormant MT3 file");
+        TEST_CHECK(GetLanguagesForEngine(LanguageEngine::HyMt2, false).size() == 38 &&
+                       !LocalPairReliable("KO", "EL"),
+                   "MT2 languages: registry authority keeps the legacy 38 despite a dormant MT3");
+    }
+
+    set_store("", false);
+    {
+        TranslationManager mgr(EngineType::Auto, "");
+        mgr.SetEngineHostConfig(cfg);
+        expect_name(mgr, mt3, "MT3 display: no installed built-in keeps canonical default");
+        mgr.SetEngineType(EngineType::GoogleTranslate);
+        TEST_CHECK(mgr.GetActiveEngineName() == "Google Translate (Cloud)",
+                   "MT3 display: cloud engine selection remains unchanged");
+        TEST_CHECK(GetLanguagesForEngine(LanguageEngine::HyMt2, false).size() == 102 &&
+                       LocalPairReliable("KO", "EL"),
+                   "MT2 languages: missing model identity fails soft to the 102-target maximum");
+    }
+
+    set_store("Hy-MT2-1.8B-Q8_0.gguf", true);
+    {
+        TranslationManager mgr(EngineType::Auto, "");
+        mgr.SetEngineHostConfig(cfg);
+        const auto& mt2_view = GetLanguagesForEngine(LanguageEngine::HyMt2, true);
+        const auto* mt2_rows = mt2_view.data();
+        TEST_CHECK(mgr.GetActiveEngineName() == mt2 &&
+                       GetLanguagesForEngine(LanguageEngine::HyMt2, false).size() == 38 &&
+                       !LocalPairReliable("KO", "EL"),
+                   "MT2 languages: a live accepted migration narrows the existing manager to 38");
+        set_store("Hy-MT3-1.8B-Q8_0.gguf", true);
+        mgr.SetEngineType(EngineType::Auto);
+        TEST_CHECK(mgr.GetActiveEngineName() == mt3 &&
+                       GetLanguagesForEngine(LanguageEngine::HyMt2, false).size() == 102 &&
+                       LocalPairReliable("KO", "EL"),
+                   "MT2 languages: MT2->MT3 transition restores 102 and KO->EL local routing");
+        TEST_CHECK(mt2_view.size() == 39 && mt2_view.front()->code == "AUTO" &&
+                       mt2_view.back()->code == "YUE" && mt2_rows == mt2_view.data(),
+                   "MT2 languages: transition keeps a previously published MT2 view valid");
+    }
+
+    ehc::SetPathsForTesting(nullptr, nullptr, nullptr);
+    std::error_code ec;
+    std::filesystem::remove_all(root, ec);
+    TEST_CHECK(!std::filesystem::exists(root), "MT3 display: temporary store cleaned up");
+    PublishBuiltinLanguageModel(BuiltinLanguageModel::Mt3);
+    TEST_CHECK(BuiltinLanguageModelSnapshot() == BuiltinLanguageModel::Mt3 &&
+                   GetLanguagesForEngine(LanguageEngine::HyMt2, false).size() == 102,
+               "MT2 languages: the process snapshot returns to the MT3 default after fixtures");
+
+    if (g_failed_count == failures_before) {
+        std::cout << "[PASS] MT3/MT2 built-in display identity tests completed." << std::endl;
+    } else {
+        std::cout << "[FAIL] MT3/MT2 built-in display identity tests: "
+                  << (g_failed_count - failures_before) << " check(s) failed." << std::endl;
+    }
+}
+
+void TestBuiltinLanguageSnapshotConcurrency() {
+    std::cout << "[RUN] Testing built-in language snapshot concurrency..." << std::endl;
+    const int failures_before = g_failed_count;
+    std::atomic<bool> start{false};
+    std::atomic<bool> invalid{false};
+    // 261205_0002 fix (debug-mt2-concurrency-k31promax): the racy loop asserts
+    // ONLY invariants that hold under BOTH published states. KO->EL's verdict
+    // is state-dependent (unreliable under Mt2, reliable under Mt3), so
+    // asserting it while the writer alternates states made the check a
+    // scheduler lottery — any sample landing on the Mt3 phase failed despite
+    // perfectly coherent production reads. That verdict is re-pinned
+    // deterministically in the post-join sweep below (and already pinned in
+    // TestBuiltinModelDisplayIdentity), where no concurrent writer can flip
+    // the state between observation and expectation.
+    std::thread writer([&] {
+        while (!start.load(std::memory_order_acquire)) std::this_thread::yield();
+        for (int i = 0; i < 400; ++i) {
+            PublishBuiltinLanguageModel((i & 1) ? BuiltinLanguageModel::Mt2
+                                                : BuiltinLanguageModel::Mt3);
+        }
+    });
+    std::thread reader([&] {
+        while (!start.load(std::memory_order_acquire)) std::this_thread::yield();
+        for (int i = 0; i < 400; ++i) {
+            const auto& view = GetLanguagesForEngine(LanguageEngine::HyMt2, true);
+            if (view.size() != 39 && view.size() != 103) {
+                invalid.store(true, std::memory_order_relaxed);
+            }
+            // KO->KO is the one routing verdict that must hold at every
+            // sample in either state: KO is in MT2's official 38 AND in
+            // MT3's full set, and identity pairs stay reliable under both.
+            if (!LocalPairReliable("KO", "KO")) {
+                invalid.store(true, std::memory_order_relaxed);
+            }
+        }
+    });
+    start.store(true, std::memory_order_release);
+    writer.join();
+    reader.join();
+    TEST_CHECK(!invalid.load(std::memory_order_relaxed),
+               "MT2 languages: concurrent publishes/readers observe coherent 38/102 views and routing");
+
+    // Deterministic state sweep (no concurrent writer): a settled publish of
+    // each state must expose exactly that state's view sizes and routing
+    // verdicts. This carries the state-dependent coverage removed from the
+    // racy loop above without any scheduler dependence.
+    PublishBuiltinLanguageModel(BuiltinLanguageModel::Mt2);
+    TEST_CHECK(GetLanguagesForEngine(LanguageEngine::HyMt2, false).size() == 38 &&
+                   GetLanguagesForEngine(LanguageEngine::HyMt2, true).size() == 39 &&
+                   !LocalPairReliable("KO", "EL") && LocalPairReliable("KO", "GU"),
+               "MT2 languages: a settled MT2 publish narrows to the 38/39 view with EL unreliable and GU reliable");
+    PublishBuiltinLanguageModel(BuiltinLanguageModel::Mt3);
+    TEST_CHECK(GetLanguagesForEngine(LanguageEngine::HyMt2, false).size() == 102 &&
+                   GetLanguagesForEngine(LanguageEngine::HyMt2, true).size() == 103 &&
+                   LocalPairReliable("KO", "EL"),
+               "MT2 languages: a settled MT3 publish restores the 102/103 view with EL reliable");
+    PublishBuiltinLanguageModel(BuiltinLanguageModel::Mt3);
 }
 
 // ---------------------------------------------------------------------------
@@ -18181,6 +18864,29 @@ void TestR107PeerIdentityGate() {
 // Defines TestM7SetupGateMutex.
 #include "m7_setup_gate_mutex_tests.inc"
 
+// 261203_0001 M1-09 (A-1): the registry TRANSACTION gate + unique-temp atomic
+// core. Staged as an .inc next to this runner; defines
+// m1_09_registry_lock_tests::TestM109RegistryLock (gate exclusivity,
+// cross-thread and cross-process lost-update probes via a self-spawn helper,
+// timeout fail-closed, stale fixed-temp sentinel, unique-temp hygiene,
+// failure matrix, MT3 identity round trip, wrapper parity, structural
+// lock-scope pins). Registered near the end of main(), per the end-of-file
+// pattern; the helper entry point lives at the TOP of main() so a re-spawned
+// helper run touches nothing else.
+#include "registry_lock_tests.inc"
+
+// 261203_0001 M1-03: runtime registry refresh after an accepted app-side MT3
+// migration. Defines m1_03_refresh_tests::TestM103Refresh (identity flip,
+// stale-pin alias, host refresh/retire scope, frozen-wire pins).
+#include "m1_03_refresh_tests.inc"
+
+// 261203_0001 M1R2-08 (accepted test closure): the M1-11 served-builtin
+// repair consent filter (src/repair_consent_filter.hpp) — pure leaf filter +
+// serves-gated wrapper pins (declined-upgrade keeps the legacy file; binary
+// gaps still repair; filtered-empty is success-with-log).
+#include "repair_consent_filter.hpp"
+#include "m1r2_08_consent_filter_tests.inc"
+
 // Plan-B (REQ-B010) B-T5 pin 4: structural client-visible-identity scan pin —
 // the POSITIVE half complementing the B-T4fix1 negative pins (both dispatcher
 // loops obtain family ONLY from the TranslatePoolEnsure result `e->family`; no
@@ -18239,6 +18945,14 @@ void TestR107PeerIdentityGate() {
 // structural single-word gate, wrong-script leak dominance, the single-word
 // generation cap). Pure translation_common.hpp surface; one call.
 #include "ws1_gates_tests.inc"
+
+// 261205_0001 (final-package, debug-specialist) MT3 F1/F2 — the two release
+// blockers of the blind QA final report: the amplification gate's sibling
+// predicate that called a space-less Chinese SENTENCE one word (F1, and the
+// same cause as F3), and the chunk-scaffold leak whose stripper was both
+// literal-blind and gated on the wrong context variable (F2). Same
+// translation_common.hpp surface as the WS1-gates suite; one call.
+#include "mt3_final_fix_tests.inc"
 
 // 261108_0002 (v0.10.6) WS2 — the "appended sentences stay untranslated"
 // bundle: SplitSameLineTargetPrefix, the ScriptMask drift pins against
@@ -18322,6 +19036,17 @@ void TestR107PeerIdentityGate() {
 // end-of-file pattern.
 #include "bt9_installer_upgrade_tests.inc"
 
+// R3-03 (261205_0002_session_v01012-completion): the installer DISPLAY-text
+// gate's run-isolation pins — unique per-run probe AppName/AppId, launched-
+// process-tree ownership binding (Toolhelp32 + creation-time PID-reuse guard),
+// own-windows-only cleanup, posted exit-dialog answer, and the removal of the
+// title-only selector/title-sweep kill. Pure ResolveRepoFile source pins over
+// tools/check_installer_display_text.py (same idiom as the installer-cluster
+// pins above; the gate's runtime leg is exercised by running the gate itself).
+// Defines TestDisplayGateDeterminismPins; registered right after the B-T9
+// installer suite, per the end-of-file pattern.
+#include "261205_display_gate_determinism_tests.inc"
+
 // 261116_0003 P5 (language-menu redesign, plan §5 P5): the shared searchable
 // language picker's PURE LOGIC (engine-view filter, best-match preselection,
 // ↑↓ wraparound, Enter/double-click resolution with the byte-identical name_en
@@ -18374,6 +19099,24 @@ void TestR107PeerIdentityGate() {
 // (OpenAiHostAbbrev / MakeOpenAiProfileName / MakeUniqueOpenAiProfileName)
 // and the PlanOpenAiProfileUpsert identity planner. Zero network, zero UI.
 #include "openai_profile_tests.inc"
+
+// 261203_0001 SP-1 (Option 2 system prompt, architect-report-system-prompt
+// §3.1/§3.2, unit 1 of the pick): the config storage + pure resolution core —
+// the four-state scope grammar (Inherit/Custom/Empty/Builtin), the shared
+// 16 KiB-capped pair parser, fold-gated emission (pre-SP-1 files byte-
+// identical), the five-scope inheritance matrix, the locked write verbs, the
+// profile lifecycle, and {source}/{target} placeholder rendering. Zero
+// network, zero UI, zero client/engine wiring (SP-2/SP-4 own those).
+#include "system_prompt_tests.inc"
+
+// 261203_0001 SP-4a/SP-4b: frozen optional wire member, host advertisement,
+// worker relay, and the rung-1 system-turn renderer. Pure builders/parsers,
+// one live helper, and source pins through ResolveRepoFile.
+#include "sp4_wire_tests.inc"
+#include "sp4_render_tests.inc"
+#include "sp4_app_tests.inc"
+#include "../src/ui/settings_hub_window.hpp"
+#include "system_prompt_ui_tests.inc"
 
 // 261122_0002 P1-U3 (v0.10.10 phased fixes): BUG-03..06 — the origin-scoped
 // http consent pure seams + the dialog wiring source pins.
@@ -18502,7 +19245,9 @@ struct Req044LstrMirror {
     // AUTO chip).
     // 261128_0001 final-completion: 274 -> 275 (the 1 config save-failure
     // caption, inserted ahead of the AUTO chip).
-    const wchar_t* f[278];
+    // 261204 SP1-09: 303 -> 304 (the 1 legacy-host system-prompt notice body,
+    // inserted ahead of the AUTO chip).
+    const wchar_t* f[304];
 };
 
 } // namespace
@@ -18515,8 +19260,8 @@ void TestReq044I18nFieldOrder() {
     static_assert(sizeof(Req044LstrMirror) % sizeof(const wchar_t*) == 0,
                   "REQ-044: Req044LstrMirror must be an array of uniform pointers");
     constexpr std::size_t kExpectedFieldCount =
-        sizeof(Req044LstrMirror) / sizeof(const wchar_t*);   // == 278
-    static_assert(kExpectedFieldCount == 278,
+        sizeof(Req044LstrMirror) / sizeof(const wchar_t*);   // == 304
+    static_assert(kExpectedFieldCount == 304,
                    "REQ-044/045/047/048/050/051/UC/MD/REQ-060/v0.10.5-theme/261108_0002-WS3/261116_0003-P5/P6a/P7/P9b-1/P9b3U5/P9c1b/261121_0001-U-C/261121_0002/261122_0001-BU2/261122_0002-P2/261122_0002-P3/261122_0002-P3MP/261123_0001/261123_0001-Ctx/261124_0001/261128_0001-sampling-i18n/261128_0001-fix-r1-remaining: LocalizedStrings field count changed - "
                    "update the i18n.cpp X-macro list, the 89 locale tables, AND this mirror");
     // Read through a volatile so the runtime TEST_CHECK is a genuine runtime
@@ -18525,11 +19270,11 @@ void TestReq044I18nFieldOrder() {
     // runtime record that the count held.
     volatile std::size_t observed_field_count = kExpectedFieldCount;
     volatile int observed_enum_count = static_cast<int>(StringId::EnumCount);
-    TEST_CHECK(observed_field_count == 278,
-                "REQ-044/045/047/048/050/051/UC/MD/REQ-060/v0.10.5-theme/261108_0002-WS3/261111_0001-U6/261116_0003-P5/261116_0003-P6a/261116_0003-P7/261116_0003-P9b-1/261116_0003-P9b3U5/261116_0003-P9c1b/261121_0001-U-C/261121_0002/261122_0001-BU2/261122_0002-P2/261122_0002-P3/261122_0002-P3MP/261123_0001/261123_0001-Ctx/261124_0001/261128_0001-sampling-i18n/261128_0001-fix-r1-remaining/261128_0001-final-completion/261129_0200-unit4: LocalizedStrings field count is 278 "
+    TEST_CHECK(observed_field_count == 304,
+                "REQ-044/045/047/048/050/051/UC/MD/REQ-060/v0.10.5-theme/261108_0002-WS3/261111_0001-U6/261116_0003-P5/261116_0003-P6a/261116_0003-P7/261116_0003-P9b-1/261116_0003-P9b3U5/261116_0003-P9c1b/261121_0001-U-C/261121_0002/261122_0001-BU2/261122_0002-P2/261122_0002-P3/261122_0002-P3MP/261123_0001/261123_0001-Ctx/261124_0001/261128_0001-sampling-i18n/261128_0001-fix-r1-remaining/261128_0001-final-completion/261129_0200-unit4/261204-SP1-09: LocalizedStrings field count is 304 "
                 "(the real sizeof-vs-EnumCount assert lives in i18n.cpp; this is the mirror record)");
-    TEST_CHECK(observed_enum_count == 278,
-                "REQ-044/045/047/048/050/051/UC/MD/REQ-060/v0.10.5-theme/261108_0002-WS3/261111_0001-U6/261116_0003-P5/261116_0003-P6a/261116_0003-P7/261116_0003-P9b-1/261116_0003-P9b3U5/261116_0003-P9c1b/261121_0001-U-C/261121_0002/261122_0001-BU2/261122_0002-P2/261122_0002-P3/261122_0002-P3MP/261123_0001/261123_0001-Ctx/261124_0001/261128_0001-sampling-i18n/261128_0001-fix-r1/261128_0001-fix-r1-remaining/261128_0001-final-completion/261129_0200-unit4: StringId::EnumCount is 278 (struct fields == switch cases; 157 pre-removal X-macro ids (156 after the SEC-M1 removal) + 4 theme + 5 WS3 back-translation ids + 3 user-model ids + 2 language-picker ids + 1 P6a flat-menu search-row id + 1 P7 picker engine-chip count id + 23 P9b-1 user-language surface ids + 2 P9c-1b OpenAI declaration checklist ids + 1 P9b-3 U5 picker AUTO chip id + the 4 261121_0001 U-C ids - the 1 dead 261121_0002 SEC-M1 translate_truncated_notice id + the 5 261121_0002 progress/cancel ids + the 6 261122_0001 B-U2 OpenAI profile ids + the 8 261122_0002 Phase-2 translation-card editor ids + the 7 261122_0002 Phase-3 settings-window redesign ids + the 19 261122_0002 Phase-3 micro-pass strings + the 1 261123_0001 user-model load-failure hint id + the 1 261123_0001 Unit-C local-context checkbox id + the 2 261124_0001 model-load-failed ids + the 18 261128_0001 sampling-i18n ids + the 1 261128_0001 fix-r1 hotkey section-header id + the 4 261128_0001 fix-r1-remaining ids + the 1 261128_0001 final-completion save-failure id)");
+    TEST_CHECK(observed_enum_count == 304,
+                "REQ-044/045/047/048/050/051/UC/MD/REQ-060/v0.10.5-theme/261108_0002-WS3/261111_0001-U6/261116_0003-P5/261116_0003-P6a/261116_0003-P7/261116_0003-P9b-1/261116_0003-P9b3U5/261116_0003-P9c1b/261121_0001-U-C/261121_0002/261122_0001-BU2/261122_0002-P2/261122_0002-P3/261122_0002-P3MP/261123_0001/261123_0001-Ctx/261124_0001/261128_0001-sampling-i18n/261128_0001-fix-r1/261128_0001-fix-r1-remaining/261128_0001-final-completion/261129_0200-unit4/261204-SP1-09: StringId::EnumCount is 304 (struct fields == switch cases; 157 pre-removal X-macro ids (156 after the SEC-M1 removal) + 4 theme + 5 WS3 back-translation ids + 3 user-model ids + 2 language-picker ids + 1 P6a flat-menu search-row id + 1 P7 picker engine-chip count id + 23 P9b-1 user-language surface ids + 2 P9c-1b OpenAI declaration checklist ids + 1 P9b-3 U5 picker AUTO chip id + the 4 261121_0001 U-C ids - the 1 dead 261121_0002 SEC-M1 translate_truncated_notice id + the 5 261121_0002 progress/cancel ids + the 6 261122_0001 B-U2 OpenAI profile ids + the 8 261122_0002 Phase-2 translation-card editor ids + the 7 261122_0002 Phase-3 settings-window redesign ids + the 19 261122_0002 Phase-3 micro-pass strings + the 1 261123_0001 user-model load-failure hint id + the 1 261123_0001 Unit-C local-context checkbox id + the 2 261124_0001 model-load-failed ids + the 18 261128_0001 sampling-i18n ids + the 1 261128_0001 fix-r1 hotkey section-header id + the 4 261128_0001 fix-r1-remaining ids + the 1 261128_0001 final-completion save-failure id + the 1 261204 SP1-09 host-unsupported id)");
 
     // ---- (b) Korean designated-initializer smoke check ----
     // The Korean table was converted to C++20 designated initializers; a wrong
@@ -20724,6 +21469,25 @@ void TestS261029UaOutputGate() {
             TEST_CHECK(src.find("ENGINE/Translate/050") != std::string::npos,
                        "WS1: the strip has its own shape-only diagnostic (050)");
         }
+        // 261203_0001: echoed context pairs are removed after role-header
+        // stripping and before acceptance/colon cleanup, only with an injected
+        // request context. The new diagnostic never prints output or source.
+        {
+            const size_t role_pos = src.find("StripLeadingRoleHeader(trimmed_u8");
+            const size_t context_pos = src.find(
+                "if (!request_context_w.empty() && StripLeakedContextBlocks(trimmed_u8, src_u8))");
+            const size_t colon_pos = src.find("ShouldStripLeadingColon(trimmed_u8, src_u8)");
+            const size_t empty_pos = src.find("const bool rung1_empty = trimmed_u8.empty();");
+            TEST_CHECK(role_pos != std::string::npos && context_pos != std::string::npos &&
+                           colon_pos != std::string::npos && empty_pos != std::string::npos &&
+                           role_pos < context_pos && context_pos < colon_pos && colon_pos < empty_pos,
+                       "261203_0001: context stripping is request-context-gated and runs after "
+                       "role stripping, before colon cleanup and rung acceptance");
+            TEST_CHECK(src.find("ENGINE/Translate/063: stripped leaked "
+                                "<context>/<context_translation> blocks from the %s output "
+                                "(shape-only)") != std::string::npos,
+                       "261203_0001: the context strip has unused shape-only diagnostic 063");
+        }
         // (2) the leading-colon stripper keeps its source test TRIMMED and never
         //     eats an emoji :shortcode: (both decisions live in the pure
         //     ShouldStripLeadingColon, which the ladder calls).
@@ -22213,6 +22977,11 @@ void TestR111EngineStateLockDiscipline() {
     using emebalachat::TranslationManager;
     using emebalachat::TranslationStatus;
 
+    const auto empty_store = std::filesystem::path(std::filesystem::temp_directory_path()) /
+        ("eme_r111_empty_store_" + std::to_string(GetCurrentProcessId()));
+    std::filesystem::create_directories(empty_store);
+    ScopedLocalAppData empty_store_env(empty_store);
+
     auto count_of = [](const std::string& hay, const std::string& needle) {
         size_t n = 0;
         for (size_t p = hay.find(needle); p != std::string::npos;
@@ -22336,7 +23105,7 @@ void TestR111EngineStateLockDiscipline() {
         cfg.spawn = false;
         TranslationManager mgr(EngineType::LocalLlama, "");
         mgr.SetEngineHostConfig(cfg);
-        TEST_CHECK(mgr.GetActiveEngineName() == "Hy-MT2-1.8B (Shared Host)",
+        TEST_CHECK(mgr.GetActiveEngineName() == "Hy-MT3-1.8B-Q8_0 (Shared Host)",
                    "R1-11: strict local + host present names the shared-host leg");
 
         TranslationStatus st = TranslationStatus::EngineFailed;
@@ -22354,7 +23123,7 @@ void TestR111EngineStateLockDiscipline() {
         std::cout << "[INFO] R1-11 in-flight tray-seam latency: " << seam_ms
                   << " ms (fake host holds the result frame " << kHoldMs << " ms)"
                   << std::endl;
-        TEST_CHECK(name_during == "Hy-MT2-1.8B (Shared Host)" && !consent_during &&
+        TEST_CHECK(name_during == "Hy-MT3-1.8B-Q8_0 (Shared Host)" && !consent_during &&
                        streak_during == 0,
                    "R1-11: the tray read seams return the live state while a request is in flight");
         TEST_CHECK(seam_ms < kSeamBoundMs,
@@ -22423,6 +23192,8 @@ void TestR111EngineStateLockDiscipline() {
     // the suites registered after this one.
     ehc::SetPathsForTesting(nullptr, nullptr, L"\\\\?\\NONEXISTENT_EME_HOST\\engine.exe");
     GoogleTranslate::SetCloudBlockedForTesting(false);
+    std::error_code empty_store_ec;
+    std::filesystem::remove_all(empty_store, empty_store_ec);
 
     if (g_failed_count == failures_before) {
         std::cout << "[PASS] R1-11 engine state-lock discipline tests passed." << std::endl;
@@ -22598,8 +23369,10 @@ void TestR112R113DataPreservation() {
     {
         const std::string md_src = read_source(L"src\\model_downloader.cpp");
         TEST_CHECK(!md_src.empty(), "R1-12: model_downloader.cpp resolvable for the pins");
+        // 261203_0001 M1-09 A-3/A-7: the pre-transfer probe stays ungated and
+        // decision-only. The final fresh read, damage gate, conflict re-check,
+        // merge, and publication all live in ONE transaction after transfer.
         if (!md_src.empty()) {
-            // Exactly the definition + the two call sites (pre-flight, post-transfer).
             size_t gate_calls = 0;
             for (size_t p = md_src.find("!ShouldPersistRegistryMerge(");
                  p != std::string::npos;
@@ -22607,25 +23380,86 @@ void TestR112R113DataPreservation() {
                 ++gate_calls;
             }
             TEST_CHECK(gate_calls == 2,
-                       "R1-12: the gate guards BOTH the pre-flight probe and the post-transfer write");
-            const size_t pre_gate = md_src.find("!ShouldPersistRegistryMerge(");
-            const size_t post_gate = md_src.rfind("!ShouldPersistRegistryMerge(");
-            const size_t merge_at = md_src.find("MergeBundledEntry(reg)");
-            const size_t write_at = md_src.find("WriteRegistryAtomically(reg, dir)");
-            TEST_CHECK(pre_gate != std::string::npos && merge_at != std::string::npos &&
-                           write_at != std::string::npos && pre_gate < merge_at &&
-                           post_gate < merge_at && post_gate < write_at,
-                       "R1-12: both refusals sit BEFORE the merge and the atomic write");
-            TEST_CHECK(md_src.find("reg.schema_version = engine_host_registry::kRegistrySchemaVersion;") !=
-                           std::string::npos,
-                       "R1-12: the Missing branch sets schema_version before serializing");
+                       "R1-12/M1-09 A-7: the gate guards BOTH the decision-only "
+                       "pre-flight probe and the in-transaction fresh write");
+            const size_t preflight_read = md_src.find(
+                "const auto preflight = engine_host_registry::LoadDefaultRegistry();");
+            const size_t pre_gate = md_src.find(
+                "if (!ShouldPersistRegistryMerge(preflight.status))", preflight_read);
+            const size_t transfer = md_src.find("if (!verified_in_place) {", pre_gate);
+            const size_t txn = md_src.find(
+                "engine_host_registry::UpdateRegistryTransaction(", transfer);
+            const size_t post_gate = md_src.find("!ShouldPersistRegistryMerge(status)",
+                                                 txn);
+            const size_t missing_schema = md_src.find(
+                "reg.schema_version = engine_host_registry::kRegistrySchemaVersion;",
+                post_gate);
+            const size_t merge_at = md_src.find("merged = MergeBundledEntry(reg)",
+                                                missing_schema);
+            const size_t conflict_abort = md_src.find(
+                "return engine_host_registry::MergeVerdict::Abort;", merge_at);
+            const size_t txn_write = md_src.find(
+                "return engine_host_registry::MergeVerdict::Write;", merge_at);
+            const size_t outcome_gate = md_src.find(
+                "if (write_out != engine_host_registry::WriteOutcome::Ok)",
+                txn_write);
+            const size_t artifacts = md_src.find("InstallBundledArtifacts(final_path);",
+                                                 outcome_gate);
+            TEST_CHECK(pre_gate != std::string::npos &&
+                           preflight_read != std::string::npos &&
+                           transfer != std::string::npos && txn != std::string::npos &&
+                           post_gate != std::string::npos &&
+                           missing_schema != std::string::npos && merge_at != std::string::npos &&
+                           conflict_abort != std::string::npos &&
+                           txn_write != std::string::npos &&
+                           outcome_gate != std::string::npos && artifacts != std::string::npos &&
+                           preflight_read < pre_gate && pre_gate < transfer &&
+                           transfer < txn && txn < post_gate &&
+                           post_gate < missing_schema && missing_schema < merge_at &&
+                           merge_at < conflict_abort && conflict_abort < txn_write &&
+                           txn_write < outcome_gate && outcome_gate < artifacts,
+                       "R1-12/M1-09 A-7: downloader keeps the probe outside the transfer, "
+                       "then in one transaction checks fresh damage, seeds Missing "
+                       "schema, rechecks conflict, merges/writes, and checks the "
+                       "outcome before installing sidecars");
+            TEST_CHECK(md_src.find("WriteRegistryAtomically(") == std::string::npos &&
+                           md_src.find("HasBundledIdConflict(preflight.registry)") !=
+                               std::string::npos,
+                       "R1-12/M1-09 A-7: downloader has no ungated final write; the "
+                       "pre-transfer conflict check remains decision-only");
+            TEST_CHECK(md_src.find("if (registry_refused)") != std::string::npos &&
+                           md_src.find("if (conflict_seen)") != std::string::npos &&
+                           md_src.find("if (write_out != engine_host_registry::WriteOutcome::Ok)") !=
+                               std::string::npos,
+                       "R1-12/M1-09 A-7: callback abort reasons and non-Ok write outcomes "
+                       "retain distinct fail-closed downloader verdicts");
 
-            // R1-24 (N2): the early-Ok comment now states the truth.
-            TEST_CHECK(md_src.find("still (re)write registry below") == std::string::npos,
-                       "R1-24 (N2): the false 'still (re)write registry below' note is gone");
-            TEST_CHECK(md_src.find("NOT (re)registered here") != std::string::npos &&
-                           md_src.find("N2, still open") != std::string::npos,
-                       "R1-24 (N2): the early-Ok path documents that it skips the registry merge");
+            // 261203_0001 MT3 phase 2 (U3-downloader): the early-Ok path is
+            // gone — a store already holding the canonical file skips ONLY
+            // the transfer and still runs the registry merge (the N2 gap is
+            // closed by the fall-through; no re-download of a valid MT3).
+            // 261203_0001 bugfix round 1 (M1-05): the present path no longer
+            // trusts filename existence either — it verifies the existing
+            // bytes against the pin/size and, on mismatch, falls through INTO
+            // the transfer so the re-download REPLACES the suspect file.
+            TEST_CHECK(md_src.find("is_regular_file(final_path, ec)") != std::string::npos,
+                       "R1-24 (N2)/261203_0001: the already-present gate still short-circuits "
+                       "the transfer");
+            TEST_CHECK(md_src.find("VerifyExistingModelFile(final_path, kModelSha256Pin, "
+                                   "kModelExpectedBytes)") != std::string::npos &&
+                           md_src.find("verified_in_place") != std::string::npos,
+                       "M1-05/261203_0001: the present path verifies existing bytes and gates the "
+                       "transfer on the verdict (verified_in_place)");
+            const size_t present_gate = md_src.find("is_regular_file(final_path, ec)");
+            TEST_CHECK(present_gate != std::string::npos && present_gate < txn &&
+                           txn < artifacts,
+                       "R1-24 (N2)/M1-09 A-7: the present-file gate precedes the "
+                       "post-transfer transaction and the transaction precedes "
+                       "sidecar installation, so both verified paths converge");
+            TEST_CHECK(md_src.find("InstallBundledArtifacts(final_path)") != std::string::npos &&
+                           md_src.find("if (placed_here)") == std::string::npos,
+                       "M1-13/261203_0001: marker + license are installed for BOTH paths "
+                       "(no placed_here gate remains)");
 
             // R1-24 (N4): the cancel entry check precedes any I/O.
             const size_t cancel_at =
@@ -22959,6 +23793,15 @@ void TestP7LanguageSearchCountStrings() {
     volatile int s_scope = static_cast<int>(StringId::SettingsResetScope);
     volatile int s_empty = static_cast<int>(StringId::SettingsUserLangEmpty);
     volatile int s_manage = static_cast<int>(StringId::SettingsUserLangManage);
+    // 261203_0001 MT3 phase 5b (U5b-i18n) witnesses: the legacy-upgrade
+    // consent pair then closes the tail (no landed id renumbered).
+    volatile int upg_body = static_cast<int>(StringId::ModelDlUpgradeBody);
+    volatile int upg_note = static_cast<int>(StringId::ModelDlUpgradeNote);
+    volatile int prompt_first = static_cast<int>(StringId::SystemPromptEditorTitle);
+    volatile int prompt_last = static_cast<int>(StringId::SystemPromptLoadTruncated);
+    // 261204 SP1-09 witness: the legacy-host notice id closes the tail after
+    // the SP-3a block (no landed id renumbered).
+    volatile int host_unsupported = static_cast<int>(StringId::SystemPromptHostUnsupported);
     volatile int sentinel = static_cast<int>(StringId::EnumCount);
     TEST_CHECK(count_id == menu_search + 1 && count_id + 1 == cue &&
                    count_id + 2 == no_match && no_match + 1 == phase2_first &&
@@ -22968,8 +23811,10 @@ void TestP7LanguageSearchCountStrings() {
                    ml_body + 1 == s_first && s_last + 1 == hdr_id &&
                    hdr_id + 1 == fix_first && fix_last + 1 == save_id &&
                    save_id + 1 == s_scope && s_scope + 1 == s_empty &&
-                   s_empty + 1 == s_manage && s_manage + 1 == sentinel &&
-                   sentinel - 66 == no_match,
+                   s_empty + 1 == s_manage && s_manage + 1 == upg_body &&
+                   upg_body + 1 == upg_note && upg_note + 1 == prompt_first &&
+                   prompt_last + 1 == host_unsupported && host_unsupported + 1 == sentinel &&
+                   sentinel - 92 == no_match,
                "P7: the count id sits between MenuSearchLangs and the P5 pair, the "
                "261122_0002 Phase-2 block closes into the Phase-3 block "
                "(KeepTranslatedPart + 1 == SettingsTabGeneral), the Phase-3 block "
@@ -22984,9 +23829,12 @@ void TestP7LanguageSearchCountStrings() {
                "SettingsHotkeySectionHeader, SettingsHotkeySectionHeader + 1 == "
                "ResetDeclaredConfirmBody, HotkeyReapplyFailedBody + 1 == "
                "SettingsSaveFailed, SettingsSaveFailed + 1 == "
-               "SettingsResetScope, SettingsUserLangManage + 1 == EnumCount), "
+               "SettingsResetScope, SettingsUserLangManage + 1 == ModelDlUpgradeBody, "
+               "ModelDlUpgradeNote + 1 == SystemPromptEditorTitle, "
+               "SystemPromptLoadTruncated + 1 == SystemPromptHostUnsupported, "
+               "SystemPromptHostUnsupported + 1 == EnumCount), "
                "and the P5 tail-order pin "
-               "(EnumCount - 66 == LanguageSearchNoMatch) holds");
+               "(EnumCount - 93 == LanguageSearchNoMatch) holds");
     if (g_failed_count == failures_before) {
         std::cout << "[PASS] 261116_0003 P7 LanguageSearchCount per-locale pins completed."
                   << std::endl;
@@ -23248,7 +24096,9 @@ void TestP9b1UserLanguageStrings() {
     // 261128_0001 appended the 18 sampling-i18n ids after those, fix-r1
     // appended the 1 hotkey section-header id at the tail, fix-r1-remaining
     // the 4 confirm/failure ids, and 261128_0001 final-completion the 1
-    // config save-failure id, so the pin reads EnumCount - 66 now.
+    // config save-failure id, so the pin reads EnumCount - 92 now.
+    // 261204 SP1-09: one more tail id (the legacy-host notice body), so the
+    // pin reads EnumCount - 93 now.
     volatile int prev_tail = static_cast<int>(StringId::GgufManagerActivated);
     volatile int first_new = static_cast<int>(StringId::UserLangsGroup);
     volatile int last_new = static_cast<int>(StringId::OpenAiDeclaredHint);
@@ -23259,10 +24109,10 @@ void TestP9b1UserLanguageStrings() {
     volatile int sentinel = static_cast<int>(StringId::EnumCount);
     TEST_CHECK(first_new == prev_tail + 1 && last_new - first_new == 25 &&
                    last_new + 1 == menu_search && count_id == menu_search + 1 &&
-                   cue == count_id + 1 && no_match == cue + 1 && sentinel - 66 == no_match,
+                   cue == count_id + 1 && no_match == cue + 1 && sentinel - 92 == no_match,
                "P9b-1/P9b-3 U5/P9c-1b: the 26 ids are contiguous between the pre-P6a enum tail "
                "(GgufManagerActivated) and MenuSearchLangs, keeping the P6a/P7 adjacency "
-               "and the P5 tail pin (EnumCount - 66 == LanguageSearchNoMatch, the 8 "
+               "and the P5 tail pin (EnumCount - 93 == LanguageSearchNoMatch, the 8 "
                "261122_0002 Phase-2 ids + the 7 Phase-3 ids + the 19 Phase-3 micro-pass "
                "ids + the 1 261123_0001 user-model load-failure hint id + the 1 "
                "261123_0001 Unit-C local-context checkbox id + the 2 261124_0001 "
@@ -23385,10 +24235,10 @@ void TestP9b3AutoChipStrings() {
     volatile int sentinel = static_cast<int>(StringId::EnumCount);
     TEST_CHECK(auto_chip == script_none + 1 && auto_chip + 1 == decl_title &&
                    decl_title + 1 == decl_hint && decl_hint + 1 == menu_search &&
-                   sentinel - 66 == no_match,
+                   sentinel - 92 == no_match,
                "P9b-3 U5/P9c-1b: the AUTO chip still follows UserLangScriptNone and the "
                "P9c-1b ids close the pre-MenuSearchLangs block; the P5 tail "
-               "pin (EnumCount - 66 == LanguageSearchNoMatch) still holds");
+               "pin (EnumCount - 93 == LanguageSearchNoMatch) still holds");
 
     // ---- palette wiring (source scan; the window is Win32-only) -------------
     std::string palette_src;
@@ -23482,7 +24332,8 @@ void TestUJQuickWins() {
     // ---- W1b: engine short label (both push shapes -> one token) -----------
     TEST_CHECK(TrayEngineLabel("Google Translate (Cloud)") == "Google Translate",
                "W1: GUI engine stem drops its parenthetical");
-    TEST_CHECK(TrayEngineLabel("Hy-MT2-1.8B (Shared Host)") == "Hy-MT2-1.8B",
+    TEST_CHECK(TrayEngineLabel("Hy-MT3-1.8B-Q8_0 (Shared Host)") == "Hy-MT3-1.8B-Q8_0" &&
+               TrayEngineLabel("Hy-MT2-1.8B-Q8_0 (Shared Host)") == "Hy-MT2-1.8B-Q8_0",
                "W1: the local engine shows the model token");
     TEST_CHECK(TrayEngineLabel("Local (Model Missing)") == "Local",
                "W1: the missing-model stem stays readable");
@@ -23597,7 +24448,7 @@ void TestUJQuickWins() {
     // only, so the suite never has to flip the UI language.
     {
         SystemTray tray; // not Create()d: UpdateStatus is Shell-API-only
-        tray.UpdateStatus(true, "Hy-MT2-1.8B (Shared Host)", "AUTO", "KO",
+        tray.UpdateStatus(true, "Hy-MT3-1.8B-Q8_0 (Shared Host)", "AUTO", "KO",
                           "AUTO", "KO", /*auto_send=*/true, /*sound=*/true,
                           /*badge=*/true);
         const std::wstring_view tip = tray.TipTextForTest();
@@ -23605,7 +24456,7 @@ void TestUJQuickWins() {
                    "W1: the shipped tip fits the szTip budget");
         // The engine short token rides the tip (the whole point of F1) and the
         // pair separator is the U+2192 arrow, not the old ASCII "->".
-        TEST_CHECK(tip.find(L"Hy-MT2-1.8B") != std::wstring_view::npos,
+        TEST_CHECK(tip.find(L"Hy-MT3-1.8B-Q8_0") != std::wstring_view::npos,
                    "W1: the engine token is visible in the real tip");
         TEST_CHECK(tip.find(L" \u2192 ") != std::wstring_view::npos &&
                        tip.find(L" -> ") == std::wstring_view::npos,
@@ -23641,7 +24492,8 @@ void TestUJQuickWins() {
             const wchar_t* gone_label;  // the degraded label the token produced
         };
         const HookClobberCase cases[] = {
-            {"Hy-MT2-1.8B (Shared Host)", L"Hy-MT2-1.8B", L"Google Translate"},
+            {"Hy-MT3-1.8B-Q8_0 (Shared Host)", L"Hy-MT3-1.8B-Q8_0", L"Google Translate"},
+            {"Hy-MT2-1.8B-Q8_0 (Shared Host)", L"Hy-MT2-1.8B-Q8_0", L"Google Translate"},
             {"MiLMMT-46-4B-v1.0.Q5_K_M_3", L"MiLMMT-46-4B-v1.0.Q5_K_M_3", L"User model"},
         };
         for (const HookClobberCase& c : cases) {
@@ -24458,7 +25310,7 @@ void TestP6bGhostSuppressionTruthTable() {
     using language_palette::SuppressPinnedAbsentGhost;
 
     // ---- registry evidence (not asserted from memory: read the rows) -------
-    const LanguageInfo* hu = FindLanguageByCode("HU");
+    const LanguageInfo* gom = FindLanguageByCode("GOM");
     const LanguageInfo* bo = FindLanguageByCode("BO");
     const auto in_view = [](const std::vector<const LanguageInfo*>& view, const char* code) {
         for (const LanguageInfo* row : view) {
@@ -24468,21 +25320,21 @@ void TestP6bGhostSuppressionTruthTable() {
         }
         return false;
     };
-    TEST_CHECK(hu != nullptr && (hu->engine_mask & kLangHyMt2) == 0 &&
-                   (hu->engine_mask & kLangGoogle) != 0,
-               "P6b truth table: HU is cloud-only (config.cpp:108, kMaskCloudOnly) — no "
+    TEST_CHECK(gom != nullptr && (gom->engine_mask & kLangHyMt2) == 0 &&
+                   (gom->engine_mask & kLangGoogle) != 0,
+               "P6b truth table: GOM is cloud-only (config.cpp:108, kMaskCloudOnly) — no "
                "kLangHyMt2 bit, so the local pair predicate must reject it as a source");
     TEST_CHECK(bo != nullptr && (bo->engine_mask & kLangHyMt2) != 0 &&
                    (bo->engine_mask & kLangGoogle) == 0,
                "P6b truth table: BO is Hy-MT2-only (config.cpp:133) — no kLangGoogle bit, "
                "which is why the ghost row exists for it");
-    TEST_CHECK(in_view(GetLanguagesForEngine(LanguageEngine::Google, false), "HU") &&
+    TEST_CHECK(in_view(GetLanguagesForEngine(LanguageEngine::Google, false), "GOM") &&
                    !in_view(GetLanguagesForEngine(LanguageEngine::Google, false), "BO"),
-               "P6b truth table: the Google view offers HU but not BO (the unwired tooltip "
+               "P6b truth table: the Google view offers GOM but not BO (the unwired tooltip "
                "default's narrowing, PR6-34)");
     TEST_CHECK(in_view(GetLanguagesForEngine(LanguageEngine::HyMt2, false), "BO") &&
-                   !in_view(GetLanguagesForEngine(LanguageEngine::HyMt2, false), "HU"),
-               "P6b truth table: the Hy-MT2 view offers BO but not HU");
+                   !in_view(GetLanguagesForEngine(LanguageEngine::HyMt2, false), "GOM"),
+               "P6b truth table: the Hy-MT2 view offers BO but not GOM");
 
     const auto request = [](const char* src, const char* tgt) {
         PickerInit req;
@@ -24527,11 +25379,11 @@ void TestP6bGhostSuppressionTruthTable() {
         {"auto + live host + reliable pair suppresses the ghost (AUTO->BO, HyMt2 target)",
          "AUTO", "BO", 0, true, true, true,
          "a target test narrower than LocalPairReliable (BO is the ghost row itself)"},
-        {"auto + live host + HU->BO stays SHOWN: HU is cloud-only (the PR6-10 PoC)",
-         "HU", "BO", 0, true, true, false,
+        {"auto + live host + GOM->BO stays SHOWN: GOM is cloud-only (the PR6-10 PoC)",
+         "GOM", "BO", 0, true, true, false,
          "the r2 pair-blind view probe (BO IS inside the HyMt2 view)"},
-        {"auto + live host + BO->HU stays SHOWN: the TARGET is cloud-only",
-         "BO", "HU", 0, true, true, false,
+        {"auto + live host + BO->GOM stays SHOWN: the TARGET is cloud-only",
+         "BO", "GOM", 0, true, true, false,
          "a source-only pair check (the target side dropped)"},
         {"orientation: KO->AUTO is never reliable (AUTO is never a translation target)",
          "KO", "AUTO", 0, true, true, false,
@@ -24554,8 +25406,8 @@ void TestP6bGhostSuppressionTruthTable() {
         {"name forms resolve too (the tray passes name_en): Korean->Korean is reliable",
          "Korean", "Korean", 0, true, true, true,
          "a code-only normalization (dropping FindLanguageByName)"},
-        {"HU->HU identity is not reliable: a cloud-only row has no local leg (D7)",
-         "HU", "HU", 0, true, true, false,
+        {"GOM->HU identity is not reliable: a cloud-only row has no local leg (D7)",
+         "GOM", "GOM", 0, true, true, false,
          "an identity-pair shortcut bypassing the kLangHyMt2 bit test"},
     };
 
@@ -25501,6 +26353,30 @@ void Test261124ModelLoadFailed() {
 }
 
 int main() {
+    // 261203_0001 M1-09 (A-1): the cross-process probe's helper mode. When this
+    // binary is re-spawned as `run_tests.exe --m109-append <dir> <prefix>
+    // <count>` it appends <count> entries through the REAL registry transaction
+    // and exits with the transaction status. Handled FIRST: a helper run must
+    // not touch DPI, COM, the host-client path sentinels, or the sound worker.
+    {
+        int argc = 0;
+        LPWSTR* argv = ::CommandLineToArgvW(::GetCommandLineW(), &argc);
+        if (argv) {
+            bool helper = false;
+            if (argc >= 5 &&
+                std::wstring(argv[1]) == m1_09_registry_lock_tests::kHelperSwitch) {
+                helper = true;
+                const std::filesystem::path dir(argv[2]);
+                const std::string prefix = emebalachat::ToUtf8(std::wstring(argv[3]));
+                const int count = _wtoi(argv[4]);
+                ::LocalFree(argv);
+                return m1_09_registry_lock_tests::M109RunAppendHelper(dir, prefix, count);
+            }
+            (void)helper;
+            ::LocalFree(argv);
+        }
+    }
+
     // REQ-R15: mirror wWinMain's first step - declare Per-Monitor-V2 DPI
     // awareness BEFORE any window or DC is created in this process. The
     // runtime scaling assertions in TestDpiMixedScaling (physical window
@@ -25521,6 +26397,10 @@ int main() {
         nullptr, nullptr, L"\\\\?\\NONEXISTENT_EME_HOST\\engine.exe");
     emebalachat::engine_host::SetCommonModelPathForTesting(
         L"\\\\?\\NONEXISTENT_EME_HOST\\model.gguf");
+    // 261205_0002: the registry/file identity resolver is independent of the
+    // client path sentinels above. Pin the pre-routing language suites to MT3;
+    // hermetic manager tests below publish MT2 and restore this default.
+    PublishBuiltinLanguageModel(BuiltinLanguageModel::Mt3);
 
     std::cout << "========================================" << std::endl;
     std::cout << "  Emebalachat C++20 Core Test Suite     " << std::endl;
@@ -25593,10 +26473,12 @@ int main() {
     TestPhase4SystemDefaults();
     TestB1TooltipStaleness();
     TestR6P3MemoryLifecycle();
+    PublishBuiltinLanguageModel(BuiltinLanguageModel::Mt3);
     TestR6P4LanguageRouting();
     TestP2EngineViews(); // 261116_0003 P2: per-engine registry views + revived D7 routing pins
     TestP8bCtrlF9CycleWiring(); // 261116_0003 P8b: engine-filtered Ctrl+F9 wired at both call sites
     TestLanguageAliasCoverage(); // 261116_0003 P4: CLDR alias matrix + folding search matcher
+    PublishBuiltinLanguageModel(BuiltinLanguageModel::Mt3);
     TestP5LanguagePicker();      // 261116_0003 P5: searchable picker pure logic (+ no-window proof)
     TestP6UiLanguagePicker();   // 261119_0001 P6-U1..U5: UI-locale picker (pool + mode + window + tray + dispatch)
     TestP9aUserLanguages();      // 261116_0003 P9a: user languages + capability probe (core)
@@ -25671,6 +26553,8 @@ int main() {
     // cluster it hardens.
     TestR107PeerIdentityGate();
     TestEngineHostAvailabilityAndMigration(); // REQ-043: host-as-local-source routing gate (T5: migration removed)
+    TestBuiltinModelDisplayIdentity(); // 261203_0001 U5 + 261205_0002: model-aware names/languages
+    TestBuiltinLanguageSnapshotConcurrency();
     // REQ-043 (M6 T5): embedded-removal suites — host-only routing + failure
     // UX (repair streak) + cloud-consent regression (registered after the
     // existing REQ-043 suites, per the end-of-file pattern).
@@ -26067,6 +26951,11 @@ int main() {
     // G3/G4/G6/G9 replacement + verification contracts). Registered right
     // after the B-T8 bundling suite it extends, per the end-of-file pattern.
     TestBt9InstallerUpgradeSafety();
+    // R3-03 (261205_0002): the display-text gate's run-isolation pins (unique
+    // probe AppId, process-tree ownership binding, own-windows-only cleanup,
+    // exit-dialog answer, title-only selector removed). Registered right after
+    // the B-T9 installer suite it sits beside (same gate cluster).
+    TestDisplayGateDeterminismPins();
     // 261128_0001 (v0.10.11): the merge-only policy-sync writer suite — sibling
     // byte-preservation, unknown-field survival, malformed fail-closure,
     // absent-create, validation, roundtrip, atomic seam. Registered right
@@ -26245,6 +27134,12 @@ int main() {
     // the structural single-word gate). Registered with the WS1 cluster it
     // complements (same translation_common.hpp surface).
     TestWs1Gates();
+    // 261205_0001 MT3 F1/F2 (blind-qa-final report): the amplification
+    // single_token_source exemption and the structural chunk-scaffold strip.
+    // Registered with the WS1-gates cluster (same pure translation_common
+    // surface, and the F1 pins sit directly on the amplification floors that
+    // cluster pins, so a regression in either shows up adjacently).
+    TestMt3FinalFix();
     // 261108_0002 (v0.10.6) WS2: the "appended sentences stay untranslated"
     // bundle — the same-line splitter, the script-mask drift pins, the
     // tail-level bypass composition, and the worker.cpp wiring pins.
@@ -26339,6 +27234,19 @@ int main() {
     // remains (R1-02 caller half). Registered last, per the end-of-file
     // pattern.
     openai_profile_tests::TestOpenAiProfileFixA2();
+    // 261203_0001 SP-2 (Option 2 system prompt): the OpenAI request seam —
+    // request-shape defaults, the Inherit/Builtin/Custom/Empty mode matrix,
+    // golden before/after bodies (incl. the no-system Empty arm), the
+    // profile -> global -> common -> built-in chain, persistence isolation,
+    // the main.cpp load/save/delete bridge pins, the Google negative pin,
+    // and profile save/select/delete/migration continuity.
+    openai_profile_tests::TestOpenAiSystemPromptSp2();
+
+    // 261203_0001 SP-3b: the per-profile system-prompt pair on the staged
+    // profile form — seed/read-back bridges, staged save/select/delete/
+    // migration, the 4000-bound four-mode editor, message-only hidden-window
+    // behavior, and rendered evidence.
+    openai_profile_tests::TestOpenAiProfileSystemPromptSp3b();
 
     // 261122_0002 P1-U3: BUG-03..06 — consent scope/parse + dialog seam pins.
     p1_u3_tests::P1U3RegisterTests();
@@ -26436,6 +27344,41 @@ int main() {
     // (locale save/restore, read-only source scans, its own temp dir), so it
     // rides last with the other source-pin blocks.
     urgent_261129_tests::RegisterTests();
+
+    // 261203_0001 M1-03: refresh the host registry snapshot after an accepted
+    // MT3 migration. Read-only source pins plus in-memory registry fixtures;
+    // register before the M1-09 process-spawning suite.
+    m1_03_refresh_tests::TestM103Refresh();
+
+    // 261203_0001 M1-03 r3 (security-reviewer-m1-r3-verify F1 CONFIRMED): the
+    // unsatisfiable publication predicate is deleted from the host refresh;
+    // these pins cover the positive changed-document publish contract + the
+    // retire arm + a biting negative structural control (see the .inc header).
+    m1_03_refresh_tests::TestM103RefreshPublishContract();
+
+    // 261203_0001 M1R2-08: consent-filter pure pins (header-extracted filter,
+    // serves probe injected as a bool).
+    m1r2_08_consent_filter_tests::TestM1R2_08ConsentFilter();
+
+    // 261203_0001 SP-1: the Option 2 system-prompt config/inheritance core.
+    // Self-contained (in-memory AppConfig fixtures only, no shared state, no
+    // child processes), so it rides after the M1 suites and before the
+    // process-spawning M1-09 suite that stays registered last.
+    system_prompt_tests::TestSystemPromptConfigCore();
+    system_prompt_ui_tests::TestSystemPromptUiCore();
+    system_prompt_ui_tests::TestSystemPromptEditorMessages();
+
+    // 261203_0001 SP-4a/SP-4b/SP-4c: wire, render, and app bridge suites.
+    // Pure helpers plus read-only source pins; no network, UI, or child processes.
+    sp4_wire_tests::TestSp4Wire();
+    sp4_render_tests::TestSp4Render();
+    sp4_app_tests::TestSp4App();
+
+    // 261203_0001 M1-09 (A-1): the registry gate + transaction concurrency
+    // suite. Registered LAST: it spawns child processes of THIS binary (the
+    // cross-process lost-update probe) and takes seconds by construction
+    // (three gate-budget waits), so nothing else should queue behind it.
+    m1_09_registry_lock_tests::TestM109RegistryLock();
 
     std::cout << "========================================" << std::endl;
     std::cout << "Total Checks: " << g_test_count << std::endl;

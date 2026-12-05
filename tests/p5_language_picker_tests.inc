@@ -58,7 +58,7 @@ void TestP5LanguagePicker() {
 
     // ---- 1) engine-view filtering: a cloud-only language never leaks into a
     //         local (Hy-MT2) pool, and the same query does find it in a cloud
-    //         pool. HU (Hungarian) is a cloud-only row (P2 D7); "magyar" is its
+    //         pool. GOM (Goan Konkani) is a cloud-only row (P2 D7); "कोंकणी" is its
     //         native name (a query that can only match through the alias table).
     {
         PickerInit init;
@@ -69,22 +69,22 @@ void TestP5LanguagePicker() {
         PickerState local(init);
         TEST_CHECK(local.pool().size() == GetLanguagesForEngine(LanguageEngine::HyMt2, false).size(),
                    "P5 (1): the target role searches the engine's TARGET view (AUTO dropped)");
-        TEST_CHECK(!local.SetQuery("hungarian") && local.hits().empty(),
-                   "P5 (1): 'hungarian' returns nothing from the Hy-MT2 view (HU is cloud-only)");
-        TEST_CHECK(!local.SetQuery("magyar") && local.hits().empty(),
-                   "P5 (1): 'magyar' (HU's native name) returns nothing from the Hy-MT2 view");
-        TEST_CHECK(!local.SetQuery("swahili") && local.hits().empty(),
-                   "P5 (1): a language the registry does not hold returns nothing");
+        TEST_CHECK(!local.SetQuery("goan konkani") && local.hits().empty(),
+                   "P5 (1): 'goan konkani' returns nothing from the Hy-MT2 view (GOM is cloud-only)");
+        TEST_CHECK(!local.SetQuery("कोंकणी") && local.hits().empty(),
+                   "P5 (1): 'कोंकणी' (GOM's native name) returns nothing from the Hy-MT2 view");
+        TEST_CHECK(local.SetQuery("swahili") && !local.hits().empty(),
+                   "P5 (1): promoted Swahili is offered by the local MT3 view");
         TEST_CHECK(allHitsInPool(local),
                    "P5 (1): the Hy-MT2 view never returns a row outside its pool");
 
         PickerInit cloud = init;
         cloud.engine = LanguageEngine::OpenAi;
         PickerState online(cloud);
-        TEST_CHECK(online.SetQuery("hungarian") && online.hits()[0].language->code == "HU",
-                   "P5 (1): the same query hits HU first in the OpenAI-compatible view");
-        TEST_CHECK(online.SetQuery("magyar") && online.hits()[0].language->code == "HU",
-                   "P5 (1): the native-name query hits HU in the cloud view too");
+        TEST_CHECK(online.SetQuery("goan konkani") && online.hits()[0].language->code == "GOM",
+                   "P5 (1): the same query hits GOM first in the OpenAI-compatible view");
+        TEST_CHECK(online.SetQuery("कोंकणी") && online.hits()[0].language->code == "GOM",
+                   "P5 (1): the native-name query hits GOM in the cloud view too");
 
         // Containment across a spread of queries in both views (a ranking bug
         // that appended out-of-pool rows would show up here).
@@ -152,7 +152,7 @@ void TestP5LanguagePicker() {
         init.target_code = "Korean";
         PickerState state(init);
         const int n = static_cast<int>(state.hits().size());
-        TEST_CHECK(n == 38 && n > 2, "P5 (3): the empty query lists the whole 38-row Hy-MT2 target pool");
+        TEST_CHECK(n == 102 && n > 2, "P5 (3): the empty query lists the whole 102-target local pool");
         const int ko = indexOfHit(state.hits(), "KO");
         TEST_CHECK(state.selection() == ko && ko >= 0,
                    "P5 (3): the empty state preselects the role's CURRENT language (KO)");
@@ -160,15 +160,15 @@ void TestP5LanguagePicker() {
         // 261116_0003 PR5-01(d): the not-in-view -> row-0 start-seat fallback,
         // pinned on a MULTI-hit list (the flip-side pin in section 6 runs on a
         // 1-row filtered list, where every seat equals row 0 and the fallback
-        // is invisible). "Hungarian" is a cloud-only pin under the Hy-MT2
-        // engine: the whole 38-row target pool cannot contain it, so
+        // is invisible). "Goan Konkani" is a cloud-only pin under the Hy-MT2
+        // engine: the whole 102-target local pool cannot contain it, so
         // construction must seat the selection at row 0 — never -1, never
         // another row.
         {
             PickerInit absent;
             absent.role = PickerRole::Target;
             absent.engine = LanguageEngine::HyMt2;
-            absent.target_code = "Hungarian";
+            absent.target_code = "Goan Konkani";
             PickerState absent_state(absent);
             TEST_CHECK(absent_state.hits().size() >= 2,
                        "P5 (3): the start-seat fallback pin is non-vacuous (multi-hit pool)");
@@ -442,7 +442,7 @@ void TestP5LanguagePicker() {
         // 261116_0003 PR5-01(d): the flip's not-in-view -> row-0 reseat,
         // pinned on a MULTI-hit filtered list (the pin above runs on a 1-row
         // list, where any seat equals row 0 and the fallback is invisible).
-        // The target role's current value is a cloud-only pin ("Hungarian"):
+        // The target role's current value is a cloud-only pin ("Goan Konkani"):
         // after the flip the kept "chinese" query offers the ZH rows only,
         // none of which is the current language, so the reseat must land on
         // row 0 — not -1, not another row.
@@ -452,7 +452,7 @@ void TestP5LanguagePicker() {
             flip_absent.role = PickerRole::Source;
             flip_absent.engine = LanguageEngine::HyMt2;
             flip_absent.source_code = "Korean";
-            flip_absent.target_code = "Hungarian";
+            flip_absent.target_code = "Goan Konkani";
             PickerState flipped(flip_absent);
             TEST_CHECK(flipped.SetQuery("chinese") && flipped.hits().size() >= 2,
                        "P5 (6): the flip reseat pin is non-vacuous (multi-hit filtered list)");
@@ -550,9 +550,9 @@ void TestP5LanguagePicker() {
         PickerInit local;
         local.role = PickerRole::Target;
         local.engine = LanguageEngine::HyMt2;
-        local.target_code = "Hungarian";
+        local.target_code = "Goan Konkani";
         PickerState local_state(local);
-        TEST_CHECK(local_state.PinnedAbsentLanguage() == FindLanguageByCode("HU"),
+        TEST_CHECK(local_state.PinnedAbsentLanguage() == FindLanguageByCode("GOM"),
                    "P5 (9): a cloud-only pin under the Hy-MT2 engine is reported as pinned-absent");
 
         PickerInit google;
@@ -562,7 +562,7 @@ void TestP5LanguagePicker() {
         PickerState google_state(google);
         TEST_CHECK(google_state.PinnedAbsentLanguage() == FindLanguageByCode("BO"),
                    "P5 (9): BO (no Google bit) is pinned-absent under the Google engine");
-        google.target_code = "Hungarian"; // offered by Google -> not a ghost
+        google.target_code = "Goan Konkani"; // offered by Google -> not a ghost
         PickerState google_hu(google);
         TEST_CHECK(google_hu.PinnedAbsentLanguage() == nullptr,
                    "P5 (9): a language the engine offers is never reported as a ghost");
@@ -781,14 +781,14 @@ void TestP5LanguagePicker() {
         // 1 hotkey section-header id, fix-r1-remaining the 4 confirm /
         // failure ids, and 261128_0001 final-completion the 1 config
         // save-failure id at the tail, so the
-        // pin reads EnumCount - 66 now.
+        // pin reads EnumCount - 93 now.
         volatile int theme_tail = static_cast<int>(StringId::ThemeMonolith);
         volatile int first_new = static_cast<int>(StringId::LanguageSearchCue);
         volatile int last_new = static_cast<int>(StringId::LanguageSearchNoMatch);
         volatile int phase2_first = static_cast<int>(StringId::PinTooltipCard);
         volatile int sentinel = static_cast<int>(StringId::EnumCount);
         TEST_CHECK(first_new > theme_tail && last_new > first_new && last_new < sentinel &&
-                       phase2_first == last_new + 1 && sentinel - 66 == last_new,
+                       phase2_first == last_new + 1 && sentinel - 92 == last_new,
                    "P5 (11): the two ids are contiguous; the 8 261122_0002 Phase-2 ids "
                    "and the 7 261122_0002 Phase-3 ids and the 19 261122_0002 Phase-3 "
                    "micro-pass ids and the 1 261123_0001 hint id and the 1 261123_0001 "
@@ -796,8 +796,9 @@ void TestP5LanguagePicker() {
                    "18 261128_0001 sampling-i18n ids and the 1 fix-r1 hotkey "
                    "section-header id and the 4 fix-r1-remaining ids and the 1 "
                    "261128_0001 final-completion save-failure id and the 3 "
-                   "261129_0200 unit-4 S5/S7 ids close the enum tail "
-                   "(EnumCount - 66 == LanguageSearchNoMatch)");
+                   "261129_0200 unit-4 S5/S7 ids and the 1 261204 SP1-09 "
+                   "host-unsupported id close the enum tail "
+                   "(EnumCount - 93 == LanguageSearchNoMatch)");
     }
 
     if (g_failed_count == failures_before) {

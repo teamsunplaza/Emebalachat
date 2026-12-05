@@ -5,6 +5,84 @@ All notable changes to Emebala Chat are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.10.12] - 2026-12-05
+
+One hundred and two local targets, a consent-gated Hy-MT3 migration, and
+optional per-request system prompts. Existing models and default request
+bytes remain usable when the new model or prompt is declined.
+
+### Added
+
+- **Hy-MT3 with 102 local targets**: fresh installs use Tencent Hy-MT3-1.8B
+  Q8_0 (~1.9 GB), downloaded from a revision-pinned URL and verified against
+  publisher SHA-256 `03e246991a57d31fe01ac203331e032eabd327ffd0098e570411b811f6119af8`.
+  A retained legacy Hy-MT2 model keeps its original 38-target set.
+  The registry grows to 107 targets plus Auto Detect. Eighteen rows are
+  appended: Norwegian Nynorsk, Scottish Gaelic, Luxembourgish, Maltese,
+  Yiddish, Turkmen, Tatar, Bashkir, Javanese, Sundanese, Cebuano, Waray,
+  Somali, Malagasy, Kurdish, Central Kurdish, Kazakh Arabic, and Mongolian
+  Traditional. Kazakh and Mongolian retain separate Cyrillic and
+  Arabic/Traditional script rows. Yiddish, Central Kurdish, and Kazakh
+  Arabic are right-to-left.
+- **Consent-gated model migration**: when legacy Hy-MT2 is present and valid
+  Hy-MT3 is absent, accept downloads, verifies, and switches the bundled
+  model slot. Decline or any failure keeps Hy-MT2 usable. Silent installs
+  keep the existing model unless `/MT3REPLACE=1` is passed. The legacy file
+  is never silently deleted, and the app offers the same migration later.
+- **Optional system prompts**: Settings > Advanced edits a common default
+  and per-scope overrides for OpenAI, local, user-GGUF, and named OpenAI
+  profiles. Inherit, Custom, Empty (send none), and Built-in are supported.
+  Custom text renders `{source}` and `{target}`, accepts 4000 UTF-16 code
+  units in the editor, and is capped at 16,384 UTF-8 bytes on code-point
+  boundaries. Absent keys preserve existing bytes. Invalid, empty, unknown,
+  or mistyped overrides fail closed and refuse saves until explicitly
+  repaired. Text is plaintext and is sent to the selected engine/provider
+  with every request, so passwords, API keys, and other secrets are
+  prohibited. Google never receives a system prompt. The engine capability
+  `system_prompt_v1` is additive.
+- **Apache-2.0 model attribution**: the Hy-MT3 license ships beside the model
+  as `LICENSE_Hy-MT3.txt` and in `{app}\licenses`. The Chat app remains MIT.
+
+### Fixed
+
+- Context translation no longer leaks `<context>` or
+  `<context_translation>` blocks into translated output.
+- Settings-hub swatches, the hotkey-capture ring, and Advanced danger-zone
+  frame remain visible after painting. The danger-zone separator and
+  clipped Search-button text are repaired.
+- The decode time floor for long user-registered GGUF jobs rises from 20 s
+  to 30 s.
+- The installer records the bundled model size and hash in the shared model
+  registry, ending recurring ENGINEHOST/Registry/101 warnings.
+- Invalid prompt scopes no longer index past the four-mode editor table,
+  disappear into Inherit, or overwrite the malformed source document. Both
+  the hub and profile editor preserve Invalid and name the save refusal.
+- Installer external handle/pointer parameters use Integer rather than
+  Int64, with a static gate and C++ scanner self-tests.
+
+### Engine and verification
+
+- Shared engine stamp is `0.10.12.r21` (`.r20` to `.r21`), with llama.cpp
+  `b12359` unchanged. Hy-MT3 shares Hy-MT2's chat template. Sampling
+  presets and the 8192 context length are unchanged. `hymt2-official`
+  remains a valid compatibility prompt alias, advanced variants are not
+  activated, and the served-model display reflects the resolved model.
+- v0.10.12 full-suite gate: **19,412 checks, 0 failures**
+  (session 261205_0002, measured 2026-12-05). The count is
+  environment-conditional by a few; failures must always be 0.
+- Installer gates cover encoding, display text, uninstall contract, and
+  `tools/check_installer_mt3_state.py` external declaration/state checks.
+
+### Known limitations
+
+- The local engine offers 102 targets with Hy-MT3, or the original 38-target
+  set when legacy Hy-MT2 is retained. These are capability counts, not a
+  guarantee of uniform quality for every language pair.
+- Publisher materials disagree on the recommended Hy-MT `top_p`; existing
+  sampling presets remain unchanged.
+- An accepted migration leaves the inactive legacy Hy-MT2 file on disk.
+- System-prompt text is stored in plaintext and transmitted per request.
+
 ## [0.10.11] - 2026-11-28
 
 Sampling that takes effect, a darker native surface, settings that tell you
@@ -734,6 +812,7 @@ Upgrading from any 0.10.x build is fully supported.
 - The model-verification cache is a tamper-cost measure, not a security
   boundary against a same-user attacker.
 
+[0.10.12]: https://github.com/teamsunplaza/Emebalachat/releases/tag/v0.10.12
 [0.10.11]: https://github.com/teamsunplaza/Emebalachat/releases/tag/v0.10.11
 [0.10.10]: https://github.com/teamsunplaza/Emebalachat/releases/tag/v0.10.10
 [0.10.9]: https://github.com/teamsunplaza/Emebalachat/releases/tag/v0.10.9

@@ -72,6 +72,19 @@ bool ContainsGurmukhi(std::wstring_view text);
 bool ContainsOdia(std::wstring_view text);
 bool ContainsEthiopic(std::wstring_view text);
 
+// 261203_0001 U2d (MT3 phase D): Traditional Mongolian (mn-Mong) — the one
+// script the U2a/U2b MN-MONG row appended WITHOUT any text predicate. The
+// range is the Mongolian block U+1800-U+18AF, LETTERS AND MARKS ONLY: the
+// block's punctuation (U+1800-U+180A), its Cf vowel separator U+180E and its
+// digits U+1810-U+1819 are excluded for the same reason IsArabicCodePoint
+// excludes Arabic-Indic digits and punctuation (a date plus one Latin word
+// must not read as Mongolian-script text). The four Mongolian Free Variation
+// Selectors (U+180B-U+180D, U+180F; combining marks that only ever follow a
+// Mongolian letter) stay inside the predicate. Same three-copy parity chain as
+// the P1/P3 sets: engine_core's TextScriptClasses -> these predicates ->
+// win32_input.hpp's ScriptMaskOfText.
+bool ContainsMongolian(std::wstring_view text);
+
 // 261111_0001 U6 (v0.10.7, R2-02/R2-04 prompt-label governance): the ONE
 // accessor every engine-prompt source label must come from. DetectLanguage
 // itself carries the v0.10.7 dominant-script gate (U2's ratio model: a

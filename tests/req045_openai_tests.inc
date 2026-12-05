@@ -383,7 +383,7 @@ void TestReq045OpenAiConfigRoundTrip() {
         TEST_CHECK(same_rows(baseline_src, expected_src) && same_rows(baseline_tgt, expected_tgt) &&
                        p9c_eq(expected_tgt.size(), GetSupportedLanguages().size() - 1),
                    "P9c-1a: (b) an absent declaration yields every kLangOpenAi registry row in "
-                   "registry order (90 source rows incl. AUTO / 89 target rows)");
+                   "registry order (108 source rows incl. AUTO / 107 target rows)");
         TEST_CHECK(p9c_eq(kMaxOpenAiDeclaredLanguages, baseline_tgt.size()),
                    "P9c-1a: (c) kMaxOpenAiDeclaredLanguages is exactly the OpenAI target-view size "
                    "(the defensive cap can never truncate a legal declaration)");
@@ -681,8 +681,8 @@ void TestReq045OpenAiI18nPresent() {
     // through a volatile to keep the runtime comparison (avoids C4127 on the
     // constant expression).
     volatile int enum_count = static_cast<int>(StringId::EnumCount);
-    TEST_CHECK(enum_count == 278,
-                "StringId::EnumCount is 275 after the 13+6+1+1+17+4+8+2+1+25+9+13 field appends + the 4 v0.10.5 theme strings + the 5 261108_0002 WS3 back-translation strings (FIX-WS3B added BackTranslateReference) + the 3 261111_0001 U6 user-model strings + the 2 261116_0003 P5 language-picker strings + the 1 261116_0003 P6a flat-menu search-row string + the 1 261116_0003 P7 picker engine-chip count string + the 23 261116_0003 P9b-1 user-language surface strings + the 1 261116_0003 P9b-3 U5 picker AUTO chip string + the 2 261116_0003 P9c-1b OpenAI declaration checklist strings + the 4 261121_0001 v0.10.9 U-C strings (2 OpenAI reasoning-effort strings + 2 back-translation section headers) - the 1 dead 261121_0002 SEC-M1 translate_truncated_notice string + the 5 261121_0002 progress/cancel strings + the 6 261122_0001 B-U2 OpenAI profile strings + the 8 261122_0002 Phase-2 translation-card editor strings + the 7 261122_0002 Phase-3 settings-window redesign strings + the 19 261122_0002 Phase-3 micro-pass strings + the 1 261123_0001 user-model load-failure hint string + the 1 261123_0001 Unit-C local-context checkbox string + the 2 261124_0001 model-load-failed strings + the 18 261128_0001 sampling-i18n strings + the 1 261128_0001 fix-r1 hotkey section-header string + the 4 261128_0001 fix-r1-remaining strings + the 1 261128_0001 final-completion save-failure string");
+    TEST_CHECK(enum_count == 304,
+                "StringId::EnumCount is 304 after the 13+6+1+1+17+4+8+2+1+25+9+13 field appends + the 4 v0.10.5 theme strings + the 5 261108_0002 WS3 back-translation strings (FIX-WS3B added BackTranslateReference) + the 3 261111_0001 U6 user-model strings + the 2 261116_0003 P5 language-picker strings + the 1 261116_0003 P6a flat-menu search-row string + the 1 261116_0003 P7 picker engine-chip count string + the 23 261116_0003 P9b-1 user-language surface strings + the 1 261116_0003 P9b-3 U5 picker AUTO chip string + the 2 261116_0003 P9c-1b OpenAI declaration checklist strings + the 4 261121_0001 v0.10.9 U-C strings (2 OpenAI reasoning-effort strings + 2 back-translation section headers) - the 1 dead 261121_0002 SEC-M1 translate_truncated_notice string + the 5 261121_0002 progress/cancel strings + the 6 261122_0001 B-U2 OpenAI profile strings + the 8 261122_0002 Phase-2 translation-card editor strings + the 7 261122_0002 Phase-3 settings-window redesign strings + the 19 261122_0002 Phase-3 micro-pass strings + the 1 261123_0001 user-model load-failure hint string + the 1 261123_0001 Unit-C local-context checkbox string + the 2 261124_0001 model-load-failed strings + the 18 261128_0001 sampling-i18n strings + the 1 261128_0001 fix-r1 hotkey section-header string + the 4 261128_0001 fix-r1-remaining strings + the 1 261128_0001 final-completion save-failure string");
     for (StringId id : ids) {
         TEST_CHECK(!I18n::Get(id).empty(), "OpenAI StringId returns non-empty");
     }
