@@ -78,8 +78,9 @@ void TestEngineHostOnlyRouting() {
         TranslationManager strict(EngineType::LocalLlama, "D:\\no_such_dir\\model.gguf");
         TEST_CHECK(!strict.IsLocalModelAvailable(),
                    "T5: no host -> local availability false (semantic shift: host-serving, not a file)");
-        TEST_CHECK(strict.GetActiveEngineName() == "Local (Model Missing)",
-                   "T5: no host -> strict local keeps the honest missing-leg name");
+        TEST_CHECK(strict.GetActiveEngineName() ==
+                       ToUtf8(I18n::Get(StringId::LocalModelUnavailable)),
+                   "T5: no host -> strict local keeps the localized unavailable name");
         TEST_CHECK(strict.GetActiveEngineName().find("Google") == std::string::npos,
                    "T5: missing-leg name carries no Google substring (tray checkmark contract)");
 
@@ -121,8 +122,9 @@ void TestEngineHostOnlyRouting() {
         strict.SetEngineHostConfig(off);
         TEST_CHECK(!strict.IsLocalModelAvailable(),
                    "T5: engine_host disabled -> local availability false even with the binary present");
-        TEST_CHECK(strict.GetActiveEngineName() == "Local (Model Missing)",
-                   "T5: engine_host disabled -> strict local stays honest");
+        TEST_CHECK(strict.GetActiveEngineName() ==
+                       ToUtf8(I18n::Get(StringId::LocalModelUnavailable)),
+                   "T5: engine_host disabled -> strict local keeps the localized unavailable label");
 
         EngineHostConfig on;  // defaults: enabled=true
         on.spawn = false;
@@ -130,14 +132,25 @@ void TestEngineHostOnlyRouting() {
         auto_mgr.SetEngineHostConfig(on);
         TEST_CHECK(auto_mgr.IsLocalModelAvailable(),
                    "T5: host enabled+present -> local availability true (no model file involved)");
-        TEST_CHECK(auto_mgr.GetActiveEngineName() == "Hy-MT3-1.8B-Q8_0 (Shared Host)",
-                   "T5: host enabled+present -> Auto routes the shared-host local leg");
+        // 261205_0002 S6 (D1): the empty store is Absent - the shared-host leg
+        // is still active (availability/routing unchanged) but the DISPLAY
+        // must not claim MT3.
+        TEST_CHECK(auto_mgr.GetActiveEngineName() ==
+                       ToUtf8(I18n::Get(StringId::LocalModelUnavailable)),
+                   "T5: host enabled+present + empty store -> localized unavailable name (not MT3)");
+        TEST_CHECK(auto_mgr.GetActiveModelDisplay().empty(),
+                   "T5: empty store -> the model display is the empty unavailable");
+        TEST_CHECK(auto_mgr.GetActiveEngineName().find("Google") == std::string::npos,
+                   "T5: host enabled+present -> Auto still routes the local leg (not cloud)");
         TEST_CHECK(!auto_mgr.GetModelPath().empty(),
                    "T5: model_path remains a legacy passthrough (GetModelPath non-empty default)");
         TranslationManager strict_on(EngineType::LocalLlama, "");
         strict_on.SetEngineHostConfig(on);
-        TEST_CHECK(strict_on.GetActiveEngineName() == "Hy-MT3-1.8B-Q8_0 (Shared Host)",
-                   "T5: host enabled+present -> strict local is NOT 'Model Missing'");
+        TEST_CHECK(strict_on.GetActiveEngineName() ==
+                       ToUtf8(I18n::Get(StringId::LocalModelUnavailable)),
+                   "T5: host enabled+present + empty store -> strict local is localized unavailable too");
+        TEST_CHECK(strict_on.GetActiveModelDisplay().empty(),
+                   "T5: strict local empty store -> model display stays unavailable");
     }
 
     // (3) §V2-8.6 failure UX with LIVE in-process fake hosts (each scenario on

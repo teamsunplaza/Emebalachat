@@ -535,9 +535,9 @@ void TestP3C3TemplateShapes() {
                    "P3-C3 UX-2: the hub dialog style carries WS_VISIBLE");
         const unsigned int cdit = static_cast<unsigned int>(hub_bytes[8]) |
                                   (static_cast<unsigned int>(hub_bytes[9]) << 8);
-        TEST_CHECK(cdit == settings_hub::kHubItemCount && cdit == 74,
-                   "P3-C3 + SP-3a: the hub template emits exactly 74 items "
-                   "(70 page controls + OK + Cancel; 261128_0001 hub-functional "
+        TEST_CHECK(cdit == settings_hub::kHubItemCount && cdit == 75,
+                   "P3-C3 + SP-3a + 261205_0002 heart-links: the hub template emits exactly 75 items "
+                   "(72 page controls + OK + Cancel + heart; 261128_0001 hub-functional "
                    "was 67, hub-interaction added 4 hotkey message rows + the "
                    "reset scope label, net 0 for the cheat-sheet move)");
     }

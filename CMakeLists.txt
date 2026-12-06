@@ -145,6 +145,7 @@ add_library(Emebalachat_core STATIC
     # verbs / GUI-thread atomic toggles, then SaveToFile; the lock-free fields
     # travel to the caller's injected apply_extra callback.
     src/ui/settings_hub_window.cpp
+    src/ui/system_prompt_editor_core.cpp
     # REQ-060 (session 261009_0001): translation-model load-mode settings
     # dialog (engine_host.warmup) — the openai_settings_window pattern
     # (TemplateBuilder + CBS_DROPDOWNLIST combo + OK/Cancel).

@@ -333,7 +333,7 @@ void TestHubFunctional() {
         TEST_CHECK(unique,
                    "261128 hub: kHubPageControlIds carries no duplicate id");
         TEST_CHECK(sh::kHubItemCount ==
-                       sh::kHubPageControlCount + 2,
+                       sh::kHubPageControlCount + 3,
                    "261128 hub: item count == page controls + OK + Cancel");
     }
 

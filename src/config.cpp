@@ -277,7 +277,8 @@ class SimpleJsonReader {
 public:
     explicit SimpleJsonReader(std::string_view src) : src_(src), pos_(0) {}
 
-    bool ParseObject(std::vector<std::pair<std::string, std::string>>& out_pairs) {
+    bool ParseObject(std::vector<std::pair<std::string, std::string>>& out_pairs,
+                     bool raw_values = false) {
         // REQ-051-1: Strip a leading UTF-8 BOM (EF BB BF) before the opening
         // brace. Windows editors (Notepad, PowerShell Set-Content/Out-File)
         // prepend a BOM when saving UTF-8 text; without this skip the parser
@@ -315,7 +316,7 @@ public:
             std::string value;
             if (pos_ >= src_.size()) return false;
 
-            if (key == "user_languages") {
+            if (raw_values || key == "user_languages") {
                 // 261116_0003 P9a fix PR9-04: the block's value is captured RAW
                 // (its exact source bytes, never escape-decoded). The
                 // forward-compat carrier re-emits these bytes verbatim on the
@@ -419,6 +420,12 @@ private:
             if (!closed) {
                 return false; // unterminated string: the document is malformed
             }
+            out = std::string(src_.substr(start, pos_ - start));
+            SkipWhitespace();
+            if (pos_ >= src_.size() || (src_[pos_] != ',' && src_[pos_] != '}')) {
+                return false;
+            }
+            return true;
         } else if (first == '{' || first == '[') {
             // Object/array value: balanced scan that stops just past the
             // matching close, so the enclosing object's '}' can never be
@@ -2385,10 +2392,11 @@ std::vector<std::string_view> SplitTopLevelJsonObjects(std::string_view array_te
 // One object span through the strict reader. The reader keeps a VIEW of the
 // text it parses, so the storage is owned here and outlives the call.
 bool ParseJsonObjectSpan(std::string_view span,
-                         std::vector<std::pair<std::string, std::string>>& out) {
+                         std::vector<std::pair<std::string, std::string>>& out,
+                         bool raw_values = false) {
     const std::string text(span);
     SimpleJsonReader reader(text);
-    return reader.ParseObject(out);
+    return reader.ParseObject(out, raw_values);
 }
 
 // Probe-status token <-> stored enum. "checking" and "user_overridden" are
@@ -2827,6 +2835,188 @@ bool IsSingleJsonArraySpan(std::string_view text, std::string& out_span) {
     }
     out_span = std::string(text.substr(0, end));
     return true;
+}
+
+// 261205_0002 S2: strict preset-bank parser. Unlike the lenient profile reader,
+// malformed entries are authoritative and must not be skipped. Raw values retain
+// their quotes so a number/object can never masquerade as a string; decoding is
+// then delegated to the same JSON string parser every other field uses.
+bool ParseSystemPromptPresetString(std::string_view raw, std::string& out) {
+    std::string_view trimmed = TrimAsciiSpaceView(raw);
+    // Raw object capture retains the field's trailing comma. It is a field
+    // separator, not part of the string value.
+    if (!trimmed.empty() && trimmed.back() == ',') {
+        trimmed = TrimAsciiSpaceView(trimmed.substr(0, trimmed.size() - 1));
+    }
+    if (trimmed.size() < 2 || trimmed.front() != '"') {
+        return false;
+    }
+    const std::string wrapped = "{\"value\":" + std::string(trimmed) + "}";
+    SimpleJsonReader reader(wrapped);
+    std::vector<std::pair<std::string, std::string>> pairs;
+    if (!reader.ParseObject(pairs) || pairs.size() != 1 || pairs[0].first != "value") {
+        return false;
+    }
+    out = std::move(pairs[0].second);
+    return true;
+}
+
+std::size_t SystemPromptPresetGroupEnd(std::string_view text, std::size_t start) {
+    std::vector<char> openers;
+    bool in_string = false;
+    bool line_comment = false;
+    bool block_comment = false;
+    for (std::size_t pos = start; pos < text.size(); ++pos) {
+        const char c = text[pos];
+        if (line_comment) {
+            if (c == '\n') line_comment = false;
+            continue;
+        }
+        if (block_comment) {
+            if (c == '*' && pos + 1 < text.size() && text[pos + 1] == '/') {
+                block_comment = false;
+                ++pos;
+            }
+            continue;
+        }
+        if (in_string) {
+            if (c == '\\') {
+                ++pos;
+            } else if (c == '"') {
+                in_string = false;
+            }
+            continue;
+        }
+        if (c == '"') {
+            in_string = true;
+        } else if (c == '/' && pos + 1 < text.size() && text[pos + 1] == '/') {
+            line_comment = true;
+            ++pos;
+        } else if (c == '/' && pos + 1 < text.size() && text[pos + 1] == '*') {
+            block_comment = true;
+            ++pos;
+        } else if (c == '{' || c == '[') {
+            openers.push_back(c);
+        } else if (c == '}' || c == ']') {
+            if (openers.empty() ||
+                (openers.back() == '{' && c != '}') ||
+                (openers.back() == '[' && c != ']')) {
+                return 0;
+            }
+            openers.pop_back();
+            if (openers.empty()) return pos + 1;
+        }
+    }
+    return 0;
+}
+
+bool ParseSystemPromptPresetsBlock(
+    std::string_view raw,
+    std::array<SystemPromptPresetEntry, kSystemPromptPresetSlots>& out,
+    bool& invalid) {
+    out = {};
+    invalid = false;
+    const std::string_view captured = TrimAsciiSpaceView(raw);
+    if (captured.empty() || captured.front() != '[') {
+        invalid = true;
+        return false;
+    }
+    // CaptureRawValue includes the enclosing separator. Only the exact array
+    // span is the value; a missing comma in the parent remains a parent error.
+    const std::size_t captured_end = JsonArrayGroupEnd(captured);
+    const std::string_view value = captured.substr(0, captured_end);
+    const std::size_t array_end = captured_end;
+    std::size_t tail = array_end;
+    if (array_end == 0 || !SkipJsonTrivia(value, tail) || tail != value.size()) {
+        invalid = true;
+        return false;
+    }
+    std::size_t pos = 1;
+    std::size_t count = 0;
+    while (pos < array_end - 1) {
+        if (!SkipJsonTrivia(value, pos)) {
+            invalid = true;
+            return false;
+        }
+        if (pos >= array_end - 1) break;
+        const std::size_t start = pos;
+        std::size_t end = 0;
+        if (value[pos] == '"') {
+            end = pos + 1;
+            while (end < array_end) {
+                if (value[end] == '\\') {
+                    end += 2;
+                    continue;
+                }
+                if (value[end++] == '"') break;
+            }
+        } else if (value[pos] == '{' || value[pos] == '[') {
+            end = SystemPromptPresetGroupEnd(value, pos);
+        } else {
+            end = pos;
+            while (end < array_end && value[end] != ',' && value[end] != ']') ++end;
+        }
+        if (end <= start || end > array_end) {
+            invalid = true;
+            return false;
+        }
+        if (count >= kSystemPromptPresetSlots) {
+            invalid = true;  // never silently drop a fourth entry
+            return false;
+        }
+        const std::string_view entry_value = value.substr(start, end - start);
+        SystemPromptPresetEntry entry;
+        entry.occupied = true;
+        std::vector<std::pair<std::string, std::string>> pairs;
+        if (entry_value.empty() || entry_value.front() != '{' ||
+            !ParseJsonObjectSpan(entry_value, pairs, true)) {
+            entry.invalid = true;
+        } else {
+            bool has_name = false;
+            bool has_text = false;
+            for (const auto& [key, field] : pairs) {
+                if (key == "name") {
+                    has_name = true;
+                    if (!ParseSystemPromptPresetString(field, entry.name)) {
+                        entry.invalid = true;
+                    }
+                } else if (key == "text") {
+                    has_text = true;
+                    if (!ParseSystemPromptPresetString(field, entry.text)) {
+                        entry.invalid = true;
+                    }
+                }
+            }
+            if (!has_name || !has_text ||
+                entry.name.size() > kMaxSystemPromptPresetNameBytes ||
+                entry.text.size() > kMaxSystemPromptConfigBytes) {
+                entry.invalid = true;
+            }
+        }
+        out[count++] = std::move(entry);
+        pos = end;
+        if (!SkipJsonTrivia(value, pos)) {
+            invalid = true;
+            return false;
+        }
+        if (pos < array_end - 1) {
+            if (value[pos] != ',') {
+                invalid = true;
+                return false;
+            }
+            ++pos;
+            std::size_t next = pos;
+            if (!SkipJsonTrivia(value, next)) {
+                invalid = true;
+                return false;
+            }
+            if (next >= array_end - 1) {
+                invalid = true;  // trailing comma: no fourth/synthetic entry
+                return false;
+            }
+        }
+    }
+    return !invalid;
 }
 
 // Serializes the block: an empty array as "[]", otherwise the writer's exact
@@ -4049,7 +4239,7 @@ bool AppConfig::SaveToFileLocked(const std::filesystem::path& target_path) const
     // invalid prompt. Refuse before creating the temp file, leaving the original
     // over-cap/malformed document byte-untouched for the user to repair.
     if (HasInvalidSystemPromptsLocked()) {
-        DIAG_F("CFG/Save/004: save refused, invalid system prompt scope\n");
+        DIAG_F("CFG/Save/004: save refused, invalid system prompt scope or preset bank\n");
         return false;
     }
     // Caller MUST hold mutex_ (SaveToFile). The lock serializes INTRA-PROCESS
@@ -4391,6 +4581,10 @@ bool SystemPromptScopeInvalid(const SystemPromptScopeState& state) {
 } // namespace
 
 bool AppConfig::HasInvalidSystemPromptsLocked() const {
+    if (system_prompt_presets_invalid) return true;
+    for (const auto& preset : system_prompt_presets) {
+        if (preset.invalid) return true;
+    }
     if (SystemPromptScopeInvalid(common_system_prompt) ||
         SystemPromptScopeInvalid(openai_prompt) ||
         SystemPromptScopeInvalid(local_prompt) ||
@@ -4406,6 +4600,92 @@ bool AppConfig::HasInvalidSystemPromptsLocked() const {
 bool AppConfig::HasInvalidSystemPrompts() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return HasInvalidSystemPromptsLocked();
+}
+
+bool AppConfig::HasInvalidSystemPromptPresets() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return system_prompt_presets_invalid ||
+           std::any_of(system_prompt_presets.begin(), system_prompt_presets.end(),
+                       [](const SystemPromptPresetEntry& entry) { return entry.invalid; });
+}
+
+bool AppConfig::SetSystemPromptPreset(std::size_t slot,
+                                      SystemPromptPresetEntry entry) {
+    if (slot >= kSystemPromptPresetSlots) return false;
+    entry.occupied = true;
+    if (!entry.invalid &&
+        (entry.name.size() > kMaxSystemPromptPresetNameBytes ||
+         entry.text.size() > kMaxSystemPromptConfigBytes)) {
+        return false;
+    }
+    std::lock_guard<std::mutex> lock(mutex_);
+    // 261205_0002 fix round 1 (R1-02/R1-12): every accepted slot Set is an
+    // explicit bank edit and clears a malformed-container flag. Other slots
+    // remain untouched, so their individual Invalid entries still block save.
+    // Fix round 2 (R2-03): the true->false container-flag transition is
+    // DIAG_F-logged (shape only) so a repair is distinguishable from a wash.
+    if (system_prompt_presets_invalid) {
+        DIAG_F("CFG/SPreset/001: preset-bank invalid flag true->false "
+               "verb=SetSystemPromptPreset slot=%d\n", static_cast<int>(slot));
+    }
+    system_prompt_presets_set = true;
+    system_prompt_presets_invalid = false;
+    system_prompt_presets[slot] = std::move(entry);
+    return true;
+}
+
+std::optional<SystemPromptPresetSnapshot> AppConfig::SnapshotSystemPromptPreset(
+    std::size_t slot) const {
+    if (slot >= kSystemPromptPresetSlots) return std::nullopt;
+    std::lock_guard<std::mutex> lock(mutex_);
+    SystemPromptPresetSnapshot snapshot;
+    snapshot.slot = slot;
+    snapshot.entry = system_prompt_presets[slot];
+    snapshot.bank_was_touched = system_prompt_presets_set;
+    // 261205_0002 R3-01: capture the container flag, not the aggregate predicate.
+    snapshot.bank_was_invalid = system_prompt_presets_invalid;
+    return snapshot;
+}
+
+bool AppConfig::RollbackSystemPromptPreset(SystemPromptPresetSnapshot snapshot) {
+    const std::size_t slot = snapshot.slot;
+    if (slot >= kSystemPromptPresetSlots) return false;
+    std::lock_guard<std::mutex> lock(mutex_);
+    // 261205_0002 R3-03/R4-02: the reachable rollback transitions are logged
+    // (shape only) and the flags are restored to the exact pre-mutation pair.
+    // The touched false->true case is unreachable in production (no mutation
+    // verb clears the flag after a snapshot taken while it was set), so it
+    // carries no branch; only the invalid false->true (004) and the touched
+    // true->false (005) transitions can occur here.
+    if (!system_prompt_presets_invalid && snapshot.bank_was_invalid) {
+        DIAG_F("CFG/SPreset/004: preset-bank invalid flag false->true "
+               "verb=RollbackSystemPromptPreset slot=%d\n", static_cast<int>(slot));
+    }
+    if (system_prompt_presets_set && !snapshot.bank_was_touched) {
+        DIAG_F("CFG/SPreset/005: preset-bank touched flag true->false "
+               "verb=RollbackSystemPromptPreset slot=%d\n", static_cast<int>(slot));
+    }
+    system_prompt_presets[slot] = std::move(snapshot.entry);
+    system_prompt_presets_set = snapshot.bank_was_touched;
+    system_prompt_presets_invalid = snapshot.bank_was_invalid;
+    return true;
+}
+
+bool AppConfig::ClearSystemPromptPreset(std::size_t slot) {
+    if (slot >= kSystemPromptPresetSlots) return false;
+    std::lock_guard<std::mutex> lock(mutex_);
+    // 261205_0002 fix round 2 (R2-03): explicit slot Clear is a repair verb —
+    // it clears the container flag by design (R1-02) and logs the transition.
+    if (system_prompt_presets_invalid) {
+        DIAG_F("CFG/SPreset/002: preset-bank invalid flag true->false "
+               "verb=ClearSystemPromptPreset slot=%d\n", static_cast<int>(slot));
+    }
+    system_prompt_presets[slot] = {};
+    system_prompt_presets_set = true;
+    // 261205_0002 fix round 1 (R1-02): an explicit slot Clear is the same
+    // container repair as Set; unrelated invalid slots still fail closed.
+    system_prompt_presets_invalid = false;
+    return true;
 }
 
 // ---- 261203_0001 SP-1 BEGIN system-prompt scope write surface --------------
@@ -4889,6 +5169,30 @@ std::string AppConfig::ToJsonStringLocked() const {
     } else if (openai_profiles_set) {
         ss << "  \"openai_profiles\": [],\n";
     }
+    // 261205_0002 S2: one shared bank, emitted only after an explicit touch.
+    // Slot order is storage order; cleared slots become empty entries so the
+    // three UI positions remain stable across save/load. No text is preseeded.
+    if (system_prompt_presets_set) {
+        const bool any_occupied = std::any_of(
+            system_prompt_presets.begin(), system_prompt_presets.end(),
+            [](const SystemPromptPresetEntry& preset) { return preset.occupied; });
+        if (!any_occupied) {
+            ss << "  \"system_prompt_presets\": [],\n";
+        } else {
+            ss << "  \"system_prompt_presets\": [";
+            for (std::size_t i = 0; i < kSystemPromptPresetSlots; ++i) {
+                if (i != 0) ss << ", ";
+                const auto& preset = system_prompt_presets[i];
+                if (preset.occupied) {
+                    ss << "{\"name\": \"" << EscapeJsonString(preset.name)
+                       << "\", \"text\": \"" << EscapeJsonString(preset.text) << "\"}";
+                } else {
+                    ss << "{\"name\": \"\", \"text\": \"\"}";
+                }
+            }
+            ss << "],\n";
+        }
+    }
     // 261116_0003 P9c-1a: the OpenAI declared-language set, emitted ONLY while
     // non-empty. Unlike the openai block above (sticky keys, so an untouched
     // round trip rewrites the defaults), an EMPTY set carries no information:
@@ -4986,6 +5290,9 @@ bool AppConfig::FromJsonString(std::string_view json) {
     // posture) and parsed after the loop, next to the migration check.
     std::string raw_openai_profiles;
     bool has_openai_profiles_key = false;
+    // 261205_0002 S2: capture the optional preset bank raw to preserve value types.
+    std::string raw_system_prompt_presets;
+    bool has_system_prompt_presets_key = false;
     // 261203_0001 SP-1: the COMMON pair rides the top level as two decoded
     // string keys (scalar posture, like the other top-level strings); the
     // scope is normalized after the loop next to the other deferred blocks.
@@ -5104,6 +5411,9 @@ bool AppConfig::FromJsonString(std::string_view json) {
             // PRESENCE suppresses the synthesis, so both need their flags).
             raw_openai_profiles = v;
             has_openai_profiles_key = true;
+        } else if (k == "system_prompt_presets") {
+            raw_system_prompt_presets = v;
+            has_system_prompt_presets_key = true;
         } else if (k == "user_languages_version") {
             // 261116_0003 P9a fix PR9-09: the text is validated STRICTLY
             // (digit-only) in the deferred handling below; a non-numeric or
@@ -5293,6 +5603,22 @@ bool AppConfig::FromJsonString(std::string_view json) {
                                        raw_common_system_prompt_text,
                                        has_common_system_prompt_override_key,
                                        has_common_system_prompt_text_key);
+    }
+    if (has_system_prompt_presets_key) {
+        // 261205_0002 S2: PRESENT is authoritative, including [] and malformed
+        // values. Never rewrite damaged input until an explicit repair lands.
+        // Fix round 2 (R2-03): the load path is a documented flag writer too,
+        // so a true->false container-flag transition is DIAG_F-logged here as
+        // well (shape only — never user content).
+        const bool presets_invalid_was = system_prompt_presets_invalid;
+        system_prompt_presets_set = true;
+        ParseSystemPromptPresetsBlock(raw_system_prompt_presets,
+                                      system_prompt_presets,
+                                      system_prompt_presets_invalid);
+        if (presets_invalid_was && !system_prompt_presets_invalid) {
+            DIAG_F("CFG/SPreset/007: preset-bank invalid flag true->false "
+                   "verb=FromJsonString slot=-1\n");
+        }
     }
     // 261122_0001 B-U1 (design-pick §2 "마이그레이션"): a PRESENT key is
     // authoritative — it replaces the in-memory library, exactly like the

@@ -607,8 +607,12 @@ void TestA2LocalCancelSeam() {
         cfg.spawn = false;
         TranslationManager mgr(EngineType::LocalLlama, "");
         mgr.SetEngineHostConfig(cfg);
-        TEST_CHECK(mgr.GetActiveEngineName() == "Hy-MT3-1.8B-Q8_0 (Shared Host)",
-                   "A2 (b): strict local + deployed fake host names the shared-host leg");
+        // 261205_0002 S6 (D1): the empty store is Absent - the deployed fake
+        // host keeps the local leg active, but the name must not masquerade
+        // as MT3 (was "Hy-MT3-1.8B-Q8_0 (Shared Host)").
+        TEST_CHECK(mgr.GetActiveEngineName() ==
+                       ToUtf8(I18n::Get(StringId::LocalModelUnavailable)),
+                   "A2 (b): strict local + deployed fake host + empty store reads as localized unavailable");
 
         std::atomic<bool> user_cancel{false};
         TranslationTaskContext ctx;

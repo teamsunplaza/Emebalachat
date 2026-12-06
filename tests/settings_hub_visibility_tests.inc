@@ -373,8 +373,8 @@ void TestSettingsHubVisibility() {
             }
         }
         TEST_CHECK(!in_table && sh::kHubPageControlCount == 72 &&
-                       sh::kHubItemCount == 74,
-                   "261129 u2 + SP-3a: hosts stay out of page controls (72/74)");
+                       sh::kHubItemCount == 75,
+                   "261129 u2 + SP-3a + 261205_0002 heart-links: hosts stay out of page controls (72/75)");
         TEST_CHECK(sh::HubControlTab(sh::kIdPageHostGeneral) == -1 &&
                        sh::HubControlTab(sh::kIdPageHostAdvanced) == -1,
                    "261129 u2: hosts are chrome to HubControlTab (-1)");
@@ -652,10 +652,10 @@ void TestSettingsHubVisibility() {
         // the build instead of a run, matching the sibling suites' constant
         // pin precedent (req051 / model_download tests).
         static_assert(sh::kHubPageControlCount == 72 &&
-                          sh::kHubItemCount == 74 &&
+                          sh::kHubItemCount == 75 &&
                           sh::kIdPageHostGeneral == 4878 &&
                           sh::kIdPageHostAdvanced == 4881,
-                      "261203_0001 SP-3a: cdit 74 / page controls 72 and host ids 4878..4881");
+                      "261203_0001 SP-3a + 261205_0002 heart-links: cdit 75 / page controls 72 and host ids 4878..4881");
     }
 
     // ---- the real hidden hub ---------------------------------------------
@@ -726,7 +726,8 @@ void TestSettingsHubVisibility() {
                 if (own != expected) {
                     if (sh::HubControlTab(id) < 0 &&
                         sh::HubPageHostIndex(id) < 0 && id != sh::kIdTab &&
-                        id != IDOK && id != IDCANCEL) {
+                        id != IDOK && id != IDCANCEL &&
+                        id != sh::kIdSupportEmebala) {
                         ++unknown; // a child no authority knows about
                     } else {
                         ++mismatch;
@@ -738,13 +739,13 @@ void TestSettingsHubVisibility() {
                     }
                 }
             }
-            if (mismatch != 0 || unknown != 0 || direct != 79) {
+            if (mismatch != 0 || unknown != 0 || direct != 80) {
                 std::cout << "[NOTE] 261129 u2 tab=" << tab
                           << " direct=" << direct << " mismatch=" << mismatch
                           << " unknown=" << unknown
                           << " first=" << first_bad << std::endl;
             }
-            TEST_CHECK(direct == 79 && mismatch == 0 && unknown == 0,
+            TEST_CHECK(direct == 80 && mismatch == 0 && unknown == 0,
                        "261129 u2 T1 #1: every direct child's own WS_VISIBLE "
                        "bit matches HubChildVisibleOnTab on the showing tab "
                        "(hosts included; 77 = 70 page controls + 4 hosts + "

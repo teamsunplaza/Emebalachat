@@ -9,6 +9,7 @@
 #include <string>
 #include <string_view>
 #include <windows.h>
+#include <commctrl.h> // 261205_0002: TOOLINFOW for the heart pill's hover tooltip
 #include <d2d1.h>
 #include <dwrite.h>
 
@@ -123,6 +124,26 @@ public:
         std::wstring reset_label;
     };
     static LocalizedContent BuildLocalizedContent();
+
+    // 261205_0002 (designer heart-links): headless render seam for the visual
+    // gates. Renders the card into the offscreen DIB — the window itself is
+    // created at (-1000,-1000) and NEVER shown, so no desktop pixel appears
+    // (AGENTS.md §10) — then writes a BMP-with-.png-name evidence artifact
+    // (the SP-3a precedent) and returns the footer rects the Render pass
+    // computed. `dpi` 0 keeps the create-time DPI; otherwise the buffer is
+    // reallocated at that DPI first (the 150% capture path). GUI thread only.
+    struct FooterRectsForTest {
+        D2D1_RECT_F support = {};
+        D2D1_RECT_F update_check = {};
+        D2D1_RECT_F reset = {};
+        D2D1_RECT_F copyright = {};
+    };
+    bool RenderOffscreenForTest(const wchar_t* path, UINT dpi,
+                                FooterRectsForTest* rects);
+    // 261205_0002: the Tab-cycle focus index (-1 none; 0 support / 1 update /
+    // 2 reset / 3 close) — the keyboard-accessibility gate reads it after
+    // driving WM_KEYDOWN directly (a message, never injected input).
+    int ChromeFocusForTest() const { return chrome_focus_; }
 
     // ------------------------------------------------------------------
     // 260922_0001 A2 (fix plan §4.3-A / §5 A2, CPO triage Rank 2): dynamic
@@ -291,6 +312,20 @@ public:
     // 1=Download) owns the default action for Enter AND Space.
     static bool ConsentConfirmIsDownload(int dlg_focus);
 
+    // ------------------------------------------------------------------
+    // Fix round 1 R1-07 (261205_0002 heart-links): TTM_TRACKPOSITION takes
+    // SCREEN px, but the hover seam hands the tooltip anchor in CLIENT px.
+    // The pure client -> screen + hover-offset math (the +14/+18 px anchor)
+    // is exposed so a headless test can pin the conversion; the only Win32
+    // input at the call site is the window's screen origin (ClientToScreen
+    // of (0,0) on hwnd_).
+    // ------------------------------------------------------------------
+    static constexpr POINT SupportTooltipScreenPoint(
+        const POINT& client_pt, const POINT& origin_screen_px) {
+        return POINT{origin_screen_px.x + client_pt.x + 14,
+                     origin_screen_px.y + client_pt.y + 18};
+    }
+
 private:
     static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
     void ShowAt(int x, int y); // real show path, GUI thread only
@@ -308,6 +343,18 @@ private:
     void ApplyLocaleFormatting();
     float MeasureTextWidth(IDWriteTextFormat* format, const std::wstring& text);
     void OpenLink(int index); // 0=website 1=contact 2=reddit (ShellExecuteW)
+    // 261205_0002 (designer heart-links): the footer heart pill opens the
+    // CEO-requested support page through the SAME validated ShellExecuteW
+    // primitive OpenLink uses (no new dependency / network client).
+    void OpenSupportLink();
+    // 261205_0002 (designer heart-links): the footer reset pill's REQ-020 +
+    // REQ-052 confirm flow, shared by the click handler and the Tab-focus
+    // keyboard activation (Enter/Space on the focused reset pill).
+    void ActivateReset();
+    // The heart pill's hover tooltip (a real TOOLTIPS_CLASS control, created
+    // in Create). Shows/hides on WM_MOUSEMOVE entry/leave of support_rect_.
+    void ShowSupportTooltip(const POINT& client_pt);
+    void HideSupportTooltip();
 
     // REQ-UC seams (GUI thread only).
     void StartUpdateCheck();
@@ -392,6 +439,12 @@ private:
     D2D1_RECT_F link_rects_[kNumLinks] = {}; // restored intro link pills
     D2D1_RECT_F reset_rect_ = {};            // footer reset pill (REQ-020 confirm)
     D2D1_RECT_F update_check_rect_ = {};     // REQ-UC: idle footer / zone retry
+    // 261205_0002 (designer heart-links): the footer heart/support pill,
+    // immediately LEFT of the update-check pill (Idle) / reset pill (flows).
+    D2D1_RECT_F support_rect_ = {};
+    // The copyright band rect the footer pass computed (read by the
+    // RenderOffscreenForTest collision gates).
+    D2D1_RECT_F copyright_rect_ = {};
     D2D1_RECT_F dlg_later_rect_ = {};        // REQ-UC: consent dialog [Later]
     D2D1_RECT_F dlg_download_rect_ = {};     // REQ-UC: consent dialog [Download]
     D2D1_RECT_F dl_cancel_rect_ = {};        // REQ-UC: downloading [Cancel]
@@ -410,8 +463,22 @@ private:
     static constexpr int kHoverRetry = 9;
     static constexpr int kHoverReadyLater = 10;
     static constexpr int kHoverReadyInstall = 11;
+    static constexpr int kHoverSupport = 12; // 261205_0002 heart pill
     static constexpr int kHoverTheme0 = 20; // theme switcher pills 20..22
     static constexpr int kHoverTheme2 = 22;
+
+    // 261205_0002 (designer heart-links): keyboard focus index over the
+    // always-interactive chrome (the consent dialog keeps its own dlg_focus_).
+    // -1 = none; 0 support heart / 1 update check / 2 reset / 3 close.
+    int chrome_focus_ = -1;
+    // The heart pill's hover tooltip control + its tracked tool. Created in
+    // Create(), destroyed with the window; the text is re-fetched from i18n
+    // at every show so a live UI-language switch is honored.
+    HWND support_tooltip_ = nullptr;
+    TOOLINFOW support_tool_{};
+    // The tooltip control keeps the lpszText POINTER, so the text lives in a
+    // fixed member buffer (never a local / reallocating string).
+    wchar_t support_tooltip_text_[128] = {};
 
     // REQ-020: reset feedback + the REQ-052 confirm gate.
     static constexpr UINT_PTR kResetFeedbackTimerId = 0xB1B1; // unique on this hwnd

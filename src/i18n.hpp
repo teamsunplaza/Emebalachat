@@ -939,14 +939,88 @@ enum class StringId {
     // (main.cpp MaybeWarnLocalSystemPromptUnsupported). Appended at the enum
     // tail immediately before EnumCount so every landed StringId keeps its
     // numeric value and EnumCount absorbs +1 (303 -> 304); the P5 sentinel
-    // (EnumCount - 92 == LanguageSearchNoMatch) therefore becomes
-    // EnumCount - 93. The STRUCT slot is a trailing default in src/i18n.cpp
+    // moves from EnumCount - 92 to EnumCount - 93. The STRUCT slot is a trailing default in src/i18n.cpp
     // ahead of language_search_auto_chip (the AUTO chip stays the struct-tail
     // closer per the P9b-3 U5 pin); the enum order and the struct order differ
     // on purpose, same as P9c-1b/Phase-2/Phase-3, and the Get() switch is the
     // mapping. Per-locale fill: Korean and English authored; the other
     // locales take the English trailing default (the SP-3a pattern).
     SystemPromptHostUnsupported,
+
+    // 261205_0002 (designer heart-links, CEO request): the compact KO/EN
+    // support-link text carried by the new heart button — the settings hub
+    // footer caption (left of [확인]/OK) and the About-card heart pill's
+    // hover tooltip. The word 'donation' (and its Korean equivalent) is
+    // deliberately absent; the copy names support only. Appended at the enum
+    // tail immediately before EnumCount so every landed StringId keeps its
+    // numeric value and EnumCount absorbs +1 (304 -> 305; the P5 sentinel
+    // moves from EnumCount - 93 to EnumCount - 94).
+    // The STRUCT slot is a trailing default in src/i18n.cpp ahead of
+    // language_search_auto_chip (the AUTO chip stays the struct-tail closer
+    // per the P9b-3 U5 pin); the enum order and the struct order differ on
+    // purpose, same as SP1-09, and the Get() switch is the mapping.
+    // Per-locale fill: Korean and English authored; the other locales take
+    // the English trailing default (the SP-3a pattern) so the EnumCount
+    // completeness matrix stays non-empty everywhere.
+    SupportEmebalaLink,
+
+    // 261205_0002 (Option A S4/S7 hub system-prompt editor v2): the first-open
+    // truth panels (built-in default / currently effective), the per-scope
+    // dynamic built-in caption, the Inherit chain hint, the Invalid short/long
+    // pair, the fold notice, the Google non-applicability line, the shared
+    // three-slot preset bank UI, and the Advanced-tab status summary.
+    // Appended at the enum tail immediately before EnumCount so every landed
+    // StringId keeps its numeric value and EnumCount absorbs +27 (305 -> 332;
+    // the P5 sentinel moves from EnumCount - 94 to EnumCount - 121). The STRUCT slots are trailing defaults in src/i18n.cpp
+    // ahead of language_search_auto_chip (the AUTO chip stays the struct-tail
+    // closer per the P9b-3 U5 pin); the enum order and the struct order differ
+    // on purpose, same as SupportEmebalaLink, and the Get() switch is the
+    // mapping. Per-locale fill: Korean and English authored; the other locales
+    // take the English trailing default (the SP-3a pattern) so the EnumCount
+    // completeness matrix stays non-empty everywhere. {n}/{i} are the runtime
+    // token convention; {s} is the caller-composed summary slot.
+    SystemPromptBuiltinPanelLabel,
+    SystemPromptEffectivePanelLabel,
+    SystemPromptBuiltinNoSystem,
+    SystemPromptNoSystemShort,
+    SystemPromptWinnerProfile,
+    SystemPromptUnsavedDraft,
+    SystemPromptGoogleNotApplicable,
+    SystemPromptModeBuiltinNoSystem,
+    SystemPromptInheritHint,
+    SystemPromptInvalidHint,
+    SystemPromptInvalidShort,
+    SystemPromptFoldedEmpty,
+    SystemPromptPresetLabel,
+    SystemPromptPresetLoad,
+    SystemPromptPresetSave,
+    SystemPromptPresetClear,
+    SystemPromptPresetEmpty,
+    SystemPromptPresetInspectHead,
+    SystemPromptPresetLoadedFrom,
+    SystemPromptPresetModifiedFrom,
+    SystemPromptPresetProvenanceNone,
+    SystemPromptPresetOverwriteConfirm,
+    SystemPromptPresetSaveFailed,
+    SystemPromptPresetSaved,
+    SystemPromptPresetCleared,
+    SystemPromptStatusSummary,
+    SystemPromptPresetDefaultName,
+
+    // 261205_0002 S6 (Option A model identity): the served-model line's
+    // unavailable label. The hub / system-prompt editor model line shows the
+    // exact served stem (Hy-MT3-1.8B-Q8_0 / Hy-MT2-1.8B-Q8_0 / the user GGUF
+    // stem) when a model is installed, and THIS label when the authoritative
+    // resolver reports Absent - never a hardcoded generation name.
+    // Appended at the enum tail immediately before EnumCount so every landed
+    // StringId keeps its numeric value and EnumCount absorbs +1 (332 -> 333;
+    // the P5 sentinel moves from EnumCount - 120 to EnumCount - 121). The STRUCT slot is a trailing default in src/i18n.cpp
+    // ahead of language_search_auto_chip (the AUTO chip stays the struct-tail
+    // closer per the P9b-3 U5 pin); the enum order and the struct order differ
+    // on purpose, same as SupportEmebalaLink, and the Get() switch is the
+    // mapping. Per-locale fill: Korean and English authored; the other locales
+    // take the English trailing default (the SP-3a pattern).
+    LocalModelUnavailable,
 
     // R6 Phase 5: sentinel for the table-completeness unit test
     // (every StringId below it must return a non-empty value in all locales

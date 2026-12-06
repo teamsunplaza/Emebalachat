@@ -758,7 +758,7 @@ void TestReq048OpenAiTemplateSerialization() {
                                "    L\"Built-in default\",\n"
                                "    L\"Custom prompt\",\n"
                                "    L\"Use {source} and {target} for the language names.\",\n"
-                               "    L\"This text is stored in plain text in config.json and is sent to the selected engine/provider with every request. Do not enter passwords, API keys, or other secrets.\",\n"
+                               "    L\"This text and preset text are stored in plain text in config.json and, once applied, are sent to the selected engine/provider with every request. Do not enter passwords, API keys, or other secrets.\",\n"
                                "    L\"{n} / 4000\",\n"
                                "    L\"Reset to inherit\",\n"
                                "    L\"Apply\",\n"
@@ -766,11 +766,52 @@ void TestReq048OpenAiTemplateSerialization() {
                                "    L\"The prompt exceeds 4000 characters. Shorten it before applying.\",\n"
                                "    L\"System prompts saved.\",\n"
                                "    L\"System prompts could not be saved. No prompt changes were kept. Check the config file and try again.\",\n"
-                               "    L\"The saved prompt was shortened to 4000 characters in this editor.\",\n"
+                               "    L\"The saved prompt exceeds 4000 characters. This editor shows the full length; only up to 4000 characters can be edited or applied.\",\n"
                                "    // 261204 SP1-09: the legacy/no-capability host notice body (positional,\n"
                                "    // same MSVC C7556 rule as every other tail block; the AUTO chip stays\n"
                                "    // this table's LAST initializer per the P9b-3 U5 tail pin).\n"
                                "    L\"The connected engine host may not support custom system prompts (engine 0.10.12 or later is required), so this prompt may not be applied.\",\n"
+                               "    // 261205_0002 (designer heart-links): the heart button's support-link\n"
+                               "    // caption/tooltip (positional, same MSVC C7556 rule as every other tail\n"
+                               "    // block; the AUTO chip stays this table's LAST initializer per the\n"
+                               "    // P9b-3 U5 tail pin). Fix round 2 R2-04 discloses Gumroad at the affordance.\n"
+            "    L\"Support on Gumroad\",\n"
+                               "    // 261205_0002 (Option A S4/S7 hub system-prompt editor v2): slots\n"
+            "    // 305..331, before the AUTO chip closer (positional, same MSVC C7556 rule\n"
+            "    // as every other tail block; the AUTO chip stays this table's LAST\n"
+            "    // initializer per the P9b-3 U5 tail pin).\n"
+            "    L\"Built-in default (read-only)\",\n"
+            "    L\"Currently effective (saved)\",\n"
+            "    L\"No additional system prompt - the translation instruction is part of the user message:\",\n"
+            "    L\"No system prompt\",\n"
+            "    L\"Profile \\\"{n}\\\"\",\n"
+            "    L\"* Unsaved draft - press Apply to save\",\n"
+            "    L\"This setting does not apply to Google Translate.\",\n"
+            "    L\"Built-in default (no system prompt)\",\n"
+            "    L\"Inherit: this scope uses the next prompt in order - OpenAI: profile -> OpenAI -> common -> built-in / Local & user GGUF: this scope -> common -> none. To repair a broken saved value, pick this mode and press Apply.\",\n"
+            "    L\"The saved system-prompt value in the config file is invalid. Choose a mode to repair it.\",\n"
+            "    L\"Config error\",\n"
+            "    L\"An empty prompt was saved as 'Empty (send none)'.\",\n"
+            "    L\"Presets (shared by all scopes)\",\n"
+            "    L\"Load {n}\",\n"
+            "    L\"Save {n}\",\n"
+            "    L\"Clear {n}\",\n"
+            "    L\"[empty]\",\n"
+            "    L\"Preset {i} - name: {n}\",\n"
+            "    L\"Loaded from preset {n}\",\n"
+            "    L\"Modified from preset {n}\",\n"
+            "    L\"No preset used\",\n"
+            "    L\"Overwrite preset {n} with the current editor text?\",\n"
+            "    L\"Could not save preset {n}. The previous contents were restored.\",\n"
+            "    L\"Saved to preset {n}.\",\n"
+            "    L\"Cleared preset {n}.\",\n"
+            "    L\"System prompts: {s}\",\n"
+            "    L\"Preset {n}\",\n"
+            "    // 261205_0002 S6 (Option A model identity): the served-model line's\n"
+            "    // unavailable label (positional, same MSVC C7556 rule as every other tail\n"
+            "    // block; the AUTO chip stays this table's LAST initializer per the\n"
+            "    // P9b-3 U5 tail pin).\n"
+            "    L\"Local model unavailable\",\n"
                                "    L\"Auto - local for supported languages, cloud for the "
                                "rest\",\n"
                                "};") != std::string::npos,
@@ -791,7 +832,7 @@ void TestReq048OpenAiTemplateSerialization() {
         // model-load-failed ids, the 18 261128_0001 sampling-i18n ids, the 1
         // fix-r1 hotkey section-header id, the 4 fix-r1-remaining ids and the 1
         // 261128_0001 final-completion save-failure id now
-        // own the enum tail, so the P5 sentinel pin reads EnumCount - 92), same rule
+        // own the enum tail, so the P5 sentinel pin reads EnumCount - 93), same rule
         // as P9b-1/U5.
         {
             volatile int auto_chip = static_cast<int>(StringId::LanguageSearchAutoChip);
@@ -1068,12 +1109,13 @@ void TestReq048OpenAiTemplateSerialization() {
                                main_src.find(
                                    "/*parent=*/emebalachat::g_hControllerWnd, edited, declaration, "
                                    "profiles_fold,\n"
-                                   "                &consent_origin_scope);") !=
+                                   "                &consent_origin_scope, prompt_context);") !=
                                    std::string::npos,
                            "P9c-1c (a): the WndProc passes the folded set into the seam on the Save "
                            "outcome (and only when the dialog actually folded it) — 261122_0001 "
                            "B-U5: through the library-aware entry (V10F-R1 F-17: plus the "
-                           "consent-origin channel), which also hands the profile fold out");
+                           "consent-origin channel), which also hands the profile fold out "
+                           "(261205_0002 R1-01: plus the live prompt-bank context)");
                 TEST_CHECK(main_src.find(
                                "g_apply_openai_settings(edited, /*saved=*/false, nullptr, nullptr);") !=
                                std::string::npos,

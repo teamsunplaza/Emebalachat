@@ -12,6 +12,65 @@ void TestSystemPromptUiCore() {
     std::cout << "\n=== SP-3a System Prompt UI Tests ===" << std::endl;
     const int failures_before = g_failed_count;
     AppConfig cfg;
+    cfg.openai.base_url = "";
+    cfg.openai.model = "gpt-4.1";
+    TEST_CHECK(sh::ResolveOpenAiModelDisplay(cfg) == "OpenAI / gpt-4.1",
+               "R2-02: the shared formatter reports default provider and model");
+    cfg.openai.base_url = "https://provider.example/v1";
+    TEST_CHECK(sh::ResolveOpenAiModelDisplay(cfg) ==
+                   "https://provider.example/v1 / gpt-4.1",
+               "R2-02: the shared formatter reports a custom provider and model");
+    cfg.openai.model = "";
+    TEST_CHECK(sh::ResolveOpenAiModelDisplay(cfg) == "https://provider.example/v1",
+               "R2-02: an empty model adds no separator");
+    OpenAiProfile profile;
+    profile.cfg.base_url = "HTTPS://PROVIDER.EXAMPLE/V1";
+    profile.cfg.model = cfg.openai.model;
+    profile.name = "Active Profile";
+    cfg.openai_profiles.push_back(profile);
+    TEST_CHECK(sh::ResolveOpenAiModelDisplay(cfg) ==
+                   "https://provider.example/v1 / Active Profile",
+               "R2-02: the shared formatter preserves profile identity precedence");
+
+    const std::filesystem::path main_cpp =
+        ResolveRepoFile(L"src\\main.cpp");
+    const std::filesystem::path hub_cpp =
+        ResolveRepoFile(L"src\\ui\\settings_hub_window.cpp");
+    const std::filesystem::path hub_hpp =
+        ResolveRepoFile(L"src\\ui\\settings_hub_window.hpp");
+    if (!main_cpp.empty() && !hub_cpp.empty() && !hub_hpp.empty()) {
+        auto read_source = [](const std::filesystem::path& path) {
+            std::ifstream in(path, std::ios::binary);
+            return std::string((std::istreambuf_iterator<char>(in)),
+                               std::istreambuf_iterator<char>());
+        };
+        auto count_definitions = [](const std::string& src) {
+            const std::string needle = "std::string ResolveOpenAiModelDisplay(";
+            std::size_t count = 0, pos = 0;
+            while ((pos = src.find(needle, pos)) != std::string::npos) {
+                ++count;
+                pos += needle.size();
+            }
+            return count;
+        };
+        const std::string main_src = read_source(main_cpp);
+        const std::string hub_src = read_source(hub_cpp);
+        const std::string hdr_src = read_source(hub_hpp);
+        TEST_CHECK(count_definitions(main_src) == 0 &&
+                       count_definitions(hub_src) == 1,
+                   "R2-02: ResolveOpenAiModelDisplay has exactly one definition in the hub TU");
+        TEST_CHECK(main_src.find("emebalachat::ResolveOpenAiModelDisplay(config)") !=
+                       std::string::npos &&
+                       hub_src.find("? ResolveOpenAiModelDisplay(*g_prompt.config)") !=
+                           std::string::npos,
+                   "R2-02: main and the hub fallback call the shared formatter");
+        TEST_CHECK(hdr_src.find("std::string ResolveOpenAiModelDisplay(const AppConfig& config);") !=
+                       std::string::npos,
+                   "R2-02: the shared UI header declares the formatter contract");
+    } else {
+        std::cout << "[SKIP] R2-02: formatter sources not resolvable." << std::endl;
+    }
+
     TEST_CHECK(sh::kSystemPromptUiCharCap == 4000,
                "SP-3a: UI cap is 4000 UTF-16 code units");
     TEST_CHECK(sh::SystemPromptScopeCaptionId(sh::SystemPromptScope::kCommon) ==
@@ -69,8 +128,8 @@ void TestSystemPromptUiCore() {
     const auto unknown_ui = sh::SystemPromptStateFromUiText("x", unknown_mode.mode);
     TEST_CHECK(unknown_ui.mode == unknown_mode.mode && unknown_ui.text.empty(),
                "SP round2 R2: the UI read-back cannot invent text for an unknown mode");
-    TEST_CHECK(sh::SystemPromptEffectiveSummary(
-                   cfg, sh::SystemPromptEditorDraft{},
+    TEST_CHECK(sh::SystemPromptEffectivePanelText(
+                   cfg, nullptr,
                    static_cast<sh::SystemPromptScope>(99)).empty(),
                "SP round2 R2: an out-of-range effective-summary scope is a safe empty result");
 
@@ -97,10 +156,10 @@ void TestSystemPromptUiCore() {
                    cfg.local_prompt.mode == SystemPromptMode::Empty &&
                    cfg.user_gguf_prompt.mode == SystemPromptMode::Inherit,
                "SP-3a: one draft applies all four scopes through locked verbs");
-    const std::wstring summary = sh::SystemPromptEffectiveSummary(
-        cfg, draft, sh::SystemPromptScope::kUserGguf);
+    const std::wstring summary = sh::SystemPromptEffectivePanelText(
+        cfg, nullptr, sh::SystemPromptScope::kUserGguf);
     TEST_CHECK(summary.find(I18n::Get(StringId::SystemPromptScopeCommon)) != std::wstring::npos,
-               "SP-3a: effective summary names common inheritance");
+               "SP-3a: core-backed effective summary names common inheritance");
     sh::SystemPromptEditorDraft cleared;
     sh::ApplySystemPromptDraft(cfg, cleared);
     TEST_CHECK(cfg.ToJsonString().find("system_prompt") == std::string::npos,
@@ -111,6 +170,42 @@ static std::wstring Sp3aText(HWND dlg, int id) {
     wchar_t text[512] = {};
     ::GetWindowTextW(::GetDlgItem(dlg, id), text, 511);
     return text;
+}
+
+// 261205_0002 S4: the truth panels hold multi-line rendered prompts, so their
+// read-back needs more than Sp3aText's 512-unit buffer.
+static std::wstring Sp3aBigText(HWND dlg, int id) {
+    HWND ctrl = ::GetDlgItem(dlg, id);
+    if (ctrl == nullptr) return {};
+    const int count = ::GetWindowTextLengthW(ctrl);
+    std::wstring text(static_cast<std::size_t>(count) + 1, L'\0');
+    if (count > 0) ::GetWindowTextW(ctrl, text.data(), count + 1);
+    text.resize(static_cast<std::size_t>(
+        wcslen(text.c_str())));
+    return text;
+}
+
+// 261205_0002 S4: pure layout proof at the current DPI — every visible child
+// must sit inside the dialog's client rect (the DLU template grew to 470x552).
+static bool Sp3aChildrenFit(HWND dlg) {
+    RECT client{};
+    ::GetClientRect(dlg, &client);
+    bool ok = true;
+    struct Ctx { RECT rc; bool* ok; } ctx{client, &ok};
+    ::EnumChildWindows(dlg, [](HWND child, LPARAM param) -> BOOL {
+        auto* c = reinterpret_cast<Ctx*>(param);
+        if ((::GetWindowLongW(child, GWL_STYLE) & WS_VISIBLE) == 0) return TRUE;
+        RECT cr{};
+        ::GetWindowRect(child, &cr);
+        ::MapWindowPoints(HWND_DESKTOP, ::GetParent(child),
+                          reinterpret_cast<POINT*>(&cr), 2);
+        if (cr.left < c->rc.left || cr.top < c->rc.top ||
+            cr.right > c->rc.right || cr.bottom > c->rc.bottom) {
+            *c->ok = false;
+        }
+        return TRUE;
+    }, reinterpret_cast<LPARAM>(&ctx));
+    return ok;
 }
 
 // 261203_0001 SP-3a designer F2 (sp-ui-r1): the counter template with {n}
@@ -278,10 +373,12 @@ void TestSystemPromptEditorMessages() {
     ::SendMessageW(dlg, WM_COMMAND, MAKEWPARAM(sh::kIdPromptApply, BN_CLICKED), 0);
     TEST_CHECK(cfg.common_system_prompt.text == "저장 실패 초안" && callbacks == 2,
                "SP-3a: retry persists the retained draft");
-    ::SendMessageW(dlg, WM_COMMAND, MAKEWPARAM(sh::kIdPromptReset, BN_CLICKED), 0);
+    // 261205_0002 S4: the prominent Reset-to-Inherit button is retired; the
+    // Inherit radio is the same repair path (L5 pin retarget).
+    ::SendMessageW(dlg, WM_COMMAND, MAKEWPARAM(sh::kIdPromptInherit, BN_CLICKED), 0);
     ::SendMessageW(dlg, WM_COMMAND, MAKEWPARAM(sh::kIdPromptApply, BN_CLICKED), 0);
     TEST_CHECK(cfg.common_system_prompt.mode == SystemPromptMode::Inherit,
-               "SP-3a: reset stages inherit and apply persists it");
+               "SP-3a: the Inherit radio stages inherit and apply persists it");
 
     ::SendMessageW(::GetDlgItem(dlg, sh::kIdPromptScope), CB_SETCURSEL, 3, 0);
     ::SendMessageW(dlg, WM_COMMAND, MAKEWPARAM(sh::kIdPromptScope, CBN_SELCHANGE),
@@ -516,11 +613,15 @@ void TestSystemPromptEditorMessages() {
             }
             TEST_CHECK(none_checked && !::IsWindowEnabled(::GetDlgItem(invalid, sh::kIdPromptEdit)),
                        "SP round2 R2: Invalid renders no selected mode and a disabled edit");
-            TEST_CHECK(Sp3aText(invalid, sh::kIdPromptEffective) ==
-                           I18n::Get(StringId::SettingsSaveFailed) &&
+            // 261205_0002 (U7): Invalid gets its own short/long wording — the
+            // long hint in the panel and on the status line, never the generic
+            // SettingsSaveFailed sentence.
+            TEST_CHECK(Sp3aBigText(invalid, sh::kIdPromptEffective)
+                               .find(I18n::Get(StringId::SystemPromptInvalidHint)) !=
+                           std::wstring::npos &&
                        Sp3aText(invalid, sh::kIdPromptStatus) ==
-                           I18n::Get(StringId::SettingsSaveFailed),
-                       "SP round2 R2: Invalid shows the existing honest save/repair error");
+                           I18n::Get(StringId::SystemPromptInvalidHint),
+                       "SP round2 R2: Invalid shows the dedicated repair wording");
             TEST_CHECK(Sp3aSavePng(invalid, L"docs/261203_0001_session_bugfix-v01012/"
                                           L"sp-r2-invalid-ko.png"),
                        "SP round2 R2: the Invalid state rendered offscreen");
@@ -541,7 +642,7 @@ void TestSystemPromptEditorMessages() {
                            ::IsDlgButtonChecked(invalid, sh::kIdPromptEmpty) != BST_CHECKED &&
                            ::IsDlgButtonChecked(invalid, sh::kIdPromptBuiltin) != BST_CHECKED &&
                            Sp3aText(invalid, sh::kIdPromptStatus) ==
-                               I18n::Get(StringId::SettingsSaveFailed) &&
+                               I18n::Get(StringId::SystemPromptInvalidHint) &&
                            Sp3aText(invalid, sh::kIdPromptStatus) !=
                                I18n::Get(StringId::SystemPromptSaved),
                        "SP round2 R2: unchanged Invalid reaches real save refusal, not a false saved caption");
@@ -553,10 +654,13 @@ void TestSystemPromptEditorMessages() {
             in.close();
             ::DeleteFileW(invalid_path.c_str());
 
-            ::SendMessageW(invalid, WM_COMMAND, MAKEWPARAM(sh::kIdPromptReset, BN_CLICKED), 0);
+            // 261205_0002 S4: the retired Reset button's repair role is the
+            // Inherit radio (L5 pin retarget) — clicking it stages Inherit.
+            ::SendMessageW(invalid, WM_COMMAND, MAKEWPARAM(sh::kIdPromptInherit, BN_CLICKED), 0);
             TEST_CHECK(::IsDlgButtonChecked(invalid, sh::kIdPromptInherit) == BST_CHECKED &&
-                           Sp3aText(invalid, sh::kIdPromptStatus).empty(),
-                       "SP round2 R2: explicit Reset is a visible repair choice");
+                           Sp3aText(invalid, sh::kIdPromptStatus) !=
+                               I18n::Get(StringId::SystemPromptInvalidHint),
+                       "SP round2 R2: the Inherit radio is a visible repair choice");
             ::SendMessageW(invalid, WM_COMMAND, MAKEWPARAM(sh::kIdPromptApply, BN_CLICKED), 0);
             TEST_CHECK(!disk_invalid.HasInvalidSystemPrompts() && invalid_saves == 2 &&
                            invalid_applies == 1 &&
@@ -565,6 +669,681 @@ void TestSystemPromptEditorMessages() {
                        "SP round2 R2: explicit repair saves and publishes exactly once");
         }
         sh::CloseSystemPromptEditorForTest();
+    }
+
+    // ---- 261205_0002 Option A S4/S7: hub prompt editor v2 — truth panels,
+    // dynamic caption, draft marker, fold notice, preset bank lifecycle and
+    // the Advanced status line (all headless, hidden HWNDs only). ----
+    I18n::SetLocale(UiLocale::Korean);
+    {
+        auto v2_token = [](StringId id, const wchar_t* tok, const std::wstring& v) {
+            std::wstring out = I18n::Get(id);
+            const std::size_t pos = out.find(tok);
+            if (pos != std::wstring::npos) out.replace(pos, wcslen(tok), v);
+            return out;
+        };
+        AppConfig v2_cfg;
+        SystemPromptScopeState v2_common;
+        v2_common.mode = SystemPromptMode::Custom;
+        v2_common.touched = true;
+        v2_common.text = "공통 {source}에서 {target}(으)로 번역";
+        v2_cfg.SetCommonSystemPrompt(v2_common);
+        int v2_saves = 0;
+        bool v2_save_ok = true;
+        bool v2_confirm = true;
+        sh::SystemPromptEditorActions v2_actions;
+        v2_actions.save_config = [&](AppConfig&) {
+            ++v2_saves;
+            return v2_save_ok;
+        };
+        v2_actions.confirm_overwrite = [&](int) { return v2_confirm; };
+
+        // Panels on first open: the built-in panel is the core's exact
+        // built-in output and the effective panel names the saved winner.
+        HWND v2 = sh::CreateSystemPromptEditorForTest(v2_cfg, v2_actions,
+                                                      sh::SystemPromptScope::kLocal,
+                                                      nullptr);
+        TEST_CHECK(v2 != nullptr, "S4: the v2 editor is created hidden");
+        if (v2) {
+            TEST_CHECK(Sp3aBigText(v2, sh::kIdPromptBuiltinPanel) ==
+                           sh::SystemPromptBuiltinPanelText(
+                               v2_cfg, sh::SystemPromptScope::kLocal) &&
+                           Sp3aBigText(v2, sh::kIdPromptBuiltinPanel)
+                                   .find(I18n::Get(StringId::SystemPromptBuiltinNoSystem)) !=
+                               std::wstring::npos,
+                       "S4: the built-in panel is the core's exact no-system + user-instruction output");
+            const std::wstring eff = Sp3aBigText(v2, sh::kIdPromptEffective);
+            TEST_CHECK(eff == sh::SystemPromptEffectivePanelText(
+                                  v2_cfg, nullptr, sh::SystemPromptScope::kLocal) &&
+                           eff.find(I18n::Get(StringId::SystemPromptScopeCommon)) !=
+                               std::wstring::npos,
+                       "S4: the effective panel names the saved winner exactly as the core reports");
+            // With the saved common Custom winning the local chain the panel
+            // shows the RENDERED system text (never the no-system marker).
+            TEST_CHECK(eff.find(L"공통") != std::wstring::npos ||
+                           eff.find(I18n::Get(StringId::SystemPromptModeCustom)) !=
+                               std::wstring::npos,
+                       "S4: a winning custom system is shown as rendered text");
+            {
+                AppConfig v2_clean;
+                const std::wstring eff_clean = sh::SystemPromptEffectivePanelText(
+                    v2_clean, nullptr, sh::SystemPromptScope::kLocal);
+                TEST_CHECK(eff_clean.find(I18n::Get(StringId::SystemPromptNoSystemShort)) !=
+                               std::wstring::npos,
+                           "S4: an all-inherit local chain reports the no-system truth");
+            }
+            TEST_CHECK(Sp3aText(v2, sh::kIdPromptBuiltin) ==
+                           I18n::Get(StringId::SystemPromptModeBuiltinNoSystem),
+                       "S4/G4: the Builtin caption is the no-system variant on Local");
+            TEST_CHECK(Sp3aText(v2, sh::kIdPromptGoogleHint) ==
+                           I18n::Get(StringId::SystemPromptGoogleNotApplicable),
+                       "S4/U5: the Google non-applicability line is always visible");
+            TEST_CHECK(Sp3aChildrenFit(v2),
+                       "S4: every visible child fits the 470x552 DLU dialog at the "
+                       "current DPI");
+            TEST_CHECK(Sp3aSavePng(v2, L"docs/261205_0002_session_v01012-completion/"
+                                       L"spv2-editor-ko-96.png"),
+                       "S4: the Korean first-open editor rendered offscreen");
+            TEST_CHECK(Sp3aText(v2, sh::kIdPromptDraftMarker).empty(),
+                       "S4: the unsaved-draft marker is silent on a clean first open");
+            {
+                sh::CloseSystemPromptEditorForTest();
+                AppConfig common_cfg;
+                HWND common = sh::CreateSystemPromptEditorForTest(
+                    common_cfg, sh::SystemPromptEditorActions{},
+                    sh::SystemPromptScope::kCommon);
+                TEST_CHECK(common != nullptr,
+                           "S4 R1-03: Common first-open editor is created hidden");
+                if (common) {
+                    const std::wstring builtin = Sp3aBigText(common, sh::kIdPromptBuiltinPanel);
+                    const std::wstring effective = Sp3aBigText(common, sh::kIdPromptEffective);
+                    TEST_CHECK(builtin.find(I18n::Get(StringId::SystemPromptScopeOpenAi)) !=
+                                   std::wstring::npos &&
+                               builtin.find(I18n::Get(StringId::SystemPromptScopeLocal)) !=
+                                   std::wstring::npos &&
+                               effective.find(I18n::Get(StringId::SystemPromptScopeOpenAi)) !=
+                                   std::wstring::npos &&
+                               effective.find(I18n::Get(StringId::SystemPromptScopeLocal)) !=
+                                   std::wstring::npos &&
+                               effective.find(L"OpenAI:") != std::wstring::npos,
+                           "S4 R1-03: Common first-open panels name both actual routes");
+                    TEST_CHECK(builtin.find(sh::ToUtf16(BuildOpenAiSystemPrompt(
+                                   common_cfg.type_source_language,
+                                   common_cfg.type_target_language))) != std::wstring::npos &&
+                               builtin.find(I18n::Get(StringId::SystemPromptBuiltinNoSystem)) !=
+                                   std::wstring::npos,
+                           "S4 R1-03: Common built-in panel contains OpenAI system and local no-system truth");
+                }
+                sh::CloseSystemPromptEditorForTest();
+            }
+            {
+                sh::SystemPromptEditorActions model_actions;
+                model_actions.openai_model_display = "https://provider.example / Active Profile";
+                model_actions.user_gguf_model_display = "Custom-GGUF-Stem";
+                HWND model_scope = sh::CreateSystemPromptEditorForTest(
+                    v2_cfg, model_actions, sh::SystemPromptScope::kOpenAi);
+                TEST_CHECK(model_scope && Sp3aText(model_scope, sh::kIdPromptModelLine) ==
+                               L"https://provider.example / Active Profile",
+                           "S6 R1-05: OpenAI scope shows active provider/profile, not the local stem");
+                ::SendMessageW(::GetDlgItem(model_scope, sh::kIdPromptScope), CB_SETCURSEL, 3, 0);
+                ::SendMessageW(model_scope, WM_COMMAND,
+                    MAKEWPARAM(sh::kIdPromptScope, CBN_SELCHANGE),
+                    reinterpret_cast<LPARAM>(::GetDlgItem(model_scope, sh::kIdPromptScope)));
+                TEST_CHECK(Sp3aText(model_scope, sh::kIdPromptModelLine) == L"Custom-GGUF-Stem",
+                           "S6 R1-05: User-GGUF scope shows its own model stem");
+                ::SendMessageW(::GetDlgItem(model_scope, sh::kIdPromptScope), CB_SETCURSEL, 0, 0);
+                ::SendMessageW(model_scope, WM_COMMAND,
+                    MAKEWPARAM(sh::kIdPromptScope, CBN_SELCHANGE),
+                    reinterpret_cast<LPARAM>(::GetDlgItem(model_scope, sh::kIdPromptScope)));
+                TEST_CHECK(Sp3aText(model_scope, sh::kIdPromptModelLine).empty() &&
+                               (::GetWindowLongW(::GetDlgItem(model_scope, sh::kIdPromptModelLine),
+                                                 GWL_STYLE) & WS_VISIBLE) == 0,
+                           "S6 R1-05: Common hides route-specific model lines");
+                sh::CloseSystemPromptEditorForTest();
+            }
+            // Model line consumes the runtime field (identity unit feeds it).
+            sh::CloseSystemPromptEditorForTest();
+            v2 = sh::CreateSystemPromptEditorForTest(v2_cfg, v2_actions,
+                                                     sh::SystemPromptScope::kLocal,
+                                                     nullptr, "TEST-MODEL-STEM");
+            TEST_CHECK(Sp3aText(v2, sh::kIdPromptModelLine) == L"TEST-MODEL-STEM" &&
+                       (::GetWindowLongW(::GetDlgItem(v2, sh::kIdPromptModelLine),
+                                         GWL_STYLE) & WS_VISIBLE) != 0,
+                       "S6-prepare: the runtime model display is consumed verbatim when set");
+            // 261205_0002 S6: the four identity outcomes on the real model line
+            // - exact stems, the User GGUF actual stem, and the localized
+            // unavailable label for Absent. Never a static family/menu label.
+            sh::CloseSystemPromptEditorForTest();
+            v2 = sh::CreateSystemPromptEditorForTest(v2_cfg, v2_actions,
+                                                     sh::SystemPromptScope::kLocal,
+                                                     nullptr, "Hy-MT3-1.8B-Q8_0");
+            TEST_CHECK(Sp3aText(v2, sh::kIdPromptModelLine) == L"Hy-MT3-1.8B-Q8_0",
+                       "S6: the model line shows exact Hy-MT3-1.8B-Q8_0");
+            sh::CloseSystemPromptEditorForTest();
+            v2 = sh::CreateSystemPromptEditorForTest(v2_cfg, v2_actions,
+                                                     sh::SystemPromptScope::kLocal,
+                                                     nullptr, "Hy-MT2-1.8B-Q8_0");
+            TEST_CHECK(Sp3aText(v2, sh::kIdPromptModelLine) == L"Hy-MT2-1.8B-Q8_0",
+                       "S6: the model line shows exact Hy-MT2-1.8B-Q8_0 for the legacy model");
+            sh::CloseSystemPromptEditorForTest();
+            v2 = sh::CreateSystemPromptEditorForTest(v2_cfg, v2_actions,
+                                                     sh::SystemPromptScope::kUserGguf,
+                                                     nullptr, "My-Custom-GGUF-Stem");
+            TEST_CHECK(Sp3aText(v2, sh::kIdPromptModelLine) == L"My-Custom-GGUF-Stem",
+                       "S6: the model line shows the User GGUF actual stem");
+            sh::CloseSystemPromptEditorForTest();
+            const std::wstring s6_unavailable =
+                I18n::Get(StringId::LocalModelUnavailable);
+            TEST_CHECK(!s6_unavailable.empty(),
+                       "S6: the unavailable label is authored (non-empty)");
+            v2 = sh::CreateSystemPromptEditorForTest(v2_cfg, v2_actions,
+                                                     sh::SystemPromptScope::kLocal,
+                                                     nullptr,
+                                                     sh::ToUtf8(s6_unavailable));
+            TEST_CHECK(Sp3aText(v2, sh::kIdPromptModelLine) == s6_unavailable &&
+                           (::GetWindowLongW(::GetDlgItem(v2, sh::kIdPromptModelLine),
+                                             GWL_STYLE) & WS_VISIBLE) != 0,
+                       "S6: the Absent model line shows the localized unavailable label");
+            TEST_CHECK(Sp3aText(v2, sh::kIdPromptModelLine) !=
+                           I18n::Get(StringId::MenuEngineLocal) &&
+                           Sp3aText(v2, sh::kIdPromptModelLine).find(L"Hy-MT 1.8B") ==
+                               std::wstring::npos &&
+                           Sp3aText(v2, sh::kIdPromptModelLine) != L"Hy-MT3-1.8B-Q8_0",
+                       "S6: no static override - the line never falls back to the family "
+                       "menu label and Absent never defaults to MT3");
+            sh::CloseSystemPromptEditorForTest();
+            v2 = sh::CreateSystemPromptEditorForTest(v2_cfg, v2_actions,
+                                                     sh::SystemPromptScope::kOpenAi);
+            TEST_CHECK(Sp3aText(v2, sh::kIdPromptModelLine).find(L"OpenAI") !=
+                           std::wstring::npos &&
+                       (::GetWindowLongW(::GetDlgItem(v2, sh::kIdPromptModelLine),
+                                         GWL_STYLE) & WS_VISIBLE) != 0,
+                       "S6 R1-05: OpenAI scope reports its provider instead of a local model");
+            TEST_CHECK(Sp3aText(v2, sh::kIdPromptBuiltin) ==
+                           I18n::Get(StringId::SystemPromptModeBuiltin),
+                       "S4/G4: the Builtin caption stays the plain variant on OpenAI");
+            // English capture needs an EN-seeded dialog (captions are fixed at
+            // creation), then re-open under Korean for the behavioral section.
+            sh::CloseSystemPromptEditorForTest();
+            I18n::SetLocale(UiLocale::English);
+            v2 = sh::CreateSystemPromptEditorForTest(v2_cfg, v2_actions,
+                                                     sh::SystemPromptScope::kOpenAi);
+            TEST_CHECK(v2 != nullptr && Sp3aChildrenFit(v2) &&
+                           Sp3aSavePng(v2, L"docs/261205_0002_session_v01012-completion/"
+                                           L"spv2-editor-en-96.png"),
+                       "S4: the English first-open editor rendered offscreen");
+            sh::CloseSystemPromptEditorForTest();
+            I18n::SetLocale(UiLocale::Korean);
+            v2 = sh::CreateSystemPromptEditorForTest(v2_cfg, v2_actions,
+                                                     sh::SystemPromptScope::kOpenAi);
+        }
+
+        // Preset bank: empty load disabled, Save persists without touching the
+        // scope, Load copies as a Custom draft that still needs Apply.
+        if (v2) {
+            TEST_CHECK(!::IsWindowEnabled(::GetDlgItem(v2, sh::kIdPromptPresetLoad1)),
+                       "S7: Load is disabled on an empty preset slot");
+            ::SendMessageW(v2, WM_COMMAND, MAKEWPARAM(sh::kIdPromptCustom, BN_CLICKED), 0);
+            ::SendMessageW(::GetDlgItem(v2, sh::kIdPromptEdit), WM_SETTEXT, 0,
+                           reinterpret_cast<LPARAM>(L"프리셋 본문 {target}"));
+            TEST_CHECK(!Sp3aText(v2, sh::kIdPromptDraftMarker).empty(),
+                       "S4: the unsaved-draft marker shows once the draft differs");
+            const SystemPromptScopeState before_save = v2_cfg.openai_prompt;
+            ::SendMessageW(v2, WM_COMMAND,
+                           MAKEWPARAM(sh::kIdPromptPresetSave1, BN_CLICKED), 0);
+            TEST_CHECK(v2_saves == 1 && v2_cfg.openai_prompt.mode == before_save.mode &&
+                           v2_cfg.system_prompt_presets[0].text == "프리셋 본문 {target}" &&
+                           v2_cfg.system_prompt_presets[0].name.find('1') != std::string::npos &&
+                           Sp3aText(v2, sh::kIdPromptStatus) ==
+                               v2_token(StringId::SystemPromptPresetSaved, L"{n}", L"1"),
+                       "S7: Save-current persists the bank slot and never changes the active scope");
+            TEST_CHECK(::IsWindowEnabled(::GetDlgItem(v2, sh::kIdPromptPresetLoad1)),
+                       "S7: Load enables once the slot has text");
+            TEST_CHECK(Sp3aSavePng(v2, L"docs/261205_0002_session_v01012-completion/"
+                                       L"spv2-presets-ko-96.png"),
+                       "S7: the populated preset bank rendered offscreen");
+            // Provenance (pure helper on an explicit draft + the live control).
+            {
+                sh::SystemPromptEditorDraft prov;
+                prov.scope[1] = sh::SystemPromptStateFromUiText(
+                    v2_cfg.system_prompt_presets[0].text, SystemPromptMode::Custom);
+                TEST_CHECK(sh::SystemPromptPresetProvenanceText(
+                               v2_cfg, prov, sh::SystemPromptScope::kOpenAi) ==
+                               v2_token(StringId::SystemPromptPresetLoadedFrom, L"{n}", L"1"),
+                           "S7: an exact byte copy reports Loaded from preset 1");
+                prov.scope[1] = sh::SystemPromptStateFromUiText(
+                    "edited", SystemPromptMode::Custom);
+                TEST_CHECK(sh::SystemPromptPresetProvenanceText(
+                               v2_cfg, prov, sh::SystemPromptScope::kOpenAi, 0) ==
+                               v2_token(StringId::SystemPromptPresetModifiedFrom, L"{n}", L"1"),
+                           "S7: a drifted draft reports Modified from preset 1");
+                TEST_CHECK(sh::SystemPromptPresetProvenanceText(
+                               v2_cfg, prov, sh::SystemPromptScope::kOpenAi) ==
+                               I18n::Get(StringId::SystemPromptPresetProvenanceNone),
+                           "S7: without a load origin a drifted draft reports no preset");
+                v2_cfg.system_prompt_presets[0].text = "edited";
+                v2_cfg.system_prompt_presets[1].text = "edited";
+                v2_cfg.system_prompt_presets[1].occupied = true;
+                TEST_CHECK(sh::SystemPromptPresetProvenanceText(
+                               v2_cfg, prov, sh::SystemPromptScope::kOpenAi, 1) ==
+                               v2_token(StringId::SystemPromptPresetLoadedFrom, L"{n}", L"2"),
+                           "S7 R1-17: remembered Load origin wins over an earlier identical slot");
+                TEST_CHECK(sh::SystemPromptPresetProvenanceText(
+                               v2_cfg, prov, sh::SystemPromptScope::kOpenAi) ==
+                               v2_token(StringId::SystemPromptPresetLoadedFrom, L"{n}", L"1"),
+                           "S7 R1-17: text-match fallback uses the first identical slot");
+                v2_cfg.system_prompt_presets[0].text = "프리셋 본문 {target}";
+                v2_cfg.system_prompt_presets[1] = {};
+            }
+            ::SendMessageW(v2, WM_COMMAND,
+                           MAKEWPARAM(sh::kIdPromptPresetLoad1, BN_CLICKED), 0);
+            TEST_CHECK(v2_cfg.openai_prompt.mode == before_save.mode &&
+                           Sp3aBigText(v2, sh::kIdPromptEdit) == L"프리셋 본문 {target}" &&
+                           ::IsDlgButtonChecked(v2, sh::kIdPromptCustom) == BST_CHECKED &&
+                           Sp3aText(v2, sh::kIdPromptPresetProvenance) ==
+                               v2_token(StringId::SystemPromptPresetLoadedFrom, L"{n}", L"1"),
+                       "S7: Load copies the slot text as a Custom draft requiring Apply");
+            // Apply the loaded draft, then rewrite slot 1 from ANOTHER scope:
+            // the already-applied scope text must never move (copy-in).
+            ::SendMessageW(v2, WM_COMMAND, MAKEWPARAM(sh::kIdPromptApply, BN_CLICKED), 0);
+            TEST_CHECK(v2_cfg.openai_prompt.text == "프리셋 본문 {target}",
+                       "S7: Apply is what persists a loaded preset draft");
+            ::SendMessageW(::GetDlgItem(v2, sh::kIdPromptScope), CB_SETCURSEL, 2, 0);
+            ::SendMessageW(v2, WM_COMMAND, MAKEWPARAM(sh::kIdPromptScope, CBN_SELCHANGE),
+                           reinterpret_cast<LPARAM>(
+                               ::GetDlgItem(v2, sh::kIdPromptScope)));
+            ::SendMessageW(v2, WM_COMMAND, MAKEWPARAM(sh::kIdPromptCustom, BN_CLICKED), 0);
+            ::SendMessageW(::GetDlgItem(v2, sh::kIdPromptEdit), WM_SETTEXT, 0,
+                           reinterpret_cast<LPARAM>(L"두 번째 내용"));
+            ::SendMessageW(v2, WM_COMMAND,
+                           MAKEWPARAM(sh::kIdPromptPresetSave1, BN_CLICKED), 0);
+            TEST_CHECK(v2_cfg.system_prompt_presets[0].text == "두 번째 내용" &&
+                           v2_cfg.openai_prompt.text == "프리셋 본문 {target}",
+                       "S7: a later bank edit never mutates a scope that loaded earlier");
+            // Overwrite declined leaves the slot alone.
+            v2_confirm = false;
+            ::SendMessageW(::GetDlgItem(v2, sh::kIdPromptEdit), WM_SETTEXT, 0,
+                           reinterpret_cast<LPARAM>(L"거부된 덮어쓰기"));
+            ::SendMessageW(v2, WM_COMMAND,
+                           MAKEWPARAM(sh::kIdPromptPresetSave1, BN_CLICKED), 0);
+            TEST_CHECK(v2_cfg.system_prompt_presets[0].text == "두 번째 내용",
+                       "S7: a declined overwrite confirm leaves the slot untouched");
+            v2_confirm = true;
+            // Save failure rolls the bank back honestly.
+            v2_save_ok = false;
+            ::SendMessageW(v2, WM_COMMAND,
+                           MAKEWPARAM(sh::kIdPromptPresetSave2, BN_CLICKED), 0);
+            TEST_CHECK(v2_cfg.system_prompt_presets[1].text.empty() &&
+                           Sp3aText(v2, sh::kIdPromptStatus) ==
+                               v2_token(StringId::SystemPromptPresetSaveFailed, L"{n}", L"2"),
+                       "S7: a failed preset save rolls the slot back and says so");
+            TEST_CHECK(v2_cfg.system_prompt_presets_set,
+                       "S7 R1-16: rollback preserves an already-touched bank");
+            TEST_CHECK(v2_cfg.ToJsonString().find("system_prompt_presets") !=
+                           std::string::npos &&
+                       !v2_cfg.system_prompt_presets[1].occupied,
+                       "S7 R1-16: touched-bank rollback does not erase the bank key");
+            v2_save_ok = true;
+            // Clear empties the slot and disables Load again.
+            ::SendMessageW(v2, WM_COMMAND,
+                           MAKEWPARAM(sh::kIdPromptPresetClear1, BN_CLICKED), 0);
+            TEST_CHECK(v2_cfg.system_prompt_presets[0].text.empty() &&
+                           v2_cfg.system_prompt_presets[0].name.empty() &&
+                           !::IsWindowEnabled(::GetDlgItem(v2, sh::kIdPromptPresetLoad1)) &&
+                           Sp3aText(v2, sh::kIdPromptStatus) ==
+                               v2_token(StringId::SystemPromptPresetCleared, L"{n}", L"1"),
+                       "S7: Clear empties the slot and disables empty Load");
+            // U6: an explicit Custom+"" commits as Empty with the fold notice.
+            ::SendMessageW(::GetDlgItem(v2, sh::kIdPromptEdit), WM_SETTEXT, 0,
+                           reinterpret_cast<LPARAM>(L""));
+            ::SendMessageW(v2, WM_COMMAND, MAKEWPARAM(sh::kIdPromptApply, BN_CLICKED), 0);
+            TEST_CHECK(v2_cfg.local_prompt.mode == SystemPromptMode::Empty &&
+                           Sp3aText(v2, sh::kIdPromptStatus) ==
+                               I18n::Get(StringId::SystemPromptFoldedEmpty),
+                       "S4/U6: folding Custom+\"\" to Empty is announced on apply");
+            TEST_CHECK(Sp3aText(v2, sh::kIdPromptDraftMarker).empty(),
+                       "S4: the unsaved-draft marker clears after a successful apply");
+        }
+        sh::CloseSystemPromptEditorForTest();
+
+        // 261205_0002 fix round 1 (R1-02): malformed CONTAINER repair through
+        // the existing dialog buttons. No new UI: Save-current or Clear on an
+        // explicit slot must unlock the real SaveToFile gate and retain the
+        // other valid slots. A failed persist rolls back and stays blocked.
+        {
+            const std::string malformed =
+                "{\"system_prompt_presets\":[{\"name\":\"1\",\"text\":\"a\"},"
+                "{\"name\":\"2\",\"text\":\"b\"},{\"name\":\"3\",\"text\":\"c\"},"
+                "{\"name\":\"4\",\"text\":\"d\"}]}";
+            AppConfig malformed_cfg;
+            TEST_CHECK(malformed_cfg.FromJsonString(malformed) &&
+                           malformed_cfg.HasInvalidSystemPromptPresets(),
+                       "S7 R1-02: the editor fixture has a malformed preset container");
+            const auto malformed_file = std::filesystem::current_path() /
+                "build_sp1_config_docs" /
+                ("preset-container-ui-" + std::to_string(::GetCurrentProcessId()) + ".json");
+            std::filesystem::create_directories(malformed_file.parent_path());
+            {
+                std::ofstream out(malformed_file, std::ios::binary | std::ios::trunc);
+                out << malformed;
+            }
+            TEST_CHECK(!malformed_cfg.SaveToFile(malformed_file),
+                       "S7 R1-02: the malformed container initially refuses SaveToFile");
+            std::ifstream before_in(malformed_file, std::ios::binary);
+            const std::string before_bytes((std::istreambuf_iterator<char>(before_in)),
+                                           std::istreambuf_iterator<char>());
+            TEST_CHECK(before_bytes == malformed,
+                       "S7 R1-02: the refused save preserves the malformed source bytes");
+            before_in.close();
+            v2_saves = 0;
+            v2_confirm = true;
+            v2_actions.save_config = [&](AppConfig& cfg) {
+                ++v2_saves;
+                return v2_save_ok && cfg.SaveToFile(malformed_file);
+            };
+            HWND repair = sh::CreateSystemPromptEditorForTest(
+                malformed_cfg, v2_actions, sh::SystemPromptScope::kLocal);
+            TEST_CHECK(repair != nullptr && Sp3aText(repair, sh::kIdPromptStatus) ==
+                           I18n::Get(StringId::SystemPromptInvalidHint),
+                       "S7 R1-02: the malformed container is visible on the real hidden editor");
+            if (repair) {
+                TEST_CHECK(Sp3aChildrenFit(repair) &&
+                               Sp3aSavePng(repair, L"docs/261205_0002_session_v01012-completion/"
+                                                   L"sp-r1-02-malformed-container-ko.png"),
+                           "S7 R1-02: the malformed preset bank rendered offscreen within the dialog");
+                const WORD clear_ids[] = {
+                    sh::kIdPromptPresetClear1, sh::kIdPromptPresetClear2,
+                    sh::kIdPromptPresetClear3};
+                const WORD save_ids[] = {
+                    sh::kIdPromptPresetSave1, sh::kIdPromptPresetSave2,
+                    sh::kIdPromptPresetSave3};
+                bool actions_visible = true;
+                bool actions_named = true;
+                for (int slot = 0; slot < static_cast<int>(kSystemPromptPresetSlots); ++slot) {
+                    actions_visible = actions_visible &&
+                        (::GetWindowLongW(::GetDlgItem(repair, clear_ids[slot]),
+                                          GWL_STYLE) & WS_VISIBLE) != 0 &&
+                        ::IsWindowEnabled(::GetDlgItem(repair, clear_ids[slot])) &&
+                        (::GetWindowLongW(::GetDlgItem(repair, save_ids[slot]),
+                                          GWL_STYLE) & WS_VISIBLE) != 0 &&
+                        ::IsWindowEnabled(::GetDlgItem(repair, save_ids[slot]));
+                    actions_named = actions_named &&
+                        Sp3aText(repair, clear_ids[slot]) ==
+                            v2_token(StringId::SystemPromptPresetClear, L"{n}",
+                                     std::to_wstring(slot + 1)) &&
+                        Sp3aText(repair, save_ids[slot]) ==
+                            v2_token(StringId::SystemPromptPresetSave, L"{n}",
+                                     std::to_wstring(slot + 1));
+                }
+                TEST_CHECK(actions_visible,
+                           "S7 R1-02: existing slot Save and Clear actions stay visible and enabled for repair");
+                TEST_CHECK(actions_named && !I18n::Get(StringId::SystemPromptPresetClear).empty(),
+                           "S7 R1-02: the repair actions are explicitly named Clear {n} and Save {n}");
+                ::SendMessageW(repair, WM_COMMAND,
+                               MAKEWPARAM(sh::kIdPromptCustom, BN_CLICKED), 0);
+                ::SendMessageW(::GetDlgItem(repair, sh::kIdPromptEdit), WM_SETTEXT, 0,
+                               reinterpret_cast<LPARAM>(L"b2"));
+                v2_save_ok = false;
+                ::SendMessageW(repair, WM_COMMAND,
+                               MAKEWPARAM(sh::kIdPromptPresetSave2, BN_CLICKED), 0);
+                // 261205_0002 fix round 2 (R2-03): the pin is extended — a
+                // failed write must roll the slot back AND keep the
+                // malformed-container gate closed (SaveToFile refuses and the
+                // source bytes stay byte-identical).
+                const bool gate_stays_closed =
+                    malformed_cfg.system_prompt_presets_invalid &&
+                    malformed_cfg.HasInvalidSystemPromptPresets() &&
+                    !malformed_cfg.SaveToFile(malformed_file);
+                std::ifstream fail_in(malformed_file, std::ios::binary);
+                const std::string fail_bytes((std::istreambuf_iterator<char>(fail_in)),
+                                             std::istreambuf_iterator<char>());
+                fail_in.close();
+                TEST_CHECK(v2_saves == 1 &&
+                               malformed_cfg.system_prompt_presets[1].text == "b" &&
+                               gate_stays_closed &&
+                               fail_bytes == malformed &&
+                               Sp3aText(repair, sh::kIdPromptStatus) ==
+                                   v2_token(StringId::SystemPromptPresetSaveFailed,
+                                            L"{n}", L"2"),
+                           "S7 R1-02/R2-03: a failed save rolls the slot back AND keeps the "
+                           "container gate and source bytes closed");
+                v2_save_ok = true;
+                ::SendMessageW(repair, WM_COMMAND,
+                               MAKEWPARAM(sh::kIdPromptPresetSave2, BN_CLICKED), 0);
+                TEST_CHECK(v2_saves == 2 && !malformed_cfg.HasInvalidSystemPromptPresets() &&
+                               malformed_cfg.system_prompt_presets[0].text == "a" &&
+                               malformed_cfg.system_prompt_presets[1].text == "b2" &&
+                               malformed_cfg.system_prompt_presets[2].text == "c" &&
+                               Sp3aText(repair, sh::kIdPromptStatus) ==
+                                   v2_token(StringId::SystemPromptPresetSaved, L"{n}", L"2"),
+                           "S7 R1-02: the real dialog Save-current repairs the container, preserves valid slots, and saves");
+                std::ifstream after_in(malformed_file, std::ios::binary);
+                const std::string after_bytes((std::istreambuf_iterator<char>(after_in)),
+                                              std::istreambuf_iterator<char>());
+                TEST_CHECK(after_bytes == malformed_cfg.ToJsonString() &&
+                               after_bytes.find("\"name\": \"1\", \"text\": \"a\"") !=
+                                   std::string::npos &&
+                               after_bytes.find("\"name\": \"3\", \"text\": \"c\"") !=
+                                   std::string::npos &&
+                               after_bytes.find("\"name\": \"4\"") == std::string::npos,
+                           "S7 R1-02: the repaired file contains the three retained slots, not the lost fourth entry");
+                after_in.close();
+
+                malformed_cfg.FromJsonString(malformed);
+                ::SendMessageW(repair, WM_COMMAND,
+                               MAKEWPARAM(sh::kIdPromptPresetClear1, BN_CLICKED), 0);
+                TEST_CHECK(v2_saves == 3 && !malformed_cfg.HasInvalidSystemPromptPresets() &&
+                               !malformed_cfg.system_prompt_presets[0].occupied &&
+                               malformed_cfg.system_prompt_presets[1].text == "b" &&
+                               malformed_cfg.system_prompt_presets[2].text == "c" &&
+                               Sp3aText(repair, sh::kIdPromptStatus) ==
+                                   v2_token(StringId::SystemPromptPresetCleared, L"{n}", L"1"),
+                           "S7 R1-02: the real dialog Clear repairs the container without deleting other valid slots");
+                TEST_CHECK(Sp3aSavePng(repair, L"docs/261205_0002_session_v01012-completion/"
+                                           L"sp-r1-02-repaired-clear-ko.png"),
+                           "S7 R1-02: the repaired Clear result rendered offscreen");
+            }
+            sh::CloseSystemPromptEditorForTest();
+        }
+
+        {
+            AppConfig precedence_cfg;
+            sh::SystemPromptEditorDraft precedence_draft;
+            precedence_draft.scope[0] = sh::SystemPromptStateFromUiText(
+                std::string(4001, 'x'), SystemPromptMode::Custom);
+            precedence_cfg.SetCommonSystemPrompt(precedence_draft.scope[0]);
+            HWND precedence = sh::CreateSystemPromptEditorForTest(
+                precedence_cfg, sh::SystemPromptEditorActions{},
+                sh::SystemPromptScope::kCommon);
+            TEST_CHECK(precedence && Sp3aText(precedence, sh::kIdPromptStatus) ==
+                           I18n::Get(StringId::SystemPromptLoadTruncated),
+                       "S4 R1-09: over-cap-loaded outranks a newly typed too-long draft");
+            precedence_cfg.system_prompt_presets_invalid = true;
+            ::SendMessageW(::GetDlgItem(precedence, sh::kIdPromptEdit), EM_SETLIMITTEXT,
+                           4002, 0);
+            std::wstring bank_invalid_text(4001, L'y');
+            ::SendMessageW(::GetDlgItem(precedence, sh::kIdPromptEdit), WM_SETTEXT, 0,
+                           reinterpret_cast<LPARAM>(bank_invalid_text.c_str()));
+            ::SendMessageW(precedence, WM_COMMAND,
+                           MAKEWPARAM(sh::kIdPromptCustom, BN_CLICKED), 0);
+            TEST_CHECK(Sp3aText(precedence, sh::kIdPromptStatus) ==
+                           I18n::Get(StringId::SystemPromptInvalidHint),
+                       "S4 R1-09: bank-invalid outranks every lower status reason");
+            sh::CloseSystemPromptEditorForTest();
+            AppConfig invalid_cfg;
+            invalid_cfg.FromJsonString(
+                "{\"system_prompt_override\":\"\",\"system_prompt\":\"broken\"}");
+            sh::SystemPromptScopeState invalid_over;
+            invalid_over.mode = SystemPromptMode::Custom;
+            invalid_over.touched = true;
+            invalid_over.text = std::string(4001, 'x');
+            invalid_cfg.SetLocalSystemPrompt(invalid_over);
+            HWND invalid_scope = sh::CreateSystemPromptEditorForTest(
+                invalid_cfg, sh::SystemPromptEditorActions{},
+                sh::SystemPromptScope::kCommon);
+            TEST_CHECK(invalid_scope && Sp3aText(invalid_scope, sh::kIdPromptStatus) ==
+                           I18n::Get(StringId::SystemPromptInvalidHint),
+                       "S4 R1-09: scope-invalid outranks over-cap-loaded");
+            sh::CloseSystemPromptEditorForTest();
+            AppConfig too_long_cfg;
+            HWND too_long = sh::CreateSystemPromptEditorForTest(
+                too_long_cfg, sh::SystemPromptEditorActions{},
+                sh::SystemPromptScope::kCommon);
+            ::SendMessageW(too_long, WM_COMMAND,
+                           MAKEWPARAM(sh::kIdPromptCustom, BN_CLICKED), 0);
+            ::SendMessageW(::GetDlgItem(too_long, sh::kIdPromptEdit), EM_SETLIMITTEXT,
+                           4002, 0);
+            std::wstring too_long_text(4001, L'x');
+            ::SendMessageW(::GetDlgItem(too_long, sh::kIdPromptEdit), WM_SETTEXT, 0,
+                           reinterpret_cast<LPARAM>(too_long_text.c_str()));
+            ::SendMessageW(too_long, WM_COMMAND,
+                           MAKEWPARAM(sh::kIdPromptCustom, BN_CLICKED), 0);
+            TEST_CHECK(Sp3aText(too_long, sh::kIdPromptStatus) ==
+                           I18n::Get(StringId::SystemPromptTooLong),
+                       "S4 R1-09: too-long is the final fallback status reason");
+            sh::CloseSystemPromptEditorForTest();
+        }
+
+        {
+            AppConfig first_save_cfg;
+            int first_saves = 0;
+            sh::SystemPromptEditorActions first_actions;
+            first_actions.save_config = [&](AppConfig&) { ++first_saves; return false; };
+            HWND first_save = sh::CreateSystemPromptEditorForTest(
+                first_save_cfg, first_actions, sh::SystemPromptScope::kCommon);
+            if (first_save) {
+                TEST_CHECK(!first_save_cfg.system_prompt_presets_set,
+                           "S7 R1-16: the rollback fixture starts with an absent untouched bank");
+                const std::string first_save_baseline = first_save_cfg.ToJsonString();
+                ::SendMessageW(first_save, WM_COMMAND,
+                               MAKEWPARAM(sh::kIdPromptCustom, BN_CLICKED), 0);
+                ::SendMessageW(::GetDlgItem(first_save, sh::kIdPromptEdit), WM_SETTEXT, 0,
+                               reinterpret_cast<LPARAM>(L"first save"));
+                ::SendMessageW(first_save, WM_COMMAND,
+                               MAKEWPARAM(sh::kIdPromptPresetSave1, BN_CLICKED), 0);
+                TEST_CHECK(first_saves == 1 &&
+                               !first_save_cfg.system_prompt_presets_set &&
+                               first_save_cfg.ToJsonString().find("system_prompt_presets") ==
+                                   std::string::npos &&
+                               !first_save_cfg.system_prompt_presets[0].occupied,
+                           "S7 R1-16: failed first save restores originally-absent untouched bank");
+                // 261205_0002 fix round 2 (R2-01): absent byte identity — the
+                // rolled-back document is byte-identical to the pre-attempt
+                // baseline, and the next unrelated save emits no preset key.
+                TEST_CHECK(first_save_cfg.ToJsonString() == first_save_baseline,
+                           "S7 R2-01: the rolled-back hub document is byte-identical to baseline");
+                SystemPromptScopeState unrelated_scope;
+                unrelated_scope.mode = SystemPromptMode::Custom;
+                unrelated_scope.text = "unrelated {source}";
+                unrelated_scope.touched = true;
+                first_save_cfg.SetCommonSystemPrompt(unrelated_scope);
+                const auto unrelated_file = std::filesystem::current_path() /
+                    "build_sp1_config_docs" /
+                    ("preset-hub-unrelated-" + std::to_string(::GetCurrentProcessId()) + ".json");
+                std::filesystem::create_directories(unrelated_file.parent_path());
+                TEST_CHECK(first_save_cfg.SaveToFile(unrelated_file),
+                           "S7 R2-01: the next unrelated save succeeds");
+                std::ifstream unrelated_in(unrelated_file, std::ios::binary);
+                const std::string unrelated_bytes((std::istreambuf_iterator<char>(unrelated_in)),
+                                                  std::istreambuf_iterator<char>());
+                unrelated_in.close();
+                TEST_CHECK(unrelated_bytes.find("system_prompt_presets") == std::string::npos,
+                           "S7 R2-01: the unrelated save emits no preset key on the hub surface");
+            }
+            sh::CloseSystemPromptEditorForTest();
+        }
+        {
+            AppConfig entry_bad;
+            const std::string entry_json =
+                "{\"system_prompt_presets\":[{\"name\":\"a\"},"
+                "{\"name\":\"2\",\"text\":\"b\"},{\"name\":\"3\",\"text\":\"c\"}]}";
+            TEST_CHECK(entry_bad.FromJsonString(entry_json) &&
+                           !entry_bad.system_prompt_presets_invalid &&
+                           entry_bad.system_prompt_presets[0].invalid,
+                       "S7 R3-01: the hub entry-damage fixture starts container-clean");
+            int entry_saves = 0;
+            sh::SystemPromptEditorActions entry_actions;
+            entry_actions.confirm_overwrite = [](int) { return true; };
+            entry_actions.save_config = [&](AppConfig&) { ++entry_saves; return false; };
+            HWND entry_dlg = sh::CreateSystemPromptEditorForTest(
+                entry_bad, entry_actions, sh::SystemPromptScope::kCommon);
+            TEST_CHECK(entry_dlg != nullptr,
+                       "S7 R3-01: the hub opens on the entry-damage fixture");
+            if (entry_dlg != nullptr) {
+                ::SendMessageW(entry_dlg, WM_COMMAND,
+                               MAKEWPARAM(sh::kIdPromptPresetSave2, BN_CLICKED), 0);
+                TEST_CHECK(entry_saves == 1 &&
+                               !entry_bad.system_prompt_presets_invalid &&
+                               entry_bad.system_prompt_presets[0].invalid &&
+                               entry_bad.system_prompt_presets[1].text == "b" &&
+                               entry_bad.HasInvalidSystemPromptPresets() &&
+                               Sp3aText(entry_dlg, sh::kIdPromptStatus) ==
+                                   v2_token(StringId::SystemPromptPresetSaveFailed,
+                                            L"{n}", L"2"),
+                           "S7 R3-01: failed hub Save restores bytes without inventing container damage");
+                ::SendMessageW(entry_dlg, WM_COMMAND,
+                               MAKEWPARAM(sh::kIdPromptPresetClear2, BN_CLICKED), 0);
+                TEST_CHECK(entry_saves == 2 &&
+                               !entry_bad.system_prompt_presets_invalid &&
+                               entry_bad.system_prompt_presets[1].occupied &&
+                               entry_bad.system_prompt_presets[1].text == "b" &&
+                               entry_bad.HasInvalidSystemPromptPresets(),
+                           "S7 R3-01: failed hub Clear restores the exact container-clean snapshot");
+            }
+            sh::CloseSystemPromptEditorForTest();
+        }
+        // G3: the Advanced-tab status line is populated from the saved state.
+        {
+            HubActions v2_hub_actions;
+            v2_hub_actions.save_config = [](AppConfig&) { return true; };
+            SetHubActions(v2_hub_actions);
+            HWND v2_hub = CreateSettingsHubForTest(v2_cfg);
+            TEST_CHECK(v2_hub != nullptr, "S4/G3: the hub is created hidden");
+            if (v2_hub) {
+                TEST_CHECK(Sp3aBigText(v2_hub, sh::settings_hub::kIdSystemPromptStatus) ==
+                               sh::SystemPromptSavedStatusLine(v2_cfg) &&
+                           !Sp3aBigText(v2_hub, sh::settings_hub::kIdSystemPromptStatus)
+                               .empty(),
+                           "S4/G3: the Advanced status line carries the saved summary");
+                const std::wstring before_apply =
+                    Sp3aBigText(v2_hub, sh::settings_hub::kIdSystemPromptStatus);
+                sh::OpenSystemPromptEditorForTest(v2_hub);
+                HWND editor = sh::CreateSystemPromptEditorForTest(
+                    v2_cfg, sh::SystemPromptEditorActions{},
+                    sh::SystemPromptScope::kCommon);
+                if (editor) {
+                    ::SendMessageW(::GetDlgItem(editor, sh::kIdPromptScope), CB_SETCURSEL, 1, 0);
+                    ::SendMessageW(editor, WM_COMMAND,
+                        MAKEWPARAM(sh::kIdPromptScope, CBN_SELCHANGE),
+                        reinterpret_cast<LPARAM>(::GetDlgItem(editor, sh::kIdPromptScope)));
+                    ::SendMessageW(editor, WM_COMMAND,
+                                   MAKEWPARAM(sh::kIdPromptCustom, BN_CLICKED), 0);
+                    ::SendMessageW(::GetDlgItem(editor, sh::kIdPromptEdit), WM_SETTEXT, 0,
+                                   reinterpret_cast<LPARAM>(L"hub refresh status"));
+                    ::SendMessageW(::GetDlgItem(editor, sh::kIdPromptScope), CB_SETCURSEL, 2, 0);
+                    ::SendMessageW(editor, WM_COMMAND,
+                        MAKEWPARAM(sh::kIdPromptScope, CBN_SELCHANGE),
+                        reinterpret_cast<LPARAM>(::GetDlgItem(editor, sh::kIdPromptScope)));
+                    ::SendMessageW(editor, WM_COMMAND,
+                                   MAKEWPARAM(sh::kIdPromptCustom, BN_CLICKED), 0);
+                    ::SendMessageW(::GetDlgItem(editor, sh::kIdPromptEdit), WM_SETTEXT, 0,
+                                   reinterpret_cast<LPARAM>(L"hub local status"));
+                    ::SendMessageW(editor, WM_COMMAND,
+                                   MAKEWPARAM(sh::kIdPromptApply, BN_CLICKED), 0);
+                    const std::wstring after_apply =
+                        Sp3aBigText(v2_hub, sh::settings_hub::kIdSystemPromptStatus);
+                    TEST_CHECK(v2_cfg.openai_prompt.text == "hub refresh status" &&
+                                   v2_cfg.local_prompt.text == "hub local status" &&
+                                   after_apply ==
+                                       sh::SystemPromptSavedStatusLine(v2_cfg) &&
+                                   after_apply != before_apply,
+                               "S4 R1-06: successful prompt Apply refreshes the hub Advanced status line");
+                }
+                sh::CloseSystemPromptEditorForTest();
+                ::DestroyWindow(v2_hub);
+            }
+            SetHubActions(saved_actions);
+        }
     }
     I18n::SetLocale(UiLocale::English);
 

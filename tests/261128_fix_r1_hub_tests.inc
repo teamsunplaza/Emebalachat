@@ -187,20 +187,32 @@ void TestFixR1Hub() {
         // SP-3a block (no landed id renumbered).
         volatile int host_unsupported = static_cast<int>(
             emebalachat::StringId::SystemPromptHostUnsupported);
+        volatile int support_link = static_cast<int>(
+            emebalachat::StringId::SupportEmebalaLink);
+        volatile int v2_first = static_cast<int>(
+            emebalachat::StringId::SystemPromptBuiltinPanelLabel);
+        volatile int v2_last = static_cast<int>(
+            emebalachat::StringId::SystemPromptPresetDefaultName);
+        // 261205_0002 S6: the model-identity unavailable label closes the tail.
+        volatile int s6_unavailable = static_cast<int>(
+            emebalachat::StringId::LocalModelUnavailable);
         TEST_CHECK(sync_failed + 1 == hdr && hdr + 1 == fix_first &&
                        fix_last + 1 == save_id && save_id + 1 == s_scope &&
                        s_scope + 1 == s_empty && s_empty + 1 == s_manage &&
                        s_manage + 1 == upg_body && upg_body + 1 == upg_note &&
                        upg_note + 1 == prompt_first && prompt_last + 1 == host_unsupported &&
-                       host_unsupported + 1 == enum_count,
+                       host_unsupported + 1 == support_link &&
+                       support_link + 1 == v2_first && v2_last + 1 == s6_unavailable &&
+                       s6_unavailable + 1 == enum_count,
                    "fix-r1 hub: the header id follows SettingsSamplingSyncFailed and "
                    "the 4 fix-r1-remaining ids follow the header (every landed "
                    "id keeps its value); the 261128_0001 final-completion "
                    "save-failure id and the 3 261129_0200 S5/S7 ids follow, the "
                    "261203_0001 legacy-upgrade pair and the 261204 SP1-09 "
-                   "host-unsupported id close the tail");
-        TEST_CHECK(enum_count == 304,
-                   "fix-r1 hub: StringId::EnumCount is 304 (275 + the 3 261129_0200 Proposal B unit-4 S5/S7 ids + the 2 261203_0001 MT3 upgrade-consent ids + the 1 261204 SP1-09 host-unsupported id)");
+                   "host-unsupported id, the support id, the 27 prompt-editor-v2 "
+                   "ids and the 1 261205_0002 S6 model-identity id close the tail");
+        TEST_CHECK(enum_count == 333,
+                   "fix-r1 hub: StringId::EnumCount is 333 (275 + the 3 261129_0200 Proposal B unit-4 S5/S7 ids + the 2 261203_0001 MT3 upgrade-consent ids + the 1 261204 SP1-09 host-unsupported id + the 1 261205_0002 heart-links id + the 27 261205_0002 prompt-editor-v2 ids and the 1 261205_0002 S6 model-identity id)");
     }
 
     // ---- 3. Behavioral R1-01/R1-02: hidden hub + real prefilter ----------
@@ -577,7 +589,8 @@ void TestFixR1Hub() {
             // carries the declared-reset confirm MessageBox on a DIFFERENT
             // arm, so the non-modal contract is pinned on the apply/sync
             // segment (ApplyAndClose through its completion DIAG) plus a
-            // whole-file cap of exactly that one declared confirm.
+            // whole-file cap of exactly two confirms: that declared reset and the
+            // 261205_0002 S7 preset overwrite/clear confirm.
             const std::size_t seg_start =
                 sync_at == std::string::npos
                     ? std::string::npos
@@ -593,9 +606,9 @@ void TestFixR1Hub() {
                     : std::string();
             TEST_CHECK(sync_at != std::string::npos && !apply_seg.empty() &&
                            apply_seg.find("::MessageBoxW(") == std::string::npos &&
-                           CountOccurrences(hub_cpp, "::MessageBoxW(") == 1,
+                           CountOccurrences(hub_cpp, "::MessageBoxW(") == 2,
                        "fix-r1 hub: the sync failure path is NON-MODAL (status row only; "
-                       "the hub's one MessageBox is the R1-22 N2 declared-reset confirm)");
+                       "the hub's only MessageBoxW calls are the R1-22 N2 declared-reset confirm and the S7 preset overwrite/clear confirm)");
             // R1-14: the header carries the SHORT section title.
             TEST_CHECK(hub_cpp.find("kIdHotkeyHeader, STATIC_CLS,\n"
                                     "               I18n::Get(StringId::"

@@ -3,6 +3,7 @@
 #include "asset_loader.hpp"
 #include "dpi.hpp"
 #include "dwrite_helpers.hpp"  // REF-3.7: shared IsPointInRect / CloneFormatWithLocale
+#include "support_link.hpp"    // fix round 1 R1-20: the ONE shared heart-support URL
 #include "ui/theme.hpp"
 #include "../bidi_utils.hpp"  // DirectionForLocale / TextDirection
 #include "../i18n.hpp"
@@ -283,7 +284,10 @@ bool AboutWindow::Create(HINSTANCE hInstance) {
                DWRITE_TEXT_ALIGNMENT_LEADING, true, &uz_value_format_);   // dialog values
     makeFormat(DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_STYLE_NORMAL, 13.0f,
                DWRITE_TEXT_ALIGNMENT_TRAILING, false, &uz_pct_format_);   // progress percent
-    makeFormat(DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, 10.0f,
+    // 261205_0002 (designer heart-links): the footer copyright dropped
+    // 10 pt -> 9 pt — the new heart pill claims part of the row, and the
+    // fine-print copyright yields first (its content is unchanged).
+    makeFormat(DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, 9.0f,
                DWRITE_TEXT_ALIGNMENT_LEADING, true, &copyright_format_);  // footer copyright
 
     // Footer reset pill: a WRAPPING variant of the link-pill typography — a
@@ -332,6 +336,26 @@ bool AboutWindow::Create(HINSTANCE hInstance) {
 
     ApplyLocaleFormatting();
 
+    // 261205_0002 (designer heart-links): the heart pill's hover tooltip — a
+    // real TOOLTIPS_CLASS control with one TTF_TRACK tool whose text is the
+    // localized support-link caption (no 'donation' wording). The tool rect
+    // is the whole client area; the hit decision stays the About window's own
+    // support_rect_ test, and the position follows the cursor.
+    support_tooltip_ =
+        ::CreateWindowExW(0, TOOLTIPS_CLASSW, nullptr,
+                          WS_POPUP | TTS_NOPREFIX | TTS_ALWAYSTIP,
+                          CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT,
+                          CW_USEDEFAULT, hwnd_, nullptr, hInstance_, nullptr);
+    if (support_tooltip_ != nullptr) {
+        support_tool_.cbSize = sizeof(TOOLINFOW);
+        support_tool_.uFlags = TTF_TRACK;
+        support_tool_.hwnd = hwnd_;
+        support_tool_.lpszText = support_tooltip_text_;
+        ::SendMessageW(support_tooltip_, TTM_SETMAXTIPWIDTH, 0, 260);
+        ::SendMessageW(support_tooltip_, TTM_ADDTOOLW, 0,
+                       reinterpret_cast<LPARAM>(&support_tool_));
+    }
+
     return true;
 }
 
@@ -363,6 +387,10 @@ void AboutWindow::Destroy() {
         ::SetWindowLongPtrW(hwnd_, GWLP_USERDATA, 0);
         ::DestroyWindow(hwnd_);
         hwnd_ = nullptr;
+        // 261205_0002: the heart tooltip is a CHILD of hwnd_ — the destroy
+        // above takes it with the parent, so the cached handle must not be
+        // touched afterwards.
+        support_tooltip_ = nullptr;
     }
 
     visible_ = false;
@@ -640,6 +668,53 @@ void AboutWindow::OpenLink(int index) {
     }
 }
 
+// 261205_0002 (designer heart-links): the footer heart pill's destination —
+// universal factual data, never translated. The word 'donation' appears
+// nowhere in the UI copy for this surface (CEO request). Fix round 1 R1-20:
+// the URL is the SHARED ui::kSupportLinkUrl (support_link.hpp) — the settings
+// hub's heart button consumes the same constant, so a future URL change
+// cannot drift between the two surfaces.
+
+void AboutWindow::OpenSupportLink() {
+    HINSTANCE hRes = ::ShellExecuteW(hwnd_, L"open", ui::kSupportLinkUrl, nullptr, nullptr, SW_SHOWNORMAL);
+    if (reinterpret_cast<INT_PTR>(hRes) <= 32) {
+        DIAG_F("ABOUT/OpenSupport/001: ShellExecuteW failed (INT_PTR %lld) for %ls\n",
+               static_cast<long long>(reinterpret_cast<INT_PTR>(hRes)), ui::kSupportLinkUrl);
+    }
+}
+
+void AboutWindow::ShowSupportTooltip(const POINT& client_pt) {
+    if (support_tooltip_ == nullptr) return;
+    // Copy into a member buffer: the tooltip control keeps the lpszText
+    // POINTER (TTM_SETTOOLINFOW does not copy the string), so a local or a
+    // reallocating member std::wstring would dangle while the bubble shows.
+    const std::wstring text = I18n::Get(StringId::SupportEmebalaLink);
+    ::wcsncpy_s(support_tooltip_text_, text.c_str(), _TRUNCATE);
+    support_tool_.lpszText = support_tooltip_text_;
+    ::SendMessageW(support_tooltip_, TTM_SETTOOLINFOW, 0,
+                   reinterpret_cast<LPARAM>(&support_tool_));
+    // Fix round 1 R1-07: TTM_TRACKPOSITION takes SCREEN px while the hover
+    // seam hands the anchor in CLIENT px — convert through the window's
+    // screen origin first. The conversion + hover-offset math is the pure
+    // SupportTooltipScreenPoint seam (unit-tested); only the origin lookup
+    // is Win32.
+    POINT origin = {0, 0};
+    ::ClientToScreen(hwnd_, &origin);
+    const POINT track_pt = SupportTooltipScreenPoint(client_pt, origin);
+    ::SendMessageW(support_tooltip_, TTM_TRACKPOSITION, 0,
+                   static_cast<LPARAM>(MAKELPARAM(
+                       static_cast<WORD>(track_pt.x),
+                       static_cast<WORD>(track_pt.y))));
+    ::SendMessageW(support_tooltip_, TTM_TRACKACTIVATE, TRUE,
+                   reinterpret_cast<LPARAM>(&support_tool_));
+}
+
+void AboutWindow::HideSupportTooltip() {
+    if (support_tooltip_ == nullptr) return;
+    ::SendMessageW(support_tooltip_, TTM_TRACKACTIVATE, FALSE,
+                   reinterpret_cast<LPARAM>(&support_tool_));
+}
+
 std::wstring AboutWindow::ReplaceToken(std::wstring text, std::wstring_view token,
                                        std::wstring_view value) {
     if (token.empty()) return text;
@@ -689,6 +764,29 @@ bool AboutWindow::ConsentConfirmIsDownload(int dlg_focus) {
     return dlg_focus != 0;
 }
 
+// 261205_0002 (designer heart-links): the footer reset pill's REQ-020 +
+// REQ-052 confirm flow, shared by the click handler and the Tab-focus
+// keyboard activation (Enter/Space on the focused reset pill).
+void AboutWindow::ActivateReset() {
+    std::wstring confirm_body = I18n::Get(StringId::AboutResetButton);
+    confirm_body += L'?';
+    confirm_pending_ = true;
+    const int confirm = ::MessageBoxW(
+        hwnd_, confirm_body.c_str(), I18n::Get(StringId::AppName).c_str(),
+        MB_YESNO | MB_ICONWARNING | MB_SETFOREGROUND);
+    confirm_pending_ = false;
+    if (confirm != IDYES) {
+        return; // declined: state untouched, no "done" feedback
+    }
+    if (reset_callback_) {
+        reset_callback_();
+    }
+    reset_feedback_until_ = ::GetTickCount64() + kResetFeedbackMs;
+    ::SetTimer(hwnd_, kResetFeedbackTimerId, kResetFeedbackMs, nullptr);
+    Render();
+    UpdateLayered();
+}
+
 float AboutWindow::MeasureTextWidth(IDWriteTextFormat* format, const std::wstring& text) {
     if (!format || !dwrite_factory_ || text.empty()) return 0.0f;
     IDWriteTextLayout* layout = nullptr;
@@ -701,6 +799,57 @@ float AboutWindow::MeasureTextWidth(IDWriteTextFormat* format, const std::wstrin
     const HRESULT hr = layout->GetMetrics(&m);
     layout->Release();
     return SUCCEEDED(hr) ? m.width : 0.0f;
+}
+
+// 261205_0002 (designer heart-links): headless render seam for the visual
+// gates. The window is created at (-1000,-1000) and never shown; Render()
+// commits the card into the offscreen DIB, which this writes out as a
+// BMP-with-.png-name artifact (the SP-3a precedent) and exposes the footer
+// rects the pass computed (the collision-gate inputs).
+bool AboutWindow::RenderOffscreenForTest(const wchar_t* path, UINT dpi,
+                                         FooterRectsForTest* rects) {
+    if (!dc_render_target_ || path == nullptr) return false;
+    if (dpi != 0 && dpi != dpi_) {
+        dpi_ = dpi;
+        ReallocateBuffer(PhysW(), PhysH());
+        LoadLogoBitmap();
+    }
+    hovered_ctl_ = -1;
+    Render();
+
+    if (rects != nullptr) {
+        rects->support = support_rect_;
+        rects->update_check = update_check_rect_;
+        rects->reset = reset_rect_;
+        rects->copyright = copyright_rect_;
+    }
+
+    const void* bits = renderer_.bits_for_test();
+    if (bits == nullptr) return false;
+    const int wpx = PhysW();
+    const int hpx = PhysH();
+    BITMAPFILEHEADER fh{};
+    BITMAPINFOHEADER bi{};
+    fh.bfType = 0x4D42;
+    fh.bfOffBits = sizeof(fh) + sizeof(BITMAPINFOHEADER);
+    fh.bfSize = fh.bfOffBits + static_cast<DWORD>(wpx * hpx * 4);
+    bi.biSize = sizeof(bi);
+    bi.biWidth = wpx;
+    bi.biHeight = -hpx; // top-down, matching the DIB
+    bi.biPlanes = 1;
+    bi.biBitCount = 32;
+    bi.biCompression = BI_RGB;
+    HANDLE file = ::CreateFileW(path, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+                                FILE_ATTRIBUTE_NORMAL, nullptr);
+    DWORD written = 0;
+    const bool ok =
+        file != INVALID_HANDLE_VALUE &&
+        ::WriteFile(file, &fh, sizeof(fh), &written, nullptr) &&
+        ::WriteFile(file, &bi, sizeof(bi), &written, nullptr) &&
+        ::WriteFile(file, bits, static_cast<DWORD>(wpx * hpx * 4), &written,
+                    nullptr);
+    if (file != INVALID_HANDLE_VALUE) ::CloseHandle(file);
+    return ok;
 }
 
 // REQ-UC: run the whole zone-state transition on the GUI thread (timers +
@@ -1594,36 +1743,65 @@ void AboutWindow::Render() {
         const float copy_w = measure(copyright_format_, L"\x00A9 2026 Emebalachat Project") + 8.0f;
         const float copy_res = copy_w < 120.0f ? 120.0f : (copy_w > 180.0f ? 180.0f : copy_w);
         const float upd_w = (zone_state_ == UpdateZoneState::Idle)
-                                ? measure(uz_textbtn_format_, check_label) + 28.0f
+                                ? measure(uz_textbtn_format_, check_label) + 20.0f
                                 : 0.0f;
         const float gap = 8.0f;
         const float margin = 24.0f;
+        // 261205_0002 (designer heart-links): the heart/support pill is a
+        // fixed-width chrome icon button (28 DIP tall like the update pill).
+        // It always claims its slot in the row budget so the reset pill
+        // wraps instead of ever colliding with it.
+        const float support_w = 26.0f;
         const float reset_natural = measure(link_format_, reset_text) + 40.0f;
         float reset_w = reset_natural;
-        const float max_reset = w - margin * 2.0f - copy_res - gap - (upd_w > 0.0f ? upd_w + gap : 0.0f);
+        const float max_reset = w - margin * 2.0f - copy_res - gap -
+                                (upd_w > 0.0f ? upd_w + gap : 0.0f) -
+                                (support_w + gap);
         if (reset_w > max_reset) reset_w = max_reset;
-        if (reset_w < 96.0f) reset_w = 96.0f;
+        // The floor is the narrowest pill that still holds the longest
+        // localized word plus padding; below it the label wraps to a third
+        // line and the pill budget grows instead (see reset_h below).
+        if (reset_w < 76.0f) reset_w = 76.0f;
 
         // Positions (LTR; mirrored by swapping edge anchors under RTL). The
         // reset pill BOTTOM stays anchored at base+224 whether it is a
         // one-line (32 DIP) or two-line (46 DIP) pill.
-        float copy_x, upd_x, reset_x;
+        float copy_x, upd_x, reset_x, support_x;
         if (!ui_rtl) {
             copy_x = margin;
             const float end_x = w - margin;
             reset_x = end_x - reset_w;
             upd_x = (upd_w > 0.0f) ? reset_x - gap - upd_w : reset_x;
+            // The heart pill anchors immediately LEFT of the update pill
+            // (Idle); in a flow state the update pill lives in the zone, so
+            // the heart keeps its footer seat immediately left of reset.
+            support_x = (upd_w > 0.0f) ? upd_x - gap - support_w
+                                       : reset_x - gap - support_w;
         } else {
             copy_x = w - margin - copy_res;
             reset_x = margin;
             upd_x = (upd_w > 0.0f) ? reset_x + reset_w + gap : reset_x;
+            support_x = (upd_w > 0.0f) ? upd_x + upd_w + gap
+                                       : reset_x + reset_w + gap;
         }
         // Two-line pill when the localized label cannot fit one line in the
         // clamped width (Arabic reset label). Drawn with the WRAPPING
         // reset_footer_format_ (link_format_ is no-wrap for the intro pills).
-        const bool reset_two_line =
-            reset_natural - 40.0f > reset_w - 16.0f && reset_w < reset_natural - 6.0f;
-        const float reset_h = reset_two_line ? 46.0f : 32.0f;
+        // Pill height follows the ESTIMATED wrap line count (word wrapping
+        // is approximated with the ceil of the single-line width over the
+        // text slot; a slightly over-tall pill is harmless, an overflowing
+        // one is the defect this replaces — the pre-261205 EN card rendered
+        // the reset label spilling past its 46 DIP pill at 110 DIP wide).
+        const float reset_text_w = reset_natural - 40.0f;
+        const float reset_slot = reset_w - 16.0f;
+        int reset_lines = 1;
+        if (reset_slot > 1.0f && reset_text_w > reset_slot) {
+            reset_lines = static_cast<int>(reset_text_w / reset_slot + 0.9999f);
+            if (reset_lines < 2) reset_lines = 2;
+            if (reset_lines > 3) reset_lines = 3;
+        }
+        const float reset_h =
+            reset_lines <= 1 ? 32.0f : (reset_lines == 2 ? 46.0f : 60.0f);
         const float footer_bottom = base + 224.0f;
         reset_rect_ = D2D1::RectF(reset_x, footer_bottom - reset_h,
                                   reset_x + reset_w, footer_bottom);
@@ -1635,6 +1813,82 @@ void AboutWindow::Render() {
             update_check_rect_ = D2D1::RectF(upd_x, reset_rect_.top + (reset_h - 28.0f) / 2.0f,
                                              upd_x + upd_w,
                                              reset_rect_.top + (reset_h + 28.0f) / 2.0f);
+        }
+        support_rect_ = D2D1::RectF(
+            support_x, reset_rect_.top + (reset_h - 28.0f) / 2.0f,
+            support_x + support_w,
+            reset_rect_.top + (reset_h + 28.0f) / 2.0f);
+        copyright_rect_ = D2D1::RectF(
+            copy_x, reset_rect_.top + (reset_h - 28.0f) / 2.0f,
+            copy_x + copy_res,
+            reset_rect_.top + (reset_h + 28.0f) / 2.0f);
+
+        // 261205_0002: the heart/support pill — the same elevated face idiom
+        // as the neighboring pills, with a hand-drawn Bezier heart glyph in
+        // the theme's danger_stroke red (>= 3:1 on the elevated face).
+        {
+            const bool sup_hover = (hover == kHoverSupport);
+            const D2D1_ROUNDED_RECT sup_btn = D2D1::RoundedRect(
+                support_rect_, theme.control_radius, theme.control_radius);
+            scratch_brush_->SetColor(ui::ColorFromHex(
+                sup_hover ? theme.surface_hover : theme.surface_elevated, 0.95f));
+            dc_render_target_->FillRoundedRectangle(sup_btn, scratch_brush_);
+            scratch_brush_->SetColor(sup_hover
+                ? ui::ColorFromHex(theme.border_hover, theme.border_hover_alpha)
+                : ui::ColorFromHex(theme.border_subtle, theme.border_subtle_alpha));
+            dc_render_target_->DrawRoundedRectangle(sup_btn, scratch_brush_, 1.0f);
+            const float sup_cx = (support_rect_.left + support_rect_.right) / 2.0f;
+            const float sup_cy = (support_rect_.top + support_rect_.bottom) / 2.0f;
+            const float hs = 7.0f; // heart half-size (14 DIP glyph)
+            const float hl = sup_cx - hs;
+            const float htp = sup_cy - hs * 0.9f;
+            const float hr = sup_cx + hs;
+            const float hb = sup_cy + hs;
+            scratch_brush_->SetColor(
+                ui::ColorFromHex(theme.danger_stroke, 1.0f));
+            ID2D1PathGeometry* heart_geo = nullptr;
+            ID2D1GeometrySink* sink = nullptr;
+            const bool heart_ready =
+                SUCCEEDED(d2d_factory_->CreatePathGeometry(&heart_geo)) &&
+                heart_geo != nullptr &&
+                SUCCEEDED(heart_geo->Open(&sink)) &&
+                sink != nullptr;
+            if (!heart_ready) {
+                // Fix round 1 R1-18: a geometry whose sink never opened is
+                // dead weight — release heart_geo on this separate
+                // early-exit branch so a failed Open() can never leak it.
+                if (sink != nullptr) { sink->Release(); sink = nullptr; }
+                if (heart_geo != nullptr) {
+                    heart_geo->Release();
+                    heart_geo = nullptr;
+                }
+            } else {
+                sink->BeginFigure(D2D1::Point2F(sup_cx, hb), D2D1_FIGURE_BEGIN_FILLED);
+                D2D1_BEZIER_SEGMENT segs[4] = {
+                    // left lower side (up from the bottom tip)
+                    {D2D1::Point2F(hl + hs * 0.35f, htp + hs * 1.7f),
+                     D2D1::Point2F(hl, htp + hs * 1.5f),
+                     D2D1::Point2F(hl, htp + hs * 0.9f)},
+                    // left lobe into the center dip
+                    {D2D1::Point2F(hl, htp + hs * 0.4f),
+                     D2D1::Point2F(hl + hs * 0.4f, htp),
+                     D2D1::Point2F(sup_cx, htp + hs * 0.5f)},
+                    // right lobe out of the dip
+                    {D2D1::Point2F(hl + hs * 1.6f, htp),
+                     D2D1::Point2F(hr, htp + hs * 0.4f),
+                     D2D1::Point2F(hr, htp + hs * 0.9f)},
+                    // right lower side down to the bottom tip
+                    {D2D1::Point2F(hr, htp + hs * 1.5f),
+                     D2D1::Point2F(hl + hs * 1.65f, htp + hs * 1.7f),
+                     D2D1::Point2F(sup_cx, hb)},
+                };
+                sink->AddBeziers(segs, 4);
+                sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+                sink->Close();
+                sink->Release();
+                dc_render_target_->FillGeometry(heart_geo, scratch_brush_);
+                heart_geo->Release();
+            }
         }
 
         if (upd_w > 0.0f) {
@@ -1699,6 +1953,29 @@ void AboutWindow::Render() {
                                      : ui::ColorFromHex(theme.text_muted, 0.85f));
         dc_render_target_->DrawText(L"\u2715", 1, header_format_, close_btn_rect_,
                                     scratch_brush_);
+    }
+
+    // 261205_0002 (designer heart-links): the Tab-cycle focus ring (1.5 px
+    // accent ring inset inside the focused pill - the same ring idiom as the
+    // consent dialog's dlg_focus_ ring). Hidden under the consent scrim,
+    // which owns its own focus cycle.
+    if (chrome_focus_ >= 0 && zone_state_ != UpdateZoneState::Available) {
+        D2D1_RECT_F target = {};
+        switch (chrome_focus_) {
+            case 0: target = support_rect_; break;
+            case 1: target = update_check_rect_; break;
+            case 2: target = reset_rect_; break;
+            case 3: target = close_btn_rect_; break;
+            default: break;
+        }
+        if (target.right > target.left) {
+            const D2D1_ROUNDED_RECT ring = D2D1::RoundedRect(
+                D2D1::RectF(target.left + 1.5f, target.top + 1.5f,
+                            target.right - 1.5f, target.bottom - 1.5f),
+                theme.control_radius, theme.control_radius);
+            scratch_brush_->SetColor(ui::ColorFromHex(theme.focus_ring, 1.0f));
+            dc_render_target_->DrawRoundedRectangle(ring, scratch_brush_, 1.5f);
+        }
     }
 
     // ------------------------------------------------------------------
@@ -1968,6 +2245,12 @@ LRESULT CALLBACK AboutWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             bool interactive = IsPointInRect(pThis->close_btn_rect_, x, y) ||
                                (FooterResetInteractive(pThis->zone_state_) &&
                                 IsPointInRect(pThis->reset_rect_, x, y));
+            // 261205_0002: the heart pill is interactive chrome exactly like
+            // the reset pill — gated off only under the consent scrim.
+            if (!interactive && FooterResetInteractive(pThis->zone_state_) &&
+                IsPointInRect(pThis->support_rect_, x, y)) {
+                interactive = true;
+            }
             if (!interactive && pThis->zone_state_ != UpdateZoneState::Available) {
                 for (int i = 0; i < 3; ++i) {
                     if (IsPointInRect(pThis->theme_rects_[i], x, y)) {
@@ -2025,6 +2308,10 @@ LRESULT CALLBACK AboutWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                        IsPointInRect(pThis->reset_rect_, x, y)) {
                 // V10F/ABT-U2(1): no hover paint under the consent scrim.
                 hover = kHoverReset;
+            } else if (FooterResetInteractive(pThis->zone_state_) &&
+                       IsPointInRect(pThis->support_rect_, x, y)) {
+                // 261205_0002: the heart pill's hover paint + tooltip.
+                hover = kHoverSupport;
             } else if (pThis->zone_state_ != UpdateZoneState::Available) {
                 for (int i = 0; i < 3; ++i) {
                     if (IsPointInRect(pThis->theme_rects_[i], x, y)) {
@@ -2071,6 +2358,19 @@ LRESULT CALLBACK AboutWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                 pThis->Render();
                 pThis->UpdateLayered();
 
+                // 261205_0002: the heart pill's tooltip tracks the hover
+                // state (client-px cursor position for the track anchor).
+                if (hover == kHoverSupport) {
+                    POINT pt_px = {
+                        emebalachat::ui::ScaleDipsToPixels(
+                            static_cast<int>(x), pThis->dpi_),
+                        emebalachat::ui::ScaleDipsToPixels(
+                            static_cast<int>(y), pThis->dpi_)};
+                    pThis->ShowSupportTooltip(pt_px);
+                } else {
+                    pThis->HideSupportTooltip();
+                }
+
                 TRACKMOUSEEVENT tme = {};
                 tme.cbSize = sizeof(TRACKMOUSEEVENT);
                 tme.dwFlags = TME_LEAVE;
@@ -2086,6 +2386,8 @@ LRESULT CALLBACK AboutWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                 pThis->Render();
                 pThis->UpdateLayered();
             }
+            // 261205_0002: leaving the window always drops the heart tooltip.
+            pThis->HideSupportTooltip();
             return 0;
         }
 
@@ -2095,6 +2397,12 @@ LRESULT CALLBACK AboutWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                 static_cast<int>(static_cast<short>(LOWORD(lParam))), pThis->dpi_) - kShadowPadDip);
             const float y = static_cast<float>(emebalachat::ui::ScalePixelsToDips(
                 static_cast<int>(static_cast<short>(HIWORD(lParam))), pThis->dpi_) - kShadowPadDip);
+            // 261205_0002: a mouse click takes focus back from the Tab cycle.
+            if (pThis->chrome_focus_ != -1) {
+                pThis->chrome_focus_ = -1;
+                pThis->Render();
+                pThis->UpdateLayered();
+            }
 
             if (IsPointInRect(pThis->close_btn_rect_, x, y)) {
                 pThis->Dismiss();
@@ -2127,29 +2435,22 @@ LRESULT CALLBACK AboutWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                     return 0;
                 }
             }
+            // 261205_0002 (designer heart-links): the footer heart pill opens
+            // the support page. Like the reset pill it is gated off under the
+            // consent scrim, and it lives in EVERY zone state (its rect is
+            // always computed in the footer pass).
+            if (FooterResetInteractive(pThis->zone_state_) &&
+                IsPointInRect(pThis->support_rect_, x, y)) {
+                pThis->OpenSupportLink();
+                return 0;
+            }
             // Footer reset pill: same REQ-020 callback + REQ-052 confirm gate
             // as the historical button. V10F/ABT-U2(1): the Available consent
             // scrim is modal, so a click behind it must not open the
             // destructive-reset MessageBox over the dialog.
             if (FooterResetInteractive(pThis->zone_state_) &&
                 IsPointInRect(pThis->reset_rect_, x, y)) {
-                std::wstring confirm_body = I18n::Get(StringId::AboutResetButton);
-                confirm_body += L'?';
-                pThis->confirm_pending_ = true;
-                const int confirm = ::MessageBoxW(
-                    hwnd, confirm_body.c_str(), I18n::Get(StringId::AppName).c_str(),
-                    MB_YESNO | MB_ICONWARNING | MB_SETFOREGROUND);
-                pThis->confirm_pending_ = false;
-                if (confirm != IDYES) {
-                    return 0; // declined: state untouched, no "done" feedback
-                }
-                if (pThis->reset_callback_) {
-                    pThis->reset_callback_();
-                }
-                pThis->reset_feedback_until_ = ::GetTickCount64() + kResetFeedbackMs;
-                ::SetTimer(hwnd, kResetFeedbackTimerId, kResetFeedbackMs, nullptr);
-                pThis->Render();
-                pThis->UpdateLayered();
+                pThis->ActivateReset();
                 return 0;
             }
 
@@ -2236,6 +2537,55 @@ LRESULT CALLBACK AboutWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             }
             if (wParam == VK_ESCAPE) {
                 pThis->Dismiss();
+                return 0;
+            }
+            // 261205_0002 (designer heart-links): the About card's footer
+            // chrome is keyboard-reachable. Tab / Shift+Tab cycles the focus
+            // ring over the heart, the (Idle-only) update pill, the reset
+            // pill and the close button; Enter / Space activates the focused
+            // pill. The consent dialog above keeps its own dlg_focus_ cycle.
+            if (wParam == VK_TAB) {
+                const bool shift = (::GetKeyState(VK_SHIFT) & 0x8000) != 0;
+                int order[4] = {0, 1, 2, 3};
+                int count = 4;
+                if (pThis->zone_state_ != UpdateZoneState::Idle) {
+                    // The footer update pill is rendered only in Idle (the
+                    // zone owns its own update button in flow states).
+                    order[1] = 3;
+                    count = 3;
+                }
+                int idx = -1;
+                for (int i = 0; i < count; ++i) {
+                    if (order[i] == pThis->chrome_focus_) idx = i;
+                }
+                const int next =
+                    (idx < 0) ? 0
+                              : (idx + (shift ? count - 1 : 1)) % count;
+                pThis->chrome_focus_ = order[next];
+                pThis->Render();
+                pThis->UpdateLayered();
+                return 0;
+            }
+            if ((wParam == VK_RETURN || wParam == VK_SPACE) &&
+                pThis->chrome_focus_ >= 0) {
+                switch (pThis->chrome_focus_) {
+                    case 0:
+                        pThis->OpenSupportLink();
+                        break;
+                    case 1:
+                        if (pThis->zone_state_ == UpdateZoneState::Idle) {
+                            pThis->StartUpdateCheck();
+                        }
+                        break;
+                    case 2:
+                        pThis->ActivateReset();
+                        break;
+                    case 3:
+                        pThis->Dismiss();
+                        break;
+                    default:
+                        break;
+                }
                 return 0;
             }
             break;

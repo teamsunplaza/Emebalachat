@@ -98,7 +98,16 @@ namespace emebalachat {
 // ---------------------------------------------------------------------------
 struct HubRuntimeState {
     bool badge_visible = true;
+    // R1-05: route-specific served-model lines. The local field is the
+    // authoritative local resolver; OpenAI carries provider/profile identity.
+    std::string local_model_display;
+    std::string user_gguf_model_display;
+    std::string openai_model_display;
 };
+
+// 261205_0002 fix round 2 R2-02: the one OpenAI provider/profile display
+// formatter shared by main.cpp's hub runtime and the hub editor's fallback.
+std::string ResolveOpenAiModelDisplay(const AppConfig& config);
 
 namespace settings_hub {
 
@@ -258,6 +267,10 @@ enum : WORD {
     // 261203_0001 SP-3a: appended entry, no landed id or host moves.
     kIdSystemPromptEditor,
     kIdSystemPromptStatus,
+    // 261205_0002 (designer heart-links): the footer heart/support button,
+    // immediately LEFT of [확인]/IDOK. Chrome like the two footer buttons
+    // (always visible, HubControlTab -1, never in kHubPageControlIds).
+    kIdSupportEmebala,
 };
 
 // DLU geometry. The strip is a header band only (y 6..30): the page controls
@@ -274,7 +287,9 @@ inline constexpr RECT kHubTabStripDlu{8, 6, 412, 30};
 // hub-interaction: General gained the four hotkey inline-message rows + the
 // cheat-sheet button MOVED up from Advanced (28), Advanced gained the reset
 // scope label (+1): 65 -> 70 page controls, 67 -> 72 template items.
-inline constexpr WORD kHubItemCount = 74;
+// 261205_0002 designer heart-links: the footer heart/support button joined
+// [확인]/[취소] as chrome (+1): 74 -> 75 template items.
+inline constexpr WORD kHubItemCount = 75;
 
 // Every page control, in creation order. The ShowPage loop walks THIS table, so
 // a control added to the template but forgotten here stays hidden (and the
@@ -898,15 +913,17 @@ constexpr int HubPageHostIndex(WORD id) {
 
 // Pure (constexpr): the WS_VISIBLE truth of one DIRECT child of the hub
 // dialog when the strip shows `tab` (ShowPage already clamps tab to 0..3).
-// Chrome (the tab strip, [확인], [취소]) is always visible; a page host and a
-// page control are visible exactly while their page shows. Any other id has
-// no business being a direct child and reads as hidden - the visibility sweep
-// counts such ids as mismatches. NOTE this is the OWN WS_VISIBLE bit (the
-// same GWL_STYLE bit the sweep reads), not IsWindowVisible: the headless
-// suites drive a hidden hub (AGENTS.md §10), where the ancestor-chain answer
-// is always false.
+// Chrome (the tab strip, [확인], [취소], and the 261205_0002 footer
+// heart/support button) is always visible; a page host and a page control
+// are visible exactly while their page shows. Any other id has no business
+// being a direct child and reads as hidden - the visibility sweep counts
+// such ids as mismatches. NOTE this is the OWN WS_VISIBLE bit (the same
+// GWL_STYLE bit the sweep reads), not IsWindowVisible: the headless suites
+// drive a hidden hub (AGENTS.md §10), where the ancestor-chain answer is
+// always false.
 constexpr bool HubChildVisibleOnTab(WORD id, int tab) {
-    return (id == kIdTab || id == IDOK || id == IDCANCEL)
+    return (id == kIdTab || id == IDOK || id == IDCANCEL ||
+            id == kIdSupportEmebala)
                ? true
                : (HubPageHostIndex(id) >= 0 ? HubPageHostIndex(id) == tab
                     : (HubControlTab(id) >= 0 && HubControlTab(id) == tab));
@@ -1602,17 +1619,46 @@ bool SystemPromptStatesEqual(const SystemPromptScopeState& a,
 bool SystemPromptDraftsEqual(const SystemPromptEditorDraft& a,
                              const SystemPromptEditorDraft& b);
 void ApplySystemPromptDraft(AppConfig& config, const SystemPromptEditorDraft& draft);
-std::wstring SystemPromptEffectiveSummary(const AppConfig& config,
-                                          const SystemPromptEditorDraft& draft,
-                                          SystemPromptScope scope);
 std::wstring SystemPromptLoadTruncationText(const AppConfig& config,
                                             const SystemPromptEditorDraft& draft);
+// 261205_0002 S4 (G2): the shared effective-prompt view built on
+// system_prompt_editor_core::BuildView — winner scope/profile, mode, rendered
+// effective text (or the no-system marker) and the separate local user
+// instruction, exactly as the core reports them. The active profile identity
+// follows main.cpp ActiveOpenAiProfilePrompt (empty identity never matches).
+// `draft` may be null for a saved-only view (no draft marker).
+std::wstring SystemPromptEffectivePanelText(const AppConfig& config,
+                                            const SystemPromptEditorDraft* draft,
+                                            SystemPromptScope scope);
+// 261205_0002 S4 (G4): the built-in default panel text for one scope — the
+// OpenAI built-in system text, or the no-system notice plus the separate
+// local/user-GGUF user instruction, straight from the core's exact outputs.
+std::wstring SystemPromptBuiltinPanelText(const AppConfig& config,
+                                          SystemPromptScope scope);
+// 261205_0002 S4 (G3): the always-populated Advanced-tab one-liner for the
+// SAVED state, e.g. "System prompts: Profile "X" / local none".
+std::wstring SystemPromptSavedStatusLine(const AppConfig& config);
+// 261205_0002 S7: preset provenance of the CURRENT scope draft vs the shared
+// three-slot bank (first match, slot order 1->3): loaded / modified / none.
+// `load_origin_slot` is the dialog's remembered Load origin for the scope
+// (0-based, -1 = none), so the modified arm stays honest after edits.
+std::wstring SystemPromptPresetProvenanceText(const AppConfig& config,
+                                              const SystemPromptEditorDraft& draft,
+                                              SystemPromptScope scope,
+                                              int load_origin_slot = -1);
 SystemPromptScopeState GetSystemPromptScope(const AppConfig& config,
                                             SystemPromptScope scope);
 
 struct SystemPromptEditorActions {
     std::function<bool(AppConfig&)> save_config;
     std::function<void(const SystemPromptEditorDraft&)> after_apply;
+    std::string openai_model_display;
+    std::string user_gguf_model_display;
+    // 261205_0002 S7: the preset-overwrite confirm seam. Returns true to
+    // overwrite slot `slot` (0-based) with the current editor text. Production
+    // leaves this empty and the editor shows a MB_YESNO confirm; tests inject
+    // a lambda so no dialog blocks the headless run.
+    std::function<bool(int slot)> confirm_overwrite;
 };
 
 // ---- SECTION B: the window ----------------------------------------------
@@ -1621,6 +1667,8 @@ struct SystemPromptEditorActions {
 // byte-walks the exact bytes (BuildOpenAiTemplate precedent). Begin() must
 // already have been called with kHubItemCount and the kHubWidthDlu x
 // kHubHeightDlu geometry.
+void OpenSystemPromptEditorForTest(HWND hub);
+
 void BuildSettingsHubTemplate(TemplateBuilder& tb);
 
 // Opens (or re-focuses) the single settings-hub window. `config` is read to
@@ -1665,14 +1713,44 @@ enum : WORD {
     kIdPromptHint,
     kIdPromptWarning,
     kIdPromptEffective,
+    // 261205_0002 S4: the prominent Reset-to-Inherit button is RETIRED (the
+    // Inherit radio is the same repair path, settings_hub_window.cpp PromptRead
+    // Current/PromptSelectMode). The id stays reserved so every landed id keeps
+    // its numeric value; no template item references it any more.
     kIdPromptReset,
     kIdPromptStatus,
     kIdPromptApply,
     kIdPromptCancel,
-    kIdPromptTemplateItemCount = 17,
+    // 261205_0002 S4/S7 additions (appended, so every landed id keeps its
+    // numeric value): model line, the two read-only truth panels, the draft
+    // marker, the Inherit chain hint, the Google non-applicability line and
+    // the shared three-slot preset bank row.
+    kIdPromptModelLine,
+    kIdPromptBuiltinLabel,
+    kIdPromptBuiltinPanel,
+    kIdPromptEffectiveLabel,
+    kIdPromptDraftMarker,
+    kIdPromptInheritHint,
+    kIdPromptGoogleHint,
+    kIdPromptPresetLabel,
+    kIdPromptPresetName1,
+    kIdPromptPresetName2,
+    kIdPromptPresetName3,
+    kIdPromptPresetLoad1,
+    kIdPromptPresetLoad2,
+    kIdPromptPresetLoad3,
+    kIdPromptPresetSave1,
+    kIdPromptPresetSave2,
+    kIdPromptPresetSave3,
+    kIdPromptPresetClear1,
+    kIdPromptPresetClear2,
+    kIdPromptPresetClear3,
+    kIdPromptPresetInspect,
+    kIdPromptPresetProvenance,
+    kIdPromptTemplateItemCount = 38,
 };
-inline constexpr short kPromptDialogWidthDlu = 440;
-inline constexpr short kPromptDialogHeightDlu = 330;
+inline constexpr short kPromptDialogWidthDlu = 470;
+inline constexpr short kPromptDialogHeightDlu = 552;
 
 void BuildSystemPromptEditorTemplate(TemplateBuilder& tb);
 
@@ -1681,11 +1759,11 @@ void BuildSystemPromptEditorTemplate(TemplateBuilder& tb);
 HWND CreateSystemPromptEditorForTest(
     AppConfig& config, const SystemPromptEditorActions& actions = {},
     SystemPromptScope initial_scope = SystemPromptScope::kCommon,
-    HWND parent = nullptr);
+    HWND parent = nullptr, std::string_view model_display = {});
 void ShowSystemPromptEditor(
     AppConfig& config, const SystemPromptEditorActions& actions = {},
     SystemPromptScope initial_scope = SystemPromptScope::kCommon,
-    HWND parent = nullptr);
+    HWND parent = nullptr, std::string_view model_display = {});
 bool TrySystemPromptEditorIsDialogMessage(MSG& msg);
 void CloseSystemPromptEditorForTest();
 

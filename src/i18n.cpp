@@ -631,7 +631,7 @@ struct LocalizedStrings {
     const wchar_t* system_prompt_placeholder_hint =
         L"Use {source} and {target} for the language names.";
     const wchar_t* system_prompt_plaintext_warning =
-        L"This text is stored in plain text in config.json and is sent to the selected engine/provider with every request. Do not enter passwords, API keys, or other secrets.";
+        L"This text and preset text are stored in plain text in config.json and, once applied, are sent to the selected engine/provider with every request. Do not enter passwords, API keys, or other secrets.";
     const wchar_t* system_prompt_counter = L"{n} / 4000";
     const wchar_t* system_prompt_reset = L"Reset to inherit";
     const wchar_t* system_prompt_apply = L"Apply";
@@ -642,7 +642,7 @@ struct LocalizedStrings {
     const wchar_t* system_prompt_save_failed =
         L"System prompts could not be saved. No prompt changes were kept. Check the config file and try again.";
     const wchar_t* system_prompt_load_truncated =
-        L"The saved prompt was shortened to 4000 characters in this editor.";
+        L"The saved prompt exceeds 4000 characters. This editor shows the full length; only up to 4000 characters can be edited or applied.";
     // 261204 SP1-09: the legacy/no-capability host notice body (see the
     // StringId block in i18n.hpp). Trailing default like the blocks above
     // (NOT part of EMEBALA_LSTR_FIELDS, so kLocalizedStringsFieldCount stays
@@ -652,6 +652,74 @@ struct LocalizedStrings {
     // (the SP-3a pattern).
     const wchar_t* system_prompt_host_unsupported =
         L"The connected engine host may not support custom system prompts (engine 0.10.12 or later is required), so this prompt may not be applied.";
+    // 261205_0002 (designer heart-links): the heart button's compact
+    // support-link caption (settings hub footer caption + About-card heart
+    // tooltip). Fix round 2 R2-04: the caption names Gumroad, disclosing the
+    // destination/vendor at the affordance only, without donation wording.
+    // Trailing default like the blocks above (NOT part of EMEBALA_LSTR_FIELDS,
+    // so kLocalizedStringsFieldCount stays 156): it sits AHEAD OF
+    // language_search_auto_chip, which stays this table's LAST initializer per
+    // the P9b-3 U5 tail pin. Korean and the English POSITIONAL table override it;
+    // the other locale tables take this English default (the SP-3a pattern).
+    const wchar_t* support_emebala_link = L"Support on Gumroad";
+    // 261205_0002 (Option A S4/S7 hub system-prompt editor v2): the first-open
+    // truth panels, dynamic built-in caption, Inherit chain hint, Invalid
+    // short/long pair, fold notice, Google non-applicability line, shared
+    // three-slot preset bank UI and Advanced-tab status summary. Trailing
+    // defaults like the blocks above (NOT part of EMEBALA_LSTR_FIELDS, so
+    // kLocalizedStringsFieldCount stays 156): they sit AHEAD OF
+    // language_search_auto_chip, which stays this table's LAST initializer per
+    // the P9b-3 U5 tail pin. Korean and the English POSITIONAL table override
+    // them; the other locale tables take these English defaults (the SP-3a
+    // pattern). {n}/{i} runtime tokens; {s} caller-composed summary.
+    const wchar_t* system_prompt_builtin_panel_label =
+        L"Built-in default (read-only)";
+    const wchar_t* system_prompt_effective_panel_label =
+        L"Currently effective (saved)";
+    const wchar_t* system_prompt_builtin_no_system =
+        L"No additional system prompt - the translation instruction is part of the user message:";
+    const wchar_t* system_prompt_no_system_short = L"No system prompt";
+    const wchar_t* system_prompt_winner_profile = L"Profile \"{n}\"";
+    const wchar_t* system_prompt_unsaved_draft =
+        L"* Unsaved draft - press Apply to save";
+    const wchar_t* system_prompt_google_not_applicable =
+        L"This setting does not apply to Google Translate.";
+    const wchar_t* system_prompt_mode_builtin_no_system =
+        L"Built-in default (no system prompt)";
+    const wchar_t* system_prompt_inherit_hint =
+        L"Inherit: this scope uses the next prompt in order - OpenAI: profile -> OpenAI -> common -> built-in / Local & user GGUF: this scope -> common -> none. To repair a broken saved value, pick this mode and press Apply.";
+    const wchar_t* system_prompt_invalid_hint =
+        L"The saved system-prompt value in the config file is invalid. Choose a mode to repair it.";
+    const wchar_t* system_prompt_invalid_short = L"Config error";
+    const wchar_t* system_prompt_folded_empty =
+        L"An empty prompt was saved as 'Empty (send none)'.";
+    const wchar_t* system_prompt_preset_label = L"Presets (shared by all scopes)";
+    const wchar_t* system_prompt_preset_load = L"Load {n}";
+    const wchar_t* system_prompt_preset_save = L"Save {n}";
+    const wchar_t* system_prompt_preset_clear = L"Clear {n}";
+    const wchar_t* system_prompt_preset_empty = L"[empty]";
+    const wchar_t* system_prompt_preset_inspect_head = L"Preset {i} - name: {n}";
+    const wchar_t* system_prompt_preset_loaded_from = L"Loaded from preset {n}";
+    const wchar_t* system_prompt_preset_modified_from = L"Modified from preset {n}";
+    const wchar_t* system_prompt_preset_provenance_none = L"No preset used";
+    const wchar_t* system_prompt_preset_overwrite_confirm =
+        L"Overwrite preset {n} with the current editor text?";
+    const wchar_t* system_prompt_preset_save_failed =
+        L"Could not save preset {n}. The previous contents were restored.";
+    const wchar_t* system_prompt_preset_saved = L"Saved to preset {n}.";
+    const wchar_t* system_prompt_preset_cleared = L"Cleared preset {n}.";
+    const wchar_t* system_prompt_status_summary = L"System prompts: {s}";
+    const wchar_t* system_prompt_preset_default_name = L"Preset {n}";
+    // 261205_0002 S6 (Option A model identity): the served-model line's
+    // unavailable label. Trailing default like the blocks above (NOT part of
+    // EMEBALA_LSTR_FIELDS, so kLocalizedStringsFieldCount stays 156): it sits
+    // AHEAD OF language_search_auto_chip, which stays this table's LAST
+    // initializer per the P9b-3 U5 tail pin. Korean and the English
+    // POSITIONAL table override it; the other locale tables take this English
+    // default (the SP-3a pattern). Shown only when the authoritative resolver
+    // reports Absent - the stem cases show the exact served stem instead.
+    const wchar_t* local_model_unavailable = L"Local model unavailable";
+
     // 261116_0003 P9b-3 U5 (language-menu redesign, CEO decision 1.b,
     // decisions.md:540): the picker AUTO-view chip's dedicated label. The Auto
     // view's old chip reused MenuEngineLocal ("내장 로컬 엔진"), hiding that
@@ -1111,7 +1179,7 @@ const LocalizedStrings kStringsKorean = {
     .system_prompt_mode_builtin = L"내장 기본값",
     .system_prompt_text_label = L"사용자 지정 프롬프트",
     .system_prompt_placeholder_hint = L"{source}과 {target}은 번역 시 각각 출발 언어와 도착 언어 이름으로 바뀝니다.",
-    .system_prompt_plaintext_warning = L"이 텍스트는 config.json에 평문으로 저장되며 요청마다 선택한 엔진이나 제공자에게 전송됩니다. 비밀번호, API 키, 기타 비밀 정보를 입력하지 마세요.",
+    .system_prompt_plaintext_warning = L"이 텍스트와 프리셋 텍스트는 config.json에 평문으로 저장되며, 적용한 뒤에는 요청마다 선택한 엔진이나 제공자에게 전송됩니다. 비밀번호, API 키, 기타 비밀 정보를 입력하지 마세요.",
     .system_prompt_counter = L"{n} / 4000",
     .system_prompt_reset = L"상속으로 초기화",
     .system_prompt_apply = L"적용",
@@ -1119,8 +1187,45 @@ const LocalizedStrings kStringsKorean = {
     .system_prompt_too_long = L"프롬프트가 4000자를 넘습니다. 적용하기 전에 줄여 주세요.",
     .system_prompt_saved = L"시스템 프롬프트를 저장했습니다.",
     .system_prompt_save_failed = L"시스템 프롬프트를 저장하지 못했습니다. 프롬프트 변경은 유지되지 않았습니다. 설정 파일을 확인한 뒤 다시 시도하세요.",
-    .system_prompt_load_truncated = L"저장된 프롬프트가 이 편집기에서 4000자로 줄어 표시됩니다.",
+    .system_prompt_load_truncated = L"저장된 프롬프트가 4000자를 넘습니다. 이 편집기에서는 전체 길이를 그대로 보여주며, 4000자까지만 편집·적용할 수 있습니다.",
     .system_prompt_host_unsupported = L"연결된 엔진 호스트가 사용자 지정 시스템 프롬프트를 지원하지 않을 수 있습니다(엔진 0.10.12 이상 필요). 이 프롬프트를 적용하지 않고 번역할 수 있습니다.",
+
+    // 261205_0002 (designer heart-links): the heart button's support-link
+    // caption/tooltip. Fix round 2 R2-04 names Gumroad without donation wording.
+    .support_emebala_link = L"Gumroad에서 응원",
+    // 261205_0002 (Option A S4/S7 hub system-prompt editor v2, KO authored).
+    .system_prompt_builtin_panel_label = L"내장 기본값 (읽기 전용)",
+    .system_prompt_effective_panel_label = L"현재 적용됨 (저장 기준)",
+    .system_prompt_builtin_no_system =
+        L"추가 시스템 프롬프트 없음, 번역 지침은 사용자 메시지에 포함됩니다:",
+    .system_prompt_no_system_short = L"시스템 프롬프트 없음",
+    .system_prompt_winner_profile = L"프로필 \"{n}\"",
+    .system_prompt_unsaved_draft = L"● 미저장 초안, [적용]을 눌러야 저장됩니다",
+    .system_prompt_google_not_applicable = L"이 설정은 Google 번역에는 적용되지 않습니다.",
+    .system_prompt_mode_builtin_no_system = L"내장 기본값 (시스템 프롬프트 없음)",
+    .system_prompt_inherit_hint =
+        L"상속: 이 범위는 설정 없이 다음 순서의 프롬프트를 사용합니다. OpenAI: 프로필 → OpenAI → 공통 → 내장 / 로컬·사용자 GGUF: 해당 범위 → 공통 → 없음. 잘못된 저장값을 복구하려면 이 모드를 선택하고 [적용]을 누르세요.",
+    .system_prompt_invalid_hint =
+        L"설정 파일의 시스템 프롬프트 값이 올바르지 않습니다. 원하는 모드를 선택하면 복구됩니다.",
+    .system_prompt_invalid_short = L"설정 오류",
+    .system_prompt_folded_empty = L"빈 프롬프트는 '빈 값 (전송 안 함)'으로 저장되었습니다.",
+    .system_prompt_preset_label = L"프리셋 (모든 범위에서 공유)",
+    .system_prompt_preset_load = L"불러오기 {n}",
+    .system_prompt_preset_save = L"저장 {n}",
+    .system_prompt_preset_clear = L"지우기 {n}",
+    .system_prompt_preset_empty = L"[비어있음]",
+    .system_prompt_preset_inspect_head = L"프리셋 {i} · 이름: {n}",
+    .system_prompt_preset_loaded_from = L"프리셋 {n}에서 불러옴",
+    .system_prompt_preset_modified_from = L"프리셋 {n}에서 수정됨",
+    .system_prompt_preset_provenance_none = L"프리셋 사용 안 함",
+    .system_prompt_preset_overwrite_confirm = L"프리셋 {n}의 내용을 현재 편집 내용으로 덮어쓸까요?",
+    .system_prompt_preset_save_failed =
+        L"프리셋 {n}을(를) 저장하지 못했습니다. 이전 내용으로 되돌렸습니다.",
+    .system_prompt_preset_saved = L"프리셋 {n}에 저장했습니다.",
+    .system_prompt_preset_cleared = L"프리셋 {n}을(를) 지웠습니다.",
+    .system_prompt_status_summary = L"시스템 프롬프트: {s}",
+    .system_prompt_preset_default_name = L"프리셋 {n}",
+    .local_model_unavailable = L"로컬 모델 없음",
 
     .language_search_auto_chip = L"자동 - 지원 언어는 로컬, 나머지는 클라우드",
 };
@@ -3343,7 +3448,7 @@ const LocalizedStrings kStringsEnglish = {
     L"Built-in default",
     L"Custom prompt",
     L"Use {source} and {target} for the language names.",
-    L"This text is stored in plain text in config.json and is sent to the selected engine/provider with every request. Do not enter passwords, API keys, or other secrets.",
+    L"This text and preset text are stored in plain text in config.json and, once applied, are sent to the selected engine/provider with every request. Do not enter passwords, API keys, or other secrets.",
     L"{n} / 4000",
     L"Reset to inherit",
     L"Apply",
@@ -3351,11 +3456,52 @@ const LocalizedStrings kStringsEnglish = {
     L"The prompt exceeds 4000 characters. Shorten it before applying.",
     L"System prompts saved.",
     L"System prompts could not be saved. No prompt changes were kept. Check the config file and try again.",
-    L"The saved prompt was shortened to 4000 characters in this editor.",
+    L"The saved prompt exceeds 4000 characters. This editor shows the full length; only up to 4000 characters can be edited or applied.",
     // 261204 SP1-09: the legacy/no-capability host notice body (positional,
     // same MSVC C7556 rule as every other tail block; the AUTO chip stays
     // this table's LAST initializer per the P9b-3 U5 tail pin).
     L"The connected engine host may not support custom system prompts (engine 0.10.12 or later is required), so this prompt may not be applied.",
+    // 261205_0002 (designer heart-links): the heart button's support-link
+    // caption/tooltip (positional, same MSVC C7556 rule as every other tail
+    // block; the AUTO chip stays this table's LAST initializer per the
+    // P9b-3 U5 tail pin). Fix round 2 R2-04 discloses Gumroad at the affordance.
+    L"Support on Gumroad",
+    // 261205_0002 (Option A S4/S7 hub system-prompt editor v2): slots
+    // 305..331, before the AUTO chip closer (positional, same MSVC C7556 rule
+    // as every other tail block; the AUTO chip stays this table's LAST
+    // initializer per the P9b-3 U5 tail pin).
+    L"Built-in default (read-only)",
+    L"Currently effective (saved)",
+    L"No additional system prompt - the translation instruction is part of the user message:",
+    L"No system prompt",
+    L"Profile \"{n}\"",
+    L"* Unsaved draft - press Apply to save",
+    L"This setting does not apply to Google Translate.",
+    L"Built-in default (no system prompt)",
+    L"Inherit: this scope uses the next prompt in order - OpenAI: profile -> OpenAI -> common -> built-in / Local & user GGUF: this scope -> common -> none. To repair a broken saved value, pick this mode and press Apply.",
+    L"The saved system-prompt value in the config file is invalid. Choose a mode to repair it.",
+    L"Config error",
+    L"An empty prompt was saved as 'Empty (send none)'.",
+    L"Presets (shared by all scopes)",
+    L"Load {n}",
+    L"Save {n}",
+    L"Clear {n}",
+    L"[empty]",
+    L"Preset {i} - name: {n}",
+    L"Loaded from preset {n}",
+    L"Modified from preset {n}",
+    L"No preset used",
+    L"Overwrite preset {n} with the current editor text?",
+    L"Could not save preset {n}. The previous contents were restored.",
+    L"Saved to preset {n}.",
+    L"Cleared preset {n}.",
+    L"System prompts: {s}",
+    L"Preset {n}",
+    // 261205_0002 S6 (Option A model identity): the served-model line's
+    // unavailable label (positional, same MSVC C7556 rule as every other tail
+    // block; the AUTO chip stays this table's LAST initializer per the
+    // P9b-3 U5 tail pin).
+    L"Local model unavailable",
     L"Auto - local for supported languages, cloud for the rest",
 };
 // ---- REQ-037 (P4 Batch B-3, design §2.1.2): 30 new locale tables below.
@@ -31206,6 +31352,44 @@ std::wstring I18n::Get(StringId id) {
         case StringId::SystemPromptSaveFailed: return s.system_prompt_save_failed;
         case StringId::SystemPromptLoadTruncated: return s.system_prompt_load_truncated;
         case StringId::SystemPromptHostUnsupported: return s.system_prompt_host_unsupported;
+        // 261205_0002 (designer heart-links): the heart button's support-link
+        // text (settings hub caption / About-card tooltip).
+        case StringId::SupportEmebalaLink: return s.support_emebala_link;
+        // 261205_0002 (Option A S4/S7 hub system-prompt editor v2): the
+        // first-open truth panels, dynamic built-in caption, Inherit hint,
+        // Invalid short/long pair, fold notice, Google line, preset bank UI
+        // and Advanced-tab status summary (enum ids at the enum tail right
+        // before EnumCount, members ahead of the AUTO chip; switch order is
+        // irrelevant).
+        case StringId::SystemPromptBuiltinPanelLabel: return s.system_prompt_builtin_panel_label;
+        case StringId::SystemPromptEffectivePanelLabel: return s.system_prompt_effective_panel_label;
+        case StringId::SystemPromptBuiltinNoSystem: return s.system_prompt_builtin_no_system;
+        case StringId::SystemPromptNoSystemShort: return s.system_prompt_no_system_short;
+        case StringId::SystemPromptWinnerProfile: return s.system_prompt_winner_profile;
+        case StringId::SystemPromptUnsavedDraft: return s.system_prompt_unsaved_draft;
+        case StringId::SystemPromptGoogleNotApplicable: return s.system_prompt_google_not_applicable;
+        case StringId::SystemPromptModeBuiltinNoSystem: return s.system_prompt_mode_builtin_no_system;
+        case StringId::SystemPromptInheritHint: return s.system_prompt_inherit_hint;
+        case StringId::SystemPromptInvalidHint: return s.system_prompt_invalid_hint;
+        case StringId::SystemPromptInvalidShort: return s.system_prompt_invalid_short;
+        case StringId::SystemPromptFoldedEmpty: return s.system_prompt_folded_empty;
+        case StringId::SystemPromptPresetLabel: return s.system_prompt_preset_label;
+        case StringId::SystemPromptPresetLoad: return s.system_prompt_preset_load;
+        case StringId::SystemPromptPresetSave: return s.system_prompt_preset_save;
+        case StringId::SystemPromptPresetClear: return s.system_prompt_preset_clear;
+        case StringId::SystemPromptPresetEmpty: return s.system_prompt_preset_empty;
+        case StringId::SystemPromptPresetInspectHead: return s.system_prompt_preset_inspect_head;
+        case StringId::SystemPromptPresetLoadedFrom: return s.system_prompt_preset_loaded_from;
+        case StringId::SystemPromptPresetModifiedFrom: return s.system_prompt_preset_modified_from;
+        case StringId::SystemPromptPresetProvenanceNone: return s.system_prompt_preset_provenance_none;
+        case StringId::SystemPromptPresetOverwriteConfirm: return s.system_prompt_preset_overwrite_confirm;
+        case StringId::SystemPromptPresetSaveFailed: return s.system_prompt_preset_save_failed;
+        case StringId::SystemPromptPresetSaved: return s.system_prompt_preset_saved;
+        case StringId::SystemPromptPresetCleared: return s.system_prompt_preset_cleared;
+        case StringId::SystemPromptStatusSummary: return s.system_prompt_status_summary;
+        case StringId::SystemPromptPresetDefaultName: return s.system_prompt_preset_default_name;
+        case StringId::LocalModelUnavailable: return s.local_model_unavailable;
+
 
         case StringId::EnumCount:
         default: return L""; // empty by design - the completeness test skips it

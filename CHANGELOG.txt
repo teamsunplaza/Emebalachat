@@ -1,9 +1,10 @@
 v0.10.12 - 2026-12-05
 ====================
 
-One hundred and two local targets, a consent-gated Hy-MT3 migration, and
-optional per-request system prompts. Existing models and default request
-bytes remain usable when the new model or prompt is declined.
+Replaced in place on 2026-12-06 without a version bump: first-open prompt
+truth panels, one shared three-slot preset bank, live served-model identity,
+and heart support links. Existing models, official Hy-MT3 defaults, sampling
+values, and default request bytes remain unchanged.
 
 What's new in this build
 ------------------------
@@ -23,17 +24,44 @@ What's new in this build
   Silent installs keep the current model unless /MT3REPLACE=1 is passed.
   The old file is never silently deleted. The app offers the same upgrade
   later from its model-download dialog.
-* Optional system prompts in Settings > Advanced, with common, OpenAI,
-  local, user-GGUF, and named-profile scopes, enabled by the additive
-  system_prompt_v1 engine capability. Inherit, Custom, Empty (send
-  none), and Built-in are available. Custom text supports {source} and
-  {target}, 4000 UTF-16 code units in the editor, and a 16,384-byte UTF-8
-  config cap. Resolution is profile > OpenAI global > common > built-in,
-  or local/user-GGUF scope > common > built-in. Absent keys keep legacy
-  bytes. Invalid or mistyped overrides refuse saves and preserve the
-  original file until repaired. Text is plaintext and sent to the selected
-  engine/provider with every request; never enter passwords, API keys, or
-  other secrets. Google never receives a system prompt.
+* Optional system prompts in Settings > Advanced and the named OpenAI
+  profile editor. First open shows read-only Built-in default and Currently
+  effective (saved) panels together. OpenAI has a built-in system
+  instruction; local and User GGUF explicitly have no additional system
+  prompt and show the separate user-message translation instruction. The
+  saved panel names the winning scope/profile and mode; edited text stays a
+  separate unsaved draft until Apply.
+* Inherit, Custom, Empty (send none), and Built-in are available. Resolution
+  is active profile > OpenAI global > common > built-in, or local/user-GGUF
+  scope > common > no system message. A lone text key keeps legacy Custom.
+  Invalid, empty, unknown, whitespace-suffixed, or mistyped overrides stop
+  inheritance, refuse saves, and preserve source bytes until repaired.
+  Custom text supports {source} and {target}, 4000 UTF-16 code units in the
+  editor, and a 16,384-byte UTF-8 config cap. Longer saved text is shown in
+  full but cannot be applied. Nothing is silently truncated. Absent keys
+  keep legacy bytes.
+* Shared presets 1/2/3: one bank for every scope and named profile, empty by
+  default and not a precedence layer. Load copies into a Custom draft that
+  requires Apply. Save-current persists the slot immediately, confirms an
+  overwrite, and never changes the active scope or saved winner. Clear
+  persists immediately. Failed writes restore the previous slot. The
+  inspector shows each name and full text, with Loaded from, Modified from,
+  or No preset used provenance. Names cap at 96 UTF-8 bytes and text at
+  16,384; malformed, extra, non-string, or over-cap entries block saves.
+* Truthful model identity: the prompt editor shows Hy-MT3-1.8B-Q8_0,
+  Hy-MT2-1.8B-Q8_0, the actual User GGUF stem, or a localized unavailable
+  label. With no built-in model installed the tray tooltip says Local (Model
+  Missing), not Hy-MT3. Menu route-family labels remain unchanged.
+* Heart support links in Settings and About are labeled Support on Gumroad
+  (Gumroad에서 응원 in Korean) and open https://teamsunplaza.gumroad.com/l/emebala
+  in the browser. Product UI uses no donation wording. Both remain keyboard
+  accessible and theme-aware.
+* Scope and preset text are plaintext and sent to the selected
+  engine/provider with every request once applied; never enter secrets.
+  Google always reports non-applicability and receives no system prompt.
+  A custom local/User-GGUF winner warns when the host may not support the
+  additive system_prompt_v1 capability, without claiming decode-level
+  application.
 * Apache-2.0 Hy-MT3 license and attribution ship beside the model as
   LICENSE_Hy-MT3.txt and in {app}\licenses. The Chat app remains MIT.
 
@@ -60,11 +88,22 @@ Engine and verification
   Hy-MT2's chat template. Sampling presets and 8192 context length are
   unchanged, hymt2-official remains valid, and served-model display names
   the model actually resolved.
-* v0.10.12 full-suite gate: 19,412 checks, 0 failures (session
-  261205_0002, measured 2026-12-05). Counts can vary by
-  a few with the environment; failures must always be 0.
+* Same-version completion full-suite gate: 19,935 checks, 0 failures
+  (session 261205_0002, measured 2026-12-06). Counts can vary by a few with
+  the environment; failures must always be 0.
+* No official or adapted Hy-MT3 prompt candidate was activated. No offline
+  prompt A/B evaluation was run, so no translation-quality improvement is
+  claimed. Official defaults and sampling presets are unchanged.
 * Installer gates cover encoding, display text, uninstall contract, and
   tools/check_installer_mt3_state.py external declaration/state checks.
+
+Same-version replacements
+-------------------------
+* 2026-12-06: first-open built-in and saved-effective panels, explicit
+  winner/draft state, a shared three-slot Load/Apply/Save/Clear preset bank,
+  profile-editor parity, live model identity, and the unsupported-host
+  caveat. Settings and About gained heart support links. Version 0.10.12
+  remains unchanged.
 
 Known limitations
 -----------------

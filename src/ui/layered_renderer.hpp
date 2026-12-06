@@ -90,6 +90,11 @@ public:
 
     ID2D1DCRenderTarget* target() const { return target_; }
     bool has_bitmap() const { return bitmap_ != nullptr; }
+    // 261205_0002 (designer heart-links): test-only readback of the committed
+    // 32bpp top-down BGRA DIB pixels. Null until ReallocateBuffer ran; the
+    // pointer stays valid until the next ReallocateBuffer/FreeBuffer.
+    // Production paint paths never read the bits back.
+    const void* bits_for_test() const { return bits_; }
 
 private:
     HDC mem_dc_ = nullptr;

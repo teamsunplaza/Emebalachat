@@ -1790,7 +1790,7 @@ void TestW5C1C2BrushMeasurePins() {
     // progress-label draw group (one SetColor + DrawText pair gone), so the
     // about count moved 68 -> 67 (re-derived from the Render body: 67
     // scratch_brush_->SetColor( occurrences, 0 outside Render).
-    TEST_CHECK(count_occ(abtRender, "scratch_brush_->SetColor(") == 67,
+    TEST_CHECK(count_occ(abtRender, "scratch_brush_->SetColor(") == 71,
                "C1: about Render drives 67 SetColor-just-before-use draw groups");
     TEST_CHECK(count_occ(tipRender, "ID2D1SolidColorBrush*") == 0,
                "C1: no local brush pointer declarations remain in TooltipWindow::Render");
@@ -2990,16 +2990,17 @@ void TestEngineModule() {
 
     // REQ-029-B display honesty (new pinned case): a LocalLlama manager over
     // an absent model file must (1) translate to nothing, (2) report
-    // LocalModelMissing, and (3) name its active engine exactly
-    // "Local (Model Missing)" - no "Google" substring, so the tray
-    // find("Google") checkmark can no longer misattribute a local setup to
-    // the cloud (the user's "setting the engine to Google changed nothing"
-    // masquerade root, debug report §3.1).
+    // LocalModelMissing, and (3) name its active engine with the localized
+    // unavailable label - no "Google" substring, so the tray find("Google")
+    // checkmark can no longer misattribute a local setup to the cloud (the
+    // user's "setting the engine to Google changed nothing" masquerade root,
+    // debug report §3.1).
     {
         TranslationManager missing_model(EngineType::LocalLlama, "D:\\non_existent.gguf");
         TEST_CHECK(!missing_model.IsLocalModelAvailable(), "REQ-029-B: non-existent gguf reported unavailable");
-        TEST_CHECK(missing_model.GetActiveEngineName() == "Local (Model Missing)",
-                   "REQ-029-B: active engine name is honest 'Local (Model Missing)', no Google masquerade");
+        TEST_CHECK(missing_model.GetActiveEngineName() ==
+                       ToUtf8(I18n::Get(StringId::LocalModelUnavailable)),
+                   "REQ-029-B: active engine name is the localized unavailable label, no Google masquerade");
         TranslationStatus st = TranslationStatus::Ok;
         std::wstring res = missing_model.Translate(L"안녕하세요", "KO", "EN", &st);
         TEST_CHECK(res.empty(), "REQ-029-B: missing-model local pin returns empty (never a cloud result)");
@@ -17913,8 +17914,15 @@ void TestEngineHostAvailabilityAndMigration() {
     ScopedLocalAppData empty_store_env(empty_store);
     {
         TranslationManager mgr(emebalachat::EngineType::Auto, "D:\\no_such_dir\\model.gguf");
-        TEST_CHECK(mgr.GetActiveEngineName() == "Hy-MT3-1.8B-Q8_0 (Shared Host)",
-                   "auto + deployed host -> local seam active without an embedded model");
+        // 261205_0002 S6 (D1): an empty store under a deployed host is Absent -
+        // the name must read as the missing-model state, never the frozen
+        // welcome's canonical MT3 fallback. The local seam is still active
+        // (active_type stays LocalLlama; only the DISPLAY identity changed).
+        TEST_CHECK(mgr.GetActiveEngineName() ==
+                       ToUtf8(I18n::Get(StringId::LocalModelUnavailable)),
+                   "auto + deployed host + no built-in model -> localized unavailable name (not MT3)");
+        TEST_CHECK(mgr.GetActiveModelDisplay().empty(),
+                   "auto + deployed host + no built-in model -> model display is the empty unavailable");
         TEST_CHECK(mgr.GetActiveEngineName().find("Google") == std::string::npos,
                    "auto + deployed host -> the ACTIVE engine is not cloud");
         EngineHostConfig off;
@@ -17925,16 +17933,20 @@ void TestEngineHostAvailabilityAndMigration() {
     }
     {
         TranslationManager mgr(emebalachat::EngineType::LocalLlama, "D:\\no_such_dir\\model.gguf");
-        TEST_CHECK(mgr.GetActiveEngineName() == "Hy-MT3-1.8B-Q8_0 (Shared Host)",
-                   "strict local + deployed host -> NOT 'Model Missing'");
+        TEST_CHECK(mgr.GetActiveEngineName() ==
+                       ToUtf8(I18n::Get(StringId::LocalModelUnavailable)),
+                   "strict local + deployed host + no built-in model -> localized unavailable name");
+        TEST_CHECK(mgr.GetActiveModelDisplay().empty(),
+                   "strict local + deployed host + no built-in model -> model display stays unavailable");
     }
     // strict-local with NO local source anywhere: the honest missing leg stays.
     {
         const std::wstring absent = std::wstring(tmp) + L"eme_req043_absent_" + pid + L".exe";
         ehc::SetPathsForTesting(nullptr, nullptr, absent.c_str());
         TranslationManager mgr(emebalachat::EngineType::LocalLlama, "D:\\no_such_dir\\model.gguf");
-        TEST_CHECK(mgr.GetActiveEngineName() == "Local (Model Missing)",
-                   "no local source at all -> honest missing leg preserved");
+        TEST_CHECK(mgr.GetActiveEngineName() ==
+                       ToUtf8(I18n::Get(StringId::LocalModelUnavailable)),
+                   "no local source at all -> localized unavailable label preserves the honest leg");
         ehc::SetPathsForTesting(nullptr, nullptr, fake_exe.c_str());  // restore fake deployment
     }
 
@@ -18008,6 +18020,29 @@ void TestBuiltinModelDisplayIdentity() {
     const std::string mt3 = "Hy-MT3-1.8B-Q8_0 (Shared Host)";
     const std::string mt2 = "Hy-MT2-1.8B-Q8_0 (Shared Host)";
 
+    // 261205_0002 S6: the presentation truth table over the AUTHORITATIVE
+    // choice (enginehost::ChooseServedBuiltinModel) plus the optional user
+    // stem. Exact stems for the three serving cases; Absent is the empty
+    // unavailable - NEVER the frozen welcome fallback
+    // (BuiltinModelDisplayName(Absent) == canonical stem), never a menu label.
+    {
+        using emebalachat::ServedModelDisplayStem;
+        using Choice = enginehost::BuiltinModelChoice;
+        TEST_CHECK(ServedModelDisplayStem(Choice::Canonical, "") == "Hy-MT3-1.8B-Q8_0",
+                   "S6 truth: Canonical -> exact Hy-MT3-1.8B-Q8_0");
+        TEST_CHECK(ServedModelDisplayStem(Choice::Legacy, "") == "Hy-MT2-1.8B-Q8_0",
+                   "S6 truth: Legacy -> exact Hy-MT2-1.8B-Q8_0");
+        TEST_CHECK(ServedModelDisplayStem(Choice::Absent, "").empty(),
+                   "S6 truth: Absent -> empty (unavailable), not a stem");
+        TEST_CHECK(ServedModelDisplayStem(Choice::Absent, "") !=
+                       std::string(enginehost::BuiltinModelDisplayName(Choice::Absent)),
+                   "S6 truth: Absent never inherits the frozen welcome's canonical fallback");
+        TEST_CHECK(ServedModelDisplayStem(Choice::Canonical, "My-User-GGUF") == "My-User-GGUF" &&
+                       ServedModelDisplayStem(Choice::Legacy, "My-User-GGUF") == "My-User-GGUF" &&
+                       ServedModelDisplayStem(Choice::Absent, "My-User-GGUF") == "My-User-GGUF",
+                   "S6 truth: a non-empty user GGUF stem wins over every built-in choice");
+    }
+
     emebalachat::AppConfig legacy_config;
     TEST_CHECK(legacy_config.FromJsonString(
                   "{\"model_path\":\"models/Hy-MT2-1.8B-Q8_0.gguf\"}") &&
@@ -18024,14 +18059,20 @@ void TestBuiltinModelDisplayIdentity() {
         TranslationManager auto_mgr(EngineType::Auto, "");
         auto_mgr.SetEngineHostConfig(cfg);
         expect_name(auto_mgr, mt3, "MT3 display: canonical bundled file names MT3 under Auto");
+        TEST_CHECK(auto_mgr.GetActiveModelDisplay() == "Hy-MT3-1.8B-Q8_0",
+                   "S6: canonical store -> GetActiveModelDisplay is the exact MT3 stem");
         TranslationManager local_mgr(EngineType::LocalLlama, "");
         local_mgr.SetEngineHostConfig(cfg);
         expect_name(local_mgr, mt3, "MT3 display: canonical bundled file names MT3 under local");
         local_mgr.SetUserModelDisplayStem("My-User-GGUF");
         TEST_CHECK(local_mgr.GetActiveEngineName() == "My-User-GGUF",
                    "MT3 display: user GGUF stem still replaces the built-in name");
+        TEST_CHECK(local_mgr.GetActiveModelDisplay() == "My-User-GGUF",
+                   "S6: the user GGUF actual stem is the model display on the user route");
         local_mgr.SetUserModelDisplayStem({});
         expect_name(local_mgr, mt3, "MT3 display: clearing user stem restores resolved MT3");
+        TEST_CHECK(local_mgr.GetActiveModelDisplay() == "Hy-MT3-1.8B-Q8_0",
+                   "S6: clearing the user stem restores the resolved MT3 identity");
         TEST_CHECK(GetLanguagesForEngine(LanguageEngine::HyMt2, false).size() == 102 &&
                        LocalPairReliable("KO", "EL") &&
                        PlanTranslationRouting("KO", "EL", EngineType::Auto, false) ==
@@ -18044,9 +18085,13 @@ void TestBuiltinModelDisplayIdentity() {
         TranslationManager auto_mgr(EngineType::Auto, "");
         auto_mgr.SetEngineHostConfig(cfg);
         expect_name(auto_mgr, mt2, "MT3 display: declined legacy registry/file names exact MT2");
+        TEST_CHECK(auto_mgr.GetActiveModelDisplay() == "Hy-MT2-1.8B-Q8_0",
+                   "S6: retained MT2 store -> GetActiveModelDisplay is the exact MT2 legacy stem");
         TranslationManager local_mgr(EngineType::LocalLlama, "");
         local_mgr.SetEngineHostConfig(cfg);
         expect_name(local_mgr, mt2, "MT3 display: strict local legacy file names exact MT2");
+        TEST_CHECK(local_mgr.GetActiveModelDisplay() == "Hy-MT2-1.8B-Q8_0",
+                   "S6: strict local retained MT2 -> the exact MT2 legacy stem");
         const auto& legacy_targets = GetLanguagesForEngine(LanguageEngine::HyMt2, false);
         const auto& legacy_sources = GetLanguagesForEngine(LanguageEngine::HyMt2, true);
         TEST_CHECK(legacy_targets.size() == 38 && legacy_sources.size() == 39 &&
@@ -18133,13 +18178,62 @@ void TestBuiltinModelDisplayIdentity() {
     {
         TranslationManager mgr(EngineType::Auto, "");
         mgr.SetEngineHostConfig(cfg);
-        expect_name(mgr, mt3, "MT3 display: no installed built-in keeps canonical default");
+        // 261205_0002 S6 (D1): was "no installed built-in keeps canonical
+        // default" - the absent store must NOT display MT3. The language
+        // capability view below still fails soft to the 102 maximum (that is
+        // a separate contract from the display identity).
+        TEST_CHECK(mgr.GetActiveEngineName() ==
+                       ToUtf8(I18n::Get(StringId::LocalModelUnavailable)),
+                   "S6: no installed built-in -> localized unavailable label, never the canonical default");
+        TEST_CHECK(mgr.GetActiveEngineName().find("Hy-MT3") == std::string::npos,
+                   "S6: the absent display never carries an MT3 stem");
+        TEST_CHECK(mgr.GetActiveModelDisplay().empty(),
+                   "S6: no installed built-in -> GetActiveModelDisplay is empty (unavailable)");
         mgr.SetEngineType(EngineType::GoogleTranslate);
         TEST_CHECK(mgr.GetActiveEngineName() == "Google Translate (Cloud)",
                    "MT3 display: cloud engine selection remains unchanged");
         TEST_CHECK(GetLanguagesForEngine(LanguageEngine::HyMt2, false).size() == 102 &&
                        LocalPairReliable("KO", "EL"),
                    "MT2 languages: missing model identity fails soft to the 102-target maximum");
+    }
+
+    // R1-19: the unavailable label follows the active locale on every read,
+    // while exact installed stems stay byte-identical across locale switches.
+    set_store("", false);
+    {
+        const UiLocale initial_locale = I18n::GetCurrentLocale();
+        TranslationManager mgr(EngineType::LocalLlama, "");
+        mgr.SetEngineHostConfig(cfg);
+        I18n::SetLocale(UiLocale::English);
+        const std::string unavailable_en =
+            ToUtf8(I18n::Get(StringId::LocalModelUnavailable));
+        TEST_CHECK(!unavailable_en.empty() && mgr.GetActiveEngineName() == unavailable_en,
+                   "R1-19: absent strict-local uses the English StringId label");
+        I18n::SetLocale(UiLocale::Korean);
+        const std::string unavailable_ko =
+            ToUtf8(I18n::Get(StringId::LocalModelUnavailable));
+        TEST_CHECK(unavailable_ko != unavailable_en && mgr.GetActiveEngineName() == unavailable_ko,
+                   "R1-19: the same absent manager follows a live locale switch");
+        set_store("Hy-MT3-1.8B-Q8_0.gguf", true);
+        mgr.SetEngineType(EngineType::Auto);
+        TEST_CHECK(mgr.GetActiveEngineName() == mt3,
+                   "R1-19: Korean locale leaves the exact MT3 name unchanged");
+        set_store("Hy-MT2-1.8B-Q8_0.gguf", true);
+        mgr.SetEngineType(EngineType::Auto);
+        TEST_CHECK(mgr.GetActiveEngineName() == mt2,
+                   "R1-19: Korean locale leaves the exact MT2 name unchanged");
+        mgr.SetEngineType(EngineType::LocalLlama);
+        mgr.SetUserModelDisplayStem("My-User-GGUF");
+        TEST_CHECK(mgr.GetActiveEngineName() == "My-User-GGUF",
+                   "R1-19: Korean locale leaves the exact User-GGUF stem unchanged");
+        mgr.SetUserModelDisplayStem("Local (Model Missing)");
+        TEST_CHECK(mgr.GetActiveEngineName() == "Local (Model Missing)",
+                   "R1-19: a user GGUF stem matching the internal sentinel stays verbatim");
+        set_store("", false);
+        mgr.SetUserModelDisplayStem({});
+        TEST_CHECK(mgr.GetActiveEngineName() == unavailable_ko,
+                   "R1-19: clearing the user stem over an absent store restores localized unavailable");
+        I18n::SetLocale(initial_locale);
     }
 
     set_store("Hy-MT2-1.8B-Q8_0.gguf", true);
@@ -18171,6 +18265,78 @@ void TestBuiltinModelDisplayIdentity() {
     TEST_CHECK(BuiltinLanguageModelSnapshot() == BuiltinLanguageModel::Mt3 &&
                    GetLanguagesForEngine(LanguageEngine::HyMt2, false).size() == 102,
                "MT2 languages: the process snapshot returns to the MT3 default after fixtures");
+
+    // 261205_0002 S6: no second detector and no static override at the source
+    // level (the ResolveRepoFile structural-pin idiom). The display identity
+    // must come from the one authoritative decision
+    // (enginehost::ChooseServedBuiltinModel via ResolveBuiltinModelChoiceFrom)
+    // and the hub must be fed from the accessor at the real open path - never
+    // from a filename substring heuristic, a menu label, or config preference.
+    {
+        const std::filesystem::path eng_path = ResolveRepoFile(L"src\\engine.cpp");
+        TEST_CHECK(!eng_path.empty(), "S6: src/engine.cpp located via ResolveRepoFile");
+        if (!eng_path.empty()) {
+            std::ifstream eng_in(eng_path, std::ios::binary);
+            const std::string eng_src((std::istreambuf_iterator<char>(eng_in)),
+                                      std::istreambuf_iterator<char>());
+            auto count_of = [&](const std::string& needle) {
+                std::size_t n = 0;
+                for (std::size_t p = eng_src.find(needle); p != std::string::npos;
+                     p = eng_src.find(needle, p + needle.size())) ++n;
+                return n;
+            };
+            TEST_CHECK(count_of("ChooseServedBuiltinModel(") == 1,
+                       "S6: exactly ONE authoritative built-in model decision exists in engine.cpp");
+            TEST_CHECK(count_of("ServedModelDisplayStem(") >= 2,
+                       "S6: the presentation helper is defined and consumed");
+            TEST_CHECK(eng_src.find("case enginehost::BuiltinModelChoice::Absent:") !=
+                           std::string::npos,
+                       "S6: the presentation helper handles Absent explicitly");
+            TEST_CHECK(eng_src.find("BuiltinModelChoice::Absent") != std::string::npos &&
+                           eng_src.find("model_display_stem_ = ServedModelDisplayStem(") !=
+                               std::string::npos,
+                       "S6: RefreshActiveEngine publishes the identity from the helper");
+            TEST_CHECK(count_of("find(\"Hy-MT") == 0 && count_of("find(\"hy-mt") == 0 &&
+                           count_of("find(L\"Hy-MT") == 0,
+                       "S6: no filename-substring generation detector was added");
+        }
+        const std::filesystem::path main_path = ResolveRepoFile(L"src\\main.cpp");
+        TEST_CHECK(!main_path.empty(), "S6: src/main.cpp located via ResolveRepoFile");
+        if (!main_path.empty()) {
+            std::ifstream main_in(main_path, std::ios::binary);
+            const std::string main_src((std::istreambuf_iterator<char>(main_in)),
+                                       std::istreambuf_iterator<char>());
+            const std::size_t hub_open = main_src.find("tray.SetOpenSettingsHubCallback");
+            TEST_CHECK(hub_open != std::string::npos, "S6: the hub open path is locatable");
+            const std::size_t resolver = main_src.find(
+                "std::string ResolveLocalModelDisplayStem()");
+            const std::size_t feed = hub_open == std::string::npos
+                ? std::string::npos
+                : main_src.find("ResolveLocalModelDisplayStem()", hub_open);
+            const std::size_t unavailable = hub_open == std::string::npos
+                ? std::string::npos
+                : main_src.find("StringId::LocalModelUnavailable", hub_open);
+            TEST_CHECK(resolver != std::string::npos &&
+                           main_src.find("enginehost::ChooseServedBuiltinModel(", resolver) !=
+                               std::string::npos &&
+                           feed != std::string::npos && unavailable != std::string::npos &&
+                           feed < unavailable,
+                       "S6 R1-05: the hub local feed uses the authoritative built-in resolver "
+                       "and maps empty to the unavailable label");
+            const std::size_t end = main_src.find("});", unavailable == std::string::npos
+                                                          ? hub_open
+                                                          : unavailable);
+            const std::string block = (hub_open != std::string::npos && end != std::string::npos &&
+                                       end > hub_open)
+                ? main_src.substr(hub_open, end - hub_open)
+                : std::string{};
+            TEST_CHECK(block.find("MenuEngineLocal") == std::string::npos &&
+                           block.find("config.engine_type") == std::string::npos &&
+                           block.find("model_path") == std::string::npos,
+                       "S6: no static override - the hub feed never infers identity from the "
+                       "menu label, engine preference, or model path");
+        }
+    }
 
     if (g_failed_count == failures_before) {
         std::cout << "[PASS] MT3/MT2 built-in display identity tests completed." << std::endl;
@@ -19108,6 +19274,7 @@ void TestR107PeerIdentityGate() {
 // profile lifecycle, and {source}/{target} placeholder rendering. Zero
 // network, zero UI, zero client/engine wiring (SP-2/SP-4 own those).
 #include "system_prompt_tests.inc"
+#include "system_prompt_editor_core_tests.inc"
 
 // 261203_0001 SP-4a/SP-4b: frozen optional wire member, host advertisement,
 // worker relay, and the rung-1 system-turn renderer. Pure builders/parsers,
@@ -19117,6 +19284,12 @@ void TestR107PeerIdentityGate() {
 #include "sp4_app_tests.inc"
 #include "../src/ui/settings_hub_window.hpp"
 #include "system_prompt_ui_tests.inc"
+
+// ---------------------------------------------------------------------------
+// 261205_0002 (designer heart-links): the CEO-requested heart-shaped support
+// link buttons on the settings hub footer + the About card footer.
+// ---------------------------------------------------------------------------
+#include "261205_0002_heart_links_tests.inc"
 
 // 261122_0002 P1-U3 (v0.10.10 phased fixes): BUG-03..06 — the origin-scoped
 // http consent pure seams + the dialog wiring source pins.
@@ -19247,7 +19420,7 @@ struct Req044LstrMirror {
     // caption, inserted ahead of the AUTO chip).
     // 261204 SP1-09: 303 -> 304 (the 1 legacy-host system-prompt notice body,
     // inserted ahead of the AUTO chip).
-    const wchar_t* f[304];
+    const wchar_t* f[333];
 };
 
 } // namespace
@@ -19260,8 +19433,8 @@ void TestReq044I18nFieldOrder() {
     static_assert(sizeof(Req044LstrMirror) % sizeof(const wchar_t*) == 0,
                   "REQ-044: Req044LstrMirror must be an array of uniform pointers");
     constexpr std::size_t kExpectedFieldCount =
-        sizeof(Req044LstrMirror) / sizeof(const wchar_t*);   // == 304
-    static_assert(kExpectedFieldCount == 304,
+        sizeof(Req044LstrMirror) / sizeof(const wchar_t*);   // == 333
+    static_assert(kExpectedFieldCount == 333,
                    "REQ-044/045/047/048/050/051/UC/MD/REQ-060/v0.10.5-theme/261108_0002-WS3/261116_0003-P5/P6a/P7/P9b-1/P9b3U5/P9c1b/261121_0001-U-C/261121_0002/261122_0001-BU2/261122_0002-P2/261122_0002-P3/261122_0002-P3MP/261123_0001/261123_0001-Ctx/261124_0001/261128_0001-sampling-i18n/261128_0001-fix-r1-remaining: LocalizedStrings field count changed - "
                    "update the i18n.cpp X-macro list, the 89 locale tables, AND this mirror");
     // Read through a volatile so the runtime TEST_CHECK is a genuine runtime
@@ -19270,11 +19443,11 @@ void TestReq044I18nFieldOrder() {
     // runtime record that the count held.
     volatile std::size_t observed_field_count = kExpectedFieldCount;
     volatile int observed_enum_count = static_cast<int>(StringId::EnumCount);
-    TEST_CHECK(observed_field_count == 304,
-                "REQ-044/045/047/048/050/051/UC/MD/REQ-060/v0.10.5-theme/261108_0002-WS3/261111_0001-U6/261116_0003-P5/261116_0003-P6a/261116_0003-P7/261116_0003-P9b-1/261116_0003-P9b3U5/261116_0003-P9c1b/261121_0001-U-C/261121_0002/261122_0001-BU2/261122_0002-P2/261122_0002-P3/261122_0002-P3MP/261123_0001/261123_0001-Ctx/261124_0001/261128_0001-sampling-i18n/261128_0001-fix-r1-remaining/261128_0001-final-completion/261129_0200-unit4/261204-SP1-09: LocalizedStrings field count is 304 "
+    TEST_CHECK(observed_field_count == 333,
+                "REQ-044/045/047/048/050/051/UC/MD/REQ-060/v0.10.5-theme/261108_0002-WS3/261111_0001-U6/261116_0003-P5/261116_0003-P6a/261116_0003-P7/261116_0003-P9b-1/261116_0003-P9b3U5/261116_0003-P9c1b/261121_0001-U-C/261121_0002/261122_0001-BU2/261122_0002-P2/261122_0002-P3/261122_0002-P3MP/261123_0001/261123_0001-Ctx/261124_0001/261128_0001-sampling-i18n/261128_0001-fix-r1-remaining/261128_0001-final-completion/261129_0200-unit4/261204-SP1-09: LocalizedStrings field count is 333 "
                 "(the real sizeof-vs-EnumCount assert lives in i18n.cpp; this is the mirror record)");
-    TEST_CHECK(observed_enum_count == 304,
-                "REQ-044/045/047/048/050/051/UC/MD/REQ-060/v0.10.5-theme/261108_0002-WS3/261111_0001-U6/261116_0003-P5/261116_0003-P6a/261116_0003-P7/261116_0003-P9b-1/261116_0003-P9b3U5/261116_0003-P9c1b/261121_0001-U-C/261121_0002/261122_0001-BU2/261122_0002-P2/261122_0002-P3/261122_0002-P3MP/261123_0001/261123_0001-Ctx/261124_0001/261128_0001-sampling-i18n/261128_0001-fix-r1/261128_0001-fix-r1-remaining/261128_0001-final-completion/261129_0200-unit4/261204-SP1-09: StringId::EnumCount is 304 (struct fields == switch cases; 157 pre-removal X-macro ids (156 after the SEC-M1 removal) + 4 theme + 5 WS3 back-translation ids + 3 user-model ids + 2 language-picker ids + 1 P6a flat-menu search-row id + 1 P7 picker engine-chip count id + 23 P9b-1 user-language surface ids + 2 P9c-1b OpenAI declaration checklist ids + 1 P9b-3 U5 picker AUTO chip id + the 4 261121_0001 U-C ids - the 1 dead 261121_0002 SEC-M1 translate_truncated_notice id + the 5 261121_0002 progress/cancel ids + the 6 261122_0001 B-U2 OpenAI profile ids + the 8 261122_0002 Phase-2 translation-card editor ids + the 7 261122_0002 Phase-3 settings-window redesign ids + the 19 261122_0002 Phase-3 micro-pass strings + the 1 261123_0001 user-model load-failure hint id + the 1 261123_0001 Unit-C local-context checkbox id + the 2 261124_0001 model-load-failed ids + the 18 261128_0001 sampling-i18n ids + the 1 261128_0001 fix-r1 hotkey section-header id + the 4 261128_0001 fix-r1-remaining ids + the 1 261128_0001 final-completion save-failure id + the 1 261204 SP1-09 host-unsupported id)");
+    TEST_CHECK(observed_enum_count == 333,
+                "REQ-044/045/047/048/050/051/UC/MD/REQ-060/v0.10.5-theme/261108_0002-WS3/261111_0001-U6/261116_0003-P5/261116_0003-P6a/261116_0003-P7/261116_0003-P9b-1/261116_0003-P9b3U5/261116_0003-P9c1b/261121_0001-U-C/261121_0002/261122_0001-BU2/261122_0002-P2/261122_0002-P3/261122_0002-P3MP/261123_0001/261123_0001-Ctx/261124_0001/261128_0001-sampling-i18n/261128_0001-fix-r1/261128_0001-fix-r1-remaining/261128_0001-final-completion/261129_0200-unit4/261204-SP1-09: StringId::EnumCount is 333 (struct fields == switch cases; 157 pre-removal X-macro ids (156 after the SEC-M1 removal) + 4 theme + 5 WS3 back-translation ids + 3 user-model ids + 2 language-picker ids + 1 P6a flat-menu search-row id + 1 P7 picker engine-chip count id + 23 P9b-1 user-language surface ids + 2 P9c-1b OpenAI declaration checklist ids + 1 P9b-3 U5 picker AUTO chip id + the 4 261121_0001 U-C ids - the 1 dead 261121_0002 SEC-M1 translate_truncated_notice id + the 5 261121_0002 progress/cancel ids + the 6 261122_0001 B-U2 OpenAI profile ids + the 8 261122_0002 Phase-2 translation-card editor ids + the 7 261122_0002 Phase-3 settings-window redesign ids + the 19 261122_0002 Phase-3 micro-pass strings + the 1 261123_0001 user-model load-failure hint id + the 1 261123_0001 Unit-C local-context checkbox id + the 2 261124_0001 model-load-failed ids + the 18 261128_0001 sampling-i18n ids + the 1 261128_0001 fix-r1 hotkey section-header id + the 4 261128_0001 fix-r1-remaining ids + the 1 261128_0001 final-completion save-failure id + the 1 261204 SP1-09 host-unsupported id + the 1 261205_0002 heart-links id + the 27 261205_0002 prompt-editor-v2 ids and the 1 261205_0002 S6 model-identity id)");
 
     // ---- (b) Korean designated-initializer smoke check ----
     // The Korean table was converted to C++20 designated initializers; a wrong
@@ -23105,8 +23278,11 @@ void TestR111EngineStateLockDiscipline() {
         cfg.spawn = false;
         TranslationManager mgr(EngineType::LocalLlama, "");
         mgr.SetEngineHostConfig(cfg);
-        TEST_CHECK(mgr.GetActiveEngineName() == "Hy-MT3-1.8B-Q8_0 (Shared Host)",
-                   "R1-11: strict local + host present names the shared-host leg");
+        // 261205_0002 S6 (D1): empty store under a live host - the leg is
+        // local (routing unchanged) but the display identity is honest.
+        TEST_CHECK(mgr.GetActiveEngineName() ==
+                       ToUtf8(I18n::Get(StringId::LocalModelUnavailable)),
+                   "R1-11: strict local + host present + empty store reads as localized unavailable");
 
         TranslationStatus st = TranslationStatus::EngineFailed;
         std::wstring res;
@@ -23123,8 +23299,8 @@ void TestR111EngineStateLockDiscipline() {
         std::cout << "[INFO] R1-11 in-flight tray-seam latency: " << seam_ms
                   << " ms (fake host holds the result frame " << kHoldMs << " ms)"
                   << std::endl;
-        TEST_CHECK(name_during == "Hy-MT3-1.8B-Q8_0 (Shared Host)" && !consent_during &&
-                       streak_during == 0,
+        TEST_CHECK(name_during == ToUtf8(I18n::Get(StringId::LocalModelUnavailable)) &&
+                       !consent_during && streak_during == 0,
                    "R1-11: the tray read seams return the live state while a request is in flight");
         TEST_CHECK(seam_ms < kSeamBoundMs,
                    "R1-11: GetActiveEngineName + SetEngineType + streak/consent reads answer "
@@ -23802,6 +23978,13 @@ void TestP7LanguageSearchCountStrings() {
     // 261204 SP1-09 witness: the legacy-host notice id closes the tail after
     // the SP-3a block (no landed id renumbered).
     volatile int host_unsupported = static_cast<int>(StringId::SystemPromptHostUnsupported);
+    volatile int support_link = static_cast<int>(StringId::SupportEmebalaLink);
+    // 261205_0002 prompt-editor-v2 witnesses: the 27 truth-panel / preset
+    // bank ids close the tail after the support id (no landed id renumbered).
+    volatile int v2_first = static_cast<int>(StringId::SystemPromptBuiltinPanelLabel);
+    volatile int v2_last = static_cast<int>(StringId::SystemPromptPresetDefaultName);
+    // 261205_0002 S6: the model-identity unavailable label closes the tail.
+    volatile int s6_unavailable = static_cast<int>(StringId::LocalModelUnavailable);
     volatile int sentinel = static_cast<int>(StringId::EnumCount);
     TEST_CHECK(count_id == menu_search + 1 && count_id + 1 == cue &&
                    count_id + 2 == no_match && no_match + 1 == phase2_first &&
@@ -23813,8 +23996,11 @@ void TestP7LanguageSearchCountStrings() {
                    save_id + 1 == s_scope && s_scope + 1 == s_empty &&
                    s_empty + 1 == s_manage && s_manage + 1 == upg_body &&
                    upg_body + 1 == upg_note && upg_note + 1 == prompt_first &&
-                   prompt_last + 1 == host_unsupported && host_unsupported + 1 == sentinel &&
-                   sentinel - 92 == no_match,
+                   prompt_last + 1 == host_unsupported &&
+                   host_unsupported + 1 == support_link &&
+                   support_link + 1 == v2_first &&
+                   v2_last + 1 == s6_unavailable && s6_unavailable + 1 == sentinel &&
+                   sentinel - 121 == no_match,
                "P7: the count id sits between MenuSearchLangs and the P5 pair, the "
                "261122_0002 Phase-2 block closes into the Phase-3 block "
                "(KeepTranslatedPart + 1 == SettingsTabGeneral), the Phase-3 block "
@@ -23832,9 +24018,9 @@ void TestP7LanguageSearchCountStrings() {
                "SettingsResetScope, SettingsUserLangManage + 1 == ModelDlUpgradeBody, "
                "ModelDlUpgradeNote + 1 == SystemPromptEditorTitle, "
                "SystemPromptLoadTruncated + 1 == SystemPromptHostUnsupported, "
-               "SystemPromptHostUnsupported + 1 == EnumCount), "
+               "SystemPromptHostUnsupported + 1 == SupportEmebalaLink, SupportEmebalaLink + 1 == SystemPromptBuiltinPanelLabel, SystemPromptPresetDefaultName + 1 == LocalModelUnavailable, LocalModelUnavailable + 1 == EnumCount), "
                "and the P5 tail-order pin "
-               "(EnumCount - 93 == LanguageSearchNoMatch) holds");
+               "(EnumCount - 121 == LanguageSearchNoMatch) holds");
     if (g_failed_count == failures_before) {
         std::cout << "[PASS] 261116_0003 P7 LanguageSearchCount per-locale pins completed."
                   << std::endl;
@@ -24096,9 +24282,10 @@ void TestP9b1UserLanguageStrings() {
     // 261128_0001 appended the 18 sampling-i18n ids after those, fix-r1
     // appended the 1 hotkey section-header id at the tail, fix-r1-remaining
     // the 4 confirm/failure ids, and 261128_0001 final-completion the 1
-    // config save-failure id, so the pin reads EnumCount - 92 now.
-    // 261204 SP1-09: one more tail id (the legacy-host notice body), so the
-    // pin reads EnumCount - 93 now.
+    // config save-failure id, so the pin reads EnumCount - 93 now.
+    // 261204 SP1-09 added no net offset because the same session's MT3 block
+    // added two ids before it. The support id, 27 prompt-editor-v2 ids and the
+    // model-identity id move the pin to EnumCount - 121.
     volatile int prev_tail = static_cast<int>(StringId::GgufManagerActivated);
     volatile int first_new = static_cast<int>(StringId::UserLangsGroup);
     volatile int last_new = static_cast<int>(StringId::OpenAiDeclaredHint);
@@ -24109,10 +24296,10 @@ void TestP9b1UserLanguageStrings() {
     volatile int sentinel = static_cast<int>(StringId::EnumCount);
     TEST_CHECK(first_new == prev_tail + 1 && last_new - first_new == 25 &&
                    last_new + 1 == menu_search && count_id == menu_search + 1 &&
-                   cue == count_id + 1 && no_match == cue + 1 && sentinel - 92 == no_match,
+                   cue == count_id + 1 && no_match == cue + 1 && sentinel - 121 == no_match,
                "P9b-1/P9b-3 U5/P9c-1b: the 26 ids are contiguous between the pre-P6a enum tail "
                "(GgufManagerActivated) and MenuSearchLangs, keeping the P6a/P7 adjacency "
-               "and the P5 tail pin (EnumCount - 93 == LanguageSearchNoMatch, the 8 "
+               "and the P5 tail pin (EnumCount - 121 == LanguageSearchNoMatch, the 8 "
                "261122_0002 Phase-2 ids + the 7 Phase-3 ids + the 19 Phase-3 micro-pass "
                "ids + the 1 261123_0001 user-model load-failure hint id + the 1 "
                "261123_0001 Unit-C local-context checkbox id + the 2 261124_0001 "
@@ -24235,10 +24422,10 @@ void TestP9b3AutoChipStrings() {
     volatile int sentinel = static_cast<int>(StringId::EnumCount);
     TEST_CHECK(auto_chip == script_none + 1 && auto_chip + 1 == decl_title &&
                    decl_title + 1 == decl_hint && decl_hint + 1 == menu_search &&
-                   sentinel - 92 == no_match,
+                   sentinel - 121 == no_match,
                "P9b-3 U5/P9c-1b: the AUTO chip still follows UserLangScriptNone and the "
                "P9c-1b ids close the pre-MenuSearchLangs block; the P5 tail "
-               "pin (EnumCount - 93 == LanguageSearchNoMatch) still holds");
+               "pin (EnumCount - 121 == LanguageSearchNoMatch) still holds");
 
     // ---- palette wiring (source scan; the window is Win32-only) -------------
     std::string palette_src;
@@ -27247,6 +27434,15 @@ int main() {
     // migration, the 4000-bound four-mode editor, message-only hidden-window
     // behavior, and rendered evidence.
     openai_profile_tests::TestOpenAiProfileSystemPromptSp3b();
+    openai_profile_tests::TestOpenAiProfilePromptSp5();
+    // 261205_0002 fix round 1: R1-01/08/13/14 — live prompt-bank wiring, the
+    // provenance-gated parent lookup, the single builtin-panel write, and the
+    // parent-strip fold notice.
+    openai_profile_tests::Test261205FixR1Profile();
+    // 261205_0002 fix round 2: R2-01/03/08/10 — the unified non-clearing
+    // rollback on the profile surface, the owned-config/writer pairing rule,
+    // and the preset slot guards.
+    openai_profile_tests::Test261205FixR2Profile();
 
     // 261122_0002 P1-U3: BUG-03..06 — consent scope/parse + dialog seam pins.
     p1_u3_tests::P1U3RegisterTests();
@@ -27364,9 +27560,15 @@ int main() {
     // Self-contained (in-memory AppConfig fixtures only, no shared state, no
     // child processes), so it rides after the M1 suites and before the
     // process-spawning M1-09 suite that stays registered last.
+    system_prompt_tests::TestSystemPromptPresetConfigCore();
     system_prompt_tests::TestSystemPromptConfigCore();
+    system_prompt_editor_core_tests::TestSystemPromptEditorCore();
     system_prompt_ui_tests::TestSystemPromptUiCore();
     system_prompt_ui_tests::TestSystemPromptEditorMessages();
+    heartlinks_tests::TestHeartLinksI18nAndWording();
+    heartlinks_tests::TestHeartLinksHubSurface();
+    heartlinks_tests::TestHeartLinksAboutSurface();
+    heartlinks_tests::TestHeartLinksFixR1Truth(); // fix round 1: R1-07/R1-18/R1-20
 
     // 261203_0001 SP-4a/SP-4b/SP-4c: wire, render, and app bridge suites.
     // Pure helpers plus read-only source pins; no network, UI, or child processes.

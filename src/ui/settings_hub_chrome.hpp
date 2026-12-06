@@ -449,7 +449,8 @@ inline void HubChromeFrame(HDC dc, const RECT& rc, int radius, HBRUSH fill,
 }
 
 // The push-button body. `danger` rides the install-time subclass ref.
-inline bool PaintHubChromePush(HWND hwnd, HDC dc, bool danger) {
+inline bool PaintHubChromePush(HWND hwnd, HDC dc, bool danger,
+                               bool heart = false) {
     const HubChromePalette pal = AcquireHubChromePalette();
     if (!HubChromeResources().Acquire(pal)) return false;
     const UINT dpi = ui::WindowDpi(hwnd);
@@ -494,6 +495,56 @@ inline bool PaintHubChromePush(HWND hwnd, HDC dc, bool danger) {
                 dc, reinterpret_cast<HGDIOBJ>(::SendMessageW(hwnd, WM_GETFONT, 0, 0)));
         ::SetBkMode(dc, TRANSPARENT);
         ::SetTextColor(dc, HubChromeGdi(HubPushInk(pal, state, accent, danger)));
+        // 261205_0002 (designer heart-links): the heart/support button
+        // (kIdSupportEmebala) reserves a square icon slot at the inline-start
+        // edge; the caption re-centers over the remaining width and the heart
+        // vector (two Bezier lobes, the same hand-drawn idiom as the About
+        // card's pill) fills the slot in the theme's danger_stroke red.
+        int icon_slot = 0;
+        if (heart) {
+            icon_slot = (rc.bottom - rc.top) > 0 ? (rc.bottom - rc.top) : 0;
+            const int hl = rc.left + (icon_slot / 6);
+            const int ht = rc.top + (icon_slot / 6);
+            const int hr = rc.left + icon_slot - (icon_slot / 6);
+            const int hb = rc.bottom - (icon_slot / 6);
+            const int hw = hr - hl;
+            const int hh = hb - ht;
+            if (hw > 2 && hh > 2) {
+                const int hx[12] = {
+                    // left lower side (up from the bottom tip)
+                    hl + hw * 35 / 100, ht + hh * 85 / 100,
+                    hl,                 ht + hh * 75 / 100,
+                    hl,                 ht + hh * 45 / 100,
+                    // left lobe into the center dip
+                    hl,                 ht + hh * 20 / 100,
+                    hl + hw * 20 / 100, ht,
+                    hl + hw * 50 / 100, ht + hh * 25 / 100,
+                };
+                const int hx2[12] = {
+                    // right lobe out of the dip
+                    hl + hw * 80 / 100, ht,
+                    hr,                 ht + hh * 20 / 100,
+                    hr,                 ht + hh * 45 / 100,
+                    // right lower side down to the bottom tip
+                    hr,                 ht + hh * 75 / 100,
+                    hl + hw * 65 / 100, ht + hh * 85 / 100,
+                    hl + hw * 50 / 100, hb,
+                };
+                HBRUSH heart_fill =
+                    ::CreateSolidBrush(HubChromeGdi(pal.danger_stroke));
+                if (heart_fill != nullptr) {
+                    HGDIOBJ old_brush = ::SelectObject(dc, heart_fill);
+                    ::BeginPath(dc);
+                    ::MoveToEx(dc, hl + hw * 50 / 100, hb, nullptr);
+                    ::PolyBezierTo(dc, reinterpret_cast<const POINT*>(hx), 6);
+                    ::PolyBezierTo(dc, reinterpret_cast<const POINT*>(hx2), 6);
+                    ::EndPath(dc);
+                    ::FillPath(dc);
+                    ::SelectObject(dc, old_brush);
+                    ::DeleteObject(heart_fill);
+                }
+            }
+        }
         // 261203_0001 fix round 4 (R4-02): the text rect comes from the SHARED
         // HubPushCaptionBoxFor formula - the caption's own measured width plus
         // the layout's text_pad - instead of the old radius + 2 inset, which
@@ -509,8 +560,13 @@ inline bool PaintHubChromePush(HWND hwnd, HDC dc, bool danger) {
             caption_cx = static_cast<int>(cap_sz.cx);
         }
         const int text_pad = ui::ScaleDipsToPixels(kHubPushCaptionPadDip, dpi);
+        // The heart variant's caption re-centers over the width left of the
+        // icon slot, so the glyph box and the ellipsis decision both see the
+        // same reduced client width.
+        RECT content_rc = rc;
+        content_rc.left += icon_slot;
         const HubPushCaptionBox box =
-            HubPushCaptionBoxFor(rc, caption_cx, text_pad);
+            HubPushCaptionBoxFor(content_rc, caption_cx, text_pad);
         RECT trc = box.rc;
         ::DrawTextW(dc, text, -1, &trc,
                     DT_SINGLELINE | DT_VCENTER | DT_CENTER |
@@ -862,7 +918,8 @@ inline bool PaintHubChromeTabStrip(HWND hwnd, HDC dc) {
 // WM_PRINT capture proves - before this arm the per-theme chrome existed only
 // on the capture path and the live window kept the native classic face.
 inline bool HubChromePaintDispatch(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
-                                   int role, bool danger) {
+                                   int role, bool danger,
+                                   bool heart = false) {
     if (msg == WM_ERASEBKGND) {
         if (HubChromeIsHidden(hwnd)) return false;
         // The combo display child leaves its background untouched (the combo
@@ -883,7 +940,7 @@ inline bool HubChromePaintDispatch(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
         HDC dc = ::BeginPaint(hwnd, &ps);
         bool painted = true;
         if (role == 0) painted = PaintHubChromeTabStrip(hwnd, dc);
-        else if (role == 1) painted = PaintHubChromePush(hwnd, dc, danger);
+        else if (role == 1) painted = PaintHubChromePush(hwnd, dc, danger, heart);
         else if (role == 2) painted = true;  // display child: nothing to paint
         else if (role == 3) painted = PaintHubChromeToggle(hwnd, dc, false);
         else if (role == 4) painted = PaintHubChromeToggle(hwnd, dc, true);
@@ -901,7 +958,7 @@ inline bool HubChromePaintDispatch(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
         // mirrors the WM_PRINT one exactly (role 2 stays a no-op: the display
         // child owns no pixels).
         return role == 0 ? PaintHubChromeTabStrip(hwnd, dc)
-             : role == 1 ? PaintHubChromePush(hwnd, dc, danger)
+             : role == 1 ? PaintHubChromePush(hwnd, dc, danger, heart)
              : role == 2 ? true  // display child: nothing to paint
              : role == 3 ? PaintHubChromeToggle(hwnd, dc, false)
              : role == 4 ? PaintHubChromeToggle(hwnd, dc, true)
@@ -915,7 +972,7 @@ inline bool HubChromePaintDispatch(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
         }
         if ((flags & PRF_CLIENT) != 0) {
             if (role == 0) PaintHubChromeTabStrip(hwnd, dc);
-            else if (role == 1) PaintHubChromePush(hwnd, dc, danger);
+            else if (role == 1) PaintHubChromePush(hwnd, dc, danger, heart);
             else if (role == 3) PaintHubChromeToggle(hwnd, dc, false);
             else if (role == 4) PaintHubChromeToggle(hwnd, dc, true);
             else if (role == 5) PaintHubChromeCombo(hwnd, dc);
@@ -951,9 +1008,13 @@ inline LRESULT CALLBACK ChromePushButtonSubclass(HWND hwnd, UINT msg, WPARAM wp,
                                                  DWORD_PTR ref) {
     if (emebalachat::ui::chrome::ShouldUseSystemHighContrastColors())
         return ::DefSubclassProc(hwnd, msg, wp, lp);
+    // 261205_0002: the dwRefData is a 2-bit role (see InstallHubChromeControl):
+    // bit 1 = the danger variant, bit 2 = the heart/support variant.
+    const bool danger = (ref & 1) != 0;
+    const bool heart = (ref & 2) != 0;
     if (msg == WM_ERASEBKGND || msg == WM_PAINT || msg == WM_PRINTCLIENT ||
         msg == WM_PRINT) {
-        if (HubChromePaintDispatch(hwnd, msg, wp, lp, 1, ref != 0)) {
+        if (HubChromePaintDispatch(hwnd, msg, wp, lp, 1, danger, heart)) {
             return msg == WM_ERASEBKGND ? TRUE : 0;
         }
         return ::DefSubclassProc(hwnd, msg, wp, lp);
@@ -1070,9 +1131,13 @@ inline void HubChromeSizeTabStrip(HWND tab) {
 }
 
 // Install the chrome paint on ONE control. `danger_push_id` marks the danger
-// variant push button (kIdResetDefaults). Returns true when a subclass was
-// installed (the parity gate counts these).
-inline bool InstallHubChromeControl(HWND ctl, WORD danger_push_id) {
+// variant push button (kIdResetDefaults); `heart_push_id` marks the
+// 261205_0002 heart/support variant (kIdSupportEmebala: the footer button
+// left of [확인]/IDOK). The two ride the subclass dwRefData as a 2-bit role:
+// 1 = danger, 2 = heart (the ChromePushButtonSubclass decodes them).
+// Returns true when a subclass was installed (the parity gate counts these).
+inline bool InstallHubChromeControl(HWND ctl, WORD danger_push_id,
+                                    WORD heart_push_id = 0) {
     if (ctl == nullptr) return false;
     wchar_t cls[32] = {};
     if (::GetClassNameW(ctl, cls, 31) <= 0) return false;
@@ -1085,7 +1150,10 @@ inline bool InstallHubChromeControl(HWND ctl, WORD danger_push_id) {
     if (::lstrcmpiW(cls, L"Button") == 0) {
         const LONG type = style & 0x0F;
         if (type == BS_PUSHBUTTON || type == BS_DEFPUSHBUTTON) {
-            const DWORD_PTR ref = (id == danger_push_id) ? 1 : 0;
+            const DWORD_PTR ref =
+                (id == danger_push_id) ? 1
+                : (heart_push_id != 0 && id == heart_push_id) ? 2
+                                                              : 0;
             return ::SetWindowSubclass(ctl, ChromePushButtonSubclass, 0, ref) ==
                    TRUE;
         }

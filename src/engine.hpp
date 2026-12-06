@@ -14,6 +14,15 @@
 // (Win32 + STL only) so the other Emebala workspaces can copy it verbatim.
 #include "engine_host_client.hpp"
 
+// 261205_0002 S6 (Option A model identity): the shared built-in identity
+// decision (ChooseServedBuiltinModel / BuiltinModelChoice) and the frozen
+// welcome fallback (BuiltinModelDisplayName). Re-exported here so the Chat
+// presentation helper below can name the SAME decision the host serves; the
+// header is pure (Win32-free) and already on the Emebala_engine_host include
+// path. The welcome fallback itself is NOT a UI identity (see
+// ServedModelDisplayStem) and stays frozen in the engine repo.
+#include "engine_host_protocol.hpp"
+
 // REQ-045 P4-3 (design §3b, item 3b): the persisted OpenAI Compatible block
 // (OpenAiConfig) referenced by SetOpenAiConfig / the openai_config_ member.
 #include "openai_compatible_client.hpp"
@@ -61,6 +70,24 @@ namespace emebalachat {
 // per-chunk head+tail shrink (resolved through the Emebalachat_core include dir),
 // so moving it into engine_core would pin the post-T5 Chat exe to engine_core.
 std::wstring TruncateHeadTailWindow(std::wstring_view text, size_t keep_per_side);
+
+// 261205_0002 S6 (Option A model identity): the Chat-side presentation
+// boundary for the served-model identity. enginehost::BuiltinModelDisplayName
+// is the FROZEN host-welcome fallback (Absent keeps the canonical stem so a
+// fresh machine's welcome stays byte-identical to the pre-261203_0001 shape)
+// and must never be read as a UI identity; user-visible model lines resolve
+// through THIS helper instead so an empty store can never masquerade as MT3.
+// One decision rule only - the same enginehost::ChooseServedBuiltinModel the
+// host serves - plus the optional user GGUF stem. No filename substring
+// heuristic and no second generation detector.
+//   user_stem non-empty -> the user GGUF stem (the user route serves it)
+//   Canonical           -> "Hy-MT3-1.8B-Q8_0" (kBuiltinCanonicalStem)
+//   Legacy              -> "Hy-MT2-1.8B-Q8_0" (kBuiltinLegacyStem)
+//   Absent              -> "" (no identity; callers show the localized
+//                          unavailable label, never a hardcoded generation)
+// Defined in engine.cpp (Emebalachat_core); pure and unit-pinned.
+std::string ServedModelDisplayStem(enginehost::BuiltinModelChoice choice,
+                                   std::string_view user_stem);
 
 // REQ-R02 (Batch D1): explicit outcome of TranslationManager::Translate.
 // The bare-empty-wstring silent failure (H2 regression, audit §2.1) is replaced
@@ -602,8 +629,22 @@ public:
                                const SystemPromptScopeState& local,
                                const SystemPromptScopeState& user_gguf);
 
-    // Returns user-facing name of the currently active engine
+    // Returns user-facing name of the currently active engine. R1-19: only the
+    // internal unavailable state is mapped to LocalModelUnavailable here, so
+    // the active UI locale is honored without altering any user GGUF stem.
     std::string GetActiveEngineName() const;
+
+    // 261205_0002 S6 (Option A model identity): the served-model identity for
+    // user-visible model lines (settings hub / system-prompt editor). Exact
+    // stem - the user GGUF stem, or the resolved Hy-MT3/Hy-MT2 built-in stem -
+    // or EMPTY when nothing is installed (BuiltinModelChoice::Absent with no
+    // user stem). Empty is the honest "unavailable" representation: the caller
+    // renders the localized unavailable label and must never fall back to an
+    // MT3 name, a menu label, or a config preference. Fed by the same
+    // RefreshActiveEngine decision that drives GetActiveEngineName, so the
+    // two can never disagree about which model serves. The frozen host
+    // welcome contract (Absent -> canonical stem on the wire) is unaffected.
+    std::string GetActiveModelDisplay() const;
 
     // REQ-043 (M6 T5) SEMANTIC SHIFT: returns true when a local source can
     // serve — i.e. the shared inference host is deployed and enabled. The
@@ -798,6 +839,14 @@ private:
     std::string model_path_;
     EngineType active_type_ = EngineType::GoogleTranslate;
     std::string active_name_ = "Google Translate";
+    // R1-19: display-only unavailable state, independent of the name bytes so a
+    // user GGUF stem that matches the old sentinel remains verbatim.
+    bool active_name_unavailable_ = false;
+    // 261205_0002 S6: the served-model identity published by
+    // RefreshActiveEngine (ServedModelDisplayStem over the resolved choice and
+    // the user stem); empty = Absent/unavailable. Guarded by mutex_ like
+    // active_name_ and read through GetActiveModelDisplay().
+    std::string model_display_stem_;
     bool local_model_available_ = false;
     bool cloud_fallback_enabled_ = false;
     // REQ-043: engine_host.enabled gates the host-first routing inside

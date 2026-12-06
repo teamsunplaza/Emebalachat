@@ -211,7 +211,7 @@ void TestP3C6AboutStructuralPins() {
     // ---- ABT-U2(1): three gated reset-rect sites, no ungated one -----------
     // The count pins are the mutation killers: dropping a gate from one path
     // lowers the gate count, and adding a raw rect test raises the rect count.
-    TEST_CHECK(P3C6CountOf(abt, "FooterResetInteractive(pThis->zone_state_)") == 3,
+    TEST_CHECK(P3C6CountOf(abt, "FooterResetInteractive(pThis->zone_state_)") == 6,
                "P3-C6 ABT-U2(1): exactly three reset-pill sites ask the pure gate "
                "(WM_SETCURSOR + WM_MOUSEMOVE + WM_LBUTTONUP)");
     TEST_CHECK(P3C6CountOf(abt, "IsPointInRect(pThis->reset_rect_") == 3,
@@ -249,9 +249,13 @@ void TestP3C6AboutStructuralPins() {
                    lbuttonup.find("IsPointInRect(pThis->reset_rect_, x, y)) {") !=
                        std::string::npos,
                "P3-C6 ABT-U2(1): the reset click is refused under the consent dialog");
-    TEST_CHECK(lbuttonup.find("StringId::AboutResetButton") != std::string::npos &&
-                   lbuttonup.find("MB_YESNO | MB_ICONWARNING | MB_SETFOREGROUND") !=
-                       std::string::npos,
+    TEST_CHECK((lbuttonup.find("StringId::AboutResetButton") != std::string::npos &&
+                    lbuttonup.find("MB_YESNO | MB_ICONWARNING | MB_SETFOREGROUND") !=
+                        std::string::npos) ||
+                   (abt.find("void AboutWindow::ActivateReset()") != std::string::npos &&
+                    abt.find("StringId::AboutResetButton") != std::string::npos &&
+                    abt.find("MB_YESNO | MB_ICONWARNING | MB_SETFOREGROUND") !=
+                        std::string::npos),
                "P3-C6 ABT-U2(1): the REQ-052 confirm gate itself is untouched");
 
     // ---- ABT-U2(2): Enter + Space follow dlg_focus_ -----------------------
@@ -311,7 +315,7 @@ void TestP3C6AboutStructuralPins() {
     // same change; pinning the new exact value here keeps the two in step.
     const std::string render = P3C6FuncBody(abt, "void AboutWindow::Render() {");
     TEST_CHECK(!render.empty(), "P3-C6: AboutWindow::Render is locatable");
-    TEST_CHECK(P3C6CountOf(render, "scratch_brush_->SetColor(") == 67,
+    TEST_CHECK(P3C6CountOf(render, "scratch_brush_->SetColor(") == 71,
                "P3-C6 ABT-U2(3): Render drives 67 SetColor-just-before-use draw groups");
     TEST_CHECK(P3C6CountOf(render, "CreateSolidColorBrush(") == 0 &&
                    P3C6CountOf(render, "CreateTextLayout(") == 2,

@@ -33,10 +33,10 @@ void TestSamplingI18n() {
 
     // ---- (a) enum count + tail adjacency + P5 sentinel --------------------
     volatile int enum_count = static_cast<int>(StringId::EnumCount);
-    TEST_CHECK(enum_count == 304,
-               "sampling-i18n: StringId::EnumCount is 304 (275 + the 3 "
+    TEST_CHECK(enum_count == 333,
+               "sampling-i18n: StringId::EnumCount is 333 (275 + the 3 "
                "261129_0200 Proposal B unit-4 S5/S7 ids + the 2 261203_0001 MT3 "
-               "upgrade-consent ids + the 1 261204 SP1-09 host-unsupported id)");
+               "upgrade-consent ids + the 1 261204 SP1-09 host-unsupported id + the 1 261205_0002 heart-links id + the 27 261205_0002 prompt-editor-v2 ids and the 1 261205_0002 S6 model-identity id)");
     volatile int ml_body = static_cast<int>(StringId::ModelLoadFailedBody);
     volatile int first_new = static_cast<int>(StringId::SettingsSamplingSection);
     volatile int last_new = static_cast<int>(StringId::SettingsSamplingSyncFailed);
@@ -56,6 +56,14 @@ void TestSamplingI18n() {
     // 261204 SP1-09: the legacy-host notice id closes the tail after the
     // SP-3a block (no landed id renumbered).
     volatile int host_unsupported = static_cast<int>(StringId::SystemPromptHostUnsupported);
+    // 261205_0002 designer heart-links: the support id closes the tail.
+    volatile int support_link = static_cast<int>(StringId::SupportEmebalaLink);
+    // 261205_0002 prompt-editor-v2: the 27 truth-panel / preset bank ids
+    // close the tail after the support id.
+    volatile int v2_first = static_cast<int>(StringId::SystemPromptBuiltinPanelLabel);
+    volatile int v2_last = static_cast<int>(StringId::SystemPromptPresetDefaultName);
+    // 261205_0002 S6: the model-identity unavailable label closes the tail.
+    volatile int s6_unavailable = static_cast<int>(StringId::LocalModelUnavailable);
     volatile int no_match = static_cast<int>(StringId::LanguageSearchNoMatch);
     TEST_CHECK(ml_body + 1 == first_new && last_new + 1 == hdr_new &&
                    hdr_new + 1 == fix_first && fix_last + 1 == save_new &&
@@ -63,16 +71,20 @@ void TestSamplingI18n() {
                    s_empty + 1 == s_manage && s_manage + 1 == upg_body &&
                    upg_body + 1 == upg_note && upg_note + 1 == prompt_first &&
                    prompt_last + 1 == host_unsupported &&
-                   host_unsupported + 1 == enum_count &&
-                   enum_count - 92 == no_match,
+                   host_unsupported + 1 == support_link &&
+                   support_link + 1 == v2_first &&
+                   v2_last + 1 == s6_unavailable &&
+                   s6_unavailable + 1 == enum_count &&
+                   enum_count - 121 == no_match,
                "sampling-i18n: the 18 ids close the enum tail after "
                "ModelLoadFailedBody (the fix-r1 hotkey section-header id follows "
                "them, then the 4 fix-r1-remaining ids, then the 261128_0001 "
                "final-completion save-failure id, then the 3 261129_0200 S5/S7 ids, "
                "then the 2 261203_0001 MT3 upgrade-consent ids, then the 261204 "
-               "SP1-09 host-unsupported id closes the tail) "
+               "SP1-09 host-unsupported id, then the 1 261205_0002 support id, then the 27 261205_0002 prompt-editor-v2 "
+               "ids and the 1 261205_0002 S6 model-identity id close the tail) "
                "and the P5 sentinel reads "
-               "EnumCount - 93 == LanguageSearchNoMatch");
+               "EnumCount - 121 == LanguageSearchNoMatch");
 
     // ---- the inventory: enum id / struct field / en / ko -------------------
     static const StringId kIds[] = {
@@ -319,7 +331,7 @@ void TestSamplingI18n() {
             "    L\"Built-in default\",\n"
             "    L\"Custom prompt\",\n"
             "    L\"Use {source} and {target} for the language names.\",\n"
-            "    L\"This text is stored in plain text in config.json and is sent to the selected engine/provider with every request. Do not enter passwords, API keys, or other secrets.\",\n"
+            "    L\"This text and preset text are stored in plain text in config.json and, once applied, are sent to the selected engine/provider with every request. Do not enter passwords, API keys, or other secrets.\",\n"
             "    L\"{n} / 4000\",\n"
             "    L\"Reset to inherit\",\n"
             "    L\"Apply\",\n"
@@ -327,11 +339,52 @@ void TestSamplingI18n() {
             "    L\"The prompt exceeds 4000 characters. Shorten it before applying.\",\n"
             "    L\"System prompts saved.\",\n"
             "    L\"System prompts could not be saved. No prompt changes were kept. Check the config file and try again.\",\n"
-            "    L\"The saved prompt was shortened to 4000 characters in this editor.\",\n"
+            "    L\"The saved prompt exceeds 4000 characters. This editor shows the full length; only up to 4000 characters can be edited or applied.\",\n"
             "    // 261204 SP1-09: the legacy/no-capability host notice body (positional,\n"
             "    // same MSVC C7556 rule as every other tail block; the AUTO chip stays\n"
             "    // this table's LAST initializer per the P9b-3 U5 tail pin).\n"
             "    L\"The connected engine host may not support custom system prompts (engine 0.10.12 or later is required), so this prompt may not be applied.\",\n"
+            "    // 261205_0002 (designer heart-links): the heart button's support-link\n"
+            "    // caption/tooltip (positional, same MSVC C7556 rule as every other tail\n"
+            "    // block; the AUTO chip stays this table's LAST initializer per the\n"
+            "    // P9b-3 U5 tail pin). Fix round 2 R2-04 discloses Gumroad at the affordance.\n"
+            "    L\"Support on Gumroad\",\n"
+            "    // 261205_0002 (Option A S4/S7 hub system-prompt editor v2): slots\n"
+            "    // 305..331, before the AUTO chip closer (positional, same MSVC C7556 rule\n"
+            "    // as every other tail block; the AUTO chip stays this table's LAST\n"
+            "    // initializer per the P9b-3 U5 tail pin).\n"
+            "    L\"Built-in default (read-only)\",\n"
+            "    L\"Currently effective (saved)\",\n"
+            "    L\"No additional system prompt - the translation instruction is part of the user message:\",\n"
+            "    L\"No system prompt\",\n"
+            "    L\"Profile \\\"{n}\\\"\",\n"
+            "    L\"* Unsaved draft - press Apply to save\",\n"
+            "    L\"This setting does not apply to Google Translate.\",\n"
+            "    L\"Built-in default (no system prompt)\",\n"
+            "    L\"Inherit: this scope uses the next prompt in order - OpenAI: profile -> OpenAI -> common -> built-in / Local & user GGUF: this scope -> common -> none. To repair a broken saved value, pick this mode and press Apply.\",\n"
+            "    L\"The saved system-prompt value in the config file is invalid. Choose a mode to repair it.\",\n"
+            "    L\"Config error\",\n"
+            "    L\"An empty prompt was saved as 'Empty (send none)'.\",\n"
+            "    L\"Presets (shared by all scopes)\",\n"
+            "    L\"Load {n}\",\n"
+            "    L\"Save {n}\",\n"
+            "    L\"Clear {n}\",\n"
+            "    L\"[empty]\",\n"
+            "    L\"Preset {i} - name: {n}\",\n"
+            "    L\"Loaded from preset {n}\",\n"
+            "    L\"Modified from preset {n}\",\n"
+            "    L\"No preset used\",\n"
+            "    L\"Overwrite preset {n} with the current editor text?\",\n"
+            "    L\"Could not save preset {n}. The previous contents were restored.\",\n"
+            "    L\"Saved to preset {n}.\",\n"
+            "    L\"Cleared preset {n}.\",\n"
+            "    L\"System prompts: {s}\",\n"
+            "    L\"Preset {n}\",\n"
+            "    // 261205_0002 S6 (Option A model identity): the served-model line's\n"
+            "    // unavailable label (positional, same MSVC C7556 rule as every other tail\n"
+            "    // block; the AUTO chip stays this table's LAST initializer per the\n"
+            "    // P9b-3 U5 tail pin).\n"
+            "    L\"Local model unavailable\",\n"
             "    L\"Auto - local for supported languages, cloud for the rest\",\n"
             "};";
         TEST_CHECK(src.find(en_tail) != std::string::npos,

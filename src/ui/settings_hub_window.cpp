@@ -16,6 +16,10 @@
                    // ScaleDipsToPixels for the measured layout engine
 #include "window_chrome.hpp" // 261128_0001: shared fail-soft dark dialog chrome
 #include "settings_hub_chrome.hpp" // 261129_0200 (Proposal B unit 3): the
+#include "system_prompt_editor_core.hpp" // 261205_0002 S4 (G2): the shared
+#include "support_link.hpp" // fix round 1 R1-20: the ONE shared heart-support URL
+// effective-prompt view model (winner/mode/text truth) consumed by the hub
+// editor panels and the Advanced status line.
                                  // hub chrome subclass stack (tab strip /
                                  // push / toggle / closed-combo paint)
 
@@ -501,7 +505,6 @@ UserLanguageRemovalPlan PlanUserLanguageRemoval(
 // ---------------------------------------------------------------------------
 namespace settings_hub {
 namespace {
-
 const WORD kHotkeyEditIds[4] = {kIdHotkeyToggle, kIdHotkeyLang, kIdHotkeyMode,
                                 kIdHotkeySelection};
 
@@ -613,6 +616,11 @@ void RefreshDerivedLabels(HWND dlg, const AppConfig& config) {
     PromptSetCtrlText(dlg, kIdDeclaredSummary,
                 settings_hub::ComposeDeclaredLanguagesSummary(
                     config.openai_declared_languages));
+    // 261205_0002 S4 (G3): the Advanced-tab system-prompt status line is
+    // POPULATED from the saved state (it was created empty and never written).
+    // Never blank: the helper always answers a full summary.
+    PromptSetCtrlText(dlg, kIdSystemPromptStatus,
+                      SystemPromptSavedStatusLine(config));
 }
 
 void SyncWarmupDesc(HWND dlg) {
@@ -1586,11 +1594,12 @@ int InstallHubChrome(HWND dlg) {
             ui::hubchrome::InstallHubChromeControl(tab, kIdResetDefaults) ? 1
                                                                           : 0;
     }
-    const WORD footer[] = {IDOK, IDCANCEL};
+    const WORD footer[] = {IDOK, IDCANCEL, kIdSupportEmebala};
     for (WORD id : footer) {
         if (HWND c = ::GetDlgItem(dlg, id)) {
             installed +=
-                ui::hubchrome::InstallHubChromeControl(c, kIdResetDefaults)
+                ui::hubchrome::InstallHubChromeControl(c, kIdResetDefaults,
+                                                       kIdSupportEmebala)
                     ? 1
                     : 0;
         }
@@ -1610,7 +1619,7 @@ int RemoveHubChrome(HWND dlg) {
     if (HWND tab = ::GetDlgItem(dlg, kIdTab)) {
         removed += ui::hubchrome::RemoveHubChromeControl(tab) ? 1 : 0;
     }
-    const WORD footer[] = {IDOK, IDCANCEL};
+    const WORD footer[] = {IDOK, IDCANCEL, kIdSupportEmebala};
     for (WORD id : footer) {
         if (HWND c = ::GetDlgItem(dlg, id)) {
             removed += ui::hubchrome::RemoveHubChromeControl(c) ? 1 : 0;
@@ -2491,6 +2500,27 @@ void OpenConfigFolder(HWND dlg) {
     }
 }
 
+// 261205_0002 (designer heart-links): the footer heart/support button
+// (kIdSupportEmebala, left of [확인]/IDOK). Opens the CEO-requested support
+// page through the same validated ShellExecuteW external-link primitive the
+// About window links use (AboutWindow::OpenLink) — no new dependency, no
+// network client. The URL is universal factual data, never translated; the
+// visible caption (StringId::SupportEmebalaLink) discloses Gumroad at the
+// affordance and carries no 'donation' wording.
+// Fix round 1 R1-20: the URL is the SHARED ui::kSupportLinkUrl
+// (support_link.hpp) — the About card's heart pill consumes the same
+// constant, so a future URL change cannot drift between the two surfaces.
+void OpenHubSupportLink(HWND dlg) {
+    HINSTANCE rc =
+        ::ShellExecuteW(dlg, L"open", ui::kSupportLinkUrl, nullptr, nullptr,
+                        SW_SHOWNORMAL);
+    if (reinterpret_cast<INT_PTR>(rc) <= 32) {
+        DIAG_F("UI/SettingsHub/014: ShellExecuteW failed (code %lld) for %ls\n",
+               static_cast<long long>(reinterpret_cast<INT_PTR>(rc)),
+               ui::kSupportLinkUrl);
+    }
+}
+
 // [확인]: fold, apply through the locked verbs / atomics, hand the two
 // no-locked-verb fields (drag / cloud fallback) to the caller, persist,
 // report. Stays open (with the focus on the first offending edit) when the
@@ -2720,6 +2750,12 @@ void ApplyAndClose(HWND dlg, HubDialogState* st) {
 
 // One injected action + the derived-label refresh (every surface it opens can
 // move the pair / user-language / declared summaries underneath).
+void RunSystemPromptEditor(HWND dlg, HubDialogState* st) {
+    ShowSystemPromptEditor(*st->config, st->system_prompt_actions,
+                           SystemPromptScope::kCommon, dlg,
+                           st->runtime.local_model_display);
+}
+
 void RunAction(HWND dlg, HubDialogState* st, const std::function<void()>& action) {
     if (!action) {
         DIAG_F("UI/SettingsHub/007: action not wired\n");
@@ -3062,14 +3098,22 @@ INT_PTR CALLBACK SettingsHubDialogProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         }
         case kIdSystemPromptEditor:
             if (code == BN_CLICKED) {
-                ShowSystemPromptEditor(*st->config, st->system_prompt_actions,
-                                       SystemPromptScope::kCommon, dlg);
+                RunSystemPromptEditor(dlg, st);
                 return TRUE;
             }
             return FALSE;
         case kIdOpenConfigFolder:
             if (code == BN_CLICKED) {
                 OpenConfigFolder(dlg);
+                return TRUE;
+            }
+            return FALSE;
+        case kIdSupportEmebala:
+            // 261205_0002 (designer heart-links): the footer heart button
+            // opens the support page through the validated ShellExecuteW
+            // path (OpenHubSupportLink), view-side like OpenConfigFolder.
+            if (code == BN_CLICKED) {
+                OpenHubSupportLink(dlg);
                 return TRUE;
             }
             return FALSE;
@@ -3340,6 +3384,18 @@ INT_PTR CALLBACK SettingsHubDialogProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
 } // namespace
 } // namespace settings_hub
 
+std::string ResolveOpenAiModelDisplay(const AppConfig& config) {
+    std::string provider = config.openai.base_url.empty()
+        ? std::string("OpenAI") : config.openai.base_url;
+    const std::size_t index =
+        PlanOpenAiProfileUpsert(config.openai_profiles, config.openai);
+    if (index < config.openai_profiles.size()) {
+        return provider + " / " + config.openai_profiles[index].name;
+    }
+    return provider + (config.openai.model.empty()
+        ? std::string() : " / " + config.openai.model);
+}
+
 // 261129_0200 (Proposal B unit 3): the palette provider the chrome subclass
 // stack reads at PAINT time (declared in settings_hub_chrome.hpp, defined here
 // where theme.hpp is includable). A fresh snapshot per paint is what makes a
@@ -3596,10 +3652,25 @@ void BuildSettingsHubTemplate(TemplateBuilder& tb) {
 
     // ---- footer (always visible: HubControlTab -> -1, so the page switch
     // never touches them and they must carry WS_VISIBLE themselves) ----------
+    // 261205_0002 (designer heart-links): the heart/support button sits
+    // immediately LEFT of [확인]/IDOK (x 144..264, 8 DLU gutter) and opens
+    // the shared support URL (ui::kSupportLinkUrl, support_link.hpp) through
+    // the same validated ShellExecuteW path the About links use. The caption
+    // discloses Gumroad at the affordance and carries no 'donation' wording.
+    tb.AddItem(BTN | WS_VISIBLE, 144, 288, 120, 14, kIdSupportEmebala, BTN_CLS,
+               I18n::Get(StringId::SupportEmebalaLink));
     tb.AddItem(BTN | WS_VISIBLE | BS_DEFPUSHBUTTON, 272, 288, 64, 14, IDOK,
                BTN_CLS, I18n::Get(StringId::DialogOk));
     tb.AddItem(BTN | WS_VISIBLE, 344, 288, 64, 14, IDCANCEL, BTN_CLS,
                I18n::Get(StringId::DialogCancel));
+}
+
+void OpenSystemPromptEditorForTest(HWND hub) {
+    if (settings_hub::g_live == nullptr || settings_hub::g_live->hwnd != hub) return;
+    CreateSystemPromptEditorForTest(*settings_hub::g_live->config,
+                                    settings_hub::g_live->system_prompt_actions,
+                                    SystemPromptScope::kCommon, hub,
+                                    settings_hub::g_live->runtime.local_model_display);
 }
 
 void SetHubActions(HubActions actions) {
@@ -3626,6 +3697,11 @@ HWND CreateSettingsHubForTest(AppConfig& config, const HubRuntimeState& runtime,
     state.config = &config;
     state.actions = g_actions; // deep copy: a later SetHubActions cannot swap it
     state.system_prompt_actions.save_config = state.actions.save_config;
+    state.system_prompt_actions.openai_model_display = runtime.openai_model_display;
+    state.system_prompt_actions.user_gguf_model_display = runtime.user_gguf_model_display;
+    state.system_prompt_actions.after_apply = [&config](const SystemPromptEditorDraft&) {
+        RefreshDerivedLabels(g_live->hwnd, config);
+    };
     state.runtime = runtime;
     state.seed = MakeHubDraft(config, runtime);
     state.hwnd = nullptr;
@@ -3804,45 +3880,6 @@ void ApplySystemPromptDraft(AppConfig& config, const SystemPromptEditorDraft& dr
     }
 }
 
-std::wstring SystemPromptEffectiveSummary(const AppConfig& config,
-                                          const SystemPromptEditorDraft& draft,
-                                          SystemPromptScope scope) {
-    const std::size_t scope_index = static_cast<std::size_t>(scope);
-    if (scope_index >= draft.scope.size()) return {};
-    const SystemPromptEditorDraft seed = MakeSystemPromptEditorDraft(config);
-    const SystemPromptScopeState& common =
-        SystemPromptStatesEqual(seed.scope[0], draft.scope[0])
-            ? config.common_system_prompt : draft.scope[0];
-    const SystemPromptScopeState& own =
-        SystemPromptStatesEqual(seed.scope[scope_index], draft.scope[scope_index])
-            ? GetSystemPromptScope(config, scope) : draft.scope[scope_index];
-    const SystemPromptScopeState resolved = own.mode == SystemPromptMode::Inherit
-        ? (scope == SystemPromptScope::kCommon ? SystemPromptScopeState{} : common)
-        : own;
-    std::wstring source;
-    if (own.mode != SystemPromptMode::Inherit) {
-        source = SystemPromptScopeLabel(scope);
-    } else if (scope != SystemPromptScope::kCommon && common.mode != SystemPromptMode::Inherit) {
-        source = SystemPromptScopeLabel(SystemPromptScope::kCommon);
-    }
-    if (source.empty()) source = I18n::Get(StringId::SystemPromptModeBuiltin);
-    std::wstring text = settings_hub::PromptReplaceTokenOnce(
-        I18n::Get(StringId::SystemPromptEffective), L"{s}", source);
-    switch (resolved.mode) {
-    case SystemPromptMode::Custom:
-    case SystemPromptMode::Empty:
-        text += L" · " + I18n::Get(resolved.mode == SystemPromptMode::Empty
-                                      ? StringId::SystemPromptModeEmpty
-                                      : StringId::SystemPromptModeCustom);
-        break;
-    case SystemPromptMode::Builtin:
-        text += L" · " + I18n::Get(StringId::SystemPromptModeBuiltin);
-        break;
-    default: break;
-    }
-    return text;
-}
-
 std::wstring SystemPromptLoadTruncationText(const AppConfig& config,
                                             const SystemPromptEditorDraft& draft) {
     const SystemPromptEditorDraft seed = MakeSystemPromptEditorDraft(config);
@@ -3855,6 +3892,246 @@ std::wstring SystemPromptLoadTruncationText(const AppConfig& config,
         }
     }
     return truncated ? I18n::Get(StringId::SystemPromptLoadTruncated) : std::wstring();
+}
+
+// ---- 261205_0002 S4 (Option A hub prompt editor v2): core-backed truth -----
+// Every panel/status string below is built from
+// system_prompt_editor_core::BuildView EXACT outputs (winner/mode/rendered
+// text/built-in text/separate user instruction) — this unit never re-walks
+// the precedence chain itself (the G2 fix: the winner is profile-aware).
+
+namespace spcore = emebalachat::system_prompt_editor_core;
+
+namespace {
+
+// The active-profile identity rule of main.cpp ActiveOpenAiProfilePrompt: the
+// active "openai" block is the mirror of a PASSIVE profile record, matched by
+// storage identity (base_url ASCII case-insensitive, model case-sensitive);
+// an empty identity never matches, so a cleared/deleted block cannot
+// resurrect a profile's prompt. Unmatched -> an Inherit placeholder, which
+// the core treats exactly like "no profile".
+spcore::ProfileInput PromptActiveProfile(const AppConfig& config) {
+    spcore::ProfileInput out;
+    if (config.openai.base_url.empty() && config.openai.model.empty()) return out;
+    const std::size_t index =
+        PlanOpenAiProfileUpsert(config.openai_profiles, config.openai);
+    if (index < config.openai_profiles.size()) {
+        out.prompt = config.openai_profiles[index].prompt;
+        out.name = config.openai_profiles[index].name;
+    }
+    return out;
+}
+
+spcore::ViewInput PromptCoreInput(const AppConfig& config, SystemPromptScope scope,
+                                  const spcore::ProfileInput* profile) {
+    spcore::ViewInput in;
+    in.scope = scope == SystemPromptScope::kOpenAi ? spcore::Scope::OpenAi
+               : scope == SystemPromptScope::kLocal ? spcore::Scope::Local
+               : scope == SystemPromptScope::kUserGguf ? spcore::Scope::UserGguf
+                                                       : spcore::Scope::Common;
+    in.common = config.common_system_prompt;
+    in.openai = config.openai_prompt;
+    in.local = config.local_prompt;
+    in.user_gguf = config.user_gguf_prompt;
+    in.active_profile = profile;
+    in.source_lang = config.type_source_language;
+    in.target_lang = config.type_target_language;
+    // template_ref default {} = the shipped default chat template (the core
+    // passes it to BuildPrompt; this unit never hardcodes a template id).
+    return in;
+}
+
+std::wstring PromptWinnerLabel(const spcore::View& view) {
+    switch (view.winner) {
+    case spcore::Winner::Common: return I18n::Get(StringId::SystemPromptScopeCommon);
+    case spcore::Winner::OpenAi: return I18n::Get(StringId::SystemPromptScopeOpenAi);
+    case spcore::Winner::Local: return I18n::Get(StringId::SystemPromptScopeLocal);
+    case spcore::Winner::UserGguf: return I18n::Get(StringId::SystemPromptScopeUserGguf);
+    case spcore::Winner::Builtin: return I18n::Get(StringId::SystemPromptModeBuiltin);
+    case spcore::Winner::Invalid: return I18n::Get(StringId::SystemPromptInvalidShort);
+    case spcore::Winner::NotApplicable:
+        return I18n::Get(StringId::SystemPromptGoogleNotApplicable);
+    case spcore::Winner::Profile:
+    default: {
+        std::wstring name = ToUtf16(view.winner_name);
+        if (name.empty()) name = I18n::Get(StringId::SystemPromptScopeOpenAi);
+        return settings_hub::PromptReplaceTokenOnce(
+            I18n::Get(StringId::SystemPromptWinnerProfile), L"{n}", name);
+    }
+    }
+}
+
+std::wstring PromptModeLabel(SystemPromptMode mode) {
+    switch (mode) {
+    case SystemPromptMode::Custom: return I18n::Get(StringId::SystemPromptModeCustom);
+    case SystemPromptMode::Empty: return I18n::Get(StringId::SystemPromptModeEmpty);
+    case SystemPromptMode::Builtin: return I18n::Get(StringId::SystemPromptModeBuiltin);
+    case SystemPromptMode::Invalid: return I18n::Get(StringId::SystemPromptInvalidShort);
+    case SystemPromptMode::Inherit:
+    default: return I18n::Get(StringId::SystemPromptModeInherit);
+    }
+}
+
+} // namespace
+
+std::wstring SystemPromptBuiltinPanelText(const AppConfig& config,
+                                          SystemPromptScope scope) {
+    const spcore::ProfileInput profile = PromptActiveProfile(config);
+    const spcore::View view = spcore::BuildView(PromptCoreInput(config, scope, &profile));
+    std::wstring out;
+    if (view.route_dependent) {
+        out = I18n::Get(StringId::SystemPromptInheritHint);
+        out += L"\r\n\r\n" + I18n::Get(StringId::SystemPromptScopeOpenAi);
+        out += L"\r\n" + ToUtf16(view.openai_branch.builtin_system_text);
+        out += L"\r\n\r\n" + I18n::Get(StringId::SystemPromptScopeLocal);
+        out += L" / " + I18n::Get(StringId::SystemPromptScopeUserGguf);
+        out += L"\r\n" + I18n::Get(StringId::SystemPromptBuiltinNoSystem);
+        out += L"\r\n" + ToUtf16(view.local_branch.builtin_user_instruction);
+        return out;
+    }
+    if (view.builtin_includes_system) {
+        out = ToUtf16(view.builtin_system_text);
+        if (out.empty()) out = I18n::Get(StringId::SystemPromptModeBuiltin);
+        return out;
+    }
+    out = I18n::Get(StringId::SystemPromptBuiltinNoSystem);
+    const std::wstring user = ToUtf16(view.builtin_user_instruction);
+    if (!user.empty()) out += L"\r\n" + user;
+    return out;
+}
+
+std::wstring SystemPromptEffectivePanelText(const AppConfig& config,
+                                            const SystemPromptEditorDraft* draft,
+                                            SystemPromptScope scope) {
+    if (scope < SystemPromptScope::kCommon ||
+        scope >= SystemPromptScope::kCount) {
+        return {};
+    }
+    const spcore::ProfileInput profile = PromptActiveProfile(config);
+    spcore::ViewInput in = PromptCoreInput(config, scope, &profile);
+    const std::size_t index = static_cast<std::size_t>(scope);
+    if (draft != nullptr && index < draft->scope.size()) {
+        in.draft_present = true;
+        in.draft = draft->scope[index];
+    }
+    const spcore::View view = spcore::BuildView(in);
+    if (view.applicability == spcore::Applicability::NotApplicable) {
+        return I18n::Get(StringId::SystemPromptGoogleNotApplicable);
+    }
+    std::wstring out = settings_hub::PromptReplaceTokenOnce(
+        I18n::Get(StringId::SystemPromptEffective), L"{s}", PromptWinnerLabel(view));
+    out += L"\r\n";
+    out += I18n::Get(StringId::SystemPromptModeLabel);
+    out += L": ";
+    out += PromptModeLabel(view.mode);
+    if (view.invalid) {
+        out += L"\r\n\r\n";
+        out += I18n::Get(StringId::SystemPromptInvalidHint);
+        return out;
+    }
+    out += L"\r\n\r\n";
+    if (view.route_dependent) {
+        out += I18n::Get(StringId::SystemPromptInheritHint);
+        out += L"\r\n\r\n" + I18n::Get(StringId::SystemPromptScopeOpenAi);
+        out += L"\r\n";
+        if (view.openai_branch.invalid) {
+            out += I18n::Get(StringId::SystemPromptInvalidHint);
+        } else if (view.openai_branch.effective_includes_system) {
+            out += ToUtf16(view.openai_branch.effective_text);
+        } else {
+            out += I18n::Get(StringId::SystemPromptNoSystemShort);
+        }
+        out += L"\r\n\r\n" + I18n::Get(StringId::SystemPromptScopeLocal);
+        out += L" / " + I18n::Get(StringId::SystemPromptScopeUserGguf);
+        out += L"\r\n";
+        if (view.local_branch.invalid) {
+            out += I18n::Get(StringId::SystemPromptInvalidHint);
+        } else if (view.local_branch.effective_includes_system) {
+            out += ToUtf16(view.local_branch.effective_text);
+            out += L"\r\n\r\n" + I18n::Get(StringId::SystemPromptHostUnsupported);
+        } else {
+            out += I18n::Get(StringId::SystemPromptNoSystemShort);
+            const std::wstring user = ToUtf16(view.local_branch.builtin_user_instruction);
+            if (!user.empty()) {
+                out += L"\r\n\r\n" + I18n::Get(StringId::SystemPromptBuiltinNoSystem);
+                out += L"\r\n" + user;
+            }
+        }
+        return out;
+    }
+    if (view.effective_includes_system) {
+        out += ToUtf16(view.effective_text);
+        // Host caveat (U5/SP1-09 parity): only the local/user-GGUF/Common
+        // legs ride the engine host's optional system member, so only those
+        // legs can be dropped by a pre-system_prompt_v1 host.
+        if (scope != SystemPromptScope::kOpenAi) {
+            out += L"\r\n\r\n";
+            out += I18n::Get(StringId::SystemPromptHostUnsupported);
+        }
+    } else {
+        out += I18n::Get(StringId::SystemPromptNoSystemShort);
+        // The separate local user instruction is NOT a system prompt; it is
+        // shown apart from the system line so the two are never conflated.
+        const std::wstring user = ToUtf16(view.builtin_user_instruction);
+        if (!user.empty()) {
+            out += L"\r\n\r\n";
+            out += I18n::Get(StringId::SystemPromptBuiltinNoSystem);
+            out += L"\r\n";
+            out += user;
+        }
+    }
+    return out;
+}
+
+std::wstring SystemPromptSavedStatusLine(const AppConfig& config) {
+    const spcore::ProfileInput profile = PromptActiveProfile(config);
+    spcore::ViewInput in = PromptCoreInput(config, SystemPromptScope::kOpenAi, &profile);
+    const spcore::View openai = spcore::BuildView(in);
+    in = PromptCoreInput(config, SystemPromptScope::kLocal, &profile);
+    const spcore::View local = spcore::BuildView(in);
+    const std::wstring openai_leg = PromptWinnerLabel(openai);
+    const std::wstring local_leg =
+        local.effective_includes_system ? PromptWinnerLabel(local)
+                                        : I18n::Get(StringId::SystemPromptNoSystemShort);
+    return settings_hub::PromptReplaceTokenOnce(
+        I18n::Get(StringId::SystemPromptStatusSummary), L"{s}",
+        openai_leg + L" · " + local_leg);
+}
+
+std::wstring SystemPromptPresetProvenanceText(const AppConfig& config,
+                                              const SystemPromptEditorDraft& draft,
+                                              SystemPromptScope scope,
+                                              int load_origin_slot) {
+    const std::size_t index = static_cast<std::size_t>(scope);
+    if (index >= draft.scope.size()) {
+        return I18n::Get(StringId::SystemPromptPresetProvenanceNone);
+    }
+    std::string text;
+    if (draft.scope[index].mode == SystemPromptMode::Custom) text = draft.scope[index].text;
+    if (load_origin_slot >= 0 &&
+        load_origin_slot < static_cast<int>(config.system_prompt_presets.size()) &&
+        !config.system_prompt_presets[static_cast<std::size_t>(load_origin_slot)].invalid &&
+        config.system_prompt_presets[static_cast<std::size_t>(load_origin_slot)].text == text) {
+        return settings_hub::PromptReplaceTokenOnce(
+            I18n::Get(StringId::SystemPromptPresetLoadedFrom), L"{n}",
+            std::to_wstring(load_origin_slot + 1));
+    }
+    for (std::size_t i = 0; i < config.system_prompt_presets.size(); ++i) {
+        const SystemPromptPresetEntry& entry = config.system_prompt_presets[i];
+        if (entry.invalid || entry.text.empty()) continue;
+        if (entry.text == text) {
+            return settings_hub::PromptReplaceTokenOnce(
+                I18n::Get(StringId::SystemPromptPresetLoadedFrom), L"{n}",
+                std::to_wstring(i + 1));
+        }
+    }
+    if (load_origin_slot >= 0 &&
+        load_origin_slot < static_cast<int>(config.system_prompt_presets.size())) {
+        return settings_hub::PromptReplaceTokenOnce(
+            I18n::Get(StringId::SystemPromptPresetModifiedFrom), L"{n}",
+            std::to_wstring(load_origin_slot + 1));
+    }
+    return I18n::Get(StringId::SystemPromptPresetProvenanceNone);
 }
 
 namespace {
@@ -3871,24 +4148,17 @@ struct PromptDialogState {
     SystemPromptScope scope = SystemPromptScope::kCommon;
     HWND hwnd = nullptr;
     bool syncing = false;
+    std::string model_display;
+    std::string openai_model_display;
+    std::string user_gguf_model_display;
+    // 261205_0002 S7: the remembered preset Load origin per scope (0-based
+    // slot, -1 = none) for the "Modified from preset N" provenance arm.
+    int preset_origin[static_cast<std::size_t>(SystemPromptScope::kCount)] = {
+        -1, -1, -1, -1};
 };
 
 PromptDialogState g_prompt;
 bool g_prompt_chrome_guard = false;
-
-std::wstring PromptPromptReplaceTokenOnce(std::wstring text, std::wstring_view token,
-                                     std::wstring_view value) {
-    if (token.empty()) return text;
-    const std::size_t pos = text.find(token);
-    if (pos != std::wstring::npos) text.replace(pos, token.size(), value);
-    return text;
-}
-
-RECT PromptMapDluRect(HWND dlg, short x, short y, short w, short h) {
-    RECT rc{x, y, static_cast<short>(x + w), static_cast<short>(y + h)};
-    ::MapDialogRect(dlg, &rc);
-    return rc;
-}
 
 COLORREF PromptGdiColor(UINT32 rgb) {
     return static_cast<COLORREF>(((rgb & 0xFF0000) >> 16) |
@@ -3919,32 +4189,178 @@ void PromptSelectMode(HWND dlg, SystemPromptMode mode) {
     }
 }
 
+// 261205_0002 S4/S7: the truth column — panels, draft marker, provenance and
+// preset row. Safe to call from both the full refresh and the typing read-back
+// (it never rewrites the edit control, so the caret is never disturbed).
+// The status row has one writer. Error precedence is bank-invalid, scope-invalid,
+// over-cap-loaded, then too-long; action results use the same writer afterward.
+enum class PromptStatusReason {
+    None,
+    BankInvalid,
+    ScopeInvalid,
+    OverCapLoaded,
+    TooLong,
+    Saved,
+    FoldedEmpty,
+    SaveFailed,
+};
+
+std::wstring PromptStatusText(PromptStatusReason reason) {
+    switch (reason) {
+    case PromptStatusReason::BankInvalid:
+    case PromptStatusReason::ScopeInvalid:
+        return I18n::Get(StringId::SystemPromptInvalidHint);
+    case PromptStatusReason::OverCapLoaded:
+        return SystemPromptLoadTruncationText(*g_prompt.config, g_prompt.draft);
+    case PromptStatusReason::TooLong:
+        return I18n::Get(StringId::SystemPromptTooLong);
+    case PromptStatusReason::Saved:
+        return I18n::Get(StringId::SystemPromptSaved);
+    case PromptStatusReason::FoldedEmpty:
+        return I18n::Get(StringId::SystemPromptFoldedEmpty);
+    case PromptStatusReason::SaveFailed:
+        return I18n::Get(StringId::SettingsSaveFailed);
+    case PromptStatusReason::None:
+    default:
+        return {};
+    }
+}
+
+PromptStatusReason PromptErrorStatusReason(const SystemPromptEditorDraft& draft) {
+    if (g_prompt.config->HasInvalidSystemPromptPresets()) {
+        return PromptStatusReason::BankInvalid;
+    }
+    const std::size_t index = static_cast<std::size_t>(g_prompt.scope);
+    if (index >= draft.scope.size() || draft.scope[index].mode == SystemPromptMode::Invalid) {
+        return PromptStatusReason::ScopeInvalid;
+    }
+    if (!SystemPromptLoadTruncationText(*g_prompt.config, draft).empty()) {
+        return PromptStatusReason::OverCapLoaded;
+    }
+    for (const auto& state : draft.scope) {
+        if (state.mode == SystemPromptMode::Custom &&
+            SystemPromptUtf16Units(state.text) > kSystemPromptUiCharCap) {
+            return PromptStatusReason::TooLong;
+        }
+    }
+    return PromptStatusReason::None;
+}
+
+void PromptWriteStatus(HWND dlg, std::wstring text) {
+    PromptSetCtrlText(dlg, kIdPromptStatus, text);
+}
+
+void PromptSetStatus(HWND dlg, PromptStatusReason reason) {
+    PromptWriteStatus(dlg, PromptStatusText(reason));
+}
+
+void PromptRefreshStatus(HWND dlg) {
+    PromptSetStatus(dlg, PromptErrorStatusReason(g_prompt.draft));
+}
+
+void PromptRefreshTruth(HWND dlg) {
+    const std::size_t index = static_cast<std::size_t>(g_prompt.scope);
+    if (index >= g_prompt.draft.scope.size() || g_prompt.config == nullptr) return;
+    const SystemPromptScopeState state = g_prompt.draft.scope[index];
+    PromptSetCtrlText(dlg, kIdPromptBuiltinPanel,
+        SystemPromptBuiltinPanelText(*g_prompt.config, g_prompt.scope));
+    PromptSetCtrlText(dlg, kIdPromptEffective,
+        SystemPromptEffectivePanelText(*g_prompt.config, &g_prompt.draft, g_prompt.scope));
+    const bool dirty = !SystemPromptDraftsEqual(g_prompt.draft, g_prompt.seed);
+    PromptSetCtrlText(dlg, kIdPromptDraftMarker,
+                      dirty ? I18n::Get(StringId::SystemPromptUnsavedDraft)
+                            : std::wstring());
+    PromptSetCtrlText(dlg, kIdPromptPresetProvenance,
+        SystemPromptPresetProvenanceText(*g_prompt.config, g_prompt.draft,
+                                         g_prompt.scope,
+                                         g_prompt.preset_origin[index]));
+    // Preset row: names, empty-load disable, and the always-visible inspector.
+    for (std::size_t slot = 0; slot < kSystemPromptPresetSlots; ++slot) {
+        const SystemPromptPresetEntry& entry =
+            g_prompt.config->system_prompt_presets[slot];
+        const bool loadable = !entry.invalid && !entry.text.empty();
+        const std::wstring name =
+            entry.name.empty() ? I18n::Get(StringId::SystemPromptPresetEmpty)
+                               : ToUtf16(entry.name);
+        PromptSetCtrlText(dlg,
+                          slot == 0 ? kIdPromptPresetName1
+                          : slot == 1 ? kIdPromptPresetName2
+                                      : kIdPromptPresetName3,
+                          name);
+        PromptSetCtrlEnabled(dlg,
+                             slot == 0 ? kIdPromptPresetLoad1
+                             : slot == 1 ? kIdPromptPresetLoad2
+                                         : kIdPromptPresetLoad3,
+                             loadable);
+    }
+    std::wstring inspect;
+    for (std::size_t slot = 0; slot < kSystemPromptPresetSlots; ++slot) {
+        const SystemPromptPresetEntry& entry =
+            g_prompt.config->system_prompt_presets[slot];
+        if (slot > 0) inspect += L"\r\n";
+        const std::wstring name =
+            entry.name.empty() ? I18n::Get(StringId::SystemPromptPresetEmpty)
+                               : ToUtf16(entry.name);
+        inspect += PromptReplaceTokenOnce(
+            PromptReplaceTokenOnce(I18n::Get(StringId::SystemPromptPresetInspectHead),
+                                   L"{i}", std::to_wstring(slot + 1)),
+            L"{n}", name);
+        inspect += L"\r\n";
+        inspect += entry.invalid
+            ? I18n::Get(StringId::SystemPromptInvalidShort)
+            : (entry.text.empty() ? I18n::Get(StringId::SystemPromptPresetEmpty)
+                                  : ToUtf16(entry.text));
+    }
+    PromptSetCtrlText(dlg, kIdPromptPresetInspect, inspect);
+    PromptRefreshStatus(dlg);
+}
+
+void PromptRefreshModelLine(HWND dlg) {
+    if (HWND model = ::GetDlgItem(dlg, kIdPromptModelLine)) {
+        std::wstring model_text;
+        if (g_prompt.scope == SystemPromptScope::kOpenAi) {
+            model_text = ToUtf16(g_prompt.openai_model_display.empty()
+                ? ResolveOpenAiModelDisplay(*g_prompt.config)
+                : g_prompt.openai_model_display);
+        } else if (g_prompt.scope == SystemPromptScope::kUserGguf) {
+            model_text = ToUtf16(g_prompt.user_gguf_model_display.empty()
+                ? g_prompt.model_display : g_prompt.user_gguf_model_display);
+        } else if (g_prompt.scope == SystemPromptScope::kLocal) {
+            model_text = ToUtf16(g_prompt.model_display);
+        }
+        PromptSetCtrlText(dlg, kIdPromptModelLine, model_text);
+        ::ShowWindow(model, model_text.empty() ? SW_HIDE : SW_SHOW);
+    }
+}
+
 void PromptRefresh(HWND dlg) {
     if (g_prompt.syncing) return;
     g_prompt.syncing = true;
     const std::size_t index = static_cast<std::size_t>(g_prompt.scope);
     if (index >= g_prompt.draft.scope.size()) {
         g_prompt.syncing = false;
-        PromptSetCtrlText(dlg, kIdPromptStatus, I18n::Get(StringId::SettingsSaveFailed));
+        PromptRefreshStatus(dlg);
         return;
     }
     const SystemPromptScopeState& state = g_prompt.draft.scope[index];
     ::SendMessageW(::GetDlgItem(dlg, kIdPromptScope), CB_SETCURSEL,
                    static_cast<WPARAM>(index), 0);
     PromptSelectMode(dlg, state.mode);
+    // 261205_0002 (G4): the Builtin caption is DYNAMIC per scope — local and
+    // user-GGUF built-in really is "no system prompt", never the OpenAI
+    // translate-instruction label.
+    PromptSetCtrlText(dlg, kIdPromptBuiltin,
+        (g_prompt.scope == SystemPromptScope::kLocal ||
+         g_prompt.scope == SystemPromptScope::kUserGguf)
+            ? I18n::Get(StringId::SystemPromptModeBuiltinNoSystem)
+            : I18n::Get(StringId::SystemPromptModeBuiltin));
+    PromptRefreshModelLine(dlg);
     PromptSetCtrlText(dlg, kIdPromptEdit, ToUtf16(state.text));
     PromptSetCtrlEnabled(dlg, kIdPromptEdit, state.mode == SystemPromptMode::Custom);
     PromptSetCtrlText(dlg, kIdPromptCounter, PromptReplaceTokenOnce(
         I18n::Get(StringId::SystemPromptCounter), L"{n}",
         std::to_wstring(SystemPromptUtf16Units(state.text))));
-    PromptSetCtrlText(dlg, kIdPromptEffective,
-        state.mode == SystemPromptMode::Invalid
-            ? I18n::Get(StringId::SettingsSaveFailed)
-            : SystemPromptEffectiveSummary(*g_prompt.config, g_prompt.draft, g_prompt.scope));
-    PromptSetCtrlText(dlg, kIdPromptStatus,
-        state.mode == SystemPromptMode::Invalid
-            ? I18n::Get(StringId::SettingsSaveFailed)
-            : SystemPromptLoadTruncationText(*g_prompt.config, g_prompt.draft));
+    PromptRefreshTruth(dlg);
     ::RedrawWindow(dlg, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN);
     g_prompt.syncing = false;
 }
@@ -3972,46 +4388,33 @@ void PromptReadCurrent(HWND dlg) {
     g_prompt.draft.scope[index] = SystemPromptStateFromUiText(utf8, mode);
     PromptSetCtrlText(dlg, kIdPromptCounter, PromptReplaceTokenOnce(
         I18n::Get(StringId::SystemPromptCounter), L"{n}", std::to_wstring(text.size())));
-    PromptSetCtrlText(dlg, kIdPromptEffective,
-        mode == SystemPromptMode::Invalid
-            ? I18n::Get(StringId::SettingsSaveFailed)
-            : SystemPromptEffectiveSummary(*g_prompt.config, g_prompt.draft, g_prompt.scope));
     PromptSetCtrlEnabled(dlg, kIdPromptEdit, mode == SystemPromptMode::Custom);
-    PromptSetCtrlText(dlg, kIdPromptStatus,
-        mode == SystemPromptMode::Invalid
-            ? I18n::Get(StringId::SettingsSaveFailed)
-            : text.size() > kSystemPromptUiCharCap
-                ? I18n::Get(StringId::SystemPromptTooLong) : std::wstring());
+    PromptRefreshTruth(dlg);
 }
 
 void PromptApply(HWND dlg) {
     PromptReadCurrent(dlg);
     const std::size_t current_index = static_cast<std::size_t>(g_prompt.scope);
     if (current_index >= g_prompt.draft.scope.size()) {
-        PromptSetCtrlText(dlg, kIdPromptStatus, I18n::Get(StringId::SettingsSaveFailed));
+        PromptSetStatus(dlg, PromptStatusReason::ScopeInvalid);
         return;
     }
     const bool current_invalid = g_prompt.draft.scope[current_index].mode == SystemPromptMode::Invalid;
-    // 261203_0001 SP-3a designer F2 (sp-ui-r1): the 4000 bound is UTF-16 code
-    // units (EM_SETLIMITTEXT / counter parity), never UTF-8 bytes. A full
-    // Korean prompt at the cap applies; an over-cap payload is refused with
-    // the honest notice in EVERY scope before anything is written.
-    for (const auto& state : g_prompt.draft.scope) {
-        if (state.mode == SystemPromptMode::Custom &&
-            SystemPromptUtf16Units(state.text) > kSystemPromptUiCharCap) {
-            PromptSetCtrlText(dlg, kIdPromptStatus, I18n::Get(StringId::SystemPromptTooLong));
-            return;
-        }
-    }
     // 261203_0001 SP-3a designer F1 (sp-ui-r1): the shared choke fold runs
     // ONLY here - the explicit apply (the SP-3b SpEditorClose parity). A
     // staged Custom+"" therefore commits as the explicit Empty, and never
     // folds on the read-back path before the user applies.
     SystemPromptEditorDraft folded = g_prompt.draft;
+    bool notice_fold = false;
     for (auto& state : folded.scope) {
         const bool touched = state.touched;
+        const bool was_custom_empty =
+            state.mode == SystemPromptMode::Custom && state.text.empty();
         state = SystemPromptStateFromText(state.text, SystemPromptUtf16Units(state.text),
                                           state.mode);
+        // 261205_0002 (U6): an explicit Custom+"" commits as Empty — the apply
+        // says so instead of a bare "saved".
+        if (was_custom_empty && state.mode == SystemPromptMode::Empty) notice_fold = true;
         state.touched = touched;
     }
     if (current_invalid) {
@@ -4020,16 +4423,35 @@ void PromptApply(HWND dlg) {
             : g_prompt.config->SaveToFile();
         (void)saved;
         PromptRefresh(dlg);
-        PromptSetCtrlText(dlg, kIdPromptStatus, I18n::Get(StringId::SettingsSaveFailed));
+        // 261205_0002 (U7): Invalid gets its own repair wording, not the
+        // generic save-failure sentence.
+        PromptSetStatus(dlg, PromptStatusReason::ScopeInvalid);
+        return;
+    }
+    if (g_prompt.config->HasInvalidSystemPromptPresets()) {
+        PromptSetStatus(dlg, PromptStatusReason::BankInvalid);
+        return;
+    }
+    if (PromptErrorStatusReason(g_prompt.draft) != PromptStatusReason::None) {
+        PromptRefreshStatus(dlg);
         return;
     }
     if (SystemPromptDraftsEqual(folded, g_prompt.seed)) {
         g_prompt.draft = folded;
         PromptRefresh(dlg);
-        PromptSetCtrlText(dlg, kIdPromptStatus, I18n::Get(StringId::SystemPromptSaved));
+        PromptSetStatus(dlg, notice_fold ? PromptStatusReason::FoldedEmpty
+                                         : PromptStatusReason::Saved);
         return;
     }
     const SystemPromptEditorDraft before = MakeSystemPromptEditorDraft(*g_prompt.config);
+    if (g_prompt.config->HasInvalidSystemPromptPresets()) {
+        PromptSetStatus(dlg, PromptStatusReason::BankInvalid);
+        return;
+    }
+    if (PromptErrorStatusReason(g_prompt.draft) != PromptStatusReason::None) {
+        PromptRefreshStatus(dlg);
+        return;
+    }
     ApplySystemPromptDraft(*g_prompt.config, folded);
     const bool saved = g_prompt.actions.save_config
         ? g_prompt.actions.save_config(*g_prompt.config)
@@ -4037,14 +4459,141 @@ void PromptApply(HWND dlg) {
     if (!saved) {
         ApplySystemPromptDraft(*g_prompt.config, before);
         PromptRefresh(dlg);
-        PromptSetCtrlText(dlg, kIdPromptStatus, I18n::Get(StringId::SettingsSaveFailed));
+        PromptSetStatus(dlg, PromptStatusReason::SaveFailed);
         return;
     }
     g_prompt.seed = folded;
     g_prompt.draft = folded;
     PromptRefresh(dlg);
     if (g_prompt.actions.after_apply) g_prompt.actions.after_apply(folded);
-    PromptSetCtrlText(dlg, kIdPromptStatus, I18n::Get(StringId::SystemPromptSaved));
+    PromptSetStatus(dlg, notice_fold ? PromptStatusReason::FoldedEmpty
+                                     : PromptStatusReason::Saved);
+}
+
+// ---- 261205_0002 S7: the shared three-slot preset bank verbs ---------------
+// Load copies text into the selected scope as a Custom draft (Apply required).
+// Save/Clear persist the bank IMMEDIATELY as their own transaction and never
+// touch the active scope; a failed persist rolls the slot back to its seed
+// value and says so. Later bank edits never mutate a scope that loaded
+// earlier (copy-in semantics — the draft owns its own bytes).
+
+WORD PromptPresetLoadId(int slot) {
+    return slot == 0 ? kIdPromptPresetLoad1
+           : slot == 1 ? kIdPromptPresetLoad2 : kIdPromptPresetLoad3;
+}
+WORD PromptPresetSaveId(int slot) {
+    return slot == 0 ? kIdPromptPresetSave1
+           : slot == 1 ? kIdPromptPresetSave2 : kIdPromptPresetSave3;
+}
+WORD PromptPresetClearId(int slot) {
+    return slot == 0 ? kIdPromptPresetClear1
+           : slot == 1 ? kIdPromptPresetClear2 : kIdPromptPresetClear3;
+}
+
+std::wstring PromptPresetToken(std::wstring text, int slot) {
+    return PromptReplaceTokenOnce(std::move(text), L"{n}",
+                                  std::to_wstring(slot + 1));
+}
+
+bool PromptConfirmSlotAction(int slot) {
+    if (g_prompt.actions.confirm_overwrite) {
+        return g_prompt.actions.confirm_overwrite(slot);
+    }
+    const std::wstring body =
+        PromptPresetToken(I18n::Get(StringId::SystemPromptPresetOverwriteConfirm), slot);
+    return ::MessageBoxW(g_prompt.hwnd, body.c_str(),
+                         I18n::Get(StringId::SystemPromptEditorTitle).c_str(),
+                         MB_YESNO | MB_ICONQUESTION) == IDYES;
+}
+
+// 261205_0002 fix round 2 (R2-03): the failed-write undo is ONE shared
+// non-clearing verb (AppConfig::RollbackSystemPromptPreset) on both editors —
+// the former inline PromptPresetRestore branches re-granted the
+// container-repair privilege to an undo (R1-16's
+// sibling class). Undo restores bytes AND damage flags, never lifts the gate.
+bool PromptPresetPersistOrRollBack(
+    int slot, const SystemPromptPresetSnapshot& before, const std::wstring& success) {
+    const bool saved = g_prompt.actions.save_config
+        ? g_prompt.actions.save_config(*g_prompt.config)
+        : g_prompt.config->SaveToFile();
+    if (!saved) {
+        g_prompt.config->RollbackSystemPromptPreset(before);
+    }
+    PromptRefresh(g_prompt.hwnd);
+    PromptWriteStatus(g_prompt.hwnd,
+                      saved ? success
+                            : PromptPresetToken(
+                                  I18n::Get(StringId::SystemPromptPresetSaveFailed),
+                                  slot));
+    return saved;
+}
+
+void PromptPresetLoad(HWND dlg, int slot) {
+    if (slot < 0 || slot >= static_cast<int>(kSystemPromptPresetSlots)) return;
+    if (g_prompt.config == nullptr) return;
+    const SystemPromptPresetEntry& entry =
+        g_prompt.config->system_prompt_presets[static_cast<std::size_t>(slot)];
+    if (entry.invalid || entry.text.empty()) return;
+    PromptReadCurrent(dlg);
+    const std::size_t index = static_cast<std::size_t>(g_prompt.scope);
+    if (index >= g_prompt.draft.scope.size()) return;
+    // Copy-in: the scope draft owns its own bytes from here on.
+    g_prompt.draft.scope[index] =
+        SystemPromptStateFromUiText(entry.text, SystemPromptMode::Custom);
+    g_prompt.preset_origin[index] = slot;
+    PromptRefresh(dlg);
+}
+
+void PromptPresetSave(HWND dlg, int slot) {
+    if (slot < 0 || slot >= static_cast<int>(kSystemPromptPresetSlots)) return;
+    if (g_prompt.config == nullptr) return;
+    PromptReadCurrent(dlg);
+    const std::wstring text = PromptEditText();
+    if (text.size() > kSystemPromptUiCharCap) {
+    PromptSetStatus(dlg, PromptStatusReason::TooLong);
+        return;
+    }
+    const std::optional<SystemPromptPresetSnapshot> before =
+        g_prompt.config->SnapshotSystemPromptPreset(static_cast<std::size_t>(slot));
+    if (!before) return;
+    const SystemPromptPresetEntry& before_entry = before->entry;
+    const bool occupied = !before_entry.text.empty() || !before_entry.name.empty();
+    if (occupied && !PromptConfirmSlotAction(slot)) return;
+    SystemPromptPresetEntry entry;
+    entry.name = before_entry.name.empty()
+        ? ToUtf8(PromptPresetToken(
+              I18n::Get(StringId::SystemPromptPresetDefaultName), slot))
+        : before_entry.name;
+    entry.text = ToUtf8(text);
+    if (!g_prompt.config->SetSystemPromptPreset(static_cast<std::size_t>(slot), entry)) {
+        PromptWriteStatus(dlg,
+                          PromptPresetToken(
+                              I18n::Get(StringId::SystemPromptPresetSaveFailed), slot));
+        return;
+    }
+    PromptPresetPersistOrRollBack(
+        slot, *before,
+        PromptPresetToken(I18n::Get(StringId::SystemPromptPresetSaved), slot));
+}
+
+void PromptPresetClear(HWND dlg, int slot) {
+    if (slot < 0 || slot >= static_cast<int>(kSystemPromptPresetSlots)) return;
+    if (g_prompt.config == nullptr) return;
+    const std::optional<SystemPromptPresetSnapshot> before =
+        g_prompt.config->SnapshotSystemPromptPreset(static_cast<std::size_t>(slot));
+    if (!before) return;
+    const SystemPromptPresetEntry& before_entry = before->entry;
+    const bool occupied = !before_entry.text.empty() || !before_entry.name.empty();
+    if (occupied && !PromptConfirmSlotAction(slot)) return;
+    if (!g_prompt.config->ClearSystemPromptPreset(static_cast<std::size_t>(slot))) {
+        PromptWriteStatus(dlg,
+                          PromptPresetToken(
+                              I18n::Get(StringId::SystemPromptPresetSaveFailed), slot));
+        return;
+    }
+    PromptPresetPersistOrRollBack(
+        slot, *before,
+        PromptPresetToken(I18n::Get(StringId::SystemPromptPresetCleared), slot));
 }
 
 INT_PTR CALLBACK SystemPromptDialogProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
@@ -4098,11 +4647,25 @@ INT_PTR CALLBACK SystemPromptDialogProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp
                 return TRUE;
             }
             if (id == kIdPromptReset) {
-                const std::size_t index = static_cast<std::size_t>(g_prompt.scope);
-                if (index >= g_prompt.draft.scope.size()) return TRUE;
-                g_prompt.draft.scope[index] = SystemPromptScopeState{};
-                PromptRefresh(dlg);
+                // 261205_0002 S4: retired. The Inherit radio is the same
+                // repair path (it stages Inherit and Apply persists it), so
+                // this id is no longer in the template; a stray command is a
+                // no-op instead of a hidden mutation.
                 return TRUE;
+            }
+            for (int slot = 0; slot < static_cast<int>(kSystemPromptPresetSlots); ++slot) {
+                if (id == PromptPresetLoadId(slot)) {
+                    PromptPresetLoad(dlg, slot);
+                    return TRUE;
+                }
+                if (id == PromptPresetSaveId(slot)) {
+                    PromptPresetSave(dlg, slot);
+                    return TRUE;
+                }
+                if (id == PromptPresetClearId(slot)) {
+                    PromptPresetClear(dlg, slot);
+                    return TRUE;
+                }
             }
             if (id == kIdPromptApply) {
                 PromptApply(dlg);
@@ -4233,52 +4796,106 @@ void BuildSystemPromptEditorTemplate(TemplateBuilder& tb) {
     const DWORD RDO = WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTORADIOBUTTON;
     const DWORD EDT = WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_BORDER |
                       ES_MULTILINE | ES_WANTRETURN | ES_AUTOVSCROLL | WS_VSCROLL;
+    // 261205_0002 S4: the read-only truth panels (built-in default / currently
+    // effective / preset inspector) — native multiline edits so long text is
+    // scrollable and IME/UIA-stable, never truncated.
+    const DWORD ROE = WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_BORDER |
+                      ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL;
     const WORD STATIC_CLS = 0x0082;
     const WORD BTN_CLS = 0x0080;
     const WORD EDIT_CLS = 0x0081;
     const WORD COMBO_CLS = 0x0085;
-    tb.AddItem(LBL, 8, 10, 70, 10, kIdPromptScopeLabel, STATIC_CLS,
+    auto token_n = [](StringId id, int n) {
+        return settings_hub::PromptReplaceTokenOnce(I18n::Get(id), L"{n}",
+                                                    std::to_wstring(n));
+    };
+    // Row 1: scope combo + the (optional) runtime model line.
+    tb.AddItem(LBL, 8, 6, 64, 10, kIdPromptScopeLabel, STATIC_CLS,
                I18n::Get(StringId::SystemPromptScopeLabel));
-    tb.AddItem(LBL, 8, 32, 70, 10, kIdPromptModeLabel, STATIC_CLS,
+    tb.AddItem(WS_CHILD | WS_VISIBLE | WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL,
+               76, 2, 386, 100, kIdPromptScope, COMBO_CLS, L"");
+    tb.AddItem(LBL, 8, 20, 454, 10, kIdPromptModelLine, STATIC_CLS, L"");
+    // Built-in default panel (read-only, first-open visible).
+    tb.AddItem(LBL, 8, 34, 454, 10, kIdPromptBuiltinLabel, STATIC_CLS,
+               I18n::Get(StringId::SystemPromptBuiltinPanelLabel));
+    tb.AddItem(ROE, 8, 46, 454, 56, kIdPromptBuiltinPanel, EDIT_CLS, L"");
+    // Currently effective (saved) panel + the unsaved-draft marker.
+    tb.AddItem(LBL, 8, 106, 280, 10, kIdPromptEffectiveLabel, STATIC_CLS,
+               I18n::Get(StringId::SystemPromptEffectivePanelLabel));
+    tb.AddItem(LBL, 292, 106, 170, 10, kIdPromptDraftMarker, STATIC_CLS, L"");
+    tb.AddItem(ROE, 8, 118, 454, 62, kIdPromptEffective, EDIT_CLS, L"");
+    // Google non-applicability (U5).
+    tb.AddItem(LBL, 8, 184, 454, 10, kIdPromptGoogleHint, STATIC_CLS,
+               I18n::Get(StringId::SystemPromptGoogleNotApplicable));
+    // Mode radios + the Inherit chain/Apply explanation (U1).
+    tb.AddItem(LBL, 8, 198, 64, 10, kIdPromptModeLabel, STATIC_CLS,
                I18n::Get(StringId::SystemPromptModeLabel));
-    tb.AddItem(RDO, 86, 30, 80, 11, kIdPromptInherit, BTN_CLS,
+    tb.AddItem(RDO, 76, 196, 64, 11, kIdPromptInherit, BTN_CLS,
                I18n::Get(StringId::SystemPromptModeInherit));
-    tb.AddItem(RDO, 170, 30, 90, 11, kIdPromptCustom, BTN_CLS,
+    tb.AddItem(RDO, 144, 196, 72, 11, kIdPromptCustom, BTN_CLS,
                I18n::Get(StringId::SystemPromptModeCustom));
-    tb.AddItem(RDO, 264, 30, 160, 11, kIdPromptEmpty, BTN_CLS,
+    tb.AddItem(RDO, 220, 196, 118, 11, kIdPromptEmpty, BTN_CLS,
                I18n::Get(StringId::SystemPromptModeEmpty));
-    tb.AddItem(RDO, 86, 45, 150, 11, kIdPromptBuiltin, BTN_CLS,
+    tb.AddItem(RDO, 342, 196, 120, 11, kIdPromptBuiltin, BTN_CLS,
                I18n::Get(StringId::SystemPromptModeBuiltin));
-    tb.AddItem(LBL, 8, 64, 100, 10, kIdPromptTextLabel, STATIC_CLS,
+    tb.AddItem(LBL, 8, 210, 454, 20, kIdPromptInheritHint, STATIC_CLS,
+               I18n::Get(StringId::SystemPromptInheritHint));
+    // Shared three-slot preset bank (replaces the retired Reset button).
+    tb.AddItem(LBL, 8, 234, 454, 10, kIdPromptPresetLabel, STATIC_CLS,
+               I18n::Get(StringId::SystemPromptPresetLabel));
+    tb.AddItem(LBL, 8, 248, 130, 10, kIdPromptPresetName1, STATIC_CLS, L"");
+    tb.AddItem(BTN, 142, 246, 72, 14, kIdPromptPresetLoad1, BTN_CLS,
+               token_n(StringId::SystemPromptPresetLoad, 1));
+    tb.AddItem(BTN, 218, 246, 72, 14, kIdPromptPresetSave1, BTN_CLS,
+               token_n(StringId::SystemPromptPresetSave, 1));
+    tb.AddItem(BTN, 294, 246, 72, 14, kIdPromptPresetClear1, BTN_CLS,
+               token_n(StringId::SystemPromptPresetClear, 1));
+    tb.AddItem(LBL, 8, 264, 130, 10, kIdPromptPresetName2, STATIC_CLS, L"");
+    tb.AddItem(BTN, 142, 262, 72, 14, kIdPromptPresetLoad2, BTN_CLS,
+               token_n(StringId::SystemPromptPresetLoad, 2));
+    tb.AddItem(BTN, 218, 262, 72, 14, kIdPromptPresetSave2, BTN_CLS,
+               token_n(StringId::SystemPromptPresetSave, 2));
+    tb.AddItem(BTN, 294, 262, 72, 14, kIdPromptPresetClear2, BTN_CLS,
+               token_n(StringId::SystemPromptPresetClear, 2));
+    tb.AddItem(LBL, 8, 280, 130, 10, kIdPromptPresetName3, STATIC_CLS, L"");
+    tb.AddItem(BTN, 142, 278, 72, 14, kIdPromptPresetLoad3, BTN_CLS,
+               token_n(StringId::SystemPromptPresetLoad, 3));
+    tb.AddItem(BTN, 218, 278, 72, 14, kIdPromptPresetSave3, BTN_CLS,
+               token_n(StringId::SystemPromptPresetSave, 3));
+    tb.AddItem(BTN, 294, 278, 72, 14, kIdPromptPresetClear3, BTN_CLS,
+               token_n(StringId::SystemPromptPresetClear, 3));
+    tb.AddItem(LBL, 8, 296, 454, 10, kIdPromptPresetProvenance, STATIC_CLS, L"");
+    tb.AddItem(ROE, 8, 308, 454, 40, kIdPromptPresetInspect, EDIT_CLS, L"");
+    // Editor block (ids unchanged).
+    tb.AddItem(LBL, 8, 352, 200, 10, kIdPromptTextLabel, STATIC_CLS,
                I18n::Get(StringId::SystemPromptTextLabel));
-    tb.AddItem(LBL, 330, 64, 94, 10, kIdPromptCounter, STATIC_CLS, L"");
-    tb.AddItem(LBL, 8, 80, 416, 14, kIdPromptHint, STATIC_CLS,
+    tb.AddItem(LBL, 330, 352, 132, 10, kIdPromptCounter, STATIC_CLS, L"");
+    tb.AddItem(LBL, 8, 364, 454, 12, kIdPromptHint, STATIC_CLS,
                I18n::Get(StringId::SystemPromptPlaceholderHint));
-    tb.AddItem(LBL, 8, 98, 416, 32, kIdPromptWarning, STATIC_CLS,
+    tb.AddItem(LBL, 8, 378, 454, 24, kIdPromptWarning, STATIC_CLS,
                I18n::Get(StringId::SystemPromptPlaintextWarning));
-    tb.AddItem(LBL, 8, 134, 416, 14, kIdPromptEffective, STATIC_CLS, L"");
-    tb.AddItem(BTN, 8, 218, 150, 14, kIdPromptReset, BTN_CLS,
-               I18n::Get(StringId::SystemPromptReset));
-    tb.AddItem(LBL, 8, 238, 416, 32, kIdPromptStatus, STATIC_CLS, L"");
-    tb.AddItem(BTN | WS_VISIBLE | BS_DEFPUSHBUTTON, 8, 296, 90, 14,
+    tb.AddItem(EDT, 8, 404, 454, 88, kIdPromptEdit, EDIT_CLS, L"");
+    tb.AddItem(LBL, 8, 496, 454, 26, kIdPromptStatus, STATIC_CLS, L"");
+    tb.AddItem(BTN | WS_VISIBLE | BS_DEFPUSHBUTTON, 8, 526, 90, 14,
                kIdPromptApply, BTN_CLS, I18n::Get(StringId::SystemPromptApply));
-    tb.AddItem(BTN | WS_VISIBLE, 104, 296, 90, 14, kIdPromptCancel, BTN_CLS,
+    tb.AddItem(BTN | WS_VISIBLE, 104, 526, 90, 14, kIdPromptCancel, BTN_CLS,
                I18n::Get(StringId::DialogCancel));
-    tb.AddItem(WS_CHILD | WS_VISIBLE | WS_TABSTOP | CBS_DROPDOWNLIST |
-                   WS_VSCROLL, 86, 6, 338, 100, kIdPromptScope, COMBO_CLS, L"");
-    tb.AddItem(EDT, 8, 150, 416, 62, kIdPromptEdit, EDIT_CLS, L"");
 }
 
 HWND CreateSystemPromptEditorImpl(AppConfig& config,
                                      const SystemPromptEditorActions& actions,
-                                     SystemPromptScope initial_scope, HWND parent) {
+                                     SystemPromptScope initial_scope, HWND parent,
+                                     std::string_view model_display) {
     if (g_prompt.hwnd && ::IsWindow(g_prompt.hwnd)) return g_prompt.hwnd;
     PromptDialogState state;
     state.config = &config;
     state.actions = actions;
+    state.openai_model_display = actions.openai_model_display;
+    state.user_gguf_model_display = actions.user_gguf_model_display;
     state.seed = MakeSystemPromptEditorDraft(config);
     state.draft = state.seed;
     state.scope = initial_scope;
+    state.model_display = std::string(model_display);
     TemplateBuilder tb;
     tb.Begin(I18n::Get(StringId::SystemPromptEditorTitle),
              kPromptDialogWidthDlu, kPromptDialogHeightDlu, kIdPromptTemplateItemCount);
@@ -4290,8 +4907,10 @@ HWND CreateSystemPromptEditorImpl(AppConfig& config,
 }
 
 void ShowSystemPromptEditorImpl(AppConfig& config, const SystemPromptEditorActions& actions,
-                            SystemPromptScope initial_scope, HWND parent) {
-    HWND dlg = CreateSystemPromptEditorImpl(config, actions, initial_scope, parent);
+                            SystemPromptScope initial_scope, HWND parent,
+                            std::string_view model_display) {
+    HWND dlg = CreateSystemPromptEditorImpl(config, actions, initial_scope, parent,
+                                            model_display);
     if (dlg) { ::ShowWindow(dlg, SW_SHOW); ::SetForegroundWindow(dlg); }
 }
 
@@ -4316,13 +4935,16 @@ using emebalachat::SystemPromptScope;
 
 HWND CreateSystemPromptEditorForTest(AppConfig& config,
                                      const SystemPromptEditorActions& actions,
-                                     SystemPromptScope initial_scope, HWND parent) {
-    return CreateSystemPromptEditorImpl(config, actions, initial_scope, parent);
+                                     SystemPromptScope initial_scope, HWND parent,
+                                     std::string_view model_display) {
+    return CreateSystemPromptEditorImpl(config, actions, initial_scope, parent,
+                                        model_display);
 }
 
 void ShowSystemPromptEditor(AppConfig& config, const SystemPromptEditorActions& actions,
-                            SystemPromptScope initial_scope, HWND parent) {
-    ShowSystemPromptEditorImpl(config, actions, initial_scope, parent);
+                            SystemPromptScope initial_scope, HWND parent,
+                            std::string_view model_display) {
+    ShowSystemPromptEditorImpl(config, actions, initial_scope, parent, model_display);
 }
 
 bool TrySystemPromptEditorIsDialogMessage(MSG& msg) {

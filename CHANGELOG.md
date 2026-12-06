@@ -7,9 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.10.12] - 2026-12-05
 
-One hundred and two local targets, a consent-gated Hy-MT3 migration, and
-optional per-request system prompts. Existing models and default request
-bytes remain usable when the new model or prompt is declined.
+Replaced in place on 2026-12-06 without a version bump: first-open prompt
+truth panels, one shared three-slot preset bank, live served-model identity,
+and heart support links. Existing models, official Hy-MT3 defaults, sampling
+values, and default request bytes remain unchanged.
 
 ### Added
 
@@ -29,17 +30,48 @@ bytes remain usable when the new model or prompt is declined.
   model slot. Decline or any failure keeps Hy-MT2 usable. Silent installs
   keep the existing model unless `/MT3REPLACE=1` is passed. The legacy file
   is never silently deleted, and the app offers the same migration later.
-- **Optional system prompts**: Settings > Advanced edits a common default
-  and per-scope overrides for OpenAI, local, user-GGUF, and named OpenAI
-  profiles. Inherit, Custom, Empty (send none), and Built-in are supported.
-  Custom text renders `{source}` and `{target}`, accepts 4000 UTF-16 code
-  units in the editor, and is capped at 16,384 UTF-8 bytes on code-point
-  boundaries. Absent keys preserve existing bytes. Invalid, empty, unknown,
-  or mistyped overrides fail closed and refuse saves until explicitly
-  repaired. Text is plaintext and is sent to the selected engine/provider
-  with every request, so passwords, API keys, and other secrets are
-  prohibited. Google never receives a system prompt. The engine capability
-  `system_prompt_v1` is additive.
+- **Optional system prompts**: Settings > Advanced and the named OpenAI
+  profile editor show the read-only **Built-in default** and **Currently
+  effective (saved)** panels together on first open. OpenAI shows its built-in
+  system instruction. Local and User GGUF explicitly have no additional
+  system prompt and show the separate user-message translation instruction.
+  The saved panel names the winning scope/profile and mode. An edited draft
+  stays separate and carries an unsaved marker until Apply.
+- **Exact scope chains and modes**: Inherit, Custom, Empty (send none), and
+  Built-in are supported. Resolution is active profile > OpenAI global >
+  common > built-in, or local/user-GGUF scope > common > no system message.
+  A lone text key preserves legacy Custom behavior. Invalid, empty, unknown,
+  whitespace-suffixed, or mistyped overrides stop inheritance and refuse
+  saves until explicitly repaired, preserving source bytes. Custom text
+  renders `{source}` and `{target}`, accepts 4000 UTF-16 code units in the
+  editor, and is capped at 16,384 UTF-8 bytes on code-point boundaries.
+  Longer saved text is shown in full but cannot be applied; no silent
+  truncation occurs. Absent keys preserve existing request bytes.
+- **Shared presets 1/2/3**: one three-slot bank is shared by every scope and
+  named profile, with empty defaults and no request-layer precedence. Load
+  copies a slot into a Custom draft requiring Apply. Save-current persists
+  the bank slot immediately, asks before overwrite, and never changes the
+  active scope or saved winner. Clear persists immediately. Failed writes
+  restore the previous slot. The inspector shows each name and full text;
+  provenance reports Loaded from, Modified from, or No preset used. Names
+  cap at 96 UTF-8 bytes, text at 16,384. Malformed, extra, non-string, or
+  over-cap entries block saves while preserving source bytes.
+- **Truthful model identity**: the prompt editor's live model line shows
+  `Hy-MT3-1.8B-Q8_0`, `Hy-MT2-1.8B-Q8_0`, the actual User GGUF stem, or a
+  localized unavailable label. With no installed built-in model, the tray
+  tooltip says `Local (Model Missing)` rather than naming Hy-MT3. The
+  generation-neutral menu route label is unchanged.
+- **Heart support links**: Settings and About each provide a heart button
+  labeled "Support on Gumroad" ("Gumroad에서 응원" in Korean), opening
+  `https://teamsunplaza.gumroad.com/l/emebala` in the browser. Product UI uses
+  no donation wording. Keyboard access and the native themed appearance are
+  retained.
+- Scope and preset text remain plaintext and are sent to the selected
+  engine/provider with every request once applied; secrets are prohibited.
+  Google always reports non-applicability and never receives a system
+  prompt. A custom local/User-GGUF winner warns when a host may not support
+  the additive `system_prompt_v1` capability, without claiming decode-level
+  application.
 - **Apache-2.0 model attribution**: the Hy-MT3 license ships beside the model
   as `LICENSE_Hy-MT3.txt` and in `{app}\licenses`. The Chat app remains MIT.
 
@@ -67,11 +99,22 @@ bytes remain usable when the new model or prompt is declined.
   presets and the 8192 context length are unchanged. `hymt2-official`
   remains a valid compatibility prompt alias, advanced variants are not
   activated, and the served-model display reflects the resolved model.
-- v0.10.12 full-suite gate: **19,412 checks, 0 failures**
-  (session 261205_0002, measured 2026-12-05). The count is
+- Same-version completion full-suite gate: **19,935 checks, 0 failures**
+  (session 261205_0002, measured 2026-12-06). The count is
   environment-conditional by a few; failures must always be 0.
+- No official or adapted Hy-MT3 prompt candidate was activated. No offline
+  prompt A/B evaluation was run, so no translation-quality improvement is
+  claimed. Official defaults and the sampling presets are unchanged.
 - Installer gates cover encoding, display text, uninstall contract, and
   `tools/check_installer_mt3_state.py` external declaration/state checks.
+
+### Same-version replacements
+
+- **2026-12-06**: the system-prompt editor gained first-open built-in and
+  saved-effective panels, explicit winner/draft state, a shared three-slot
+  Load/Apply/Save/Clear preset bank, profile-editor parity, live model
+  identity, and the unsupported-host caveat. Settings and About gained
+  heart support links. The version remains 0.10.12.
 
 ### Known limitations
 

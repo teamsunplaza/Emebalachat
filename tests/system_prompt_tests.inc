@@ -36,6 +36,446 @@
 
 namespace system_prompt_tests {
 
+void TestSystemPromptPresetConfigCore() {
+    std::cout << "\n=== SP-PRESET System Prompt Preset Bank Tests ===" << std::endl;
+    const int failures_before = g_failed_count;
+    const AppConfig fresh_config;
+    TEST_CHECK(kSystemPromptPresetSlots == 3 &&
+                   std::all_of(fresh_config.system_prompt_presets.begin(),
+                               fresh_config.system_prompt_presets.end(),
+                               [](const SystemPromptPresetEntry& entry) {
+                                   return !entry.invalid && entry.name.empty() &&
+                                          entry.text.empty() && !entry.occupied;
+                               }),
+               "SP-PRESET: a fresh config has exactly three empty slots");
+    AppConfig absent;
+    TEST_CHECK(absent.FromJsonString("{}") && !absent.system_prompt_presets_set &&
+                   !absent.HasInvalidSystemPromptPresets(),
+               "SP-PRESET: an absent key gives empty slots and an untouched fold");
+    const std::string absent_once = absent.ToJsonString();
+    AppConfig absent_twice;
+    TEST_CHECK(absent_twice.FromJsonString(absent_once) &&
+                   absent_twice.ToJsonString() == absent_once &&
+                   absent_once.find("system_prompt_presets") == std::string::npos,
+               "SP-PRESET: absent-key config round trip is byte-identical and emits no key");
+
+    const std::string bank_json =
+        "{\"system_prompt_presets\":["
+        "{\"name\":\"one\",\"text\":\"first {target}\"},"
+        "{\"name\":\"two\",\"text\":\"\"},"
+        "{\"name\":\"three\",\"text\":\"line\\nquote\\\"\"}]}";
+    AppConfig bank;
+    const bool loaded_bank = bank.FromJsonString(bank_json);
+    TEST_CHECK(loaded_bank && !bank.HasInvalidSystemPromptPresets(),
+               "SP-PRESET: three valid entries parse without Invalid");
+    TEST_CHECK(loaded_bank && bank.system_prompt_presets_set,
+               "SP-PRESET: three valid entries load with the fold touched");
+    TEST_CHECK(bank.system_prompt_presets[0].name == "one" &&
+                   bank.system_prompt_presets[1].text.empty() &&
+                   bank.system_prompt_presets[2].text == "line\nquote\"" &&
+                   std::all_of(bank.system_prompt_presets.begin(),
+                               bank.system_prompt_presets.end(),
+                               [](const SystemPromptPresetEntry& entry) { return entry.occupied; }),
+               "SP-PRESET: empty slot text and escaped text survive verbatim");
+    const std::string bank_once = bank.ToJsonString();
+    AppConfig bank_twice;
+    TEST_CHECK(bank_twice.FromJsonString(bank_once) &&
+                   bank_twice.ToJsonString() == bank_once,
+               "SP-PRESET: a populated bank round-trips byte-stably");
+    TEST_CHECK(bank.common_system_prompt.mode == SystemPromptMode::Inherit &&
+                   bank.openai_prompt.mode == SystemPromptMode::Inherit &&
+                   bank.local_prompt.mode == SystemPromptMode::Inherit &&
+                   bank.user_gguf_prompt.mode == SystemPromptMode::Inherit,
+               "SP-PRESET: loading a bank does not touch any request scope");
+    TEST_CHECK(bank_once.find("\"system_prompt_presets\": [{\"name\": \"one\"") !=
+                   std::string::npos,
+               "SP-PRESET: the writer emits the shared bank with name and text");
+
+    AppConfig verbs;
+    TEST_CHECK(verbs.SetSystemPromptPreset(2, SystemPromptPresetEntry{"", "third"}),
+               "SP-PRESET: a locked slot-set verb succeeds");
+    TEST_CHECK(verbs.system_prompt_presets[2].text == "third" &&
+                   !verbs.system_prompt_presets[0].occupied,
+               "SP-PRESET: slot 3 is independent of empty slots 1 and 2");
+    TEST_CHECK(!verbs.SetSystemPromptPreset(3, SystemPromptPresetEntry{"x", "y"}) &&
+                   !verbs.SetSystemPromptPreset(
+                       0, SystemPromptPresetEntry{std::string(kMaxSystemPromptPresetNameBytes + 1, 'n'), "x"}) &&
+                   !verbs.SetSystemPromptPreset(
+                       0, SystemPromptPresetEntry{"x", std::string(kMaxSystemPromptConfigBytes + 1, 't')}),
+               "SP-PRESET: out-of-range and over-cap writes are refused");
+    TEST_CHECK(verbs.system_prompt_presets[0].name.empty() &&
+                   !verbs.system_prompt_presets[0].occupied,
+               "SP-PRESET: a refused write never changes stored user text");
+    TEST_CHECK(verbs.SetSystemPromptPreset(1, SystemPromptPresetEntry{"empty", ""}) &&
+                   verbs.SetSystemPromptPreset(0, SystemPromptPresetEntry{"", ""}),
+               "SP-PRESET: two empty fields still create an occupied entry");
+    TEST_CHECK(verbs.ClearSystemPromptPreset(1) &&
+                   !verbs.system_prompt_presets[1].occupied,
+               "SP-PRESET: per-slot clear removes only its slot");
+    TEST_CHECK(!verbs.ClearSystemPromptPreset(9),
+               "SP-PRESET: an out-of-range clear is refused");
+    AppConfig verbs_roundtrip;
+    TEST_CHECK(verbs_roundtrip.FromJsonString(verbs.ToJsonString()) &&
+                   verbs_roundtrip.system_prompt_presets[0].occupied &&
+                   verbs_roundtrip.system_prompt_presets[0].text.empty() &&
+                   verbs_roundtrip.system_prompt_presets[1].name.empty() &&
+                   verbs_roundtrip.system_prompt_presets[1].text.empty() &&
+                   verbs_roundtrip.system_prompt_presets[2].text == "third" &&
+                   verbs_roundtrip.system_prompt_presets[2].name.empty(),
+               "SP-PRESET: slot set/clear lifecycle survives save/load; cleared slots reload empty");
+    // 261205_0002 R4-03: clear-all is expressed as the three explicit slot
+    // clears (the old ClearSystemPromptPresets verb was production-orphaned).
+    // Clearing every slot marks the bank touched with no occupied entries, so
+    // the writer emits [] exactly as before.
+    TEST_CHECK(verbs.ClearSystemPromptPreset(0) && verbs.ClearSystemPromptPreset(1) &&
+                   verbs.ClearSystemPromptPreset(2),
+               "SP-PRESET: the explicit slot clears cover every bank position");
+    TEST_CHECK(verbs.ToJsonString().find("\"system_prompt_presets\": []") != std::string::npos &&
+                   verbs.system_prompt_presets_set &&
+                   !verbs.HasInvalidSystemPromptPresets(),
+               "SP-PRESET: clear-all emits [] and clears all slots");
+    AppConfig clear_reload;
+    TEST_CHECK(clear_reload.FromJsonString(verbs.ToJsonString()) &&
+                   clear_reload.ToJsonString().find("\"system_prompt_presets\": []") !=
+                       std::string::npos,
+               "SP-PRESET: the touched empty [] state survives reload");
+
+    const std::string at_cap(kMaxSystemPromptConfigBytes, 'a');
+    const std::string at_name_cap(kMaxSystemPromptPresetNameBytes, 'n');
+    AppConfig cap;
+    TEST_CHECK(cap.FromJsonString("{\"system_prompt_presets\":[{\"name\":\"" + at_name_cap +
+                                     "\",\"text\":\"" + at_cap + "\"}]}") &&
+                   !cap.HasInvalidSystemPromptPresets() &&
+                   cap.system_prompt_presets[0].text == at_cap,
+               "SP-PRESET: exact 96-byte name and 16384-byte text caps are valid");
+    const std::string over(kMaxSystemPromptConfigBytes + 1, 'z');
+    struct InvalidCase { const char* name; std::string json; };
+    const InvalidCase invalid_cases[] = {
+        {"malformed-array", "{\"system_prompt_presets\": [{\"name\":\"a\",\"text\":\"b\"},]}"},
+        {"non-array-object", "{\"system_prompt_presets\":{\"name\":\"a\",\"text\":\"b\"}}"},
+        {"non-array-string", "{\"system_prompt_presets\":\"oops\"}"},
+        {"non-array-null", "{\"system_prompt_presets\":null}"},
+        {"wrong-entry-type", "{\"system_prompt_presets\":[42]}"},
+        {"missing-name", "{\"system_prompt_presets\":[{\"text\":\"b\"}]}"},
+        {"missing-text", "{\"system_prompt_presets\":[{\"name\":\"a\"}]}"},
+        {"non-string-name", "{\"system_prompt_presets\":[{\"name\":42,\"text\":\"b\"}]}"},
+        {"non-string-text", "{\"system_prompt_presets\":[{\"name\":\"a\",\"text\":42}]}"},
+        {"object-text", "{\"system_prompt_presets\":[{\"name\":\"a\",\"text\":{\"x\":1}}]}"},
+        {"bool-name", "{\"system_prompt_presets\":[{\"name\":true,\"text\":\"b\"}]}"},
+        {"null-text", "{\"system_prompt_presets\":[{\"name\":\"a\",\"text\":null}]}"},
+        {"four-entries", "{\"system_prompt_presets\":[{\"name\":\"1\",\"text\":\"a\"},"
+                         "{\"name\":\"2\",\"text\":\"b\"},{\"name\":\"3\",\"text\":\"c\"},"
+                         "{\"name\":\"4\",\"text\":\"d\"}]}"},
+        {"over-cap-text", "{\"system_prompt_presets\":[{\"name\":\"a\",\"text\":\"" + over + "\"}]}"},
+        {"over-cap-name", "{\"system_prompt_presets\":[{\"name\":\"" +
+                             std::string(kMaxSystemPromptPresetNameBytes + 1, 'n') +
+                             "\",\"text\":\"b\"}]}"},
+        {"malformed-entry", "{\"system_prompt_presets\":[{\"name\":\"a\",\"text\":\"b\"},42]}"},
+    };
+    const auto dir = std::filesystem::current_path() / "build_sp1_config_docs";
+    std::filesystem::create_directories(dir);
+    const auto suffix = std::to_string(::GetCurrentProcessId());
+    int invalid_index = 0;
+    for (const auto& item : invalid_cases) {
+        AppConfig invalid;
+        TEST_CHECK(invalid.FromJsonString(item.json),
+                   std::string("SP-PRESET: document loads for fail-closed bank handling: ") + item.name);
+        TEST_CHECK(invalid.HasInvalidSystemPrompts() &&
+                       invalid.HasInvalidSystemPromptPresets(),
+                   std::string("SP-PRESET: Invalid bank is recorded: ") + item.name);
+        const auto path = dir / (std::string("preset-") + item.name + "-" + suffix + ".json");
+        {
+            std::ofstream out(path, std::ios::binary | std::ios::trunc);
+            out << item.json;
+        }
+        AppConfig loaded;
+        TEST_CHECK(loaded.LoadFromFile(path),
+                   std::string("SP-PRESET: LoadFromFile handles damaged bank: ") + item.name);
+        TEST_CHECK(!loaded.SaveToFile(path),
+                   std::string("SP-PRESET: SaveToFile refuses damaged bank: ") + item.name);
+        std::ifstream in(path, std::ios::binary);
+        const std::string preserved((std::istreambuf_iterator<char>(in)),
+                                    std::istreambuf_iterator<char>());
+        TEST_CHECK(preserved == item.json,
+                   std::string("SP-PRESET: refused save preserves original bytes: ") + item.name);
+        ++invalid_index;
+    }
+    (void)invalid_index;
+
+    AppConfig repaired;
+    repaired.FromJsonString(invalid_cases[8].json);
+    TEST_CHECK(repaired.SetSystemPromptPreset(0, SystemPromptPresetEntry{"fixed", "kept"}),
+               "SP-PRESET: explicit slot repair succeeds");
+    TEST_CHECK(!repaired.HasInvalidSystemPromptPresets() && repaired.SaveToFile(),
+               "SP-PRESET: repairing the invalid slot re-enables SaveToFile");
+    AppConfig cleared;
+    cleared.FromJsonString(invalid_cases[12].json);
+    // 261205_0002 R4-03: the clear-all repair is the three explicit slot
+    // clears; each clear is the same container repair the removed
+    // ClearSystemPromptPresets verb performed.
+    TEST_CHECK(cleared.ClearSystemPromptPreset(0) && cleared.ClearSystemPromptPreset(1) &&
+                   cleared.ClearSystemPromptPreset(2),
+               "SP-PRESET: the explicit slot clears repair the malformed container");
+    TEST_CHECK(!cleared.HasInvalidSystemPromptPresets() && cleared.SaveToFile() &&
+                   cleared.ToJsonString().find("\"system_prompt_presets\": []") != std::string::npos,
+               "SP-PRESET: clear-all repairs even a four-entry malformed bank");
+
+    // 261205_0002 fix round 1 (R1-02): the four-entry container retains its
+    // three parseable slots. Either explicit slot verb repairs the container
+    // without discarding the other valid slots.
+    AppConfig container_set;
+    TEST_CHECK(container_set.FromJsonString(invalid_cases[12].json) &&
+                   container_set.system_prompt_presets_invalid &&
+                   container_set.system_prompt_presets[0].text == "a" &&
+                   container_set.system_prompt_presets[2].text == "c",
+               "SP-PRESET R1-02: a malformed four-entry container preserves three valid slots");
+    TEST_CHECK(!container_set.SetSystemPromptPreset(
+                   3, SystemPromptPresetEntry{"refused", "out of range"}) &&
+                   !container_set.SetSystemPromptPreset(
+                       1, SystemPromptPresetEntry{std::string(kMaxSystemPromptPresetNameBytes + 1, 'n'),
+                                                  "refused"}) &&
+                   !container_set.ClearSystemPromptPreset(9) &&
+                   container_set.system_prompt_presets_invalid,
+               "SP-PRESET R1-02: refused slot verbs leave the malformed-container flag set");
+    TEST_CHECK(container_set.SetSystemPromptPreset(1, SystemPromptPresetEntry{"repaired", "b2"}),
+               "SP-PRESET R1-02: an explicit valid slot Set repairs the container");
+    TEST_CHECK(!container_set.system_prompt_presets_invalid &&
+                   !container_set.HasInvalidSystemPromptPresets() &&
+                   container_set.system_prompt_presets[0].text == "a" &&
+                   container_set.system_prompt_presets[1].text == "b2" &&
+                   container_set.system_prompt_presets[2].text == "c",
+               "SP-PRESET R1-02: slot Set clears only the container flag and keeps other valid slots");
+    const std::string container_set_json = container_set.ToJsonString();
+    TEST_CHECK(container_set_json.find("\"name\": \"repaired\", \"text\": \"b2\"") !=
+                   std::string::npos &&
+                   container_set_json.find("\"name\": \"1\", \"text\": \"a\"") !=
+                       std::string::npos &&
+                   container_set_json.find("\"name\": \"3\", \"text\": \"c\"") !=
+                       std::string::npos,
+               "SP-PRESET R1-02: repaired slot serialization preserves slots 1 and 3");
+    AppConfig container_set_path;
+    const auto container_set_file =
+        dir / (std::string("preset-container-set-") + suffix + ".json");
+    {
+        std::ofstream out(container_set_file, std::ios::binary | std::ios::trunc);
+        out << invalid_cases[12].json;
+    }
+    TEST_CHECK(container_set_path.LoadFromFile(container_set_file) &&
+                   !container_set_path.SaveToFile(container_set_file) &&
+                   container_set_path.SetSystemPromptPreset(
+                       1, SystemPromptPresetEntry{"repaired", "b2"}) &&
+                   container_set_path.SaveToFile(container_set_file),
+               "SP-PRESET R1-02: explicit slot Set unlocks SaveToFile for a malformed container");
+
+    AppConfig container_clear;
+    TEST_CHECK(container_clear.FromJsonString(invalid_cases[12].json) &&
+                   container_clear.ClearSystemPromptPreset(1),
+               "SP-PRESET R1-02: an explicit slot Clear repairs the container");
+    TEST_CHECK(!container_clear.system_prompt_presets_invalid &&
+                   !container_clear.HasInvalidSystemPromptPresets() &&
+                   !container_clear.system_prompt_presets[1].occupied &&
+                   container_clear.system_prompt_presets[0].text == "a" &&
+                   container_clear.system_prompt_presets[2].text == "c",
+               "SP-PRESET R1-02: slot Clear clears the container flag and keeps other valid slots");
+    AppConfig container_clear_path;
+    const auto container_clear_file =
+        dir / (std::string("preset-container-clear-") + suffix + ".json");
+    {
+        std::ofstream out(container_clear_file, std::ios::binary | std::ios::trunc);
+        out << invalid_cases[12].json;
+    }
+    TEST_CHECK(container_clear_path.LoadFromFile(container_clear_file) &&
+                   !container_clear_path.SaveToFile(container_clear_file) &&
+                   container_clear_path.ClearSystemPromptPreset(1) &&
+                   container_clear_path.SaveToFile(container_clear_file),
+               "SP-PRESET R1-02: explicit slot Clear unlocks SaveToFile for a malformed container");
+    AppConfig container_clear_reload;
+    TEST_CHECK(container_clear_reload.FromJsonString(container_clear.ToJsonString()) &&
+                   container_clear_reload.system_prompt_presets[1].name.empty() &&
+                   container_clear_reload.system_prompt_presets[1].text.empty() &&
+                   container_clear_reload.system_prompt_presets[0].text == "a" &&
+                   container_clear_reload.system_prompt_presets[2].text == "c",
+               "SP-PRESET R1-02: cleared middle slot stays empty without renumbering preserved slots");
+    AppConfig unrelated_invalid;
+    TEST_CHECK(unrelated_invalid.FromJsonString(
+                   "{\"system_prompt_presets\":[{\"name\":\"a\",\"text\":\"a\"},"
+                   "{\"name\":\"b\"},{\"name\":\"c\",\"text\":\"c\"}]}") &&
+                   unrelated_invalid.SetSystemPromptPreset(
+                       2, SystemPromptPresetEntry{"c", "repaired"}) &&
+                   unrelated_invalid.HasInvalidSystemPromptPresets() &&
+                   !unrelated_invalid.SaveToFile(),
+               "SP-PRESET R1-02: repairing one slot does not bypass a different invalid slot");
+    AppConfig refused_absent;
+    TEST_CHECK(!refused_absent.SetSystemPromptPreset(
+                   3, SystemPromptPresetEntry{"refused", "out of range"}) &&
+                   !refused_absent.ClearSystemPromptPreset(9) &&
+                   !refused_absent.system_prompt_presets_set &&
+                   refused_absent.ToJsonString().find("system_prompt_presets") ==
+                       std::string::npos &&
+                   refused_absent.ToJsonString() == fresh_config.ToJsonString(),
+               "SP-PRESET R1-02/R1-12: refused writes keep an absent bank byte-identical");
+
+    AppConfig scopes;
+    SystemPromptScopeState common;
+    common.mode = SystemPromptMode::Custom;
+    common.text = "unchanged common";
+    scopes.SetCommonSystemPrompt(common);
+    const std::string scope_before = scopes.ToJsonString();
+    TEST_CHECK(scopes.SetSystemPromptPreset(0, SystemPromptPresetEntry{"p", "preset"}) &&
+                   scopes.common_system_prompt.text == "unchanged common",
+               "SP-PRESET: bank writes never mutate a scope");
+    TEST_CHECK(ResolveOpenAiSystemPrompt(scopes.openai_profiles.empty()
+                                            ? SystemPromptScopeState{}
+                                            : scopes.openai_profiles[0].prompt,
+                                        scopes.openai_prompt,
+                                        scopes.common_system_prompt).text ==
+                   "unchanged common" &&
+                   ResolveLocalSystemPrompt(scopes.local_prompt,
+                                            scopes.common_system_prompt).text ==
+                       "unchanged common",
+               "SP-PRESET: the five-scope precedence chains ignore the bank");
+    TEST_CHECK(scope_before.find("unchanged common") != std::string::npos,
+               "SP-PRESET: existing scope serialization remains present");
+    AppConfig unknown_fields;
+    TEST_CHECK(unknown_fields.FromJsonString(
+                   "{\"system_prompt_presets\":[{\"name\":\"a\",\"text\":\"b\",\"future\":42}]}") &&
+                   !unknown_fields.HasInvalidSystemPromptPresets() &&
+                   unknown_fields.ToJsonString().find("future") == std::string::npos,
+               "SP-PRESET: unknown entry fields are tolerated and omitted on write");
+    TEST_CHECK(ResolveOpenAiSystemPrompt({}, {}, {}).mode == SystemPromptMode::Inherit &&
+                   ResolveLocalSystemPrompt({}, {}).mode == SystemPromptMode::Inherit,
+               "SP-PRESET: all-inherit request chains remain unchanged");
+
+    // ---- 261205_0002 fix round 2 (R2-01/R2-03/R2-10): the unified --------
+    // non-clearing rollback primitive. Undo restores bytes AND flags; only the
+    // explicit repair verbs (Set/Clear/Clear-all) may lift the save gate.
+    {
+        // R2-01/R2-03: an originally-absent bank rolls back to untouched and
+        // the next unrelated save emits no preset key (byte identity).
+        AppConfig absent_rollback;
+        const std::string absent_baseline = absent_rollback.ToJsonString();
+        const auto absent_snapshot = absent_rollback.SnapshotSystemPromptPreset(0);
+        TEST_CHECK(absent_rollback.SetSystemPromptPreset(
+                       0, SystemPromptPresetEntry{"", "first save"}),
+                   "SP-PRESET R2-01: the tentative first save mutates the bank");
+        TEST_CHECK(absent_rollback.RollbackSystemPromptPreset(*absent_snapshot),
+                   "SP-PRESET R2-01: rollback of an originally-absent bank succeeds");
+        TEST_CHECK(!absent_rollback.system_prompt_presets_set &&
+                       !absent_rollback.system_prompt_presets[0].occupied &&
+                       absent_rollback.ToJsonString() == absent_baseline,
+                   "SP-PRESET R2-01: rollback restores the untouched flag and full byte identity");
+        SystemPromptScopeState unrelated;
+        unrelated.mode = SystemPromptMode::Custom;
+        unrelated.text = "unrelated scope";
+        absent_rollback.SetCommonSystemPrompt(unrelated);
+        const auto unrelated_file =
+            dir / (std::string("preset-rollback-unrelated-") + suffix + ".json");
+        TEST_CHECK(absent_rollback.SaveToFile(unrelated_file),
+                   "SP-PRESET R2-01: the next unrelated save succeeds");
+        {
+            std::ifstream in(unrelated_file, std::ios::binary);
+            const std::string unrelated_bytes((std::istreambuf_iterator<char>(in)),
+                                              std::istreambuf_iterator<char>());
+            TEST_CHECK(unrelated_bytes.find("system_prompt_presets") == std::string::npos,
+                       "SP-PRESET R2-01: the unrelated save emits no preset key");
+        }
+
+        // R3-01/R3-02: the snapshot keeps the CONTAINER-only Invalid flag.
+        // A container-clean bank with one damaged entry must remain container-clean.
+        AppConfig entry_invalid;
+        TEST_CHECK(entry_invalid.FromJsonString(
+                       "{\"system_prompt_presets\":[{\"name\":\"a\"},"
+                       "{\"name\":\"2\",\"text\":\"b\"},{\"name\":\"3\",\"text\":\"c\"}]}") &&
+                       !entry_invalid.system_prompt_presets_invalid &&
+                       entry_invalid.system_prompt_presets[0].invalid &&
+                       entry_invalid.HasInvalidSystemPromptPresets(),
+                   "SP-PRESET R3-01: the fixture is container-clean with per-entry damage");
+        const auto entry_snapshot = entry_invalid.SnapshotSystemPromptPreset(2);
+        TEST_CHECK(entry_snapshot && entry_snapshot->slot == 2 &&
+                       entry_snapshot->entry.text == "c" &&
+                       entry_snapshot->bank_was_touched &&
+                       !entry_snapshot->bank_was_invalid,
+                   "SP-PRESET R3-02: one snapshot returns slot, touched and container-only Invalid");
+        TEST_CHECK(entry_invalid.SetSystemPromptPreset(
+                       2, SystemPromptPresetEntry{"3", "tentative"}),
+                   "SP-PRESET R3-01: a write on a healthy slot lands");
+        TEST_CHECK(entry_invalid.RollbackSystemPromptPreset(*entry_snapshot) &&
+                       !entry_invalid.system_prompt_presets_invalid &&
+                       entry_invalid.HasInvalidSystemPromptPresets() &&
+                       entry_invalid.system_prompt_presets[0].invalid &&
+                       entry_invalid.system_prompt_presets[2].text == "c" &&
+                       !entry_invalid.SaveToFile(dir / (std::string("preset-rollback-entry-") +
+                                                        suffix + ".json")),
+                   "SP-PRESET R3-01: rollback preserves the clean container and fail-closed entry damage");
+
+        // R3-01/R3-05: a damaged container restores exactly, while explicit repair
+        // remains the only operation that deliberately clears its flag.
+        AppConfig dirty_flags;
+        TEST_CHECK(dirty_flags.FromJsonString(invalid_cases[12].json) &&
+                       dirty_flags.system_prompt_presets_invalid,
+                   "SP-PRESET R3-05: the four-entry fixture starts container-invalid");
+        const auto container_snapshot = dirty_flags.SnapshotSystemPromptPreset(1);
+        TEST_CHECK(container_snapshot && container_snapshot->bank_was_invalid,
+                   "SP-PRESET R3-01: the container snapshot captures the real Invalid flag");
+        TEST_CHECK(dirty_flags.SetSystemPromptPreset(
+                       1, SystemPromptPresetEntry{"2", "tentative"}) &&
+                       !dirty_flags.system_prompt_presets_invalid,
+                   "SP-PRESET R3-03: the tentative repair creates the reachable false->true rollback transition");
+        TEST_CHECK(dirty_flags.RollbackSystemPromptPreset(*container_snapshot) &&
+                       dirty_flags.system_prompt_presets_invalid &&
+                       dirty_flags.HasInvalidSystemPromptPresets() &&
+                       dirty_flags.system_prompt_presets[1].text == "b" &&
+                       dirty_flags.system_prompt_presets_set &&
+                       !dirty_flags.SaveToFile(dir / (std::string("preset-rollback-dirty-") +
+                                                      suffix + ".json")),
+                   "SP-PRESET R3-05: rollback restores container damage, slot bytes and save refusal");
+        const auto repair_file =
+            dir / (std::string("preset-rollback-repair-") + suffix + ".json");
+        TEST_CHECK(dirty_flags.SetSystemPromptPreset(
+                       1, SystemPromptPresetEntry{"2", "b2"}) &&
+                       !dirty_flags.system_prompt_presets_invalid &&
+                       !dirty_flags.HasInvalidSystemPromptPresets() &&
+                       dirty_flags.SaveToFile(repair_file),
+                   "SP-PRESET R3-05: an explicit successful repair still clears the container gate");
+
+        // R3-03/R4-02: only the touched true->false rollback transition is
+        // reachable (no mutation verb ever clears the flag after a snapshot
+        // taken while it was set), and it restores the exact pre-mutation
+        // value rather than an inferred value. The false->true twin has no
+        // production path, so it is not pinned and carries no log branch.
+        AppConfig absent_transition;
+        const auto untouched_snapshot = absent_transition.SnapshotSystemPromptPreset(1);
+        TEST_CHECK(absent_transition.SetSystemPromptPreset(
+                       1, SystemPromptPresetEntry{"two", "tentative"}) &&
+                       absent_transition.RollbackSystemPromptPreset(*untouched_snapshot) &&
+                       !absent_transition.system_prompt_presets_set,
+                   "SP-PRESET R3-03: rollback restores touched true->false");
+
+        // R3-02/R3-04: out-of-range snapshots are refused and malformed rollback
+        // snapshots cannot escape their slot bounds.
+        AppConfig slot_guard;
+        SystemPromptPresetSnapshot guard_snapshot;
+        guard_snapshot.slot = 3;
+        TEST_CHECK(!slot_guard.SnapshotSystemPromptPreset(3) &&
+                       !slot_guard.SnapshotSystemPromptPreset(kSystemPromptPresetSlots) &&
+                       !slot_guard.RollbackSystemPromptPreset(guard_snapshot) &&
+                       !slot_guard.SetSystemPromptPreset(3, SystemPromptPresetEntry{"snap", "shot"}) &&
+                       !slot_guard.ClearSystemPromptPreset(9) &&
+                       !slot_guard.system_prompt_presets_set &&
+                       !slot_guard.HasInvalidSystemPromptPresets() &&
+                       slot_guard.ToJsonString() == fresh_config.ToJsonString(),
+                   "SP-PRESET R3-02: out-of-range snapshot/rollback/set/clear leave the bank byte-identical");
+    }
+
+    if (g_failed_count == failures_before) {
+        std::cout << "[PASS] SP-PRESET system prompt preset bank tests completed."
+                  << std::endl;
+    } else {
+        std::cout << "[FAIL] SP-PRESET system prompt preset bank tests: "
+                  << (g_failed_count - failures_before) << " check(s) failed." << std::endl;
+    }
+}
+
 void TestSystemPromptConfigCore() {
     std::cout << "\n=== SP-1 System Prompt Config Core Tests ===" << std::endl;
     const int failures_before = g_failed_count;

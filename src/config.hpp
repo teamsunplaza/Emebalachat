@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
@@ -648,6 +649,34 @@ struct SystemPromptScopeState {
 // locked writes cap their input on a code-point boundary (far above the
 // 4000-char UI editor cap). SaveToFile refuses while any loaded scope is Invalid.
 inline constexpr std::size_t kMaxSystemPromptConfigBytes = 16384;
+
+// 261205_0002 S2: one shared bank of three reusable text presets. Presets are
+// editor storage only, never a precedence layer or a request-path input.
+// The optional top-level "system_prompt_presets" array is omitted until touched;
+// a touched empty bank emits []. Each entry has string "name" (<= 96 UTF-8
+// bytes) and "text" (<= kMaxSystemPromptConfigBytes). After any nonempty save,
+// all three positions are emitted so clearing slot 1 never renumbers slots 2/3.
+// Unknown entry fields are
+// tolerated on read and omitted on write. Any malformed value marks the bank
+// Invalid and blocks SaveToFile until an explicit slot repair or clearing
+// every slot (the clear-all [] state).
+struct SystemPromptPresetEntry {
+    std::string name;
+    std::string text;
+    bool invalid = false;
+    bool occupied = false;  // fold/index metadata, never serialized
+};
+inline constexpr std::size_t kSystemPromptPresetSlots = 3;
+inline constexpr std::size_t kMaxSystemPromptPresetNameBytes = 96;
+
+// 261205_0002 R3-02: one locked copy for editor undo. The Invalid field is the
+// CONTAINER-only flag, never the aggregate save gate that also includes entries.
+struct SystemPromptPresetSnapshot {
+    std::size_t slot = 0;
+    SystemPromptPresetEntry entry;
+    bool bank_was_touched = false;
+    bool bank_was_invalid = false;
+};
 
 // "custom" -> Custom, "builtin" -> Builtin, ANYTHING else (including "") ->
 // Inherit. ASCII case-insensitive so a hand-edited "Custom" still resolves.
@@ -1404,6 +1433,19 @@ struct AppConfig {
     SystemPromptScopeState local_prompt;
     SystemPromptScopeState user_gguf_prompt;
 
+    // 261205_0002 S2: the shared three-slot preset bank. Runtime writes use
+    // SetSystemPromptPreset/ClearSystemPromptPreset under mutex_, with
+    // SnapshotSystemPromptPreset/RollbackSystemPromptPreset as the editors'
+    // undo pair; direct writes are limited to startup seeding, tests and
+    // FromJsonString (already locked).
+    // system_prompt_presets_invalid records a malformed container/value even
+    // when no individual entry can be identified. Saving stays refused until
+    // the last invalid slot is explicitly repaired or every slot is cleared
+    // (the clear-all [] state).
+    std::array<SystemPromptPresetEntry, kSystemPromptPresetSlots> system_prompt_presets{};
+    bool system_prompt_presets_set = false;
+    bool system_prompt_presets_invalid = false;
+
     // 261116_0003 P9c-1a: the optional "이 모델이 지원하는 언어" declaration for
     // the OpenAI-compatible endpoint - the CANONICAL set (registry codes,
     // registry order) the OpenAI language view filters by. Empty = NOT
@@ -1689,7 +1731,29 @@ struct AppConfig {
     // state is the per-scope Reset: the fold clears and the keys disappear
     // on the next save. Load-invalid scopes must be replaced explicitly.
     // HasInvalidSystemPrompts mirrors the fail-closed save gate.
+    // 261205_0002 S2: locked preset writes. Set replaces one slot without
+    // changing any scope; even two empty strings are a real occupied entry.
+    // Over-cap entries and out-of-range slots are refused without changing
+    // stored user text. A caller-marked invalid entry is retained so the same
+    // save gate can expose damage instead of laundering it. Per-slot clear
+    // removes that entry; clearing every slot is the explicit clear-all repair
+    // and marks the bank touched, so the next save emits
+    // "system_prompt_presets": [].
     bool HasInvalidSystemPrompts() const;
+    bool HasInvalidSystemPromptPresets() const;
+    bool SetSystemPromptPreset(std::size_t slot, SystemPromptPresetEntry entry);
+    // 261205_0002 R3-02: slot bytes and both pre-mutation flags share ONE mutex
+    // critical section. An out-of-range request returns nullopt and changes nothing.
+    std::optional<SystemPromptPresetSnapshot> SnapshotSystemPromptPreset(
+        std::size_t slot) const;
+    // 261205_0002 R2-03: the ONE non-clearing rollback verb for every editor-side
+    // failed write (hub and profile alike). It restores the snapshot exactly,
+    // including the container-only Invalid flag, so undo never launders damage.
+    // Every reachable flag transition this verb causes is DIAG_F-logged (shape
+    // only). The touched flag itself is read through the snapshot above
+    // (R4-06: no separate accessor).
+    bool RollbackSystemPromptPreset(SystemPromptPresetSnapshot snapshot);
+    bool ClearSystemPromptPreset(std::size_t slot);
     void SetCommonSystemPrompt(SystemPromptScopeState state);
     void SetOpenAiSystemPrompt(SystemPromptScopeState state);
     void SetLocalSystemPrompt(SystemPromptScopeState state);

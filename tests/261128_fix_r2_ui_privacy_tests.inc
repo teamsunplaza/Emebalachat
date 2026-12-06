@@ -660,9 +660,10 @@ void TestFixR2UiPrivacy() {
                     : std::string();
             TEST_CHECK(!apply_seg.empty() &&
                            apply_seg.find("::MessageBoxW(") == std::string::npos &&
-                           CountOccurrences(hub_cpp, "::MessageBoxW(") == 1,
+                           CountOccurrences(hub_cpp, "::MessageBoxW(") == 2,
                        "fix-r2 R2-01: the apply path stays NON-MODAL (reveal + status "
-                       "row only)");
+                       "row only; the file's two MessageBoxW calls are the declared-reset "
+                       "and preset overwrite/clear confirms, neither on the apply path)");
             // The stale restart-only claims are gone (R2-05 made them false).
             TEST_CHECK(hub_cpp.find("no runtime reader exists") == std::string::npos &&
                            hub_cpp.find("takes effect on restart") == std::string::npos,
@@ -821,7 +822,7 @@ void TestFixR2UiPrivacy() {
             TEST_CHECK(!fail_seg.empty() &&
                            fail_seg.find("::MessageBoxW(") == std::string::npos &&
                            fail_seg.find("::MessageBeep") == std::string::npos &&
-                           CountOccurrences(hub_cpp, "::MessageBoxW(") == 1 &&
+                           CountOccurrences(hub_cpp, "::MessageBoxW(") == 2 &&
                            CountOccurrences(hub_cpp, "::MessageBeep") == 1,
                        "fix-r3 R2-15: the save-failure surface stays non-modal and adds "
                        "no new beep");

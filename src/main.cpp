@@ -585,6 +585,18 @@ std::function<bool(const OpenAiConfig&, bool saved,
 // g_apply_openai_settings so a late posted kMsgOpenOpenAiSettings can never
 // call into destroyed state.
 std::function<void(const std::string&)> g_apply_openai_consent_origin;
+// 261205_0002 fix round 1 (R1-01): the live prompt-bank context seam — invoked
+// on the GUI thread by the deferred kMsgOpenOpenAiSettings handler, which
+// cannot name wWinMain's AppConfig. The returned OpenAiProfilePromptContext
+// carries the LIVE config pointer and the app's existing single save writer
+// (the same SaveToFile the apply lambda persists through), so the shared
+// preset bank's Save-current/Clear mutate the live instance and persist
+// through the caller's one writer — never a shadow LoadFromFile/SaveToFile
+// pair inside the dialog. Set once at startup to a wWinMain lambda (the
+// g_apply_openai_settings sibling pattern). Cleared at shutdown with
+// g_apply_openai_settings so a late posted kMsgOpenOpenAiSettings can never
+// call into destroyed state.
+std::function<emebalachat::OpenAiProfilePromptContext()> g_openai_prompt_context;
 // REQ-051 (Symptom D): the [삭제] kDeleted seam — invoked on the GUI thread
 // with the dialog-cleared openai block when the user deleted the settings
 // (ShowOpenAiSettingsDialogEx -> OpenAiSettingsOutcome::kDeleted). The body
@@ -1605,10 +1617,19 @@ LRESULT CALLBACK ControllerWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
         // through the locked verb; on kDeleted it is ignored (that seam
         // clears the origin itself).
         std::string consent_origin_scope;
+        // 261205_0002 fix round 1 (R1-01): thread the LIVE AppConfig and its
+        // single save callback into the dialog's prompt context (the seam
+        // supplies both — this handler cannot name wWinMain's config), so the
+        // shared preset bank's Save-current/Clear use the caller's writer
+        // instead of a shadow file I/O pair inside the dialog.
+        emebalachat::OpenAiProfilePromptContext prompt_context;
+        if (g_openai_prompt_context) {
+            prompt_context = g_openai_prompt_context();
+        }
         const emebalachat::OpenAiSettingsOutcome openai_outcome =
             emebalachat::ShowOpenAiSettingsDialogEx(
                 /*parent=*/emebalachat::g_hControllerWnd, edited, declaration, profiles_fold,
-                &consent_origin_scope);
+                &consent_origin_scope, prompt_context);
         if (openai_outcome == emebalachat::OpenAiSettingsOutcome::kCancelled) {
             // Cancel: engine untouched, refresh the tray check mark back.
             // No declaration is adopted (declaration.edited is false): the
@@ -2190,6 +2211,39 @@ void ApplyOpenAiSystemPromptBridge(AppConfig& config) {
     config.openai.system_prompt = resolved.text;
 }
 
+std::string ResolveLocalModelDisplayStem() {
+    const auto loaded = engine_host_registry::LoadDefaultRegistry();
+    std::string bundled_file;
+    if (loaded.status == engine_host_registry::LoadStatus::Ok) {
+        const auto id = engine_host_registry::ResolveBundledModelId(loaded.registry);
+        if (const auto* entry = loaded.registry.FindModel(id);
+            entry != nullptr && !entry->files.empty()) {
+            bundled_file = entry->files[0];
+        }
+    }
+    const auto dir = engine_host_registry::DefaultModelsDir();
+    if (dir.empty()) return {};
+    const auto exists = [&](std::string_view name) {
+        std::error_code ec;
+        return std::filesystem::is_regular_file(
+            dir / std::filesystem::u8path(name), ec);
+    };
+    const bool bare = !bundled_file.empty() &&
+        bundled_file.find('/') == std::string::npos &&
+        bundled_file.find('\\') == std::string::npos;
+    const auto choice = enginehost::ChooseServedBuiltinModel(
+        bare ? bundled_file : std::string{}, bare && exists(bundled_file),
+        exists(enginehost::kBuiltinCanonicalFilename),
+        exists(enginehost::kBuiltinLegacyFilename));
+    return ServedModelDisplayStem(choice, {});
+}
+
+std::string ResolveUserGgufModelDisplayStem(const AppConfig& config) {
+    const std::string stem = ResolveUserModelStem(config.user_model_id);
+    return stem.empty()
+        ? ToUtf8(I18n::Get(StringId::LocalModelUnavailable)) : stem;
+}
+
 } // namespace (anon)
 
 // REQ-051 note: the drag-icon copy retry backoff constant
@@ -2201,7 +2255,7 @@ void ApplyOpenAiSystemPromptBridge(AppConfig& config) {
 // REQ-045 P4-5 note: `RegisterUserGgufModel` above lives in this anon
 // namespace (inside namespace emebalachat), so wWinMain below sees it.
 
-} // namespace emebalachat
+} // namespace
 
 // REQ-005 (M6 T6): the repair HashProvider wired to Windows CNG. The Chat exe
 // is llama-free (no engine_core link, design §4.2), so it cannot reuse the
@@ -3956,6 +4010,20 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
     emebalachat::g_apply_openai_consent_origin = [&](const std::string& origin) {
         config.SetHttpConsentOrigin(origin);
     };
+    // 261205_0002 fix round 1 (R1-01): publish the LIVE prompt-bank context —
+    // the live AppConfig this wWinMain owns plus its single save writer — so
+    // the deferred dialog handler can thread both through
+    // ShowOpenAiSettingsDialogEx -> OpenAiProfilePromptContext. The writer is
+    // the app's existing one persist site (SaveToFile on the live instance);
+    // a foreign instance is refused fail-closed.
+    emebalachat::g_openai_prompt_context = [&config]() {
+        emebalachat::OpenAiProfilePromptContext ctx;
+        ctx.config = &config;
+        ctx.save_config = [&config](emebalachat::AppConfig& cfg) -> bool {
+            return &cfg == &config && cfg.SaveToFile();
+        };
+        return ctx;
+    };
 
     // REQ-048 R2-D + REQ-050: publish the gguf-model-manager open for the
     // deferred kMsgOpenGgufManager handler (the g_apply_openai_settings
@@ -4910,9 +4978,19 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
     // locals die) and the LIVE badge visibility flag (HubRuntimeState's truth
     // contract: the General tab badge toggle diffs against the value the
     // caller passes). GUI thread: the row dispatches on this thread.
-    tray.SetOpenSettingsHubCallback([&badge, &config]() {
+    tray.SetOpenSettingsHubCallback([&badge, &config, &engine]() {
         emebalachat::HubRuntimeState hub_runtime;
         hub_runtime.badge_visible = badge.IsVisible();
+        // Local and User-GGUF are separate scopes, so the local line must not
+        // inherit the active User-GGUF stem from GetActiveModelDisplay().
+        const std::string model_stem = emebalachat::ResolveLocalModelDisplayStem();
+        hub_runtime.local_model_display =
+            model_stem.empty()
+                ? emebalachat::ToUtf8(emebalachat::I18n::Get(
+                      emebalachat::StringId::LocalModelUnavailable))
+                : model_stem;
+        hub_runtime.user_gguf_model_display = emebalachat::ResolveUserGgufModelDisplayStem(config);
+        hub_runtime.openai_model_display = emebalachat::ResolveOpenAiModelDisplay(config);
         emebalachat::OpenSettingsHub(config, hub_runtime, emebalachat::g_hControllerWnd);
     });
     // R6 Phase 6: mirror the persisted ui_language into the tray's selector
@@ -7503,6 +7581,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
     emebalachat::g_apply_openai_settings = nullptr;
     // V10F-R1 F-17: the consent-origin seam retires with the same contract.
     emebalachat::g_apply_openai_consent_origin = nullptr;
+    // 261205_0002 fix round 1 (R1-01): the live prompt-bank context seam
+    // retires with the same contract.
+    emebalachat::g_openai_prompt_context = nullptr;
     // REQ-051 (Symptom D): the kDeleted seam retires with the same contract.
     emebalachat::g_apply_openai_deleted = nullptr;
     // REQ-048 R2-D: retire the gguf-model-manager coordinator with it, so a

@@ -1,6 +1,7 @@
 #include "engine.hpp"
 #include "diag_logger.hpp"
 #include "config.hpp"
+#include "i18n.hpp" // R1-19: localized unavailable label at the display boundary
 #include "google_translate.hpp"
 #include "openai_compatible_client.hpp" // REQ-045 P4-3: OpenAI Compatible cloud engine
 #include "unicode_utils.hpp"
@@ -390,7 +391,19 @@ float TranslationManager::GetRepetitionPenalty() const {
 
 std::string TranslationManager::GetActiveEngineName() const {
     std::lock_guard<std::mutex> lock(mutex_);
-    return active_name_;
+    // R1-19: localize only the unavailable state on every read (locale switches
+    // included). A separate flag keeps even a matching user GGUF stem verbatim.
+    return active_name_unavailable_
+               ? ToUtf8(I18n::Get(StringId::LocalModelUnavailable))
+               : active_name_;
+}
+
+// 261205_0002 S6: the served-model identity (empty = Absent/unavailable).
+// Same short-lock copy-out as GetActiveEngineName, so the two can never
+// disagree about which model serves.
+std::string TranslationManager::GetActiveModelDisplay() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return model_display_stem_;
 }
 
 bool TranslationManager::IsLocalModelAvailable() const {
@@ -565,8 +578,31 @@ bool TranslationManager::HostCouldServeLocked() const {
     return HostCouldServeFor(engine_host_config_);
 }
 
+// 261205_0002 S6 (Option A model identity): the Chat presentation boundary
+// named in the header. Pure: the decision input is the SAME
+// enginehost::ChooseServedBuiltinModel result the host serves, plus the
+// optional user GGUF stem. Absent returns "" - the frozen welcome fallback
+// (BuiltinModelDisplayName(Absent) == canonical stem) belongs to the engine's
+// wire contract and is deliberately NOT reused here, so an empty store can
+// never masquerade as MT3 on a user-visible model line. No filename substring
+// heuristic and no second generation detector.
+std::string ServedModelDisplayStem(enginehost::BuiltinModelChoice choice,
+                                   std::string_view user_stem) {
+    if (!user_stem.empty()) return std::string(user_stem);
+    switch (choice) {
+        case enginehost::BuiltinModelChoice::Canonical:
+            return std::string(enginehost::kBuiltinCanonicalStem);
+        case enginehost::BuiltinModelChoice::Legacy:
+            return std::string(enginehost::kBuiltinLegacyStem);
+        case enginehost::BuiltinModelChoice::Absent:
+            break;
+    }
+    return std::string{};
+}
+
 void TranslationManager::RefreshActiveEngine() {
     std::error_code ec;
+    active_name_unavailable_ = false;
     // 261205_0002: publish the shared served-model decision before any menu or
     // routing consumer reads the local capability view. The resolver is the
     // same one used for the display name; unknown/absent keeps the 102 maximum.
@@ -574,8 +610,18 @@ void TranslationManager::RefreshActiveEngine() {
     PublishBuiltinLanguageModel(builtin_choice == enginehost::BuiltinModelChoice::Legacy
                                     ? BuiltinLanguageModel::Mt2
                                     : BuiltinLanguageModel::Mt3);
+    // 261205_0002 S6: publish the served-model IDENTITY for user-visible model
+    // lines (hub / prompt editor) from the same decision. Empty = Absent.
+    model_display_stem_ = ServedModelDisplayStem(builtin_choice, user_model_stem_);
     const std::string builtin_display_stem =
         std::string(enginehost::BuiltinModelDisplayName(builtin_choice));
+    // 261205_0002 S6 (defect D1): the engine's display helper keeps the frozen
+    // welcome fallback (Absent -> canonical stem). The active NAME must not
+    // inherit that fallback: when nothing is installed it keeps the internal
+    // missing-model state, which GetActiveEngineName localizes for display
+    // (R1-19), instead of "Hy-MT3-1.8B-Q8_0 (Shared Host)".
+    const bool builtin_present =
+        builtin_choice != enginehost::BuiltinModelChoice::Absent;
     // REQ-043 (M6 T5) SEMANTIC SHIFT: local_model_available_ no longer probes
     // a model FILE — it mirrors HostCouldServeLocked() ("the local source,
     // the shared host, can serve"). RefreshActiveEngine's file-existence
@@ -606,9 +652,14 @@ void TranslationManager::RefreshActiveEngine() {
             // i18n strings: the bare stem reads correctly in every locale.
             // 261203_0001 U5: an empty stem uses the registry/file-resolved
             // built-in identity, truthful for both canonical MT3 and legacy MT2.
-            active_name_ = user_model_stem_.empty()
-                               ? builtin_display_stem + " (Shared Host)"
-                               : user_model_stem_;
+            // 261205_0002 S6 (D1): a user stem wins; with no user model an
+            // Absent built-in reads as the missing-model name (never MT3).
+            active_name_unavailable_ = user_model_stem_.empty() && !builtin_present;
+            active_name_ = !user_model_stem_.empty()
+                               ? user_model_stem_
+                               : (builtin_present
+                                      ? builtin_display_stem + " (Shared Host)"
+                                      : "Local (Model Missing)");
         } else {
             // REQ-029-B honesty preserved: a strict-local pick with NO local
             // source stays honest — active_type_ remains LocalLlama
@@ -617,6 +668,7 @@ void TranslationManager::RefreshActiveEngine() {
             // the tray checkmark side-effect (find("Google") on this string)
             // stays eliminated.
             active_type_ = EngineType::LocalLlama;
+            active_name_unavailable_ = true;
             active_name_ = "Local (Model Missing)";
         }
     } else {
@@ -629,8 +681,14 @@ void TranslationManager::RefreshActiveEngine() {
             // stem (a LocalLlama-route display input) must not leak into the
             // Auto leg. 261203_0001 U5: the name itself is resolved, so an
             // accepted MT3 and a declined legacy MT2 display truthfully.
+            // 261205_0002 S6 (D1): Absent never inherits the frozen welcome's
+            // canonical fallback - an empty store reads as the missing-model
+            // name on this leg too, never "Hy-MT3-1.8B-Q8_0 (Shared Host)".
             active_type_ = EngineType::LocalLlama;
-            active_name_ = builtin_display_stem + " (Shared Host)";
+            active_name_unavailable_ = !builtin_present;
+            active_name_ = builtin_present
+                               ? builtin_display_stem + " (Shared Host)"
+                               : "Local (Model Missing)";
         } else {
             active_type_ = EngineType::GoogleTranslate;
             active_name_ = "Google Translate (Zero-Install)";

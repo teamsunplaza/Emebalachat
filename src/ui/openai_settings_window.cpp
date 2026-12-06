@@ -7,6 +7,7 @@
 #include "settings_hub_window.hpp" // 261203_0001 SP-3b: the SP-3a pure system-prompt
                                    // helpers (NormalizeSystemPromptUiState /
                                    // SystemPromptStateFromText / the 4000 UI cap)
+#include "system_prompt_editor_core.hpp" // 261205_0002 S5: shared effective/built-in truth
 #include "theme.hpp"          // 261128_0001 (core-dialog chrome): active theme tokens
 #include "window_chrome.hpp"  // 261128_0001: shared fail-soft dark dialog chrome
 
@@ -35,6 +36,8 @@
 #endif
 
 namespace emebalachat {
+
+namespace spcore = system_prompt_editor_core;
 
 // ---- 261116_0003 P9c-1b: the declaration checklist's pure folds -----------
 // Defined BEFORE the dialog proc (which calls them). Namespace scope, like
@@ -500,7 +503,8 @@ SystemPromptScopeState SystemPromptFormForActiveBlock(
 HWND CreateOpenAiProfilePromptEditorImpl(HWND parent, const std::wstring& title,
                                          const SystemPromptScopeState& seed,
                                          SystemPromptScopeState* out_state,
-                                         bool* out_applied, bool modeless);
+                                         bool* out_applied, bool modeless,
+                                         const OpenAiProfilePromptContext& context);
 
 bool PlanOpenAiProfileSave(const std::vector<OpenAiProfile>& library,
                            const OpenAiConfig& candidate, std::string_view name_template,
@@ -774,6 +778,7 @@ std::atomic<unsigned long long>& OpenAiFetchGenerationGlobal() {
 
 struct OpenAiDialogState {
     OpenAiConfig* cfg;   // in/out; key DPAPI-protected on save
+    HWND hwnd = nullptr;
     bool saved = false;
     bool deleted = false; // REQ-051 D: [삭제] persisted the cleared block itself
     // 261116_0003 P9c-1c: true once IDOK folded the declaration checklist.
@@ -882,6 +887,7 @@ struct OpenAiDialogState {
     // pick, edited through the prompt editor, read back on [저장]. GUI thread
     // only.
     SystemPromptScopeState prompt_form;
+    OpenAiProfilePromptContext prompt_context;
     // 261203_0001 SP-3b: true for the headless test instance only — the prompt
     // button then opens the editor MODELESS (hidden) instead of entering the
     // nested modal loop, which would block a headless test runner forever.
@@ -1278,7 +1284,8 @@ void RefillOpenAiProfileCombo(HWND dlg, OpenAiDialogState* st, std::size_t selec
 }
 
 // 261203_0001 SP-3b: the strip refresh (defined with the SP-3b block below).
-void SyncOpenAiPromptStrip(HWND dlg, const SystemPromptScopeState& form);
+void SyncOpenAiPromptStrip(HWND dlg, const SystemPromptScopeState& form,
+                           bool notice_fold = false);
 
 // 261122_0001 B-U4 (design item 9.3): a profile pick refills the form from that
 // profile's cfg. Order matters and is part of the contract:
@@ -1506,14 +1513,14 @@ bool DoFetchModels(HWND dlg, OpenAiDialogState* st) {
 }
 
 // ---- 261203_0001 SP-3b: the per-profile system-prompt strip + editor ------
-// The strip is created AT RUNTIME below the template's action row (the REQ-048
-// byte pin freezes BuildOpenAiTemplate at 24 items / 492x236 DLU, so the shell
-// grows by a fixed strip height and every template row keeps its DLU
-// coordinates). The editor is a native-control dialog — the SP-3a hub editor
-// cannot scope to a profile entry and is outside this unit's file boundary —
-// carrying the identical four modes and the identical 4000 UTF-16-unit cap
-// (SystemPromptStateFromText / kSystemPromptUiCharCap), so both surfaces fold
-// a read-back the same way.
+// The strip is created AT RUNTIME below the template's action row. Geometry
+// contract, stated once (261205_0002 R1-13): the REQ-048 byte pin freezes
+// BuildOpenAiTemplate at 24 items / 492x236 DLU and every template row keeps
+// those DLU coordinates; GrowOpenAiDialogForPromptStrip adds the strip's height
+// BELOW them by growing only the outer frame. The editor is a native-control
+// dialog — the SP-3a hub editor carries the identical four modes and the
+// identical 4000 UTF-16-unit cap (SystemPromptStateFromText /
+// kSystemPromptUiCharCap), so both surfaces fold a read-back the same way.
 
 // Defined below (the 261128 chrome block): forward declarations so the editor
 // proc can share the dialog's brush set.
@@ -1546,6 +1553,44 @@ std::wstring OpenAiProfilePromptName(HWND dlg, const OpenAiDialogState* st) {
     return name.empty() ? I18n::Get(StringId::OpenAiProfileLabel) : ToUtf16(name);
 }
 
+// 261205_0002 fix round 1 (R1-08): the OpenAI settings dialog's PROVENANCE TAG.
+// GWLP_USERDATA of an arbitrary parent HWND is not typed memory — it may hold
+// another window class's struct, a stale value, or an attacker-influenced
+// pointer — so it is never reinterpreted as OpenAiDialogState. Only the state
+// OpenAiSettingsProc itself published here (WM_INITDIALOG registers, and
+// WM_DESTROY clears) may answer a parent-HWND lookup, and only when the HWND
+// matches exactly. GUI thread only (the dialogs are modal/modeless on it).
+struct OpenAiDialogOwnerTag {
+    HWND hwnd = nullptr;
+    OpenAiDialogState* state = nullptr;
+};
+OpenAiDialogOwnerTag& OpenAiDialogOwnerSlot() {
+    static OpenAiDialogOwnerTag tag;
+    return tag;
+}
+const OpenAiDialogState* OpenAiDialogStateForParent(HWND parent) {
+    const OpenAiDialogOwnerTag& owner = OpenAiDialogOwnerSlot();
+    return (parent != nullptr && parent == owner.hwnd && owner.state != nullptr)
+               ? owner.state
+               : nullptr;
+}
+
+std::string SpPromptActiveProfileName(const OpenAiDialogState* st) {
+    if (st == nullptr) return {};
+    HWND dlg = st->hwnd;
+    if (dlg == nullptr) return {};
+    HWND combo = ::GetDlgItem(dlg, IDC_PROFILE_COMBO);
+    const LRESULT sel = combo ? ::SendMessageW(combo, CB_GETCURSEL, 0, 0) : CB_ERR;
+    if (sel >= 0 && static_cast<std::size_t>(sel) < st->profiles.size()) {
+        return st->profiles[static_cast<std::size_t>(sel)].name;
+    }
+    OpenAiConfig candidate;
+    candidate.base_url = ToUtf8(GetCtrlText(dlg, IDC_BASE_URL));
+    candidate.model = ToUtf8(GetCtrlText(dlg, IDC_MODEL_COMBO));
+    const std::size_t index = PlanOpenAiProfileUpsert(st->profiles, candidate);
+    return index < st->profiles.size() ? st->profiles[index].name : std::string{};
+}
+
 // The strip's DLU -> px mapper (the SP-3a PromptMapDluRect posture): fixed DLU
 // coordinates are the house invariant, MapDialogRect is the only conversion.
 RECT OpenAiMapDluRect(HWND dlg, short x, short y, short w, short h) {
@@ -1560,10 +1605,8 @@ constexpr short kSpStripModeX = 130, kSpStripModeY = 234, kSpStripModeW = 180;
 constexpr short kSpStripBtnX = 314, kSpStripBtnY = 232, kSpStripBtnW = 170;
 constexpr short kSpStripBottomDlu = 254; // shell height WITH the strip
 
-// Grows the shell so the runtime strip fits below the unchanged action row.
-// The window frame grows with the client (SetWindowPos on the outer rect); the
-// template's own cx/cy stay 492x236 (pinned), so every existing DLU coordinate
-// is preserved and only new space is added below.
+// Grows the shell so the runtime strip fits below the unchanged action row
+// (the geometry contract is stated once at the strip section header above).
 void GrowOpenAiDialogForPromptStrip(HWND dlg) {
     RECT want{0, 0, 492, kSpStripBottomDlu};
     ::MapDialogRect(dlg, &want);
@@ -1576,20 +1619,29 @@ void GrowOpenAiDialogForPromptStrip(HWND dlg) {
                    SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
-// One writer for the strip's mode read-out (WM_INITDIALOG, the profile-pick
-// refill, and the editor's kOpenAiMsgPromptApplied notification).
+// The strip's mode read-out writer (WM_INITDIALOG, the profile-pick refill,
+// and the editor's kOpenAiMsgPromptApplied notification).
 // 261203_0001 SP-3b round3 (F3-02): an Invalid stored prompt is NAMED with the
-// Advanced-tab notice (SettingsSaveFailed) — never labeled Inherit. Both
-// prompt surfaces (this strip and the hub's effective/status rows) describe
+// dedicated Invalid short label, never Inherit. Both prompt surfaces describe
 // the one config state identically.
-void SyncOpenAiPromptStrip(HWND dlg, const SystemPromptScopeState& form) {
+// 261205_0002 fix round 1 (R1-14): `notice_fold` surfaces the U6 fold notice
+// ("Custom + empty text committed as Empty") on the PARENT strip after Apply —
+// the editor writes it to its own status line one frame before it closes, which
+// is never observable. The strip's read-out carries the notice for that one
+// refresh; the next refill/apply restores the plain mode label.
+void SyncOpenAiPromptStrip(HWND dlg, const SystemPromptScopeState& form,
+                           bool notice_fold) {
     if (HWND mode = ::GetDlgItem(dlg, IDC_SP_PROMPT_MODE)) {
+        if (notice_fold) {
+            ::SetWindowTextW(mode, I18n::Get(StringId::SystemPromptFoldedEmpty).c_str());
+            return;
+        }
         StringId id = StringId::SystemPromptModeInherit;
         switch (form.mode) {
         case SystemPromptMode::Custom: id = StringId::SystemPromptModeCustom; break;
         case SystemPromptMode::Empty: id = StringId::SystemPromptModeEmpty; break;
         case SystemPromptMode::Builtin: id = StringId::SystemPromptModeBuiltin; break;
-        case SystemPromptMode::Invalid: id = StringId::SettingsSaveFailed; break;
+        case SystemPromptMode::Invalid: id = StringId::SystemPromptInvalidShort; break;
         case SystemPromptMode::Inherit:
         default: break;
         }
@@ -1644,12 +1696,16 @@ void CreateOpenAiPromptStrip(HWND dlg) {
 
 struct OpenAiPromptEditorState {
     SystemPromptScopeState seed;
+    SystemPromptScopeState draft;
     SystemPromptScopeState* out_state = nullptr;
     bool* out_applied = nullptr;
     HWND parent = nullptr;
     HWND hwnd = nullptr;
     bool modeless = false;
     bool syncing = false;
+    OpenAiProfilePromptContext context;
+    std::unique_ptr<AppConfig> owned_config;
+    int preset_origin = -1;
 };
 
 // One editor instance at a time (the modal parent allows exactly one, and the
@@ -1664,6 +1720,169 @@ std::wstring SpEditorText() {
         ::GetWindowTextW(edit, text.data(), count + 1);
     }
     return text;
+}
+
+std::wstring SpPromptReplaceToken(std::wstring text, std::wstring_view token,
+                                  std::wstring_view value) {
+    if (token.empty()) return text;
+    const std::size_t pos = text.find(token);
+    if (pos != std::wstring::npos) text.replace(pos, token.size(), value);
+    return text;
+}
+
+std::wstring SpPromptPresetToken(std::wstring text, int slot) {
+    return SpPromptReplaceToken(std::move(text), L"{n}",
+                                std::to_wstring(slot + 1));
+}
+
+spcore::ProfileInput SpPromptProfileInput(const OpenAiProfilePromptContext& context) {
+    spcore::ProfileInput profile;
+    profile.prompt = g_sp_ed.seed;
+    if (!context.profile_name.empty()) {
+        profile.name = context.profile_name;
+    } else {
+        // 261205_0002 fix round 1 (R1-08): the name may come only from the
+        // REGISTERED owner (OpenAiSettingsProc's provenance tag), never from a
+        // raw reinterpret of an unknown parent's window user data. An
+        // unregistered parent resolves to nullptr and yields an empty name.
+        profile.name = SpPromptActiveProfileName(
+            OpenAiDialogStateForParent(g_sp_ed.parent));
+    }
+    return profile;
+}
+
+spcore::View SpPromptBuildView() {
+    const AppConfig fallback;
+    const AppConfig& config = g_sp_ed.context.config != nullptr
+        ? *g_sp_ed.context.config : fallback;
+    spcore::ViewInput input;
+    input.scope = spcore::Scope::OpenAi;
+    input.common = config.common_system_prompt;
+    input.openai = config.openai_prompt;
+    input.source_lang = config.type_source_language;
+    input.target_lang = config.type_target_language;
+    const spcore::ProfileInput profile = SpPromptProfileInput(g_sp_ed.context);
+    input.active_profile = &profile;
+    input.draft_present = true;
+    input.draft = g_sp_ed.draft;
+    return spcore::BuildView(input);
+}
+
+std::wstring SpPromptWinnerLabel(const spcore::View& view) {
+    switch (view.winner) {
+    case spcore::Winner::Common: return I18n::Get(StringId::SystemPromptScopeCommon);
+    case spcore::Winner::OpenAi: return I18n::Get(StringId::SystemPromptScopeOpenAi);
+    case spcore::Winner::Profile: {
+        std::wstring name = ToUtf16(view.winner_name);
+        if (name.empty()) name = I18n::Get(StringId::SystemPromptScopeOpenAi);
+        return SpPromptReplaceToken(I18n::Get(StringId::SystemPromptWinnerProfile),
+                                    L"{n}", name);
+    }
+    case spcore::Winner::Builtin: return I18n::Get(StringId::SystemPromptModeBuiltin);
+    case spcore::Winner::Invalid: return I18n::Get(StringId::SystemPromptInvalidShort);
+    case spcore::Winner::NotApplicable:
+        return I18n::Get(StringId::SystemPromptGoogleNotApplicable);
+    default: return I18n::Get(StringId::SystemPromptScopeOpenAi);
+    }
+}
+
+std::wstring SpPromptModeLabel(SystemPromptMode mode) {
+    switch (mode) {
+    case SystemPromptMode::Custom: return I18n::Get(StringId::SystemPromptModeCustom);
+    case SystemPromptMode::Empty: return I18n::Get(StringId::SystemPromptModeEmpty);
+    case SystemPromptMode::Builtin: return I18n::Get(StringId::SystemPromptModeBuiltin);
+    case SystemPromptMode::Invalid: return I18n::Get(StringId::SystemPromptInvalidShort);
+    case SystemPromptMode::Inherit:
+    default: return I18n::Get(StringId::SystemPromptModeInherit);
+    }
+}
+
+std::wstring SpPromptEffectiveText() {
+    const spcore::View view = SpPromptBuildView();
+    std::wstring out = SpPromptReplaceToken(
+        I18n::Get(StringId::SystemPromptEffective), L"{s}", SpPromptWinnerLabel(view));
+    out += L"\r\n" + I18n::Get(StringId::SystemPromptModeLabel) + L": " +
+           SpPromptModeLabel(view.mode);
+    if (view.invalid) {
+        return out + L"\r\n\r\n" + I18n::Get(StringId::SystemPromptInvalidHint);
+    }
+    out += L"\r\n\r\n";
+    out += view.effective_includes_system
+        ? ToUtf16(view.effective_text)
+        : I18n::Get(StringId::SystemPromptNoSystemShort);
+    return out;
+}
+
+std::wstring SpPromptBuiltinText() {
+    const std::wstring text = ToUtf16(SpPromptBuildView().builtin_system_text);
+    return text.empty() ? I18n::Get(StringId::SystemPromptModeBuiltin) : text;
+}
+
+std::wstring SpPromptProvenanceText() {
+    const AppConfig fallback;
+    const AppConfig& config = g_sp_ed.context.config != nullptr
+        ? *g_sp_ed.context.config : fallback;
+    std::string text;
+    if (g_sp_ed.draft.mode == SystemPromptMode::Custom) text = g_sp_ed.draft.text;
+    for (std::size_t i = 0; i < config.system_prompt_presets.size(); ++i) {
+        const SystemPromptPresetEntry& entry = config.system_prompt_presets[i];
+        if (!entry.invalid && !entry.text.empty() && entry.text == text) {
+            return SpPromptReplaceToken(I18n::Get(StringId::SystemPromptPresetLoadedFrom),
+                                        L"{n}", std::to_wstring(i + 1));
+        }
+    }
+    if (g_sp_ed.preset_origin >= 0) {
+        return SpPromptReplaceToken(I18n::Get(StringId::SystemPromptPresetModifiedFrom),
+                                    L"{n}", std::to_wstring(g_sp_ed.preset_origin + 1));
+    }
+    return I18n::Get(StringId::SystemPromptPresetProvenanceNone);
+}
+
+WORD SpPromptPresetNameId(int slot) {
+    return slot == 0 ? kIdSpPresetName1 : slot == 1 ? kIdSpPresetName2 : kIdSpPresetName3;
+}
+WORD SpPromptPresetLoadId(int slot) {
+    return slot == 0 ? kIdSpPresetLoad1 : slot == 1 ? kIdSpPresetLoad2 : kIdSpPresetLoad3;
+}
+WORD SpPromptPresetSaveId(int slot) {
+    return slot == 0 ? kIdSpPresetSave1 : slot == 1 ? kIdSpPresetSave2 : kIdSpPresetSave3;
+}
+WORD SpPromptPresetClearId(int slot) {
+    return slot == 0 ? kIdSpPresetClear1 : slot == 1 ? kIdSpPresetClear2 : kIdSpPresetClear3;
+}
+
+void SpEditorRefreshTruth(HWND dlg) {
+    if (::GetDlgItem(dlg, kIdSpBuiltinPanel) != nullptr) {
+        ::SetWindowTextW(::GetDlgItem(dlg, kIdSpBuiltinPanel), SpPromptBuiltinText().c_str());
+    }
+    ::SetWindowTextW(::GetDlgItem(dlg, kIdSpEffectivePanel), SpPromptEffectiveText().c_str());
+    const bool dirty = !SystemPromptStatesEqual(g_sp_ed.draft, g_sp_ed.seed);
+    ::SetWindowTextW(::GetDlgItem(dlg, kIdSpDraftMarker),
+                     dirty ? I18n::Get(StringId::SystemPromptUnsavedDraft).c_str() : L"");
+    ::SetWindowTextW(::GetDlgItem(dlg, kIdSpPresetProvenance),
+                     SpPromptProvenanceText().c_str());
+    const AppConfig fallback;
+    const AppConfig& config = g_sp_ed.context.config != nullptr
+        ? *g_sp_ed.context.config : fallback;
+    std::wstring inspect;
+    for (std::size_t slot = 0; slot < kSystemPromptPresetSlots; ++slot) {
+        const SystemPromptPresetEntry& entry = config.system_prompt_presets[slot];
+        if (slot > 0) inspect += L"\r\n";
+        const std::wstring name = entry.name.empty()
+            ? I18n::Get(StringId::SystemPromptPresetEmpty) : ToUtf16(entry.name);
+        inspect += SpPromptReplaceToken(
+            SpPromptReplaceToken(I18n::Get(StringId::SystemPromptPresetInspectHead),
+                                 L"{i}", std::to_wstring(slot + 1)), L"{n}", name);
+        inspect += L"\r\n";
+        inspect += entry.invalid ? I18n::Get(StringId::SystemPromptInvalidShort)
+            : entry.text.empty() ? I18n::Get(StringId::SystemPromptPresetEmpty)
+                                 : ToUtf16(entry.text);
+        ::SetWindowTextW(::GetDlgItem(dlg, SpPromptPresetNameId(static_cast<int>(slot))),
+                         name.c_str());
+        ::EnableWindow(::GetDlgItem(dlg, SpPromptPresetLoadId(static_cast<int>(slot))),
+                       !entry.invalid && !entry.text.empty());
+    }
+    ::SetWindowTextW(::GetDlgItem(dlg, kIdSpPresetInspect), inspect.c_str());
 }
 
 void SpEditorSelectMode(HWND dlg, SystemPromptMode mode) {
@@ -1709,8 +1928,7 @@ void SpEditorSetStatus(HWND dlg, std::wstring_view text) {
     ::SetWindowTextW(::GetDlgItem(dlg, kIdSpStatus), std::wstring(text).c_str());
 }
 
-// The counter/status refresh (SP-3a's PromptReadCurrent posture minus the
-// config-coupled effective line): the read-back runs through the SHARED
+// The counter/status refresh: the read-back runs through the SHARED
 // SystemPromptStateFromText choke, so the mode fold (Custom+"" -> Empty) and
 // the over-cap refusal are identical to the hub editor's. Round3 (F3-01): the
 // read-back uses the staged-mode rule, and an unrepaired Invalid names itself
@@ -1719,40 +1937,43 @@ void SpEditorReadCurrent(HWND dlg) {
     if (g_sp_ed.syncing) return;
     const std::wstring text = SpEditorText();
     const SystemPromptMode mode = SpEditorStagedMode(dlg);
+    g_sp_ed.draft = SystemPromptStateFromUiText(ToUtf8(text), mode);
     ::SetWindowTextW(::GetDlgItem(dlg, kIdSpCounter),
                      FormatOpenAiProfileLimitNotice(
                          I18n::Get(StringId::SystemPromptCounter), text.size())
                          .c_str());
     ::EnableWindow(::GetDlgItem(dlg, kIdSpEdit), mode == SystemPromptMode::Custom ? TRUE : FALSE);
+    SpEditorRefreshTruth(dlg);
     SpEditorSetStatus(dlg, mode == SystemPromptMode::Invalid
-                               ? I18n::Get(StringId::SettingsSaveFailed)
+                               ? I18n::Get(StringId::SystemPromptInvalidHint)
                                : text.size() > kSystemPromptUiCharCap
                                      ? I18n::Get(StringId::SystemPromptTooLong)
                                      : std::wstring());
 }
 
-void SpEditorRefresh(HWND dlg) {
+void SpEditorRefresh(HWND dlg, bool reset_draft = true) {
     if (g_sp_ed.syncing) return;
     g_sp_ed.syncing = true;
-    SpEditorSelectMode(dlg, g_sp_ed.seed.mode);
-    ::SetWindowTextW(::GetDlgItem(dlg, kIdSpEdit), ToUtf16(g_sp_ed.seed.text).c_str());
+    // 261205_0002 fix round 1 (R1-01): no shadow persisted-file load here. The
+    // create path already installed either the caller's live config or an
+    // EMPTY in-memory stand-in, so a refresh never reaches the user's saved
+    // config file (default tests run with zero real-user config access).
+    if (reset_draft) g_sp_ed.draft = g_sp_ed.seed;
+    SpEditorSelectMode(dlg, g_sp_ed.draft.mode);
+    ::SetWindowTextW(::GetDlgItem(dlg, kIdSpEdit), ToUtf16(g_sp_ed.draft.text).c_str());
     ::EnableWindow(::GetDlgItem(dlg, kIdSpEdit),
-                   g_sp_ed.seed.mode == SystemPromptMode::Custom ? TRUE : FALSE);
+                   g_sp_ed.draft.mode == SystemPromptMode::Custom ? TRUE : FALSE);
     ::SetWindowTextW(::GetDlgItem(dlg, kIdSpCounter),
                      FormatOpenAiProfileLimitNotice(
                          I18n::Get(StringId::SystemPromptCounter),
-                         ToUtf16(g_sp_ed.seed.text).size())
+                         ToUtf16(g_sp_ed.draft.text).size())
                          .c_str());
-    // A stored payload longer than the editor cap is shown as-is (EM_SETLIMITTEXT
-    // gates typing, not seeding) with the SP-3a truncation notice; the apply
-    // gate refuses it until the user shortens the text (never silently
-    // truncated, never silently reset).
-    // Round3 (F3-01): an Invalid seed (its payload was rejected at load, so
-    // the form carries none) names the condition with the Advanced-tab notice
-    // — the cleared-text cap test alone would leave a silently blank state.
-    SpEditorSetStatus(dlg, g_sp_ed.seed.mode == SystemPromptMode::Invalid
-                               ? I18n::Get(StringId::SettingsSaveFailed)
-                               : ToUtf16(g_sp_ed.seed.text).size() > kSystemPromptUiCharCap
+    SpEditorRefreshTruth(dlg);
+    // Stored payloads are shown verbatim. The 4000-unit limit gates editing
+    // and apply, not display, and Invalid requires an explicit radio repair.
+    SpEditorSetStatus(dlg, g_sp_ed.draft.mode == SystemPromptMode::Invalid
+                               ? I18n::Get(StringId::SystemPromptInvalidHint)
+                               : ToUtf16(g_sp_ed.draft.text).size() > kSystemPromptUiCharCap
                                      ? I18n::Get(StringId::SystemPromptLoadTruncated)
                                      : std::wstring());
     ::RedrawWindow(dlg, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN);
@@ -1790,7 +2011,17 @@ void SpEditorClose(HWND dlg, bool applied) {
 // Round3 (F3-01): an unrepaired Invalid staged state is REFUSED the same way
 // (the hub's PromptApply Invalid branch: notice + stay open), so one OK click
 // can neither launder Invalid into Inherit nor lift the SaveToFile refusal.
-// A radio the user clicked (or the hub's Reset) is the explicit repair.
+// A radio the user clicked is the explicit repair.
+// 261205_0002 fix round 1 (R1-14): the U6 fold notice is published to the
+// PARENT strip as well (SpPromptFoldNoticeSlot) — this dialog closes on the
+// same click, so a notice written only to its own status line is never
+// observable. The fold rule is the hub's exactly: a staged Custom whose text
+// is empty commits as Empty.
+bool& SpPromptFoldNoticeSlot() {
+    static bool flag = false;
+    return flag;
+}
+
 void SpEditorApply(HWND dlg) {
     const std::wstring text = SpEditorText();
     if (text.size() > kSystemPromptUiCharCap) {
@@ -1798,10 +2029,112 @@ void SpEditorApply(HWND dlg) {
         return;
     }
     if (SpEditorStagedMode(dlg) == SystemPromptMode::Invalid) {
-        SpEditorSetStatus(dlg, I18n::Get(StringId::SettingsSaveFailed));
+        SpEditorSetStatus(dlg, I18n::Get(StringId::SystemPromptInvalidHint));
         return;
     }
+    // The hub's notice_fold rule exactly: a staged Custom whose text is empty
+    // FOLDS to Empty when the shared apply choke runs (the read-back path
+    // deliberately does not fold), and that fold is what the notice names.
+    const SystemPromptMode staged = SpEditorStagedMode(dlg);
+    const bool was_custom_empty = staged == SystemPromptMode::Custom && text.empty();
+    const SystemPromptScopeState folded = SystemPromptStateFromText(
+        ToUtf8(text), text.size(), staged);
+    const bool notice_fold = was_custom_empty && folded.mode == SystemPromptMode::Empty;
+    SpEditorReadCurrent(dlg);
+    SpPromptFoldNoticeSlot() = notice_fold;
+    if (notice_fold) {
+        SpEditorSetStatus(dlg, I18n::Get(StringId::SystemPromptFoldedEmpty));
+    }
     SpEditorClose(dlg, true);
+}
+
+bool SpPromptConfirmSlotAction(int slot) {
+    if (g_sp_ed.context.confirm_overwrite) {
+        return g_sp_ed.context.confirm_overwrite(slot);
+    }
+    return ::MessageBoxW(g_sp_ed.hwnd,
+        SpPromptPresetToken(I18n::Get(StringId::SystemPromptPresetOverwriteConfirm), slot).c_str(),
+        I18n::Get(StringId::SystemPromptEditorTitle).c_str(),
+        MB_YESNO | MB_ICONQUESTION) == IDYES;
+}
+
+// 261205_0002 fix round 2 (R2-03): SpPromptPresetRestore is gone — the failed
+// write now routes through the ONE shared non-clearing verb
+// (AppConfig::RollbackSystemPromptPreset) the hub also uses. The old restore
+// re-used the repair verbs (Set/Clear), which cleared the malformed-container
+// gate and flipped the touched flag — the R1-16 sibling class on this surface.
+
+void SpPromptPresetLoad(HWND dlg, int slot) {
+    // 261205_0002 fix round 2 (R2-10): the config layer validates, the UI
+    // layer must assume nothing (parity with the hub's guards).
+    if (slot < 0 || slot >= static_cast<int>(kSystemPromptPresetSlots)) return;
+    if (g_sp_ed.context.config == nullptr) return;
+    const SystemPromptPresetEntry& entry =
+        g_sp_ed.context.config->system_prompt_presets[static_cast<std::size_t>(slot)];
+    if (entry.invalid || entry.text.empty()) return;
+    SpEditorReadCurrent(dlg);
+    g_sp_ed.draft = SystemPromptStateFromUiText(entry.text, SystemPromptMode::Custom);
+    g_sp_ed.preset_origin = slot;
+    SpEditorRefresh(dlg, false);
+}
+
+void SpPromptPresetPersist(HWND dlg, int slot, bool clear,
+                           const std::wstring& success) {
+    if (slot < 0 || slot >= static_cast<int>(kSystemPromptPresetSlots)) return;
+    AppConfig* config = g_sp_ed.context.config;
+    if (config == nullptr) return;
+    // 261205_0002 R3-02: slot bytes, touched and container-invalid are captured
+    // together under mutex_ before the tentative mutation.
+    const std::optional<SystemPromptPresetSnapshot> before =
+        config->SnapshotSystemPromptPreset(static_cast<std::size_t>(slot));
+    if (!before) return;
+    const SystemPromptPresetEntry& before_entry = before->entry;
+    if ((!before_entry.text.empty() || !before_entry.name.empty()) &&
+        !SpPromptConfirmSlotAction(slot)) return;
+    const bool changed = clear
+        ? config->ClearSystemPromptPreset(static_cast<std::size_t>(slot))
+        : [&]() {
+            SystemPromptPresetEntry entry;
+            entry.name = before_entry.name.empty()
+                ? ToUtf8(SpPromptPresetToken(
+                      I18n::Get(StringId::SystemPromptPresetDefaultName), slot))
+                : before_entry.name;
+            entry.text = ToUtf8(SpEditorText());
+            return config->SetSystemPromptPreset(static_cast<std::size_t>(slot), entry);
+        }();
+    // 261205_0002 fix round 1 (R1-01): persistence is EXPLICIT-writer-only —
+    // the shadow direct-save fallback is gone. Without a caller writer the
+    // bank change is rolled back and the save-failure notice is shown, so a
+    // default context can never claim (or perform) a persist.
+    const bool saved = changed && g_sp_ed.context.save_config != nullptr &&
+                       g_sp_ed.context.save_config(*config);
+    if (!saved) {
+        config->RollbackSystemPromptPreset(*before);
+        SpEditorSetStatus(dlg,
+            SpPromptPresetToken(I18n::Get(StringId::SystemPromptPresetSaveFailed), slot));
+    } else {
+        SpEditorSetStatus(dlg, SpPromptPresetToken(success, slot));
+    }
+    SpEditorRefreshTruth(dlg);
+}
+
+void SpPromptPresetSave(HWND dlg, int slot) {
+    if (slot < 0 || slot >= static_cast<int>(kSystemPromptPresetSlots)) return;
+    AppConfig* config = g_sp_ed.context.config;
+    if (config == nullptr) return;
+    SpEditorReadCurrent(dlg);
+    if (SpEditorText().size() > kSystemPromptUiCharCap) {
+        SpEditorSetStatus(dlg, I18n::Get(StringId::SystemPromptTooLong));
+        return;
+    }
+    SpPromptPresetPersist(dlg, slot, false, I18n::Get(StringId::SystemPromptPresetSaved));
+}
+
+void SpPromptPresetClear(HWND dlg, int slot) {
+    if (slot < 0 || slot >= static_cast<int>(kSystemPromptPresetSlots)) return;
+    AppConfig* config = g_sp_ed.context.config;
+    if (config == nullptr) return;
+    SpPromptPresetPersist(dlg, slot, true, I18n::Get(StringId::SystemPromptPresetCleared));
 }
 
 INT_PTR CALLBACK OpenAiProfilePromptEditorProc(HWND dlg, UINT msg, WPARAM wp,
@@ -1814,7 +2147,7 @@ INT_PTR CALLBACK OpenAiProfilePromptEditorProc(HWND dlg, UINT msg, WPARAM wp,
     // labels — the pins would then walk THIS proc instead of the settings
     // dialog's. The behavior is identical; only the dispatch syntax differs.
     if (msg == WM_INITDIALOG) {
-        g_sp_ed = *reinterpret_cast<OpenAiPromptEditorState*>(lp);
+        g_sp_ed = std::move(*reinterpret_cast<OpenAiPromptEditorState*>(lp));
         g_sp_ed.hwnd = dlg;
         ::SetWindowLongPtrW(dlg, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&g_sp_ed));
         ::SendMessageW(::GetDlgItem(dlg, kIdSpEdit), EM_SETLIMITTEXT,
@@ -1850,6 +2183,20 @@ INT_PTR CALLBACK OpenAiProfilePromptEditorProc(HWND dlg, UINT msg, WPARAM wp,
             if (id == kIdSpCancel || id == IDCANCEL) {
                 SpEditorClose(dlg, false);
                 return TRUE;
+            }
+            for (int slot = 0; slot < static_cast<int>(kSystemPromptPresetSlots); ++slot) {
+                if (id == SpPromptPresetLoadId(slot)) {
+                    SpPromptPresetLoad(dlg, slot);
+                    return TRUE;
+                }
+                if (id == SpPromptPresetSaveId(slot)) {
+                    SpPromptPresetSave(dlg, slot);
+                    return TRUE;
+                }
+                if (id == SpPromptPresetClearId(slot)) {
+                    SpPromptPresetClear(dlg, slot);
+                    return TRUE;
+                }
             }
         }
         return FALSE;
@@ -1901,47 +2248,87 @@ INT_PTR CALLBACK OpenAiProfilePromptEditorProc(HWND dlg, UINT msg, WPARAM wp,
     }
     if (msg == WM_DESTROY) {
         g_sp_ed.hwnd = nullptr;
+        g_sp_ed.owned_config.reset();
+        g_sp_ed.context = {};
         return TRUE;
     }
     return FALSE;
 }
 
-// The editor's production template (its own, unpinned): the SP-3a editor's
-// measured row widths for the SAME strings (mode radios 80/90/160/150, text
-// label 100, counter 94 at x=330, 416-wide hint/warning/edit) minus the scope
-// row and the config-coupled effective line this per-profile editor has no
-// use for. 13 items, 432x234 DLU.
+// 261205_0002 S5: profile parity uses the shared core's exact outputs and the
+// same three-slot bank behavior as the hub. 35 items, 432x540 DLU.
 void BuildOpenAiProfilePromptEditorTemplate(TemplateBuilder& tb) {
     const DWORD LBL = WS_CHILD | WS_VISIBLE;
     const DWORD BTN = WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON;
     const DWORD RDO = WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTORADIOBUTTON;
     const DWORD EDT = WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_BORDER | ES_MULTILINE |
                       ES_WANTRETURN | ES_AUTOVSCROLL | WS_VSCROLL;
+    const DWORD ROE = WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_BORDER |
+                      ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL;
     const WORD STATIC_CLS = 0x0082;
     const WORD BTN_CLS = 0x0080;
     const WORD EDIT_CLS = 0x0081;
-    tb.AddItem(LBL, 8, 10, 70, 10, kIdSpModeLabel, STATIC_CLS,
+    auto token_n = [](StringId id, int n) {
+        return SpPromptReplaceToken(I18n::Get(id), L"{n}", std::to_wstring(n));
+    };
+    tb.AddItem(LBL, 8, 8, 416, 10, kIdSpBuiltinLabel, STATIC_CLS,
+               I18n::Get(StringId::SystemPromptBuiltinPanelLabel));
+    tb.AddItem(ROE, 8, 20, 416, 62, kIdSpBuiltinPanel, EDIT_CLS, L"");
+    tb.AddItem(LBL, 8, 86, 260, 10, kIdSpEffectiveLabel, STATIC_CLS,
+               I18n::Get(StringId::SystemPromptEffectivePanelLabel));
+    tb.AddItem(LBL, 272, 86, 152, 10, kIdSpDraftMarker, STATIC_CLS, L"");
+    tb.AddItem(ROE, 8, 98, 416, 72, kIdSpEffectivePanel, EDIT_CLS, L"");
+    tb.AddItem(LBL, 8, 174, 416, 10, kIdSpGoogleHint, STATIC_CLS,
+               I18n::Get(StringId::SystemPromptGoogleNotApplicable));
+    tb.AddItem(LBL, 8, 190, 70, 10, kIdSpModeLabel, STATIC_CLS,
                I18n::Get(StringId::SystemPromptModeLabel));
-    tb.AddItem(RDO, 86, 8, 80, 11, kIdSpInherit, BTN_CLS,
+    tb.AddItem(RDO, 86, 188, 80, 11, kIdSpInherit, BTN_CLS,
                I18n::Get(StringId::SystemPromptModeInherit));
-    tb.AddItem(RDO, 170, 8, 90, 11, kIdSpCustom, BTN_CLS,
+    tb.AddItem(RDO, 170, 188, 90, 11, kIdSpCustom, BTN_CLS,
                I18n::Get(StringId::SystemPromptModeCustom));
-    tb.AddItem(RDO, 264, 8, 160, 11, kIdSpEmpty, BTN_CLS,
+    tb.AddItem(RDO, 264, 188, 160, 11, kIdSpEmpty, BTN_CLS,
                I18n::Get(StringId::SystemPromptModeEmpty));
-    tb.AddItem(RDO, 86, 23, 150, 11, kIdSpBuiltin, BTN_CLS,
+    tb.AddItem(RDO, 86, 203, 150, 11, kIdSpBuiltin, BTN_CLS,
                I18n::Get(StringId::SystemPromptModeBuiltin));
-    tb.AddItem(LBL, 8, 42, 100, 10, kIdSpTextLabel, STATIC_CLS,
+    tb.AddItem(LBL, 8, 220, 416, 32, kIdSpInheritHint, STATIC_CLS,
+               I18n::Get(StringId::SystemPromptInheritHint));
+    tb.AddItem(LBL, 8, 256, 416, 10, kIdSpPresetLabel, STATIC_CLS,
+               I18n::Get(StringId::SystemPromptPresetLabel));
+    tb.AddItem(LBL, 8, 270, 130, 10, kIdSpPresetName1, STATIC_CLS, L"");
+    tb.AddItem(BTN, 142, 268, 72, 14, kIdSpPresetLoad1, BTN_CLS,
+               token_n(StringId::SystemPromptPresetLoad, 1));
+    tb.AddItem(BTN, 218, 268, 72, 14, kIdSpPresetSave1, BTN_CLS,
+               token_n(StringId::SystemPromptPresetSave, 1));
+    tb.AddItem(BTN, 294, 268, 72, 14, kIdSpPresetClear1, BTN_CLS,
+               token_n(StringId::SystemPromptPresetClear, 1));
+    tb.AddItem(LBL, 8, 286, 130, 10, kIdSpPresetName2, STATIC_CLS, L"");
+    tb.AddItem(BTN, 142, 284, 72, 14, kIdSpPresetLoad2, BTN_CLS,
+               token_n(StringId::SystemPromptPresetLoad, 2));
+    tb.AddItem(BTN, 218, 284, 72, 14, kIdSpPresetSave2, BTN_CLS,
+               token_n(StringId::SystemPromptPresetSave, 2));
+    tb.AddItem(BTN, 294, 284, 72, 14, kIdSpPresetClear2, BTN_CLS,
+               token_n(StringId::SystemPromptPresetClear, 2));
+    tb.AddItem(LBL, 8, 302, 130, 10, kIdSpPresetName3, STATIC_CLS, L"");
+    tb.AddItem(BTN, 142, 300, 72, 14, kIdSpPresetLoad3, BTN_CLS,
+               token_n(StringId::SystemPromptPresetLoad, 3));
+    tb.AddItem(BTN, 218, 300, 72, 14, kIdSpPresetSave3, BTN_CLS,
+               token_n(StringId::SystemPromptPresetSave, 3));
+    tb.AddItem(BTN, 294, 300, 72, 14, kIdSpPresetClear3, BTN_CLS,
+               token_n(StringId::SystemPromptPresetClear, 3));
+    tb.AddItem(LBL, 8, 318, 416, 10, kIdSpPresetProvenance, STATIC_CLS, L"");
+    tb.AddItem(ROE, 8, 330, 416, 48, kIdSpPresetInspect, EDIT_CLS, L"");
+    tb.AddItem(LBL, 8, 382, 100, 10, kIdSpTextLabel, STATIC_CLS,
                I18n::Get(StringId::SystemPromptTextLabel));
-    tb.AddItem(LBL, 330, 42, 94, 10, kIdSpCounter, STATIC_CLS, L"");
-    tb.AddItem(LBL, 8, 58, 416, 14, kIdSpHint, STATIC_CLS,
+    tb.AddItem(LBL, 330, 382, 94, 10, kIdSpCounter, STATIC_CLS, L"");
+    tb.AddItem(LBL, 8, 396, 416, 14, kIdSpHint, STATIC_CLS,
                I18n::Get(StringId::SystemPromptPlaceholderHint));
-    tb.AddItem(LBL, 8, 76, 416, 32, kIdSpWarning, STATIC_CLS,
+    tb.AddItem(LBL, 8, 412, 416, 32, kIdSpWarning, STATIC_CLS,
                I18n::Get(StringId::SystemPromptPlaintextWarning));
-    tb.AddItem(EDT, 8, 112, 416, 62, kIdSpEdit, EDIT_CLS, L"");
-    tb.AddItem(LBL, 8, 180, 416, 24, kIdSpStatus, STATIC_CLS, L"");
-    tb.AddItem(BTN | BS_DEFPUSHBUTTON, 8, 210, 90, 14, kIdSpOk, BTN_CLS,
+    tb.AddItem(EDT, 8, 446, 416, 44, kIdSpEdit, EDIT_CLS, L"");
+    tb.AddItem(LBL, 8, 494, 416, 24, kIdSpStatus, STATIC_CLS, L"");
+    tb.AddItem(BTN | BS_DEFPUSHBUTTON, 8, 522, 90, 14, kIdSpOk, BTN_CLS,
                I18n::Get(StringId::DialogOk));
-    tb.AddItem(BTN, 104, 210, 90, 14, kIdSpCancel, BTN_CLS,
+    tb.AddItem(BTN, 104, 522, 90, 14, kIdSpCancel, BTN_CLS,
                I18n::Get(StringId::DialogCancel));
 }
 
@@ -2003,7 +2390,12 @@ INT_PTR CALLBACK OpenAiSettingsProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_INITDIALOG: {
         st = reinterpret_cast<OpenAiDialogState*>(lp);
+        st->hwnd = dlg;
         ::SetWindowLongPtrW(dlg, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(st));
+        // 261205_0002 fix round 1 (R1-08): publish the provenance tag — the
+        // ONLY identity a parent-HWND lookup may trust (see
+        // OpenAiDialogStateForParent).
+        OpenAiDialogOwnerSlot() = OpenAiDialogOwnerTag{dlg, st};
         // R1-9: a fresh instance starts with an EMPTY queue. A worker from a
         // previous dialog whose post failed leaves its entry behind (the
         // tooltip "left queued" contract); it must never be applied here, so
@@ -2657,15 +3049,26 @@ INT_PTR CALLBACK OpenAiSettingsProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
             // [저장] upsert like the temperature pair.
             const std::wstring title = I18n::Get(StringId::SystemPromptEditorTitle) +
                                        L" — " + OpenAiProfilePromptName(dlg, st);
+            OpenAiProfilePromptContext prompt_context = st->prompt_context;
+            prompt_context.profile_name = SpPromptActiveProfileName(st);
             if (st->test_modeless) {
                 CreateOpenAiProfilePromptEditorImpl(dlg, title, st->prompt_form,
-                                                    &st->prompt_form, nullptr, true);
+                                                    &st->prompt_form, nullptr, true,
+                                                    prompt_context);
             } else {
                 SystemPromptScopeState next = st->prompt_form;
-                if (ShowOpenAiProfilePromptEditor(dlg, title, st->prompt_form, next)) {
+                if (ShowOpenAiProfilePromptEditor(dlg, title, st->prompt_form, next,
+                                                  prompt_context)) {
                     st->prompt_form = next;
+                    // 261205_0002 fix round 1 (R1-14): surface the U6 fold
+                    // notice on this strip when the just-accepted draft was
+                    // the Custom+"" -> Empty fold.
+                    SyncOpenAiPromptStrip(dlg, st->prompt_form,
+                                          SpPromptFoldNoticeSlot());
+                    SpPromptFoldNoticeSlot() = false;
+                } else {
+                    SyncOpenAiPromptStrip(dlg, st->prompt_form);
                 }
-                SyncOpenAiPromptStrip(dlg, st->prompt_form);
             }
             return TRUE;
         }
@@ -2676,8 +3079,11 @@ INT_PTR CALLBACK OpenAiSettingsProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
         // st->prompt_form — a pure (0, 0) wake-up (the kOpenAiMsgFetchDone
         // posture: wParam/lParam carry nothing) that only refreshes the
         // strip's mode read-out.
+        // 261205_0002 fix round 1 (R1-14): the U6 fold notice rides the same
+        // refresh onto the parent strip, where the user can actually see it.
         if (st != nullptr) {
-            SyncOpenAiPromptStrip(dlg, st->prompt_form);
+            SyncOpenAiPromptStrip(dlg, st->prompt_form, SpPromptFoldNoticeSlot());
+            SpPromptFoldNoticeSlot() = false;
         }
         return TRUE;
     }
@@ -2747,6 +3153,11 @@ INT_PTR CALLBACK OpenAiSettingsProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
         return TRUE;
     }
     case WM_DESTROY:
+        // 261205_0002 fix round 1 (R1-08): retire the provenance tag with the
+        // window so a later lookup can never resolve a dead state pointer.
+        if (OpenAiDialogOwnerSlot().hwnd == dlg) {
+            OpenAiDialogOwnerSlot() = OpenAiDialogOwnerTag{};
+        }
         // 261128_0001 (core-dialog chrome): release the dark brush set with
         // the window (a brush must never outlive the dialog that reflected it).
         OpenAiDarkBrushes().Reset();
@@ -3110,16 +3521,19 @@ void BuildOpenAiTemplate(TemplateBuilder& tb) {
 OpenAiSettingsOutcome ShowOpenAiSettingsDialogEx(HWND parent, OpenAiConfig& cfg,
                                                  OpenAiDeclaredLanguagesFold& declaration,
                                                  OpenAiProfilesFold& profiles,
-                                                 std::string* http_consent_origin) {
+                                                 std::string* http_consent_origin,
+                                                 const OpenAiProfilePromptContext& prompt_context) {
     // 261116_0003 P9c-1c: `declaration` starts cleared on every entry so a
     // caller that never reaches IDOK (Cancel, [삭제], a failed dialog creation)
     // reads edited=false and an empty set - the "nothing to adopt" contract.
     declaration.edited = false;
     declaration.declared_languages.clear();
-    OpenAiDialogState st{&cfg, false, false};
+    OpenAiDialogState st{};
+    st.cfg = &cfg;
     // V10F-R1 F-17: hand the consent-origin channel to the dialog proc (the
     // proc sees only the state, never ShowOpenAiSettingsDialogEx's locals).
     st.consent_origin_channel = http_consent_origin;
+    st.prompt_context = prompt_context;
     // 261122_0001 B-U4 (design-pick item 9.1): seed the dialog's WORKING library
     // copy from the fold's INPUT half. A deep copy, deliberately not a move: a
     // caller that hands its live vector over and then cancels must still have
@@ -3226,7 +3640,8 @@ bool ShowOpenAiSettingsDialog(HWND parent, OpenAiConfig& cfg) {
 HWND CreateOpenAiProfilePromptEditorImpl(HWND parent, const std::wstring& title,
                                          const SystemPromptScopeState& seed,
                                          SystemPromptScopeState* out_state,
-                                         bool* out_applied, bool modeless) {
+                                         bool* out_applied, bool modeless,
+                                         const OpenAiProfilePromptContext& context) {
     // One editor at a time (the g_prompt posture): a second create — the
     // headless suite asking for the HWND the prompt button already opened —
     // returns the live instance instead of stacking dialogs.
@@ -3239,8 +3654,24 @@ HWND CreateOpenAiProfilePromptEditorImpl(HWND parent, const std::wstring& title,
     st.out_applied = out_applied;
     st.parent = parent;
     st.modeless = modeless;
+    st.context = context;
+    // 261205_0002 fix round 1 (R1-01): a context without a live config gets an
+    // EMPTY in-memory bank (created here once) — never a read of the user's
+    // saved config file. Bank persistence then requires the caller's explicit
+    // save_config writer (see SpPromptPresetPersist).
+    // 261205_0002 fix round 2 (R2-08): an editor-owned empty config can never
+    // be paired with a caller writer — a writer is honored ONLY with a
+    // non-null live config, and this branch fails closed by dropping it, so
+    // Save/Clear can not persist defaults over the caller's document.
+    if (context.config == nullptr) {
+        st.owned_config = std::make_unique<AppConfig>();
+        st.context.config = st.owned_config.get();
+        st.context.save_config = nullptr;
+    }
+    st.draft = seed;
     TemplateBuilder tb;
-    tb.Begin(title, 432, 234, /*itemCount=*/kIdSpEditorItemCount);
+    tb.Begin(title, kSpEditorWidthDlu, kSpEditorHeightDlu,
+             /*itemCount=*/kIdSpEditorItemCount);
     BuildOpenAiProfilePromptEditorTemplate(tb);
     if (modeless) {
         HWND dlg = ::CreateDialogIndirectParamW(::GetModuleHandleW(nullptr), tb.Get(),
@@ -3258,23 +3689,25 @@ HWND CreateOpenAiProfilePromptEditorImpl(HWND parent, const std::wstring& title,
 
 bool ShowOpenAiProfilePromptEditor(HWND parent, const std::wstring& title,
                                    const SystemPromptScopeState& seed,
-                                   SystemPromptScopeState& out_state) {
+                                   SystemPromptScopeState& out_state,
+                                   const OpenAiProfilePromptContext& context) {
     // Modal (the nested DialogBox loop). The impl writes `out_state` only on
     // [확인], so the caller's reference stays untouched on cancel.
     const INT_PTR rc = reinterpret_cast<INT_PTR>(CreateOpenAiProfilePromptEditorImpl(
-        parent, title, seed, &out_state, nullptr, /*modeless=*/false));
+        parent, title, seed, &out_state, nullptr, /*modeless=*/false, context));
     return rc == IDOK;
 }
 
 HWND CreateOpenAiProfilePromptEditorForTest(const std::wstring& title,
                                             const SystemPromptScopeState& seed,
                                             SystemPromptScopeState* out_state,
-                                            bool* out_applied, HWND parent) {
+                                            bool* out_applied, HWND parent,
+                                            const OpenAiProfilePromptContext& context) {
     // Modeless + hidden immediately (the CreateSystemPromptEditorForTest
     // posture: no owner activation, never shown). Pass a hidden `parent` so a
     // WS_VISIBLE template style cannot surface the window.
     return CreateOpenAiProfilePromptEditorImpl(parent, title, seed, out_state, out_applied,
-                                               /*modeless=*/true);
+                                               /*modeless=*/true, context);
 }
 
 void CloseOpenAiProfilePromptEditorForTest() {
@@ -3285,6 +3718,22 @@ void CloseOpenAiProfilePromptEditorForTest() {
 }
 
 void SetOpenAiConfirmFnForTest(OpenAiConfirmFn fn) { OpenAiConfirmFnSlot() = fn; }
+
+// 261205_0002 fix round 2 (R2-10): test seam — drives one preset slot verb
+// (0=Load, 1=Save, 2=Clear) with an ARBITRARY slot. The production
+// WM_COMMAND loop is bounded to 0..2 and can never pass one, so the
+// negative/>2 range guard on SpPromptPresetLoad/Save/Clear is pinned through
+// this seam. Forward-declared by the suite only; no public header export.
+void SpPromptPresetSlotVerbForTest(HWND dlg, int verb, int slot) {
+    if (dlg == nullptr) return;
+    if (verb == 0) {
+        SpPromptPresetLoad(dlg, slot);
+    } else if (verb == 1) {
+        SpPromptPresetSave(dlg, slot);
+    } else if (verb == 2) {
+        SpPromptPresetClear(dlg, slot);
+    }
+}
 
 // The headless dialog instance's state holder (freed by Close). File-static
 // pointers — one test instance at a time, GUI thread only, the modal dialog's
@@ -3314,15 +3763,18 @@ OpenAiDeclaredLanguagesFold*& OpenAiTestDeclFoldSlot() {
 HWND CreateOpenAiSettingsDialogForTest(HWND parent, OpenAiConfig& cfg,
                                        OpenAiDeclaredLanguagesFold& declaration,
                                        OpenAiProfilesFold& profiles,
-                                       std::string* http_consent_origin) {
+                                       std::string* http_consent_origin,
+                                       const OpenAiProfilePromptContext& prompt_context) {
     CloseOpenAiSettingsDialogForTest();
     // The exact fold setup of ShowOpenAiSettingsDialogEx (entry contract),
     // plus the headless flag: the prompt button then opens its editor
     // MODELESS-hidden instead of entering the nested modal loop.
     declaration.edited = false;
     declaration.declared_languages.clear();
-    OpenAiDialogState* st = new OpenAiDialogState{&cfg, false, false};
+    OpenAiDialogState* st = new OpenAiDialogState{};
+    st->cfg = &cfg;
     st->consent_origin_channel = http_consent_origin;
+    st->prompt_context = prompt_context;
     st->profiles = profiles.profiles;
     st->test_modeless = true;
     profiles.edited = false;
@@ -3336,6 +3788,7 @@ HWND CreateOpenAiSettingsDialogForTest(HWND parent, OpenAiConfig& cfg,
         return nullptr;
     }
     ::ShowWindow(dlg, SW_HIDE); // hidden immediately (zero screen intrusion)
+    st->hwnd = dlg;
     OpenAiTestStateSlot() = st;
     OpenAiTestHwndSlot() = dlg;
     OpenAiTestProfilesFoldSlot() = &profiles;

@@ -16,6 +16,7 @@
 // Save validates, DPAPI-protects the key, writes the openai{} block through
 // the AppConfig the caller passes, and persists via SaveToFile.
 
+#include <functional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -140,9 +141,24 @@ struct OpenAiProfilesFold {
 //          which the caller persists through AppConfig::SetHttpConsentOrigin
 //          next to its single save. The [설정 삭제] path clears it and persists
 //          the clear itself; Cancel leaves it untouched.
+// 261205_0002 S5: optional owning config for the shared preset bank. Null keeps
+// the preview-only behavior (an EMPTY in-memory bank — never the user's
+// persisted file); production threads the live config and its existing single
+// save callback from main.cpp so Save-current/Clear use the caller's writer.
+// 261205_0002 fix round 1 (R1-01): the shadow LoadFromFile/SaveToFile fallback
+// is gone. `save_config` is the ONLY persist path — without it a bank
+// Save/Clear rolls back and reports the save-failure notice, and no code in
+// this dialog reads or writes the canonical config file for the bank.
+struct OpenAiProfilePromptContext {
+    AppConfig* config = nullptr;
+    std::string profile_name;
+    std::function<bool(AppConfig&)> save_config;
+    std::function<bool(int slot)> confirm_overwrite;
+};
 OpenAiSettingsOutcome ShowOpenAiSettingsDialogEx(
     HWND parent, OpenAiConfig& cfg, OpenAiDeclaredLanguagesFold& declaration,
-    OpenAiProfilesFold& profiles, std::string* http_consent_origin = nullptr);
+    OpenAiProfilesFold& profiles, std::string* http_consent_origin = nullptr,
+    const OpenAiProfilePromptContext& prompt_context = {});
 
 // REQ-051 (Symptom C): the pick-or-insert plan for the model combo refill.
 // `items` are the freshly fetched model ids with the combo indices they were
@@ -309,11 +325,34 @@ enum : WORD {
     kIdSpStatus,
     kIdSpOk,
     kIdSpCancel,
-    kIdSpEditorItemCount = 13,
+    kIdSpBuiltinLabel,
+    kIdSpBuiltinPanel,
+    kIdSpEffectiveLabel,
+    kIdSpEffectivePanel,
+    kIdSpDraftMarker,
+    kIdSpInheritHint,
+    kIdSpGoogleHint,
+    kIdSpPresetLabel,
+    kIdSpPresetName1,
+    kIdSpPresetName2,
+    kIdSpPresetName3,
+    kIdSpPresetLoad1,
+    kIdSpPresetLoad2,
+    kIdSpPresetLoad3,
+    kIdSpPresetSave1,
+    kIdSpPresetSave2,
+    kIdSpPresetSave3,
+    kIdSpPresetClear1,
+    kIdSpPresetClear2,
+    kIdSpPresetClear3,
+    kIdSpPresetProvenance,
+    kIdSpPresetInspect,
+    kIdSpEditorItemCount = 35,
 };
+inline constexpr short kSpEditorWidthDlu = 432;
+inline constexpr short kSpEditorHeightDlu = 540;
 
-// SP-3b: the per-profile prompt EDITOR (native controls; the SP-3a hub editor
-// cannot scope to a profile entry and is outside this unit's file boundary).
+// SP-3b/S5: the per-profile prompt editor (native controls).
 // Modal in production: [확인] writes the edited state to `out_state` and
 // returns true, [취소]/close returns false and leaves `out_state` untouched.
 // The 4000 UTF-16-unit cap, the four explicit modes (Inherit / Custom / Empty
@@ -327,7 +366,8 @@ enum : WORD {
 // and then applies normally.
 bool ShowOpenAiProfilePromptEditor(HWND parent, const std::wstring& title,
                                    const SystemPromptScopeState& seed,
-                                   SystemPromptScopeState& out_state);
+                                   SystemPromptScopeState& out_state,
+                                   const OpenAiProfilePromptContext& context = {});
 
 // SP-3b headless seams (the CreateSystemPromptEditorForTest posture): the
 // editor created modeless and hidden for message-only inspection — no owner
@@ -339,7 +379,8 @@ HWND CreateOpenAiProfilePromptEditorForTest(const std::wstring& title,
                                             const SystemPromptScopeState& seed,
                                             SystemPromptScopeState* out_state,
                                             bool* out_applied,
-                                            HWND parent = nullptr);
+                                            HWND parent = nullptr,
+                                            const OpenAiProfilePromptContext& context = {});
 void CloseOpenAiProfilePromptEditorForTest();
 
 // SP-3b headless seam for the OpenAI settings dialog itself: the production
@@ -351,7 +392,8 @@ void CloseOpenAiProfilePromptEditorForTest();
 HWND CreateOpenAiSettingsDialogForTest(HWND parent, OpenAiConfig& cfg,
                                        OpenAiDeclaredLanguagesFold& declaration,
                                        OpenAiProfilesFold& profiles,
-                                       std::string* http_consent_origin = nullptr);
+                                       std::string* http_consent_origin = nullptr,
+                                       const OpenAiProfilePromptContext& prompt_context = {});
 void CloseOpenAiSettingsDialogForTest();
 
 // SP-3b: the [프로필 삭제] confirmation seam (the HubActions precedent). The
