@@ -198,7 +198,9 @@ struct Req048R2LstrMirror {
     // caption, inserted ahead of the AUTO chip).
     // 261204 SP1-09: 303 -> 304 (the 1 legacy-host system-prompt notice body,
     // inserted ahead of the AUTO chip).
-    const wchar_t* f[333];
+    // 261206_0001 Wave 1C: 333 -> 353 (the 20 model-identity & prompt-editor-v3
+    // strings, inserted ahead of the AUTO chip).
+    const wchar_t* f[353];
 };
 
 } // namespace req048_r2d_detail
@@ -212,19 +214,19 @@ void TestReq048R2GgufManager() {
     static_assert(sizeof(req048_r2d_detail::Req048R2LstrMirror) % sizeof(const wchar_t*) == 0,
                   "REQ-048 R2-D: Req048R2LstrMirror must be an array of uniform pointers");
     constexpr std::size_t kR2dFieldCount =
-        sizeof(req048_r2d_detail::Req048R2LstrMirror) / sizeof(const wchar_t*); // == 333
-    static_assert(kR2dFieldCount == 333,
-                  "REQ-048 R2-D/REQ-050/REQ-051/UC/MD/REQ-060/v0.10.5-theme/261108_0002-WS3/261111_0001-U6/261116_0003-P5/261116_0003-P6a/261116_0003-P7/261116_0003-P9b-1/261116_0003-P9b3U5/261116_0003-P9c1b/261121_0001-U-C/261121_0002/261122_0001-BU2/261122_0002-P2/261122_0002-P3/261122_0002-P3MP/261123_0001/261123_0001-Ctx/261124_0001/261128_0001-sampling-i18n/261128_0001-fix-r1/261128_0001-fix-r1-remaining/261204-SP1-09: LocalizedStrings field count is 333 "
-                  "(78 + 17 + 2 + 2 + 8 + 2 + 1 + 25 + 9 + 13 + 4 theme + 5 back-translation + 4 v0.10.9 U-C reasoning/back-trans section strings + 3 user-model + 2 language-picker + 1 P6a menu-search row + 1 P7 count phrase + 23 P9b-1 user-language strings + 1 P9b-3 U5 picker AUTO chip string + 2 P9c-1b OpenAI declaration checklist strings - 1 dead 261121_0002 SEC-M1 translate_truncated_notice string + 5 261121_0002 progress/cancel strings + 6 261122_0001-BU2 OpenAI profile strings + 8 261122_0002 Phase-2 translation-card editor strings + 7 261122_0002 Phase-3 settings-window redesign strings + 19 261122_0002 Phase-3 micro-pass strings + 1 261123_0001 user-model load-failure hint string + 1 261123_0001 Unit-C local-context checkbox string + 2 261124_0001 model-load-failed strings + 18 261128_0001 sampling-i18n strings + the 1 261128_0001 fix-r1 hotkey section-header string + the 4 261128_0001 fix-r1-remaining strings + the 1 261128_0001 final-completion save-failure string + the 1 261204 SP1-09 host-unsupported string + the 1 261205_0002 support string + the 27 261205_0002 prompt-editor-v2 strings and the 1 261205_0002 S6 model-identity string) - update the i18n.cpp X-macro, "
+        sizeof(req048_r2d_detail::Req048R2LstrMirror) / sizeof(const wchar_t*); // == 353
+    static_assert(kR2dFieldCount == 353,
+                  "REQ-048 R2-D/REQ-050/REQ-051/UC/MD/REQ-060/v0.10.5-theme/261108_0002-WS3/261111_0001-U6/261116_0003-P5/261116_0003-P6a/261116_0003-P7/261116_0003-P9b-1/261116_0003-P9b3U5/261116_0003-P9c1b/261121_0001-U-C/261121_0002/261122_0001-BU2/261122_0002-P2/261122_0002-P3/261122_0002-P3MP/261123_0001/261123_0001-Ctx/261124_0001/261128_0001-sampling-i18n/261128_0001-fix-r1/261128_0001-fix-r1-remaining/261204-SP1-09/261206_0001-Wave1C: LocalizedStrings field count is 353 "
+                  "(78 + 17 + 2 + 2 + 8 + 2 + 1 + 25 + 9 + 13 + 4 theme + 5 back-translation + 4 v0.10.9 U-C reasoning/back-trans section strings + 3 user-model + 2 language-picker + 1 P6a menu-search row + 1 P7 count phrase + 23 P9b-1 user-language strings + 1 P9b-3 U5 picker AUTO chip string + 2 P9c-1b OpenAI declaration checklist strings - 1 dead 261121_0002 SEC-M1 translate_truncated_notice string + 5 261121_0002 progress/cancel strings + 6 261122_0001-BU2 OpenAI profile strings + 8 261122_0002 Phase-2 translation-card editor strings + 7 261122_0002 Phase-3 settings-window redesign strings + 19 261122_0002 Phase-3 micro-pass strings + 1 261123_0001 user-model load-failure hint string + 1 261123_0001 Unit-C local-context checkbox string + 2 261124_0001 model-load-failed strings + 18 261128_0001 sampling-i18n strings + the 1 261128_0001 fix-r1 hotkey section-header string + the 4 261128_0001 fix-r1-remaining strings + the 1 261128_0001 final-completion save-failure string + the 1 261204 SP1-09 host-unsupported string + the 1 261205_0002 support string + the 27 261205_0002 prompt-editor-v2 strings + the 1 261205_0002 S6 model-identity string + the 20 261206_0001 Wave 1C strings) - update the i18n.cpp X-macro, "
                   "all 89 locale tables, AND this mirror");
     // Runtime record through a volatile (avoids C4127 under /W4), matching
     // the TestReq044I18nFieldOrder discipline.
     volatile std::size_t observed_field_count = kR2dFieldCount;
     volatile int observed_enum_count = static_cast<int>(StringId::EnumCount);
-    TEST_CHECK(observed_field_count == 333,
-               "REQ-048 R2-D/REQ-050/REQ-051 (a): LocalizedStrings field count is 333");
-    TEST_CHECK(observed_enum_count == 333,
-               "REQ-048 R2-D/REQ-050/REQ-051 (a): StringId::EnumCount is 333 (struct fields == "
+    TEST_CHECK(observed_field_count == 353,
+               "REQ-048 R2-D/REQ-050/REQ-051 (a): LocalizedStrings field count is 353");
+    TEST_CHECK(observed_enum_count == 353,
+               "REQ-048 R2-D/REQ-050/REQ-051 (a): StringId::EnumCount is 353 (struct fields == "
                "switch cases, through the REQ-060 load-mode/policy block, the v0.10.5 theme "
                "strings, the 261108_0002 WS3 back-translation ids, the 4 261121_0001 v0.10.9 "
                "U-C reasoning/back-trans section ids, the 261111_0001 U6 user-model ids, "
@@ -239,7 +241,7 @@ void TestReq048R2GgufManager() {
                "261123_0001 Unit-C local-context checkbox id, plus the 1 261128_0001 "
                "fix-r1 hotkey section-header id, the 4 261128_0001 "
                "fix-r1-remaining ids, the 1 261128_0001 final-completion "
-               "save-failure id and the 1 261204 SP1-09 host-unsupported id + the 1 261205_0002 heart-links id + the 27 261205_0002 prompt-editor-v2 ids and the 1 261205_0002 S6 model-identity id)");
+               "save-failure id and the 1 261204 SP1-09 host-unsupported id + the 1 261205_0002 heart-links id + the 27 261205_0002 prompt-editor-v2 ids + the 1 261205_0002 S6 model-identity id + the 20 261206_0001 Wave 1C ids)");
 
     // ---- (b) functional: validation + rename/delete round-trips ---------
     // Registry doc: one bundled (never listed/renamed/deleted) + two users.

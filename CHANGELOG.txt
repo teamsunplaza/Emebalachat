@@ -1,10 +1,12 @@
 v0.10.12 - 2026-12-05
 ====================
 
-Replaced in place on 2026-12-06 without a version bump: first-open prompt
-truth panels, one shared three-slot preset bank, live served-model identity,
-and heart support links. Existing models, official Hy-MT3 defaults, sampling
-values, and default request bytes remain unchanged.
+Same-version 0.10.12 replacements are documented below. The current public
+documentation describes the remediated implementation: exactly two prompt
+editor tabs, a typed four-state built-in model identity, a preset selector
+with three shared actions, and saved-versus-draft prompt state. Existing
+models, official Hy-MT3 defaults, sampling values, and default request bytes
+remain unchanged.
 
 What's new in this build
 ------------------------
@@ -25,12 +27,19 @@ What's new in this build
   The old file is never silently deleted. The app offers the same upgrade
   later from its model-download dialog.
 * Optional system prompts in Settings > Advanced and the named OpenAI
-  profile editor. First open shows read-only Built-in default and Currently
-  effective (saved) panels together. OpenAI has a built-in system
-  instruction; local and User GGUF explicitly have no additional system
-  prompt and show the separate user-message translation instruction. The
-  saved panel names the winning scope/profile and mode; edited text stays a
-  separate unsaved draft until Apply.
+  profile editor. Both editors use exactly two tabs and open on Edit.
+  Tab 0 contains text, one preset selector, and shared Load, Save, and Clear
+  buttons, plus a mode selector in both editors and a scope selector in the
+  hub. Tab 1, Active status & defaults, contains three scrollable read-only
+  panels for the saved effective preview, built-in defaults, official
+  reference and rules, and full preset inspection. The saved preview names
+  the winning scope/profile and mode; edited text stays a separate unsaved
+  draft until Apply. Switching tabs does not save it. OpenAI shows its
+  built-in system instruction separately from the user message and labels
+  its schematic as non-wire text. Local and User GGUF explicitly have no
+  additional system prompt. The hub's Local/Common panel shows the official
+  Hy-MT3 user-message instruction verbatim as a separate reference, not a
+  default system prompt. User GGUF follows its own model template.
 * Inherit, Custom, Empty (send none), and Built-in are available. Resolution
   is active profile > OpenAI global > common > built-in, or local/user-GGUF
   scope > common > no system message. A lone text key keeps legacy Custom.
@@ -41,17 +50,25 @@ What's new in this build
   full but cannot be applied. Nothing is silently truncated. Absent keys
   keep legacy bytes.
 * Shared presets 1/2/3: one bank for every scope and named profile, empty by
-  default and not a precedence layer. Load copies into a Custom draft that
-  requires Apply. Save-current persists the slot immediately, confirms an
-  overwrite, and never changes the active scope or saved winner. Clear
-  persists immediately. Failed writes restore the previous slot. The
-  inspector shows each name and full text, with Loaded from, Modified from,
-  or No preset used provenance. Names cap at 96 UTF-8 bytes and text at
-  16,384; malformed, extra, non-string, or over-cap entries block saves.
-* Truthful model identity: the prompt editor shows Hy-MT3-1.8B-Q8_0,
-  Hy-MT2-1.8B-Q8_0, the actual User GGUF stem, or a localized unavailable
-  label. With no built-in model installed the tray tooltip says Local (Model
-  Missing), not Hy-MT3. Menu route-family labels remain unchanged.
+  default and not a precedence layer. One selector replaces the former nine
+  numbered buttons, with shared Load, Save-current, and Clear actions for
+  the selected slot. Load copies into a Custom draft that requires Apply.
+  Save-current persists the slot immediately, confirms an overwrite, and
+  never changes the active scope or saved winner. Clear persists
+  immediately, including repair of a damaged slot. Failed writes restore
+  the previous slot. The inspector shows each name and full text with the
+  selected slot highlighted, and Loaded from, Modified from, or No preset
+  used provenance. Names cap at 96 UTF-8 bytes and text at 16,384;
+  malformed, extra, non-string, or over-cap entries block saves.
+* Typed model identity: tray, settings engine selector, and prompt model
+  line share four explicit built-in states: official stem known, family
+  only, absent, and status unknown. Official models display Hy-MT3 1.8B or
+  Hy-MT2 1.8B. The prompt line adds the official stem, for example
+  Hy-MT3 1.8B (Hy-MT3-1.8B-Q8_0). Family-only, absent, and unknown states
+  keep separate localized labels and never infer a model from a filename
+  prefix. User GGUF uses its own identity, never a built-in fallback.
+  Successful model download or migration refreshes the engine, tray, and
+  open hub. Hub re-show and tray-menu opening re-read the current identity.
 * Heart support links in Settings and About are labeled Support on Gumroad
   (Gumroad에서 응원 in Korean) and open https://teamsunplaza.gumroad.com/l/emebala
   in the browser. Product UI uses no donation wording. Both remain keyboard
@@ -88,9 +105,10 @@ Engine and verification
   Hy-MT2's chat template. Sampling presets and 8192 context length are
   unchanged, hymt2-official remains valid, and served-model display names
   the model actually resolved.
-* Same-version completion full-suite gate: 19,935 checks, 0 failures
-  (session 261205_0002, measured 2026-12-06). Counts can vary by a few with
-  the environment; failures must always be 0.
+* Current remediated implementation full-suite gate: 20,206 checks,
+  0 failures (session 261207_0001, measured 2026-12-07). Counts can vary by
+  a few with the environment, including console-attachment checks;
+  failures must always be 0.
 * No official or adapted Hy-MT3 prompt candidate was activated. No offline
   prompt A/B evaluation was run, so no translation-quality improvement is
   claimed. Official defaults and sampling presets are unchanged.
@@ -104,6 +122,13 @@ Same-version replacements
   profile-editor parity, live model identity, and the unsupported-host
   caveat. Settings and About gained heart support links. Version 0.10.12
   remains unchanged.
+* 2026-12-07, documentation prepared before commit/release: current public
+  documentation now describes the remediated two-tab editors, four-state
+  model identity, preset selector with three shared actions, and
+  saved-versus-draft state, and records the 20,206-check measurement. This
+  note records a same-version documentation replacement only. It does not
+  claim that a new installer or deployment has already shipped. Version
+  0.10.12 remains unchanged and the existing v0.10.12 tag is not moved here.
 
 Known limitations
 -----------------

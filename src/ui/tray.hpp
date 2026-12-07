@@ -10,6 +10,7 @@
 #include <shellapi.h>
 
 #include "config.hpp" // 261116_0003 P6: LanguageEngine for TrayLanguageEngineFor
+#include "ui/builtin_model_identity.hpp"
 #include "ui/theme.hpp"
 
 namespace emebalachat {
@@ -677,6 +678,7 @@ public:
         // the FALSE default keeps an unwired tray (or any future consumer that
         // forgets the field) in the conservative direction — the ghost shows.
         bool local_host_available = false;
+        BuiltinModelIdentity local_model_identity;
         std::string user_model_stem;   // "" = no user model registered
         // 261116_0003 P9b-2: the config's registered user languages, COPIED by
         // value at menu-build time (the same derive-at-open contract as every

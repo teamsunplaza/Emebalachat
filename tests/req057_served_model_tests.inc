@@ -351,9 +351,10 @@ void TestReq057ServedModelEcho() {
         std::ifstream in(engine_cpp, std::ios::binary);
         const std::string src((std::istreambuf_iterator<char>(in)),
                               std::istreambuf_iterator<char>());
-        TEST_CHECK(src.find("served model '%s' != expected '%s' (engine_type=%s)") !=
-                       std::string::npos,
-                   "REQ-057 (b): the mismatch DIAG_F exists (served vs expected)");
+        TEST_CHECK(src.find("served model '%s' != expected '%s'") == std::string::npos &&
+                       src.find("served_len=%zu expected_len=%zu engine_type=%s") !=
+                           std::string::npos,
+                   "REQ-057 (b): the mismatch diagnostic stays shape-only without model ids");
         TEST_CHECK(src.find("LoadUserModelIdFromConfigLive") != std::string::npos,
                    "REQ-057 (b): the expected id uses the C1-gated live user pin");
         TEST_CHECK(src.find("ResolveBundledModelId") != std::string::npos,

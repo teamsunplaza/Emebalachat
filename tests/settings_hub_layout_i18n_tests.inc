@@ -473,16 +473,42 @@ void TestSettingsHubLayoutI18n() {
                 if (btn_w < cue_cx + 2 * m.text_pad) {
                     ++overflow_btn;
                 }
-                // The two combos: the widest item must fit un-clamped.
-                const int combo_items[7] = {
+                // The two combos: the widest item must fit un-clamped (including
+                // all Wave 1A/2A formatted local-engine identity labels).
+                const std::wstring local_base =
+                    emebalachat::I18n::Get(StringId::MenuEngineLocal);
+                const emebalachat::BuiltinModelIdentity id_variants[5] = {
+                    {emebalachat::BuiltinModelIdentityStatus::kOfficialStemKnown,
+                     emebalachat::enginehost::BuiltinModelChoice::Canonical,
+                     std::string(emebalachat::enginehost::kBuiltinCanonicalStem)},
+                    {emebalachat::BuiltinModelIdentityStatus::kOfficialStemKnown,
+                     emebalachat::enginehost::BuiltinModelChoice::Legacy,
+                     std::string(emebalachat::enginehost::kBuiltinLegacyStem)},
+                    {emebalachat::BuiltinModelIdentityStatus::kFamilyOnly,
+                     emebalachat::enginehost::BuiltinModelChoice::Absent, {}},
+                    {emebalachat::BuiltinModelIdentityStatus::kAbsent,
+                     emebalachat::enginehost::BuiltinModelChoice::Absent, {}},
+                    {emebalachat::BuiltinModelIdentityStatus::kUnknown,
+                     emebalachat::enginehost::BuiltinModelChoice::Absent, {}}};
+                const int combo_items[12] = {
                     cx(StringId::LoadModeOnUse),  cx(StringId::LoadModeWarmup),
                     cx(StringId::LanguageSearchAutoChip),
                     cx(StringId::MenuEngineLocal),
                     cx(StringId::MenuEngineGoogle),
                     cx(StringId::MenuEngineOpenAi),
-                    cx(StringId::MenuEngineUserGguf)};
+                    cx(StringId::MenuEngineUserGguf),
+                    HubLayMeasureCx(dc, emebalachat::FormatLocalEngineMenuLabel(
+                                            local_base, id_variants[0])),
+                    HubLayMeasureCx(dc, emebalachat::FormatLocalEngineMenuLabel(
+                                            local_base, id_variants[1])),
+                    HubLayMeasureCx(dc, emebalachat::FormatLocalEngineMenuLabel(
+                                            local_base, id_variants[2])),
+                    HubLayMeasureCx(dc, emebalachat::FormatLocalEngineMenuLabel(
+                                            local_base, id_variants[3])),
+                    HubLayMeasureCx(dc, emebalachat::FormatLocalEngineMenuLabel(
+                                            local_base, id_variants[4]))};
                 int combo_widest = 0;
-                for (int i = 0; i < 7; ++i) {
+                for (int i = 0; i < 12; ++i) {
                     if (combo_items[i] > combo_widest) {
                         combo_widest = combo_items[i];
                     }
@@ -647,11 +673,17 @@ void TestSettingsHubLayoutI18n() {
             const RECT cheat = rect_of(sh::kIdCheatSheet);
             const RECT radio0 = rect_of(sh::kIdThemeFluent);
             const RECT engine_combo = rect_of(sh::kIdActiveEngineCombo);
+            const int formatted_local_cx = HubLayMeasureCx(
+                dc, emebalachat::FormatLocalEngineMenuLabel(
+                        emebalachat::I18n::Get(StringId::MenuEngineLocal),
+                        runtime.local_model_identity));
             TEST_CHECK(cheat.right - cheat.left >= cx(StringId::MenuCheatSheet) &&
                            radio0.right - radio0.left >=
                                cx(StringId::ThemeFluent) &&
                            engine_combo.right - engine_combo.left >=
-                               cx(StringId::MenuEngineUserGguf),
+                               cx(StringId::MenuEngineUserGguf) &&
+                           engine_combo.right - engine_combo.left >=
+                               formatted_local_cx,
                        "261129 u2 T1 #4: the applied measured widths contain "
                        "their captions (cheat sheet / theme radio / engine "
                        "combo)");

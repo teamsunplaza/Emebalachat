@@ -1020,10 +1020,13 @@ const std::vector<const LanguageInfo*>& FilterOpenAiViewForDeclaration(
 
 // ---- 261205_0002: served built-in model language snapshot ------------------
 //
-// engine.cpp publishes the result of the shared ChooseServedBuiltinModel rule
-// whenever it refreshes the active engine. Readers here never inspect model
-// files, so menus/pickers stay cheap after publication. Only a confirmed Legacy
-// choice narrows the local view; missing/unknown identity keeps MT3's full set.
+// engine.cpp publishes the language capability derived from the shared
+// ChooseServedBuiltinModel result and the typed built-in identity whenever it
+// refreshes the active engine. Readers here never inspect model files, so
+// menus/pickers stay cheap after publication. Unknown or Legacy selects the
+// narrow 38-target view; every other combination selects the full 102-target
+// view, so FamilyOnly follows its independently resolved choice and genuine
+// Absent is not the only 102-target case.
 struct BuiltinLanguageState {
     std::mutex mutex;
     BuiltinLanguageModel model = BuiltinLanguageModel::Mt3;
@@ -2103,7 +2106,8 @@ std::string BuildCompletionPrompt(std::string_view source_text,
 // by (single source of truth, no second model-name predicate):
 //
 //   target carries kLangHyMt2 (the built-in local maximum 102-target set) AND
-//   belongs to the served model's official set (MT3: all 102; retained MT2: 38)
+//   belongs to the served model's official set (Unknown or Legacy: 38;
+//   otherwise, including genuine Absent: 102)
 //   AND (source is AUTO - the F1 guard, now a SOURCE-side relaxation only: the
 //    model's built-in language ID decides for auto-detected text, so
 //    AUTO -> an official target stays local - OR the source ALSO carries

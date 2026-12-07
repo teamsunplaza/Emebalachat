@@ -82,8 +82,10 @@ enum class LanguageEngine : unsigned char {
     Auto,      // resolves to the HyMt2 view (auto prefers local)
 };
 
-// 261205_0002: the built-in model's language capability, published by engine.cpp
-// from ChooseServedBuiltinModel. Unknown/absent keeps Mt3's full upper bound.
+// 261205_0002: the built-in model's language capability, published by
+// engine.cpp from ChooseServedBuiltinModel and the typed built-in identity.
+// Unknown or Legacy selects the 38-target view; every other combination selects
+// the 102-target view, including FamilyOnly and genuine Absent.
 enum class BuiltinLanguageModel : unsigned char {
     Mt3,
     Mt2,

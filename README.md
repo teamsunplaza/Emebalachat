@@ -99,6 +99,7 @@ If it enhances your daily workflow: [**Sponsor on Gumroad**](https://teamsunplaz
   - **Shared Inference Host (0.10.1+)**: local translations are routed through `Emebala.Engine.exe`, an orchestrator process every Emebala app shares. It loads the model **once** into GPU memory, serves all installed Emebala apps over a local named pipe (current-user ACL + per-boot security token), and hands each job to a dedicated `Emebala.Engine.ggml-translate.exe` worker process (unified family name since session 260930_0003 — one worker name across all Emebala products), so two or three Emebala apps no longer duplicate the model in VRAM and a misbehaving app cannot take the model down. If the engine cannot be used — missing binaries, connection failure, version/token mismatch, busy, timeout — the app does not fail silently: it offers a one-click repair, falls back to the cloud engine under the same consent rules as always (see below), or shows a clear notice that local translation is unavailable. The engine never appears in the Start menu, runs only while needed, and exits by itself after 10 minutes idle (the engine's own default; `engine_host.idle_exit_ms` in config.json is persisted for observability and does not control it).
   - Pairs outside the model's reliable set are routed to the cloud engine under `auto`, or kept on-device (with a degradation warning) under a strict `local` pin without cloud consent.
   - **Sampling controls (0.10.11+)**: the settings hub's Sampling section (presets Accurate / Natural / Balanced / Custom plus the four raw fields) is no longer decorative — on apply the values are merged into the shared engine policy file and take effect on the next local/GGUF translation without a restart. A user-registered `.gguf` model's own registry profile overrides them for that model; Google and OpenAI requests never carry these values. A policy file that cannot be written honestly refuses the apply with an on-screen status line instead of saving settings that do nothing (details under Configuration Reference).
+  - **Live built-in model identity**: the tray engine menu, settings-hub engine selector, and prompt editor share a typed four-state identity: official stem known, built-in family only, absent, or status unknown. The official short labels are **Hy-MT3 1.8B** and **Hy-MT2 1.8B**; the other states display **Built-in translate model (version unknown)**, **Local model unavailable**, or **Local model status unknown**. The prompt model line adds the official stem, for example `Hy-MT3 1.8B (Hy-MT3-1.8B-Q8_0)`. User GGUF uses its own model identity, never a built-in fallback. Successful model download or migration refreshes the engine, tray, and open hub; reopening the hub or opening the tray menu re-reads the current identity.
 - **Cloud Engines**:
   - **Google Translate (built-in)**:
     - Native asynchronous HTTP client built on `winhttp.dll`.
@@ -281,20 +282,22 @@ Open **Settings…** from the tray menu to edit runtime options without hand-edi
 
 **Apply** validates the whole draft before saving. A validation or sampling-policy failure keeps the window open, reveals the tab that owns the error, and leaves Cancel available to discard the pending edits. If saving `config.json` itself fails after other changes have reached their runtime stores, the status row says that some settings were not saved and some changes may already be active; Cancel closes the dialog but cannot roll those changes back. Hotkey, theme, engine, and diagnostic-log changes take effect in the running session; diagnostic consent follows the live logger gates even when saving the settings file fails. The hub uses native Win32 controls with custom themed painting, not a Direct2D rewrite, so keyboard navigation, IME, and UI Automation behavior remain native.
 
-**Optional system prompts (0.10.12).** Advanced opens a system-prompt editor with a live model line. The named OpenAI profile editor uses the same prompt truth panels and preset controls. On first open, two read-only panels are visible together:
+**Optional system prompts (0.10.12).** Advanced and the named OpenAI profile editor each open a system-prompt editor with exactly two tabs, defaulting to **Edit**:
 
-- **Built-in default (read-only)** shows the exact default for the selected language pair. For OpenAI, this is the built-in system instruction. For local and User GGUF, it explicitly says there is **no additional system prompt** and shows the separate built-in translation instruction carried by the user message.
-- **Currently effective (saved)** names the winning scope or active OpenAI profile, its mode, and the rendered saved text. An edited draft never replaces this saved view. A separate marker appears when the draft differs from its saved state and clears after Apply.
+1. **Edit** contains prompt text, one shared preset selector, and the shared **Load**, **Save**, and **Clear** actions. Both editors have a mode selector; the hub also has the scope selector. The compact summary names the saved effective winner and mode; a separate unsaved-draft marker appears when the current draft differs.
+2. **Active status & defaults** contains three scrollable read-only panels: the **Currently effective (saved)** preview, the **Built-in default / official reference / rules** panel, and the full preset inspector. The saved preview names the winning scope or active OpenAI profile, its mode, and the rendered saved text. An edited draft never replaces this saved view. Switching tabs does not save the draft.
+
+The OpenAI built-in panel distinguishes the `system` instruction from the separate `user` message and labels its explanatory schematic as neither stored Custom text nor exact wire output. Local and User GGUF explicitly have **no additional system prompt**. The hub's built-in panel also shows the official Hy-MT3 user-message instruction verbatim as a reference, separate from the rendered preview; User GGUF follows its own model template and does not universally use that Hy-MT instruction.
 
 The editable modes are Inherit, Custom, Empty (send none), and Built-in. For local and User GGUF, Built-in is labeled **Built-in default (no system prompt)**. The resolution chains are **active OpenAI profile > OpenAI global > common > built-in** and **local or User-GGUF scope > common > no system message**. A lone `system_prompt` text key retains legacy Custom behavior. Absent keys mean Inherit. Present empty, unknown, whitespace-suffixed, or mistyped override tokens are Invalid and stop inheritance; Invalid blocks saving and preserves the source file until explicitly repaired, for example by selecting Inherit and pressing Apply. Custom text supports `{source}` and `{target}`. The editor limit is 4000 UTF-16 code units and the load/write cap is 16,384 UTF-8 bytes on code-point boundaries. A longer saved value is displayed in full, but cannot be applied until shortened. No text is silently truncated into a valid value. Applying Custom with empty text reports that it was saved as Empty.
 
-The model line uses the live serving identity: `Hy-MT3-1.8B-Q8_0`, `Hy-MT2-1.8B-Q8_0`, the actual User GGUF stem, or a localized **Local model unavailable** label. A route-family menu label is not a model claim. When no built-in model is installed, the tray tooltip says **Local (Model Missing)** instead of naming Hy-MT3.
+The model line uses the same live typed identity as the tray and settings engine selector: official models show the short label plus official stem, the other built-in states use their localized status label, and User GGUF shows its actual model identity. Family-only and unknown are not reported as model absence or mislabeled as Hy-MT3/Hy-MT2.
 
-**Shared presets 1/2/3.** Presets 1, 2, and 3 are one bank shared by Common, OpenAI, Local, User GGUF, and every named OpenAI profile, not a separate bank or precedence layer. All three start empty. The read-only inspector shows each saved name and full text, and provenance reports Loaded from, Modified from, or No preset used.
+**Shared presets 1/2/3.** Presets 1, 2, and 3 are one bank shared by Common, OpenAI, Local, User GGUF, and every named OpenAI profile, not a separate bank or precedence layer. All three start empty. A single preset selector chooses the slot used by the three shared actions, replacing the former nine numbered buttons. The **Active status & defaults** tab shows each saved name and full text, with the selected slot highlighted, and provenance reports Loaded from, Modified from, or No preset used.
 
-- **Load N** copies the saved text into the selected scope as a **Custom draft**. It does not save the scope. Press **Apply** to persist that draft. Empty slots cannot be loaded. Later bank edits do not change scope text already loaded because Load makes a copy, not a live link.
-- **Save N** immediately saves the current editor text to the shared preset bank, even if that scope draft has not been applied. Overwriting asks for confirmation. It does not change the active scope or its saved winner. A failed write restores the previous slot and reports the failure.
-- **Clear N** clears that bank slot immediately after confirmation. Already applied scope text is unchanged.
+- **Load** copies the selected slot's saved text into the selected scope as a **Custom draft**. It does not save the scope. Press **Apply** to persist that draft. Empty slots cannot be loaded. Later bank edits do not change scope text already loaded because Load makes a copy, not a live link.
+- **Save** immediately saves the current editor text to the selected shared preset slot, even if that scope draft has not been applied. Overwriting asks for confirmation. It does not change the active scope or its saved winner. A failed write restores the previous slot and reports the failure.
+- **Clear** clears the selected bank slot immediately after confirmation, including a damaged slot that needs repair. Already applied scope text is unchanged.
 
 **Google and host caveats.** The editor always states that this setting does not apply to Google Translate; Google never receives a system prompt. For a custom prompt that would use a local or User-GGUF host, the effective panel also warns that a host without the additive `system_prompt_v1` capability may not apply it. The saved panel therefore describes the configured/request-selected winner, not proof of decode-level application on an unsupported host.
 
@@ -347,7 +350,7 @@ The canonical config file is `%LOCALAPPDATA%\Emebalachat\config.json`. On first 
 <details>
 <summary><strong>Parameter details (all keys)</strong></summary>
 
-- `ui_language`: Interface language (`"auto"` = follow Windows display language, or a locale code such as `"ko"`, `"en"`, `"ja"`, `"zh-CN"`, `"zh-TW"`). All 89 locales that carry UI string tables are selectable as interface languages, and every one of them carries a complete string table. 99 of the 333 `StringId` fields (`EnumCount` in `src/i18n.hpp`), including the host-unsupported notice, prompt-editor truth panels and presets, the unavailable-model label, and the strings added for the 0.10.10+ settings hub, tooltip/editor actions, model-load notices, and cheat-sheet gestures, still hold English text in all 87 locales other than Korean and English (89 minus those two), pending the follow-up translation pass, so a non-Korean UI can mix translated and English labels. Changeable live from the tray menu: **UI 언어** > **Auto** or **검색…** opens a searchable picker (type a code, an endonym, an English name, or the name in any interface language).
+- `ui_language`: Interface language (`"auto"` = follow Windows display language, or a locale code such as `"ko"`, `"en"`, `"ja"`, `"zh-CN"`, `"zh-TW"`). All 89 locales that carry UI string tables are selectable as interface languages, and every one of them carries a complete string table. 119 of the 353 `StringId` fields (`EnumCount` in `src/i18n.hpp`), including the host-unsupported notice, prompt-editor tabs, mode/preset controls and truth panels, the unavailable/family-only/unknown model labels, and the strings added for the 0.10.10+ settings hub, tooltip/editor actions, model-load notices, and cheat-sheet gestures, still hold English text in all 87 locales other than Korean and English (89 minus those two), pending the follow-up translation pass, so a non-Korean UI can mix translated and English labels. Changeable live from the tray menu: **UI 언어** > **Auto** or **검색…** opens a searchable picker (type a code, an endonym, an English name, or the name in any interface language).
 - `ui_theme` (0.10.5+): UI design theme: `"fluent"` (default, Fluent Craft), `"editorial"` (Warm Editorial), or `"monolith"` (Refined Monolith). Changeable live from the tray **UI Theme** submenu or the 3-pill switcher at the top of the About window; the picked value persists in this key. Unknown values fall back to `"fluent"`.
 - `engine_type`:
   - `"auto"` (default): Prefers local LLM if the model exists; falls back to Google Translate when the model is absent or a local attempt fails.
@@ -615,7 +618,7 @@ The output binaries will be placed in `build\`:
 
 ### Running Unit Tests
 
-Emebala Chat includes a self-contained unit test suite. The completed v0.10.12 system-prompt, model-identity, and heart-link tree measured **19,935 checks, 0 failures** (session 261205_0002, 2026-12-06). The total is environment-conditional and can vary by a few between machines (for example, console-attachment checks), but failures must always be 0. The suite verifies every core module:
+Emebala Chat includes a self-contained unit test suite. The remediated v0.10.12 implementation measured **20,206 checks, 0 failures** (session 261207_0001, 2026-12-07). The total is environment-conditional and can vary by a few between machines (for example, console-attachment checks), but failures must always be 0. The suite verifies every core module:
 
 ```powershell
 .\build\run_tests.exe
@@ -634,7 +637,7 @@ Expected output (excerpt):
 [RUN] Testing Smart Bypass...
 [PASS] Smart Bypass tests completed.
 ...
-Total Checks: 19935
+Total Checks: 20206
 Failures:     0
 ========================================
 >>> ALL CORE TESTS PASSED SUCCESSFULLY! <<<
@@ -739,7 +742,7 @@ C:\path\to\Emebalachat\
 │       └── window_chrome.hpp   # DWM/uxtheme native dark-chrome helpers
 └── tests\                      # Native unit test suite (run_tests.cpp + the
                                 # per-feature *.inc suites it includes)
-    └── run_tests.cpp           # 19,935 measured v0.10.12 full-suite checks
+    └── run_tests.cpp           # 20,206 measured remediated v0.10.12 full-suite checks
 ```
 
 ### Architecture

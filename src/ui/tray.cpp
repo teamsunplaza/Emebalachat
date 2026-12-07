@@ -1169,7 +1169,9 @@ void SystemTray::ShowContextMenu() {
     // REQ-045 P4-5 is replaced by a CHECKABLE engine entry (the state the
     // user actually selects) plus a separate always-active file-picker row.
     ::AppendMenuW(hEngineMenu, MF_STRING | (pref == 0 ? MF_CHECKED : MF_UNCHECKED), ID_TRAY_ENGINE_GOOGLE, I18n::Get(StringId::MenuEngineGoogle).c_str());
-    ::AppendMenuW(hEngineMenu, MF_STRING | (pref == 1 ? MF_CHECKED : MF_UNCHECKED), ID_TRAY_ENGINE_LOCAL, I18n::Get(StringId::MenuEngineLocal).c_str());
+    const std::wstring local_engine_label = FormatLocalEngineMenuLabel(
+        I18n::Get(StringId::MenuEngineLocal), view.local_model_identity);
+    ::AppendMenuW(hEngineMenu, MF_STRING | (pref == 1 ? MF_CHECKED : MF_UNCHECKED), ID_TRAY_ENGINE_LOCAL, local_engine_label.c_str());
     ::AppendMenuW(hEngineMenu, MF_STRING | (pref == 2 ? MF_CHECKED : MF_UNCHECKED), ID_TRAY_ENGINE_OPENAI, I18n::Get(StringId::MenuEngineOpenAi).c_str());
 
     // REQ-047 U1 (designer 164500 §1.2 Layer 3, decision #1): visual boundary

@@ -39,6 +39,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <mutex>
+#include <system_error>
 #include <thread>
 #include <vector>
 
@@ -391,19 +392,33 @@ float TranslationManager::GetRepetitionPenalty() const {
 
 std::string TranslationManager::GetActiveEngineName() const {
     std::lock_guard<std::mutex> lock(mutex_);
-    // R1-19: localize only the unavailable state on every read (locale switches
-    // included). A separate flag keeps even a matching user GGUF stem verbatim.
-    return active_name_unavailable_
-               ? ToUtf8(I18n::Get(StringId::LocalModelUnavailable))
-               : active_name_;
+    // R1-19: localize only the unavailable/family-only/unknown states on every
+    // read (locale switches included). Separate flags keep even a matching
+    // user GGUF stem verbatim.
+    if (active_name_unavailable_) {
+        return ToUtf8(I18n::Get(StringId::LocalModelUnavailable));
+    }
+    if (active_name_family_only_) {
+        return ToUtf8(I18n::Get(StringId::LocalModelFamilyOnly));
+    }
+    if (active_name_unknown_) {
+        return ToUtf8(I18n::Get(StringId::LocalModelStatusUnknown));
+    }
+    return active_name_;
 }
 
-// 261205_0002 S6: the served-model identity (empty = Absent/unavailable).
-// Same short-lock copy-out as GetActiveEngineName, so the two can never
-// disagree about which model serves.
+// 261205_0002 S6 + 261207_0001: the served-model identity. A user GGUF stem
+// remains verbatim; a built-in stem is published only for kOfficialStemKnown.
+// FamilyOnly, Unknown, and Absent publish an empty string. Guarded by mutex_
+// like the active name and read through GetActiveModelDisplay().
 std::string TranslationManager::GetActiveModelDisplay() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return model_display_stem_;
+}
+
+BuiltinModelIdentity TranslationManager::GetActiveBuiltinModelIdentity() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return active_builtin_identity_;
 }
 
 bool TranslationManager::IsLocalModelAvailable() const {
@@ -552,6 +567,11 @@ bool HostCouldServeFor(const EngineHostConfig& cfg) {
     return cfg.enabled && engine_host::IsHostBinaryPresent();
 }
 
+bool IsSafeBuiltinRegistryFilename(std::string_view filename) {
+    return engine_host_json::IsBareFilename(filename) &&
+           enginehost::IsWellFormedUtf8(filename);
+}
+
 enginehost::BuiltinModelChoice ResolveBuiltinModelChoiceFrom(
     const std::string& bundled_file, bool bundled_on_disk,
     bool canonical_on_disk, bool legacy_on_disk) {
@@ -559,12 +579,27 @@ enginehost::BuiltinModelChoice ResolveBuiltinModelChoiceFrom(
         bundled_file, bundled_on_disk, canonical_on_disk, legacy_on_disk);
 }
 
-bool BuiltinFileExists(const std::filesystem::path& path) {
-    std::error_code ec;
-    return std::filesystem::is_regular_file(path, ec);
+bool IsRealFilesystemIoError(const std::error_code& ec) {
+    if (!ec) {
+        return false;
+    }
+    // 261207_0001 CR-GLM-02: Win32 reports ENOENT through error_code for a
+    // missing path. It is confirmed Absent (main spec 2.2 rule 4), not an
+    // unreadable filesystem (rule 2); treating it as an I/O failure would make
+    // every genuine empty store kUnknown and erase the Absent/Unknown split.
+    if (ec == std::errc::no_such_file_or_directory) {
+        return false;
+    }
+#ifdef _WIN32
+    if (ec.category() == std::system_category() &&
+        (ec.value() == ERROR_FILE_NOT_FOUND ||
+         ec.value() == ERROR_PATH_NOT_FOUND)) {
+        return false;
+    }
+#endif
+    return true;
 }
 
-enginehost::BuiltinModelChoice ResolveBuiltinModelChoiceFromCachedRegistry();
 } // namespace
 
 // REQ-043 (M6 T5): the host is the ONLY local source. Availability =
@@ -600,34 +635,395 @@ std::string ServedModelDisplayStem(enginehost::BuiltinModelChoice choice,
     return std::string{};
 }
 
+BuiltinModelIdentity ResolveBuiltinModelIdentityFromInputs(
+    bool dir_empty,
+    engine_host_registry::LoadStatus load_status,
+    std::string_view registry_file,
+    bool canonical_exists,
+    bool legacy_exists,
+    bool io_error,
+    bool family_only_signal) {
+    if (dir_empty) {
+        return {BuiltinModelIdentityStatus::kUnknown,
+                enginehost::BuiltinModelChoice::Absent,
+                {}};
+    }
+    if (load_status != engine_host_registry::LoadStatus::Ok &&
+        load_status != engine_host_registry::LoadStatus::Missing) {
+        return {BuiltinModelIdentityStatus::kUnknown,
+                enginehost::BuiltinModelChoice::Absent,
+                {}};
+    }
+    if (io_error) {
+        return {BuiltinModelIdentityStatus::kUnknown,
+                enginehost::BuiltinModelChoice::Absent,
+                {}};
+    }
+
+    std::string effective_registry_file;
+    bool registry_file_on_disk = false;
+    if (load_status == engine_host_registry::LoadStatus::Ok && !registry_file.empty()) {
+        if (enginehost::BuiltinNameEquals(registry_file,
+                                          enginehost::kBuiltinCanonicalFilename)) {
+            effective_registry_file = std::string(registry_file);
+            registry_file_on_disk = canonical_exists;
+        } else if (enginehost::BuiltinNameEquals(registry_file,
+                                                 enginehost::kBuiltinLegacyFilename)) {
+            effective_registry_file = std::string(registry_file);
+            registry_file_on_disk = legacy_exists;
+        }
+    }
+
+    const auto choice = ResolveBuiltinModelChoiceFrom(
+        effective_registry_file, registry_file_on_disk,
+        canonical_exists, legacy_exists);
+
+    // 261207_0001 R2-DS-F01: the engine's bundled identity refusal is
+    // authoritative and precedes every disk fallback. A malformed official
+    // id/file pair must never be advertised as a verified generation.
+    if (load_status == engine_host_registry::LoadStatus::Ok && family_only_signal) {
+        return {BuiltinModelIdentityStatus::kFamilyOnly,
+                enginehost::BuiltinModelChoice::Absent,
+                {}};
+    }
+    if (choice == enginehost::BuiltinModelChoice::Canonical) {
+        return {BuiltinModelIdentityStatus::kOfficialStemKnown,
+                enginehost::BuiltinModelChoice::Canonical,
+                std::string(enginehost::kBuiltinCanonicalStem)};
+    }
+    if (choice == enginehost::BuiltinModelChoice::Legacy) {
+        return {BuiltinModelIdentityStatus::kOfficialStemKnown,
+                enginehost::BuiltinModelChoice::Legacy,
+                std::string(enginehost::kBuiltinLegacyStem)};
+    }
+    return {BuiltinModelIdentityStatus::kAbsent,
+            enginehost::BuiltinModelChoice::Absent,
+            {}};
+}
+
+namespace {
+struct BundledRegistrySnapshot {
+    engine_host_registry::LoadStatus status = engine_host_registry::LoadStatus::Missing;
+    std::string id;
+    std::string file;
+    bool family_only_signal = false;
+};
+
+std::mutex bundled_registry_cache_mu;
+BundledRegistrySnapshot bundled_registry_cache;
+bool bundled_registry_cache_valid = false;
+bool bundled_registry_cache_present = false;
+unsigned long long bundled_registry_cache_mtime = 0;
+unsigned long long bundled_registry_cache_size = 0;
+std::wstring bundled_registry_cache_store_root;
+
+BundledRegistrySnapshot LoadBundledRegistrySnapshot() {
+    const std::filesystem::path store_root = engine_host_registry::DefaultModelsDir();
+    const std::filesystem::path doc = store_root / L"registry.json";
+    bool present = false;
+    bool stat_error = false;
+    unsigned long long mtime = 0, fsize = 0;
+    WIN32_FILE_ATTRIBUTE_DATA fad;
+    if (!store_root.empty() &&
+        ::GetFileAttributesExW(doc.c_str(), GetFileExInfoStandard, &fad)) {
+        if (fad.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+            stat_error = true;
+        } else {
+            ULARGE_INTEGER mt, sz;
+            mt.LowPart = fad.ftLastWriteTime.dwLowDateTime;
+            mt.HighPart = fad.ftLastWriteTime.dwHighDateTime;
+            sz.LowPart = fad.nFileSizeLow;
+            sz.HighPart = fad.nFileSizeHigh;
+            mtime = mt.QuadPart;
+            fsize = sz.QuadPart;
+            present = true;
+        }
+    } else if (!store_root.empty()) {
+        const DWORD err = ::GetLastError();
+        stat_error = err != ERROR_FILE_NOT_FOUND && err != ERROR_PATH_NOT_FOUND;
+    }
+
+    {
+        std::lock_guard<std::mutex> lk(bundled_registry_cache_mu);
+        if (!stat_error && bundled_registry_cache_valid &&
+            bundled_registry_cache_store_root == store_root.wstring() &&
+            bundled_registry_cache_present == present &&
+            bundled_registry_cache_mtime == mtime && bundled_registry_cache_size == fsize) {
+            return bundled_registry_cache;
+        }
+    }
+
+    BundledRegistrySnapshot snapshot;
+    // 261207_0001 R2-QWEN-SEC-M1: parsing stays outside the cache mutex;
+    // publication rechecks the signature before replacing the snapshot.
+    if (!store_root.empty() && !stat_error) {
+        const auto loaded = engine_host_registry::LoadDefaultRegistry();
+        snapshot.status = loaded.status;
+        if (loaded.status == engine_host_registry::LoadStatus::Ok) {
+            snapshot.id = engine_host_registry::ResolveBundledModelId(loaded.registry);
+            const auto* entry = loaded.registry.FindModel(snapshot.id);
+            if (entry && !entry->files.empty()) {
+                snapshot.file = entry->files[0];
+            }
+            if (entry && engine_host_registry::IsTranslateFamilyModel(*entry)) {
+                const auto selection =
+                    engine_host_registry::SelectBundledTranslateFile(loaded.registry,
+                                                                     snapshot.id);
+                snapshot.family_only_signal =
+                    selection.identity_refused ||
+                    selection.file == engine_host_registry::BundledTranslateFile::Unknown;
+            }
+        }
+    } else if (stat_error) {
+        snapshot.status = engine_host_registry::LoadStatus::ReadError;
+    }
+
+    const bool cacheable = !stat_error &&
+        (snapshot.status == engine_host_registry::LoadStatus::Ok ||
+         snapshot.status == engine_host_registry::LoadStatus::Missing);
+    if (cacheable) {
+        std::lock_guard<std::mutex> lk(bundled_registry_cache_mu);
+        if (bundled_registry_cache_valid &&
+            bundled_registry_cache_store_root == store_root.wstring() &&
+            bundled_registry_cache_present == present &&
+            bundled_registry_cache_mtime == mtime &&
+            bundled_registry_cache_size == fsize) {
+            return bundled_registry_cache;
+        }
+        bundled_registry_cache = snapshot;
+        bundled_registry_cache_present = present;
+        bundled_registry_cache_mtime = mtime;
+        bundled_registry_cache_size = fsize;
+        bundled_registry_cache_store_root = store_root.wstring();
+        bundled_registry_cache_valid = true;
+    }
+    return snapshot;
+}
+
+struct BuiltinModelProbe {
+    bool dir_empty = true;
+    bool canonical_exists = false;
+    bool legacy_exists = false;
+    bool bundled_exists = false;
+    bool io_error = false;
+};
+
+BuiltinModelProbe ProbeBuiltinModelFiles(const std::filesystem::path& dir) {
+    BuiltinModelProbe probe;
+    probe.dir_empty = dir.empty();
+    if (probe.dir_empty) return probe;
+
+    std::error_code ec_canonical;
+    probe.canonical_exists = std::filesystem::is_regular_file(
+        dir / enginehost::kBuiltinCanonicalFilename, ec_canonical);
+    std::error_code ec_legacy;
+    probe.legacy_exists = std::filesystem::is_regular_file(
+        dir / enginehost::kBuiltinLegacyFilename, ec_legacy);
+    probe.io_error = IsRealFilesystemIoError(ec_canonical) ||
+                     IsRealFilesystemIoError(ec_legacy);
+    return probe;
+}
+
+BuiltinModelProbe ProbeBuiltinModelFiles(const std::filesystem::path& dir,
+                                          std::string_view bundled_file) {
+    BuiltinModelProbe probe = ProbeBuiltinModelFiles(dir);
+    if (probe.dir_empty || probe.io_error) return probe;
+    const bool safe_filename = IsSafeBuiltinRegistryFilename(bundled_file);
+    std::error_code ec_bundled;
+    probe.bundled_exists = safe_filename && std::filesystem::is_regular_file(
+        dir / std::filesystem::path(ToUtf16(bundled_file)), ec_bundled);
+    probe.io_error = IsRealFilesystemIoError(ec_bundled);
+    return probe;
+}
+
+BuiltinModelIdentity ResolveBuiltinModelIdentityFromSnapshot(
+    const BundledRegistrySnapshot& snapshot, const BuiltinModelProbe& probe) {
+    return ResolveBuiltinModelIdentityFromInputs(
+        probe.dir_empty, snapshot.status, snapshot.file,
+        probe.canonical_exists, probe.legacy_exists,
+        probe.io_error, snapshot.family_only_signal);
+}
+
+enginehost::BuiltinModelChoice ResolveBuiltinModelChoiceFromSnapshot(
+    const BundledRegistrySnapshot& snapshot, const BuiltinModelProbe& probe) {
+    if (probe.dir_empty) return enginehost::BuiltinModelChoice::Absent;
+    if (probe.io_error) return enginehost::BuiltinModelChoice::Absent;
+    const bool safe_filename = IsSafeBuiltinRegistryFilename(snapshot.file);
+    return ResolveBuiltinModelChoiceFrom(
+        safe_filename ? snapshot.file : std::string{}, probe.bundled_exists,
+        probe.canonical_exists, probe.legacy_exists);
+}
+
+struct BuiltinModelResolution {
+    BuiltinModelIdentity identity;
+    enginehost::BuiltinModelChoice choice = enginehost::BuiltinModelChoice::Absent;
+};
+
+BuiltinModelResolution ResolveBuiltinModelFromCachedRegistry() {
+    const auto snapshot = LoadBundledRegistrySnapshot();
+    auto probe = ProbeBuiltinModelFiles(engine_host_registry::DefaultModelsDir(),
+                                        snapshot.file);
+    if (snapshot.status == engine_host_registry::LoadStatus::ReadError) {
+        probe.io_error = true;
+    }
+    return {ResolveBuiltinModelIdentityFromSnapshot(snapshot, probe),
+            ResolveBuiltinModelChoiceFromSnapshot(snapshot, probe)};
+}
+
+} // namespace
+
+BuiltinModelIdentity ResolveBuiltinModelIdentity() {
+    return ResolveBuiltinModelFromCachedRegistry().identity;
+}
+
+std::wstring FormatBuiltinModelShortLabel(const BuiltinModelIdentity& id) {
+    switch (id.status) {
+        case BuiltinModelIdentityStatus::kOfficialStemKnown:
+            if (id.choice == enginehost::BuiltinModelChoice::Canonical) {
+                return L"Hy-MT3 1.8B";
+            }
+            if (id.choice == enginehost::BuiltinModelChoice::Legacy) {
+                return L"Hy-MT2 1.8B";
+            }
+            return I18n::Get(StringId::LocalModelStatusUnknown);
+        case BuiltinModelIdentityStatus::kFamilyOnly:
+            return I18n::Get(StringId::LocalModelFamilyOnly);
+        case BuiltinModelIdentityStatus::kAbsent:
+            return I18n::Get(StringId::LocalModelUnavailable);
+        case BuiltinModelIdentityStatus::kUnknown:
+            return I18n::Get(StringId::LocalModelStatusUnknown);
+    }
+    return I18n::Get(StringId::LocalModelStatusUnknown);
+}
+
+std::wstring FormatLocalEngineMenuLabel(std::wstring_view base_label,
+                                          const BuiltinModelIdentity& id) {
+    const std::wstring short_label = FormatBuiltinModelShortLabel(id);
+    if (id.status == BuiltinModelIdentityStatus::kOfficialStemKnown &&
+        (id.choice == enginehost::BuiltinModelChoice::Canonical ||
+         id.choice == enginehost::BuiltinModelChoice::Legacy)) {
+        // 261207_0001 SR-KIMI-L2: this localized token is display text only.
+        // Identity and capability always come from the typed resolver above;
+        // a missing token selects the append fallback, never a model inference.
+        constexpr std::wstring_view kGenericFamilyToken = L"Hy-MT 1.8B";
+        const std::size_t pos = base_label.find(kGenericFamilyToken);
+        if (pos != std::wstring_view::npos) {
+            std::wstring out;
+            out.reserve(base_label.size() - kGenericFamilyToken.size() + short_label.size());
+            out.append(base_label.substr(0, pos));
+            out.append(short_label);
+            out.append(base_label.substr(pos + kGenericFamilyToken.size()));
+            return out;
+        }
+        std::wstring out(base_label);
+        out.append(L" [");
+        out.append(short_label);
+        out.append(L"]");
+        return out;
+    }
+
+    const std::size_t paren_pos = base_label.find_first_of(L"(\uff08");
+    if (paren_pos != std::wstring_view::npos) {
+        std::wstring_view prefix = base_label.substr(0, paren_pos);
+        while (!prefix.empty() &&
+               (prefix.back() == L' ' || prefix.back() == L'\t' ||
+                prefix.back() == L'\r' || prefix.back() == L'\n' ||
+                prefix.back() == L'\u3000')) {
+            prefix.remove_suffix(1);
+        }
+        std::wstring out(prefix);
+        if (!out.empty()) {
+            out.append(L" (");
+            out.append(short_label);
+            out.append(L")");
+            return out;
+        }
+        return short_label;
+    }
+
+    std::wstring out(base_label);
+    out.append(L" [");
+    out.append(short_label);
+    out.append(L"]");
+    return out;
+}
+
+std::wstring FormatPromptModelLine(const BuiltinModelIdentity& id) {
+    if (id.status == BuiltinModelIdentityStatus::kOfficialStemKnown) {
+        if (id.choice == enginehost::BuiltinModelChoice::Canonical) {
+            std::wstring out = FormatBuiltinModelShortLabel(id);
+            out.append(L" (");
+            out.append(ToUtf16(enginehost::kBuiltinCanonicalStem));
+            out.append(L")");
+            return out;
+        }
+        if (id.choice == enginehost::BuiltinModelChoice::Legacy) {
+            std::wstring out = FormatBuiltinModelShortLabel(id);
+            out.append(L" (");
+            out.append(ToUtf16(enginehost::kBuiltinLegacyStem));
+            out.append(L")");
+            return out;
+        }
+    }
+    return FormatBuiltinModelShortLabel(id);
+}
+
 void TranslationManager::RefreshActiveEngine() {
     std::error_code ec;
     active_name_unavailable_ = false;
-    // 261205_0002: publish the shared served-model decision before any menu or
-    // routing consumer reads the local capability view. The resolver is the
-    // same one used for the display name; unknown/absent keeps the 102 maximum.
-    const auto builtin_choice = ResolveBuiltinModelChoiceFromCachedRegistry();
-    PublishBuiltinLanguageModel(builtin_choice == enginehost::BuiltinModelChoice::Legacy
-                                    ? BuiltinLanguageModel::Mt2
-                                    : BuiltinLanguageModel::Mt3);
-    // 261205_0002 S6: publish the served-model IDENTITY for user-visible model
-    // lines (hub / prompt editor) from the same decision. Empty = Absent.
-    model_display_stem_ = ServedModelDisplayStem(builtin_choice, user_model_stem_);
+    active_name_family_only_ = false;
+    active_name_unknown_ = false;
+    // 261207_0001: display and capability share one cached registry snapshot.
+    // A real probe or registry I/O error fails closed to the narrower MT2 view,
+    // while the display identity remains independently Unknown. Confirmed Legacy
+    // stays MT2 and genuine Absent keeps the 102-target default.
+    // 261206_0001 Wave 1A: resolve the typed built-in identity (Canonical,
+    // Legacy, FamilyOnly, Absent, Unknown) from the pure Chat truth table.
+    const auto builtin_resolution = ResolveBuiltinModelFromCachedRegistry();
+    active_builtin_identity_ = builtin_resolution.identity;
+    const auto builtin_choice = builtin_resolution.choice;
+    const auto capability =
+        active_builtin_identity_.status == BuiltinModelIdentityStatus::kUnknown ||
+                builtin_choice == enginehost::BuiltinModelChoice::Legacy
+            ? BuiltinLanguageModel::Mt2
+            : BuiltinLanguageModel::Mt3;
+    PublishBuiltinLanguageModel(capability);
+    const bool builtin_present =
+        active_builtin_identity_.status == BuiltinModelIdentityStatus::kOfficialStemKnown &&
+        builtin_choice != enginehost::BuiltinModelChoice::Absent;
+    // 261207_0001: the legacy display channel may carry only an official
+    // built-in stem; an independent user GGUF stem is always preserved.
+    model_display_stem_ = builtin_present
+                              ? ServedModelDisplayStem(builtin_choice, user_model_stem_)
+                              : std::string(user_model_stem_);
     const std::string builtin_display_stem =
         std::string(enginehost::BuiltinModelDisplayName(builtin_choice));
     // 261205_0002 S6 (defect D1): the engine's display helper keeps the frozen
     // welcome fallback (Absent -> canonical stem). The active NAME must not
     // inherit that fallback: when nothing is installed it keeps the internal
-    // missing-model state, which GetActiveEngineName localizes for display
-    // (R1-19), instead of "Hy-MT3-1.8B-Q8_0 (Shared Host)".
-    const bool builtin_present =
-        builtin_choice != enginehost::BuiltinModelChoice::Absent;
+    // missing-model/family-only/unknown state, which GetActiveEngineName
+    // localizes for display (R1-19), instead of "Hy-MT3-1.8B-Q8_0 (Shared Host)".
     // REQ-043 (M6 T5) SEMANTIC SHIFT: local_model_available_ no longer probes
     // a model FILE — it mirrors HostCouldServeLocked() ("the local source,
     // the shared host, can serve"). RefreshActiveEngine's file-existence
     // condition is replaced by the host gate (design §5 (3) row 2).
     local_model_available_ = HostCouldServeLocked();
     const bool host_available = local_model_available_;  // REQ-043 (M6 T5)
+
+    auto apply_builtin_local_name = [&]() {
+        if (builtin_present) {
+            active_name_ = builtin_display_stem + " (Shared Host)";
+        } else if (active_builtin_identity_.status == BuiltinModelIdentityStatus::kFamilyOnly) {
+            active_name_family_only_ = true;
+            active_name_ = "Local (Family Only)";
+        } else if (active_builtin_identity_.status == BuiltinModelIdentityStatus::kUnknown) {
+            active_name_unknown_ = true;
+            active_name_ = "Local (Status Unknown)";
+        } else {
+            active_name_unavailable_ = true;
+            active_name_ = "Local (Model Missing)";
+        }
+    };
 
     if (preferred_type_ == EngineType::GoogleTranslate) {
         active_type_ = EngineType::GoogleTranslate;
@@ -653,13 +1049,12 @@ void TranslationManager::RefreshActiveEngine() {
             // 261203_0001 U5: an empty stem uses the registry/file-resolved
             // built-in identity, truthful for both canonical MT3 and legacy MT2.
             // 261205_0002 S6 (D1): a user stem wins; with no user model an
-            // Absent built-in reads as the missing-model name (never MT3).
-            active_name_unavailable_ = user_model_stem_.empty() && !builtin_present;
-            active_name_ = !user_model_stem_.empty()
-                               ? user_model_stem_
-                               : (builtin_present
-                                      ? builtin_display_stem + " (Shared Host)"
-                                      : "Local (Model Missing)");
+            // Absent/FamilyOnly/Unknown built-in reads as its localized state.
+            if (!user_model_stem_.empty()) {
+                active_name_ = user_model_stem_;
+            } else {
+                apply_builtin_local_name();
+            }
         } else {
             // REQ-029-B honesty preserved: a strict-local pick with NO local
             // source stays honest — active_type_ remains LocalLlama
@@ -681,14 +1076,10 @@ void TranslationManager::RefreshActiveEngine() {
             // stem (a LocalLlama-route display input) must not leak into the
             // Auto leg. 261203_0001 U5: the name itself is resolved, so an
             // accepted MT3 and a declined legacy MT2 display truthfully.
-            // 261205_0002 S6 (D1): Absent never inherits the frozen welcome's
-            // canonical fallback - an empty store reads as the missing-model
-            // name on this leg too, never "Hy-MT3-1.8B-Q8_0 (Shared Host)".
+            // 261205_0002 S6 (D1): Absent/FamilyOnly/Unknown never inherit the
+            // frozen welcome's canonical fallback.
             active_type_ = EngineType::LocalLlama;
-            active_name_unavailable_ = !builtin_present;
-            active_name_ = builtin_present
-                               ? builtin_display_stem + " (Shared Host)"
-                               : "Local (Model Missing)";
+            apply_builtin_local_name();
         } else {
             active_type_ = EngineType::GoogleTranslate;
             active_name_ = "Google Translate (Zero-Install)";
@@ -763,19 +1154,15 @@ std::wstring TranslationManager::Translate(
 namespace {
 
 // The bundled registry id and first filename resolved through an
-// (mtime,size)-keyed cache: the bundled entry is installer-managed and stable
-// for the session, and the values feed request pins, served-model diagnosis,
-// display identity, and language capability publication — so the steady state
-// must stay at zero per-refresh or per-translate re-parses.
-// V10F (E3, 261122_0002 P1-U4): cache ONLY a non-empty id. The first call
-// used to latch "" forever when registry.json was absent (or the installer
-// had not written it yet), pinning the /057 diagnosis to "expected empty"
-// for the whole session even after the registry appeared — and the local
-// leg's request pin (ResolveLocalRequestModelId) lost its bundled fallback
-// in the same way. The empty case still re-reads on every call: the read is
-// a cheap local JSON probe, the re-read path is itself stateless
-// (LoadDefaultRegistry builds a fresh value each time), and thread safety
-// rides on the explicit cache mutex below.
+// (present, mtime, size)-keyed cache: the bundled entry is installer-managed and
+// signature-keyed, and the values feed request pins, served-model diagnosis,
+// display identity, and language capability publication. Load status and family
+// evidence share the same snapshot so all consumers agree.
+// 261207_0001: the snapshot caches only successful and missing registry reads.
+// Read/parse errors fail closed for this call but are retried on the next call,
+// so repairing permissions/content takes effect without an mtime/size trick.
+// Model-file existence is never cached; those live probes observe additions and
+// deletions even while registry.json itself is unchanged.
 // M1R2-11 (261203_0001 fix round 2): a NON-empty id used to be latched for
 // the WHOLE process with no invalidation path, so after an accepted MT3
 // migration (the M1-09 transaction rewrites registry.json mid-session) the
@@ -783,90 +1170,16 @@ namespace {
 // one false mismatch line per translate until app restart. 261205_0002 R3-04:
 // the same snapshot also carries the bundled filename so display/language
 // refresh reuses the cached parse rather than parsing once more per refresh.
-// The cache key is
-// now the store root plus the registry document's (present, mtime, size)
-// signature, so a test seam or environment switch cannot reuse an identity
-// from another store. The document signature remains the same invalidation
-// source the host refresh (StatRegistryFileSig) and the REQ-055 live pin use,
-// so the accepted migration's mtime bump still invalidates the latched id
-// immediately. The steady state is one GetFileAttributesExW per
-// check and zero re-parses; the signature orders nothing (a same-signature
+// The cache key is now the store root plus the registry document's
+// (present, mtime, size) signature, so a test seam or environment switch cannot
+// reuse an identity from another store. The document signature remains the same
+// invalidation source the host refresh (StatRegistryFileSig) and the REQ-055 live
+// pin use, so the accepted migration's mtime bump still invalidates the latched
+// id immediately. The steady state is one GetFileAttributesExW per check and
+// zero re-parses; the signature orders nothing (a same-signature
 // restore is still the disk truth, exactly as on the host).
-struct BundledRegistrySnapshot {
-    std::string id;
-    std::string file;
-};
-
-std::mutex bundled_registry_cache_mu;
-BundledRegistrySnapshot bundled_registry_cache;
-bool bundled_registry_cache_present = false;
-unsigned long long bundled_registry_cache_mtime = 0;
-unsigned long long bundled_registry_cache_size = 0;
-std::wstring bundled_registry_cache_store_root;
-
 std::string BundledModelIdCached() {
-    const std::filesystem::path store_root = engine_host_registry::DefaultModelsDir();
-    const std::filesystem::path doc = store_root / L"registry.json";
-    bool present = false;
-    unsigned long long mtime = 0, fsize = 0;
-    if (!doc.empty()) {
-        WIN32_FILE_ATTRIBUTE_DATA fad;
-        if (::GetFileAttributesExW(doc.c_str(), GetFileExInfoStandard, &fad) &&
-            !(fad.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
-            ULARGE_INTEGER mt, sz;
-            mt.LowPart = fad.ftLastWriteTime.dwLowDateTime;
-            mt.HighPart = fad.ftLastWriteTime.dwHighDateTime;
-            sz.LowPart = fad.nFileSizeLow;
-            sz.HighPart = fad.nFileSizeHigh;
-            mtime = mt.QuadPart;
-            fsize = sz.QuadPart;
-            present = true;
-        }
-    }
-    std::lock_guard<std::mutex> lk(bundled_registry_cache_mu);
-    const bool cached_present = bundled_registry_cache_present;
-    const auto cached_mtime = bundled_registry_cache_mtime;
-    const auto cached_size = bundled_registry_cache_size;
-    const auto cached_store_root = bundled_registry_cache_store_root;
-    const std::string cached_id = bundled_registry_cache.id;
-    if (!cached_id.empty() && cached_store_root == store_root.wstring() &&
-        cached_present == present && cached_mtime == mtime && cached_size == fsize) {
-        return cached_id; // hot path: same document, known non-empty id
-    }
-    const auto lr = engine_host_registry::LoadDefaultRegistry();
-    bundled_registry_cache = {};
-    if (lr.status == engine_host_registry::LoadStatus::Ok) {
-        bundled_registry_cache.id = engine_host_registry::ResolveBundledModelId(lr.registry);
-        if (const auto* entry = lr.registry.FindModel(bundled_registry_cache.id);
-            entry && !entry->files.empty()) {
-            bundled_registry_cache.file = entry->files[0];
-        }
-    }
-    bundled_registry_cache_present = present;
-    bundled_registry_cache_mtime = mtime;
-    bundled_registry_cache_size = fsize;
-    bundled_registry_cache_store_root = store_root.wstring();
-    return bundled_registry_cache.id;
-}
-
-std::string BundledFileCached() {
-    (void)BundledModelIdCached();
-    std::lock_guard<std::mutex> lk(bundled_registry_cache_mu);
-    return bundled_registry_cache.file;
-}
-
-enginehost::BuiltinModelChoice ResolveBuiltinModelChoiceFromCachedRegistry() {
-    const auto dir = engine_host_registry::DefaultModelsDir();
-    if (dir.empty()) return enginehost::BuiltinModelChoice::Absent;
-    const std::string bundled_file = BundledFileCached();
-    const bool bare_filename = bundled_file.find('/') == std::string::npos &&
-                               bundled_file.find('\\') == std::string::npos;
-    const bool bundled_on_disk = bare_filename &&
-        BuiltinFileExists(dir / std::filesystem::u8path(bundled_file));
-    return ResolveBuiltinModelChoiceFrom(
-        bare_filename ? bundled_file : std::string{}, bundled_on_disk,
-        BuiltinFileExists(dir / enginehost::kBuiltinCanonicalFilename),
-        BuiltinFileExists(dir / enginehost::kBuiltinLegacyFilename));
+    return LoadBundledRegistrySnapshot().id;
 }
 
 // REQ-060: defined below (kept with the resolver it feeds); forward-declared
@@ -897,12 +1210,11 @@ void DiagnoseServedModelMismatch(EngineType preferred_type,
                 // or the registry is unreadable / names no bundled entry
     }
     const char* engine_type = !pin.empty() ? "user_gguf"
-                            : (preferred_type == EngineType::Auto ? "auto" : "local");
+                            : (preferred_type == EngineType::Auto ? "auto"
+                                                                  : "local");
     if (served_model == expected) {
         return;
     }
-    DIAG_F("ENGINE/Translate/057: served model '%s' != expected '%s' (engine_type=%s)\n",
-           served_model.c_str(), expected.c_str(), engine_type);
     DIAG_LOG("ENGINE", "Translate/057: served-vs-expected model mismatch "
                        "(served_len=%zu expected_len=%zu engine_type=%s)",
              served_model.size(), expected.size(), engine_type);
@@ -1294,6 +1606,7 @@ std::wstring TranslationManager::Translate(
     SystemPromptScopeState local_system_prompt;
     SystemPromptScopeState user_gguf_system_prompt;
     std::string legacy_model_path;
+    std::string builtin_log_stem;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         preferred = preferred_type_;
@@ -1310,6 +1623,7 @@ std::wstring TranslationManager::Translate(
         local_system_prompt = local_system_prompt_;
         user_gguf_system_prompt = user_gguf_system_prompt_;
         legacy_model_path = model_path_;
+        builtin_log_stem = active_builtin_identity_.official_stem;
     }
     // ---- R1-11 snapshot-end ---------------------------------------------------
     // Everything below runs with NO state lock held; only the recorders take it
@@ -1340,7 +1654,9 @@ std::wstring TranslationManager::Translate(
             return {};
         }
         DIAG_F("ENGINE/Translate/043: preferred=local but no local source (host absent/disabled); "
-               "refusing cloud masquerade (legacy model_path=%s)\n", legacy_model_path.c_str());
+               "refusing cloud masquerade (official_stem=%s legacy_path_len=%zu)\n",
+               builtin_log_stem.empty() ? "none" : builtin_log_stem.c_str(),
+               legacy_model_path.size());
         set_status(TranslationStatus::LocalModelMissing);
         return {};
     }
@@ -1368,10 +1684,14 @@ std::wstring TranslationManager::Translate(
     if (active == EngineType::LocalLlama) {
         // 261205_0002: re-read identity at the routing point so a completed
         // MT3 migration cannot wait for the next engine/settings refresh.
-        const auto builtin_choice = ResolveBuiltinModelChoiceFromCachedRegistry();
-        PublishBuiltinLanguageModel(builtin_choice == enginehost::BuiltinModelChoice::Legacy
-                                        ? BuiltinLanguageModel::Mt2
-                                        : BuiltinLanguageModel::Mt3);
+        const auto builtin_resolution = ResolveBuiltinModelFromCachedRegistry();
+        const auto builtin_choice = builtin_resolution.choice;
+        const auto capability =
+            builtin_resolution.identity.status == BuiltinModelIdentityStatus::kUnknown ||
+                    builtin_choice == enginehost::BuiltinModelChoice::Legacy
+                ? BuiltinLanguageModel::Mt2
+                : BuiltinLanguageModel::Mt3;
+        PublishBuiltinLanguageModel(capability);
         user_gguf_route = LocalUserGgufRouteActiveLive();
         served_engine = user_gguf_route
                             ? EngineType::LocalLlama

@@ -11,6 +11,8 @@
 #include "theme.hpp"          // 261128_0001 (core-dialog chrome): active theme tokens
 #include "window_chrome.hpp"  // 261128_0001: shared fail-soft dark dialog chrome
 
+#include <commctrl.h> // Wave 2C: SysTabControl32 (WC_TABCONTROLW) for 2-tab prompt editor
+
 #include <algorithm>
 #include <atomic>
 #include <cctype>  // V10F BUG-05: ASCII lowercase/digit tests in the consent scope parser
@@ -1703,6 +1705,8 @@ struct OpenAiPromptEditorState {
     HWND hwnd = nullptr;
     bool modeless = false;
     bool syncing = false;
+    int active_tab = 0;
+    int selected_preset_slot = 0;
     OpenAiProfilePromptContext context;
     std::unique_ptr<AppConfig> owned_config;
     int preset_origin = -1;
@@ -1797,25 +1801,96 @@ std::wstring SpPromptModeLabel(SystemPromptMode mode) {
     }
 }
 
+StringId SpEditorModeHintId(SystemPromptMode mode) {
+    switch (mode) {
+    case SystemPromptMode::Custom: return StringId::SystemPromptModeHintCustom;
+    case SystemPromptMode::Empty: return StringId::SystemPromptModeHintEmpty;
+    case SystemPromptMode::Builtin: return StringId::SystemPromptModeHintBuiltin;
+    case SystemPromptMode::Invalid: return StringId::SystemPromptModeHintInvalid;
+    case SystemPromptMode::Inherit:
+    default: return StringId::SystemPromptModeHintInherit;
+    }
+}
+
+std::wstring SpPromptSummaryText() {
+    const spcore::View view = SpPromptBuildView();
+    const AppConfig fallback;
+    const AppConfig& config = g_sp_ed.context.config != nullptr
+        ? *g_sp_ed.context.config : fallback;
+    const std::wstring src = ToUtf16(
+        config.type_source_language.empty() ? "Auto Detect" : config.type_source_language);
+    const std::wstring dst = ToUtf16(
+        config.type_target_language.empty() ? "English" : config.type_target_language);
+    std::wstring summary = SpPromptReplaceToken(
+        I18n::Get(StringId::SystemPromptEffective), L"{s}", SpPromptWinnerLabel(view));
+    summary += L" \u00b7 " + SpPromptModeLabel(view.mode) + L" \u00b7 " + src + L" \u2192 " + dst;
+    return summary;
+}
+
 std::wstring SpPromptEffectiveText() {
     const spcore::View view = SpPromptBuildView();
+    const AppConfig fallback;
+    const AppConfig& config = g_sp_ed.context.config != nullptr
+        ? *g_sp_ed.context.config : fallback;
+    const std::wstring src = ToUtf16(
+        config.type_source_language.empty() ? "Auto Detect" : config.type_source_language);
+    const std::wstring dst = ToUtf16(
+        config.type_target_language.empty() ? "English" : config.type_target_language);
     std::wstring out = SpPromptReplaceToken(
         I18n::Get(StringId::SystemPromptEffective), L"{s}", SpPromptWinnerLabel(view));
     out += L"\r\n" + I18n::Get(StringId::SystemPromptModeLabel) + L": " +
            SpPromptModeLabel(view.mode);
+    out += L"\r\n" + src + L" \u2192 " + dst;
     if (view.invalid) {
         return out + L"\r\n\r\n" + I18n::Get(StringId::SystemPromptInvalidHint);
     }
-    out += L"\r\n\r\n";
-    out += view.effective_includes_system
-        ? ToUtf16(view.effective_text)
-        : I18n::Get(StringId::SystemPromptNoSystemShort);
+    out += L"\r\n\r\nsystem:\r\n";
+    if (!view.effective_system_role_text.empty()) {
+        out += ToUtf16(view.effective_system_role_text);
+    } else if (view.effective_includes_system) {
+        out += ToUtf16(view.effective_text);
+    } else {
+        out += I18n::Get(StringId::SystemPromptNoSystemShort);
+    }
+    out += L"\r\n\r\nuser:\r\n";
+    const std::wstring user_role = !view.effective_user_role_text.empty()
+        ? ToUtf16(view.effective_user_role_text)
+        : L"<source>";
+    out += user_role;
+    // 261207_0001 CR-GLM-04: the preview `<source>` token is a SAMPLE
+    // STAND-IN, not literal wire content. Label it with the established
+    // explanatory tag so the "actual effective preview" panel cannot be
+    // read as literal request bytes.
+    if (user_role == L"<source>") {
+        out += L" ";
+        out += I18n::Get(StringId::SystemPromptSchematicTag);
+    }
     return out;
 }
 
 std::wstring SpPromptBuiltinText() {
     const std::wstring text = ToUtf16(SpPromptBuildView().builtin_system_text);
     return text.empty() ? I18n::Get(StringId::SystemPromptModeBuiltin) : text;
+}
+
+std::wstring SpPromptBuiltinSectionText() {
+    const spcore::View view = SpPromptBuildView();
+    std::wstring out = I18n::Get(StringId::SystemPromptBuiltinPanelLabel) +
+                       L"\r\nsystem:\r\n" + SpPromptBuiltinText();
+    if (!view.builtin_user_instruction.empty()) {
+        out += L"\r\n\r\nuser:\r\n" + ToUtf16(view.builtin_user_instruction);
+    }
+    const std::wstring schematic = !view.builtin_schematic_openai.empty()
+        ? ToUtf16(view.builtin_schematic_openai)
+        : ToUtf16(spcore::kBuiltinSchematicOpenAi);
+    out += L"\r\n\r\n[" + I18n::Get(StringId::SystemPromptSchematicTag) + L"]\r\n" +
+           schematic;
+    // 261207_0001 CR-MIMO-04: the inheritance order is shown ONCE per window
+    // by the localized SystemPromptInheritHint (kIdSpInheritHint, spec 4.2);
+    // the former hardcoded English inheritance-chain line duplicated it and
+    // broke the trailing-default i18n rule.
+    out += L"\r\n\r\n" + I18n::Get(StringId::SystemPromptGoogleNotApplicable);
+    return out;
 }
 
 std::wstring SpPromptProvenanceText() {
@@ -1838,24 +1913,72 @@ std::wstring SpPromptProvenanceText() {
     return I18n::Get(StringId::SystemPromptPresetProvenanceNone);
 }
 
-WORD SpPromptPresetNameId(int slot) {
-    return slot == 0 ? kIdSpPresetName1 : slot == 1 ? kIdSpPresetName2 : kIdSpPresetName3;
-}
-WORD SpPromptPresetLoadId(int slot) {
-    return slot == 0 ? kIdSpPresetLoad1 : slot == 1 ? kIdSpPresetLoad2 : kIdSpPresetLoad3;
-}
-WORD SpPromptPresetSaveId(int slot) {
-    return slot == 0 ? kIdSpPresetSave1 : slot == 1 ? kIdSpPresetSave2 : kIdSpPresetSave3;
-}
-WORD SpPromptPresetClearId(int slot) {
-    return slot == 0 ? kIdSpPresetClear1 : slot == 1 ? kIdSpPresetClear2 : kIdSpPresetClear3;
+std::wstring SpPromptPresetDisplayName(const SystemPromptPresetEntry& entry) {
+    if (entry.invalid) {
+        return I18n::Get(StringId::SystemPromptInvalidShort);
+    }
+    if (entry.name.empty() && entry.text.empty()) {
+        return I18n::Get(StringId::SystemPromptPresetEmpty);
+    }
+    if (entry.name.empty()) {
+        return I18n::Get(StringId::SystemPromptPresetUnnamed);
+    }
+    return ToUtf16(entry.name);
 }
 
-void SpEditorRefreshTruth(HWND dlg) {
+std::wstring SpPromptPresetComboLabel(const SystemPromptPresetEntry& entry, int slot) {
+    const std::wstring status_name = SpPromptPresetDisplayName(entry);
+    std::wstring tmpl = I18n::Get(StringId::SystemPromptPresetSlotLabel);
+    if (tmpl.find(L"{i}") != std::wstring::npos &&
+        tmpl.find(L"{n}") != std::wstring::npos) {
+        tmpl = SpPromptReplaceToken(std::move(tmpl), L"{i}", std::to_wstring(slot + 1));
+        return SpPromptReplaceToken(std::move(tmpl), L"{n}", status_name);
+    }
+    if (tmpl.find(L"{i}") != std::wstring::npos) {
+        return SpPromptReplaceToken(std::move(tmpl), L"{i}", std::to_wstring(slot + 1)) +
+               L" \u2014 " + status_name;
+    }
+    return std::to_wstring(slot + 1) + L". " + status_name;
+}
+
+int SpSelectedPresetSlot(HWND dlg) {
+    HWND combo = ::GetDlgItem(dlg, kIdSpPresetCombo);
+    const LRESULT sel = combo ? ::SendMessageW(combo, CB_GETCURSEL, 0, 0) : CB_ERR;
+    if (sel >= 0 && sel < static_cast<LRESULT>(kSystemPromptPresetSlots)) {
+        return static_cast<int>(sel);
+    }
+    if (g_sp_ed.selected_preset_slot >= 0 &&
+        g_sp_ed.selected_preset_slot < static_cast<int>(kSystemPromptPresetSlots)) {
+        return g_sp_ed.selected_preset_slot;
+    }
+    return 0;
+}
+
+void SpEditorRefreshTruth(HWND dlg, bool refill_preset_combo = true) {
+    if (::GetDlgItem(dlg, kIdSpSummary) != nullptr) {
+        ::SetWindowTextW(::GetDlgItem(dlg, kIdSpSummary), SpPromptSummaryText().c_str());
+    }
     if (::GetDlgItem(dlg, kIdSpBuiltinPanel) != nullptr) {
-        ::SetWindowTextW(::GetDlgItem(dlg, kIdSpBuiltinPanel), SpPromptBuiltinText().c_str());
+        ::SetWindowTextW(::GetDlgItem(dlg, kIdSpBuiltinPanel),
+                         SpPromptBuiltinSectionText().c_str());
     }
     ::SetWindowTextW(::GetDlgItem(dlg, kIdSpEffectivePanel), SpPromptEffectiveText().c_str());
+    // 261207_0001 SR-DS-L2: the plaintext/per-request disclosure is
+    // CONDITIONAL for Google. Google never receives the prompt, so when the
+    // Google engine is active the disclosure carries the explicit Google
+    // non-applicability note; the full no-secrets warning is shown verbatim
+    // in every case and is never weakened.
+    {
+        const AppConfig* warn_cfg = g_sp_ed.context.config;
+        const bool google_active =
+            warn_cfg != nullptr && warn_cfg->engine_type == "google";
+        ::SetWindowTextW(::GetDlgItem(dlg, kIdSpWarning),
+            (google_active
+                 ? I18n::Get(StringId::SystemPromptPlaintextWarning) + L"\r\n" +
+                       I18n::Get(StringId::SystemPromptGoogleNotApplicable)
+                 : I18n::Get(StringId::SystemPromptPlaintextWarning))
+                .c_str());
+    }
     const bool dirty = !SystemPromptStatesEqual(g_sp_ed.draft, g_sp_ed.seed);
     ::SetWindowTextW(::GetDlgItem(dlg, kIdSpDraftMarker),
                      dirty ? I18n::Get(StringId::SystemPromptUnsavedDraft).c_str() : L"");
@@ -1864,12 +1987,41 @@ void SpEditorRefreshTruth(HWND dlg) {
     const AppConfig fallback;
     const AppConfig& config = g_sp_ed.context.config != nullptr
         ? *g_sp_ed.context.config : fallback;
+    int selected_slot = g_sp_ed.selected_preset_slot;
+    if (selected_slot < 0 || selected_slot >= static_cast<int>(kSystemPromptPresetSlots)) {
+        selected_slot = 0;
+        g_sp_ed.selected_preset_slot = 0;
+    }
+    if (refill_preset_combo) {
+        if (HWND combo = ::GetDlgItem(dlg, kIdSpPresetCombo)) {
+            ::SendMessageW(combo, CB_RESETCONTENT, 0, 0);
+            std::vector<std::string> combo_labels;
+            combo_labels.reserve(kSystemPromptPresetSlots);
+            for (std::size_t slot = 0; slot < kSystemPromptPresetSlots; ++slot) {
+                const std::wstring wide = SpPromptPresetComboLabel(
+                    config.system_prompt_presets[slot], static_cast<int>(slot));
+                ::SendMessageW(combo, CB_ADDSTRING, 0,
+                               reinterpret_cast<LPARAM>(wide.c_str()));
+                combo_labels.push_back(ToUtf8(wide));
+            }
+            ::SendMessageW(combo, CB_SETCURSEL, static_cast<WPARAM>(selected_slot), 0);
+            ApplyOpenAiProfileDroppedWidth(combo, combo_labels);
+        }
+    }
+    const SystemPromptPresetEntry& active_entry =
+        config.system_prompt_presets[static_cast<std::size_t>(selected_slot)];
+    ::EnableWindow(::GetDlgItem(dlg, kIdSpPresetLoad),
+                   (!active_entry.invalid && !active_entry.text.empty()) ? TRUE : FALSE);
+    ::EnableWindow(::GetDlgItem(dlg, kIdSpPresetSave), TRUE);
+    ::EnableWindow(::GetDlgItem(dlg, kIdSpPresetClear), TRUE);
     std::wstring inspect;
     for (std::size_t slot = 0; slot < kSystemPromptPresetSlots; ++slot) {
         const SystemPromptPresetEntry& entry = config.system_prompt_presets[slot];
-        if (slot > 0) inspect += L"\r\n";
-        const std::wstring name = entry.name.empty()
-            ? I18n::Get(StringId::SystemPromptPresetEmpty) : ToUtf16(entry.name);
+        if (slot > 0) inspect += L"\r\n\r\n";
+        if (static_cast<int>(slot) == selected_slot) {
+            inspect += L"\u25b6 ";
+        }
+        const std::wstring name = SpPromptPresetDisplayName(entry);
         inspect += SpPromptReplaceToken(
             SpPromptReplaceToken(I18n::Get(StringId::SystemPromptPresetInspectHead),
                                  L"{i}", std::to_wstring(slot + 1)), L"{n}", name);
@@ -1877,48 +2029,40 @@ void SpEditorRefreshTruth(HWND dlg) {
         inspect += entry.invalid ? I18n::Get(StringId::SystemPromptInvalidShort)
             : entry.text.empty() ? I18n::Get(StringId::SystemPromptPresetEmpty)
                                  : ToUtf16(entry.text);
-        ::SetWindowTextW(::GetDlgItem(dlg, SpPromptPresetNameId(static_cast<int>(slot))),
-                         name.c_str());
-        ::EnableWindow(::GetDlgItem(dlg, SpPromptPresetLoadId(static_cast<int>(slot))),
-                       !entry.invalid && !entry.text.empty());
     }
     ::SetWindowTextW(::GetDlgItem(dlg, kIdSpPresetInspect), inspect.c_str());
 }
 
 void SpEditorSelectMode(HWND dlg, SystemPromptMode mode) {
-    const WORD ids[] = {kIdSpInherit, kIdSpCustom, kIdSpEmpty, kIdSpBuiltin};
-    for (std::size_t i = 0; i < 4; ++i) {
-        ::CheckDlgButton(dlg, ids[i],
-                         static_cast<int>(i) == static_cast<int>(mode) ? BST_CHECKED
-                                                                      : BST_UNCHECKED);
-    }
+    HWND combo = ::GetDlgItem(dlg, kIdSpModeCombo);
+    if (!combo) return;
+    const int sel = (mode == SystemPromptMode::Invalid)
+        ? -1
+        : static_cast<int>(mode);
+    ::SendMessageW(combo, CB_SETCURSEL, static_cast<WPARAM>(sel), 0);
 }
 
-// 261203_0001 SP-3b round3 (F3-01): the radio read-back reports WHETHER any
-// radio is checked (the hub's PromptReadCurrent has_radio posture). An
-// explicit Inherit click and "no radio at all" are different answers — only
-// the first one means Inherit.
-SystemPromptMode SpEditorReadMode(HWND dlg, bool& has_radio) {
-    const WORD ids[] = {kIdSpInherit, kIdSpCustom, kIdSpEmpty, kIdSpBuiltin};
-    has_radio = false;
-    SystemPromptMode mode = SystemPromptMode::Inherit;
-    for (std::size_t i = 0; i < 4; ++i) {
-        if (::IsDlgButtonChecked(dlg, ids[i]) == BST_CHECKED) {
-            mode = static_cast<SystemPromptMode>(i);
-            has_radio = true;
-        }
+// 261203_0001 SP-3b round3 (F3-01): the combo read-back reports WHETHER a valid
+// mode is selected. An explicit Inherit pick and "no selection at all" (-1)
+// are different answers — only the first one means Inherit.
+SystemPromptMode SpEditorReadMode(HWND dlg, bool& has_sel) {
+    HWND combo = ::GetDlgItem(dlg, kIdSpModeCombo);
+    const LRESULT sel = combo ? ::SendMessageW(combo, CB_GETCURSEL, 0, 0) : CB_ERR;
+    if (sel >= 0 && sel <= 3) {
+        has_sel = true;
+        return static_cast<SystemPromptMode>(sel);
     }
-    return mode;
+    has_sel = false;
+    return SystemPromptMode::Inherit;
 }
 
-// 261203_0001 SP-3b round3 (F3-01): the staged mode rule. A no-radio read-back
-// on an Invalid seed stays Invalid (never folded to Inherit); a radio the user
-// clicked is the explicit repair and wins. Invalid is not a radio index —
-// SpEditorSelectMode selects nothing for it.
+// 261203_0001 SP-3b round3 (F3-01): the staged mode rule. An unselected combo
+// on an Invalid seed stays Invalid (never folded to Inherit); picking 0..3 in
+// the mode combo is the explicit repair and wins.
 SystemPromptMode SpEditorStagedMode(HWND dlg) {
-    bool has_radio = false;
-    const SystemPromptMode mode = SpEditorReadMode(dlg, has_radio);
-    if (!has_radio && g_sp_ed.seed.mode == SystemPromptMode::Invalid) {
+    bool has_sel = false;
+    const SystemPromptMode mode = SpEditorReadMode(dlg, has_sel);
+    if (!has_sel && g_sp_ed.seed.mode == SystemPromptMode::Invalid) {
         return SystemPromptMode::Invalid;
     }
     return mode;
@@ -1926,6 +2070,53 @@ SystemPromptMode SpEditorStagedMode(HWND dlg) {
 
 void SpEditorSetStatus(HWND dlg, std::wstring_view text) {
     ::SetWindowTextW(::GetDlgItem(dlg, kIdSpStatus), std::wstring(text).c_str());
+}
+
+void SpEditorUpdateModeHint(HWND dlg, SystemPromptMode mode) {
+    if (HWND hint = ::GetDlgItem(dlg, kIdSpModeHint)) {
+        ::SetWindowTextW(hint, I18n::Get(SpEditorModeHintId(mode)).c_str());
+    }
+}
+
+void ShowSpTab(HWND dlg, int tab) {
+    g_sp_ed.active_tab = (tab == 1) ? 1 : 0;
+    if (g_sp_ed.active_tab == 1) {
+        SpEditorRefreshTruth(dlg, false);
+    }
+    static constexpr WORD kAllEditorIds[] = {
+        kIdSpTab,
+        kIdSpSummary, kIdSpDraftMarker,
+        kIdSpModeLabel, kIdSpModeCombo, kIdSpModeHint,
+        kIdSpPresetLabel, kIdSpPresetCombo,
+        kIdSpPresetLoad, kIdSpPresetSave, kIdSpPresetClear,
+        kIdSpPresetActionHint, kIdSpPresetProvenance,
+        kIdSpTextLabel, kIdSpCounter, kIdSpHint, kIdSpEdit, kIdSpWarning,
+        kIdSpEffectiveLabel, kIdSpEffectivePanel,
+        kIdSpBuiltinLabel, kIdSpBuiltinPanel,
+        kIdSpPresetInspectLabel, kIdSpPresetInspect,
+        kIdSpInheritHint,
+        kIdSpStatus, kIdSpOk, kIdSpCancel,
+    };
+    for (const WORD id : kAllEditorIds) {
+        HWND ctrl = ::GetDlgItem(dlg, id);
+        if (ctrl != nullptr) {
+            ::ShowWindow(ctrl, SpEditorChildVisibleOnTab(id, g_sp_ed.active_tab)
+                                   ? SW_SHOW : SW_HIDE);
+        }
+    }
+    ::RedrawWindow(dlg, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN);
+}
+
+void RevealSpTab0Error(HWND dlg, WORD focus_id) {
+    if (g_sp_ed.active_tab != 0) {
+        if (HWND tab = ::GetDlgItem(dlg, kIdSpTab)) {
+            TabCtrl_SetCurSel(tab, 0);
+        }
+        ShowSpTab(dlg, 0);
+    }
+    if (HWND target = ::GetDlgItem(dlg, focus_id)) {
+        ::SetFocus(target);
+    }
 }
 
 // The counter/status refresh: the read-back runs through the SHARED
@@ -1943,7 +2134,8 @@ void SpEditorReadCurrent(HWND dlg) {
                          I18n::Get(StringId::SystemPromptCounter), text.size())
                          .c_str());
     ::EnableWindow(::GetDlgItem(dlg, kIdSpEdit), mode == SystemPromptMode::Custom ? TRUE : FALSE);
-    SpEditorRefreshTruth(dlg);
+    SpEditorUpdateModeHint(dlg, mode);
+    SpEditorRefreshTruth(dlg, false);
     SpEditorSetStatus(dlg, mode == SystemPromptMode::Invalid
                                ? I18n::Get(StringId::SystemPromptInvalidHint)
                                : text.size() > kSystemPromptUiCharCap
@@ -1960,6 +2152,7 @@ void SpEditorRefresh(HWND dlg, bool reset_draft = true) {
     // config file (default tests run with zero real-user config access).
     if (reset_draft) g_sp_ed.draft = g_sp_ed.seed;
     SpEditorSelectMode(dlg, g_sp_ed.draft.mode);
+    SpEditorUpdateModeHint(dlg, g_sp_ed.draft.mode);
     ::SetWindowTextW(::GetDlgItem(dlg, kIdSpEdit), ToUtf16(g_sp_ed.draft.text).c_str());
     ::EnableWindow(::GetDlgItem(dlg, kIdSpEdit),
                    g_sp_ed.draft.mode == SystemPromptMode::Custom ? TRUE : FALSE);
@@ -1968,9 +2161,9 @@ void SpEditorRefresh(HWND dlg, bool reset_draft = true) {
                          I18n::Get(StringId::SystemPromptCounter),
                          ToUtf16(g_sp_ed.draft.text).size())
                          .c_str());
-    SpEditorRefreshTruth(dlg);
+    SpEditorRefreshTruth(dlg, true);
     // Stored payloads are shown verbatim. The 4000-unit limit gates editing
-    // and apply, not display, and Invalid requires an explicit radio repair.
+    // and apply, not display, and Invalid requires an explicit mode repair.
     SpEditorSetStatus(dlg, g_sp_ed.draft.mode == SystemPromptMode::Invalid
                                ? I18n::Get(StringId::SystemPromptInvalidHint)
                                : ToUtf16(g_sp_ed.draft.text).size() > kSystemPromptUiCharCap
@@ -1983,8 +2176,8 @@ void SpEditorRefresh(HWND dlg, bool reset_draft = true) {
 void SpEditorClose(HWND dlg, bool applied) {
     if (applied) {
         const std::wstring text = SpEditorText();
-        // Round3 (F3-01): the staged-mode rule on the way out too — a no-radio
-        // session on an Invalid seed writes Invalid back (SystemPromptStateFromText
+        // Round3 (F3-01): the staged-mode rule on the way out too — an unselected
+        // combo on an Invalid seed writes Invalid back (SystemPromptStateFromText
         // preserves it), never the Inherit fold.
         const SystemPromptScopeState state = SystemPromptStateFromText(
             ToUtf8(text), text.size(), SpEditorStagedMode(dlg));
@@ -2011,7 +2204,7 @@ void SpEditorClose(HWND dlg, bool applied) {
 // Round3 (F3-01): an unrepaired Invalid staged state is REFUSED the same way
 // (the hub's PromptApply Invalid branch: notice + stay open), so one OK click
 // can neither launder Invalid into Inherit nor lift the SaveToFile refusal.
-// A radio the user clicked is the explicit repair.
+// Selecting 0..3 in the mode combo is the explicit repair.
 // 261205_0002 fix round 1 (R1-14): the U6 fold notice is published to the
 // PARENT strip as well (SpPromptFoldNoticeSlot) — this dialog closes on the
 // same click, so a notice written only to its own status line is never
@@ -2025,10 +2218,12 @@ bool& SpPromptFoldNoticeSlot() {
 void SpEditorApply(HWND dlg) {
     const std::wstring text = SpEditorText();
     if (text.size() > kSystemPromptUiCharCap) {
+        RevealSpTab0Error(dlg, kIdSpEdit);
         SpEditorSetStatus(dlg, I18n::Get(StringId::SystemPromptTooLong));
         return;
     }
     if (SpEditorStagedMode(dlg) == SystemPromptMode::Invalid) {
+        RevealSpTab0Error(dlg, kIdSpModeCombo);
         SpEditorSetStatus(dlg, I18n::Get(StringId::SystemPromptInvalidHint));
         return;
     }
@@ -2115,7 +2310,7 @@ void SpPromptPresetPersist(HWND dlg, int slot, bool clear,
     } else {
         SpEditorSetStatus(dlg, SpPromptPresetToken(success, slot));
     }
-    SpEditorRefreshTruth(dlg);
+    SpEditorRefreshTruth(dlg, true);
 }
 
 void SpPromptPresetSave(HWND dlg, int slot) {
@@ -2150,9 +2345,49 @@ INT_PTR CALLBACK OpenAiProfilePromptEditorProc(HWND dlg, UINT msg, WPARAM wp,
         g_sp_ed = std::move(*reinterpret_cast<OpenAiPromptEditorState*>(lp));
         g_sp_ed.hwnd = dlg;
         ::SetWindowLongPtrW(dlg, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&g_sp_ed));
+
+        INITCOMMONCONTROLSEX icc{sizeof(icc), ICC_TAB_CLASSES};
+        ::InitCommonControlsEx(&icc);
+        const RECT tab_rc = OpenAiMapDluRect(dlg, 8, 4, 416, 18);
+        HWND tab = ::CreateWindowExW(
+            0, WC_TABCONTROLW, L"",
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | TCS_TABS,
+            tab_rc.left, tab_rc.top, tab_rc.right - tab_rc.left, tab_rc.bottom - tab_rc.top,
+            dlg, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdSpTab)),
+            ::GetModuleHandleW(nullptr), nullptr);
+        if (tab != nullptr) {
+            HFONT font = reinterpret_cast<HFONT>(::SendMessageW(dlg, WM_GETFONT, 0, 0));
+            if (font != nullptr) {
+                ::SendMessageW(tab, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
+            }
+            std::wstring t0 = I18n::Get(StringId::SystemPromptTabEdit);
+            std::wstring t1 = I18n::Get(StringId::SystemPromptTabStatus);
+            TCITEMW item{};
+            item.mask = TCIF_TEXT;
+            item.pszText = t0.data();
+            // Project builds without -DUNICODE: TabCtrl_InsertItem expands to
+            // TCM_INSERTITEMA and misreads TCITEMW::pszText as narrow char*.
+            ::SendMessageW(tab, TCM_INSERTITEMW, 0, reinterpret_cast<LPARAM>(&item));
+            item.pszText = t1.data();
+            ::SendMessageW(tab, TCM_INSERTITEMW, 1, reinterpret_cast<LPARAM>(&item));
+            ::SendMessageW(tab, TCM_SETCURSEL, 0, 0);
+        }
+
+        if (HWND mode_combo = ::GetDlgItem(dlg, kIdSpModeCombo)) {
+            const std::wstring m0 = I18n::Get(StringId::SystemPromptModeInherit);
+            const std::wstring m1 = I18n::Get(StringId::SystemPromptModeCustom);
+            const std::wstring m2 = I18n::Get(StringId::SystemPromptModeEmpty);
+            const std::wstring m3 = I18n::Get(StringId::SystemPromptModeBuiltin);
+            ::SendMessageW(mode_combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(m0.c_str()));
+            ::SendMessageW(mode_combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(m1.c_str()));
+            ::SendMessageW(mode_combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(m2.c_str()));
+            ::SendMessageW(mode_combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(m3.c_str()));
+        }
+
         ::SendMessageW(::GetDlgItem(dlg, kIdSpEdit), EM_SETLIMITTEXT,
                        kSystemPromptUiCharCap, 0);
         SpEditorRefresh(dlg);
+        ShowSpTab(dlg, 0);
         const ui::ThemeTokens& t = ui::GetActiveTheme();
         OpenAiDarkBrushes().SetColors(OpenAiGdiColor(t.surface_card),
                                       OpenAiGdiColor(t.surface_elevated),
@@ -2161,7 +2396,19 @@ INT_PTR CALLBACK OpenAiProfilePromptEditorProc(HWND dlg, UINT msg, WPARAM wp,
         ui::chrome::ApplyDialogDarkChrome(dlg, OpenAiGdiColor(t.surface_canvas),
                                           OpenAiGdiColor(t.border_outer));
         ui::chrome::ApplyDarkExplorerThemeTree(dlg);
+        if (tab != nullptr) {
+            ui::chrome::ApplyDarkExplorerTheme(tab);
+        }
         return TRUE;
+    }
+    if (msg == WM_NOTIFY) {
+        const auto* nm = reinterpret_cast<const NMHDR*>(lp);
+        if (nm != nullptr && nm->idFrom == kIdSpTab && nm->code == TCN_SELCHANGE) {
+            const int sel = TabCtrl_GetCurSel(nm->hwndFrom);
+            ShowSpTab(dlg, sel == 1 ? 1 : 0);
+            return TRUE;
+        }
+        return FALSE;
     }
     if (msg == WM_COMMAND) {
         const WORD id = LOWORD(wp);
@@ -2170,10 +2417,30 @@ INT_PTR CALLBACK OpenAiProfilePromptEditorProc(HWND dlg, UINT msg, WPARAM wp,
             SpEditorReadCurrent(dlg);
             return TRUE;
         }
+        if (id == kIdSpModeCombo && code == CBN_SELCHANGE) {
+            SpEditorReadCurrent(dlg);
+            return TRUE;
+        }
+        if (id == kIdSpPresetCombo && code == CBN_SELCHANGE) {
+            HWND combo = ::GetDlgItem(dlg, kIdSpPresetCombo);
+            const LRESULT sel = combo ? ::SendMessageW(combo, CB_GETCURSEL, 0, 0) : CB_ERR;
+            if (sel >= 0 && sel < static_cast<LRESULT>(kSystemPromptPresetSlots)) {
+                g_sp_ed.selected_preset_slot = static_cast<int>(sel);
+                SpEditorRefreshTruth(dlg, false);
+            }
+            return TRUE;
+        }
         if (code == BN_CLICKED) {
-            if (id >= kIdSpInherit && id <= kIdSpBuiltin) {
-                SpEditorSelectMode(dlg, static_cast<SystemPromptMode>(id - kIdSpInherit));
-                SpEditorReadCurrent(dlg);
+            if (id == kIdSpPresetLoad) {
+                SpPromptPresetLoad(dlg, SpSelectedPresetSlot(dlg));
+                return TRUE;
+            }
+            if (id == kIdSpPresetSave) {
+                SpPromptPresetSave(dlg, SpSelectedPresetSlot(dlg));
+                return TRUE;
+            }
+            if (id == kIdSpPresetClear) {
+                SpPromptPresetClear(dlg, SpSelectedPresetSlot(dlg));
                 return TRUE;
             }
             if (id == kIdSpOk || id == IDOK) {
@@ -2183,20 +2450,6 @@ INT_PTR CALLBACK OpenAiProfilePromptEditorProc(HWND dlg, UINT msg, WPARAM wp,
             if (id == kIdSpCancel || id == IDCANCEL) {
                 SpEditorClose(dlg, false);
                 return TRUE;
-            }
-            for (int slot = 0; slot < static_cast<int>(kSystemPromptPresetSlots); ++slot) {
-                if (id == SpPromptPresetLoadId(slot)) {
-                    SpPromptPresetLoad(dlg, slot);
-                    return TRUE;
-                }
-                if (id == SpPromptPresetSaveId(slot)) {
-                    SpPromptPresetSave(dlg, slot);
-                    return TRUE;
-                }
-                if (id == SpPromptPresetClearId(slot)) {
-                    SpPromptPresetClear(dlg, slot);
-                    return TRUE;
-                }
             }
         }
         return FALSE;
@@ -2220,7 +2473,7 @@ INT_PTR CALLBACK OpenAiProfilePromptEditorProc(HWND dlg, UINT msg, WPARAM wp,
         ::FillRect(dc, &rc, bg);
         ::DeleteObject(bg);
         if (msg == WM_PRINT && (lp & PRF_CHILDREN) != 0) {
-            HWND children[32] = {};
+            HWND children[64] = {};
             struct SpChildrenCtx {
                 HWND* out;
                 std::size_t count;
@@ -2229,7 +2482,7 @@ INT_PTR CALLBACK OpenAiProfilePromptEditorProc(HWND dlg, UINT msg, WPARAM wp,
                 dlg,
                 [](HWND child, LPARAM param) -> BOOL {
                     auto* c = reinterpret_cast<SpChildrenCtx*>(param);
-                    if (c->count < 32) c->out[c->count++] = child;
+                    if (c->count < 64) c->out[c->count++] = child;
                     return TRUE;
                 },
                 reinterpret_cast<LPARAM>(&ctx));
@@ -2255,80 +2508,72 @@ INT_PTR CALLBACK OpenAiProfilePromptEditorProc(HWND dlg, UINT msg, WPARAM wp,
     return FALSE;
 }
 
-// 261205_0002 S5: profile parity uses the shared core's exact outputs and the
-// same three-slot bank behavior as the hub. 35 items, 432x540 DLU.
+// 261206_0001 Wave 2C: 2-tab OpenAI profile prompt editor (Tab 0 Edit default,
+// Tab 1 Applied status & defaults). 27 DLGTEMPLATE items + runtime SysTabControl32,
+// 432x375 DLU.
 void BuildOpenAiProfilePromptEditorTemplate(TemplateBuilder& tb) {
     const DWORD LBL = WS_CHILD | WS_VISIBLE;
+    const DWORD LBL_R = WS_CHILD | WS_VISIBLE | SS_RIGHT;
+    const DWORD LBL_ELLIPSIS = WS_CHILD | WS_VISIBLE | SS_NOPREFIX | SS_ENDELLIPSIS;
+    const DWORD LBL_TAB1 = WS_CHILD;
     const DWORD BTN = WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON;
-    const DWORD RDO = WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTORADIOBUTTON;
+    const DWORD COMBO_LIST = WS_CHILD | WS_VISIBLE | WS_BORDER | WS_TABSTOP |
+                             WS_VSCROLL | CBS_DROPDOWNLIST;
     const DWORD EDT = WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_BORDER | ES_MULTILINE |
                       ES_WANTRETURN | ES_AUTOVSCROLL | WS_VSCROLL;
-    const DWORD ROE = WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_BORDER |
-                      ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL;
+    const DWORD ROE_TAB1 = WS_CHILD | WS_TABSTOP | WS_BORDER |
+                           ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL;
     const WORD STATIC_CLS = 0x0082;
     const WORD BTN_CLS = 0x0080;
     const WORD EDIT_CLS = 0x0081;
-    auto token_n = [](StringId id, int n) {
-        return SpPromptReplaceToken(I18n::Get(id), L"{n}", std::to_wstring(n));
-    };
-    tb.AddItem(LBL, 8, 8, 416, 10, kIdSpBuiltinLabel, STATIC_CLS,
-               I18n::Get(StringId::SystemPromptBuiltinPanelLabel));
-    tb.AddItem(ROE, 8, 20, 416, 62, kIdSpBuiltinPanel, EDIT_CLS, L"");
-    tb.AddItem(LBL, 8, 86, 260, 10, kIdSpEffectiveLabel, STATIC_CLS,
-               I18n::Get(StringId::SystemPromptEffectivePanelLabel));
-    tb.AddItem(LBL, 272, 86, 152, 10, kIdSpDraftMarker, STATIC_CLS, L"");
-    tb.AddItem(ROE, 8, 98, 416, 72, kIdSpEffectivePanel, EDIT_CLS, L"");
-    tb.AddItem(LBL, 8, 174, 416, 10, kIdSpGoogleHint, STATIC_CLS,
-               I18n::Get(StringId::SystemPromptGoogleNotApplicable));
-    tb.AddItem(LBL, 8, 190, 70, 10, kIdSpModeLabel, STATIC_CLS,
+    const WORD COMBO_CLS = 0x0085;
+
+    // ---- Tab 0: Edit (y=26..328, 17 items) ----
+    tb.AddItem(LBL_ELLIPSIS, 8, 26, 288, 12, kIdSpSummary, STATIC_CLS, L"");
+    tb.AddItem(LBL_R, 300, 26, 124, 12, kIdSpDraftMarker, STATIC_CLS, L"");
+    tb.AddItem(LBL, 8, 43, 72, 10, kIdSpModeLabel, STATIC_CLS,
                I18n::Get(StringId::SystemPromptModeLabel));
-    tb.AddItem(RDO, 86, 188, 80, 11, kIdSpInherit, BTN_CLS,
-               I18n::Get(StringId::SystemPromptModeInherit));
-    tb.AddItem(RDO, 170, 188, 90, 11, kIdSpCustom, BTN_CLS,
-               I18n::Get(StringId::SystemPromptModeCustom));
-    tb.AddItem(RDO, 264, 188, 160, 11, kIdSpEmpty, BTN_CLS,
-               I18n::Get(StringId::SystemPromptModeEmpty));
-    tb.AddItem(RDO, 86, 203, 150, 11, kIdSpBuiltin, BTN_CLS,
-               I18n::Get(StringId::SystemPromptModeBuiltin));
-    tb.AddItem(LBL, 8, 220, 416, 32, kIdSpInheritHint, STATIC_CLS,
-               I18n::Get(StringId::SystemPromptInheritHint));
-    tb.AddItem(LBL, 8, 256, 416, 10, kIdSpPresetLabel, STATIC_CLS,
+    tb.AddItem(COMBO_LIST, 84, 41, 340, 120, kIdSpModeCombo, COMBO_CLS, L"");
+    tb.AddItem(LBL, 8, 57, 416, 12, kIdSpModeHint, STATIC_CLS, L"");
+    tb.AddItem(LBL, 8, 75, 72, 10, kIdSpPresetLabel, STATIC_CLS,
                I18n::Get(StringId::SystemPromptPresetLabel));
-    tb.AddItem(LBL, 8, 270, 130, 10, kIdSpPresetName1, STATIC_CLS, L"");
-    tb.AddItem(BTN, 142, 268, 72, 14, kIdSpPresetLoad1, BTN_CLS,
-               token_n(StringId::SystemPromptPresetLoad, 1));
-    tb.AddItem(BTN, 218, 268, 72, 14, kIdSpPresetSave1, BTN_CLS,
-               token_n(StringId::SystemPromptPresetSave, 1));
-    tb.AddItem(BTN, 294, 268, 72, 14, kIdSpPresetClear1, BTN_CLS,
-               token_n(StringId::SystemPromptPresetClear, 1));
-    tb.AddItem(LBL, 8, 286, 130, 10, kIdSpPresetName2, STATIC_CLS, L"");
-    tb.AddItem(BTN, 142, 284, 72, 14, kIdSpPresetLoad2, BTN_CLS,
-               token_n(StringId::SystemPromptPresetLoad, 2));
-    tb.AddItem(BTN, 218, 284, 72, 14, kIdSpPresetSave2, BTN_CLS,
-               token_n(StringId::SystemPromptPresetSave, 2));
-    tb.AddItem(BTN, 294, 284, 72, 14, kIdSpPresetClear2, BTN_CLS,
-               token_n(StringId::SystemPromptPresetClear, 2));
-    tb.AddItem(LBL, 8, 302, 130, 10, kIdSpPresetName3, STATIC_CLS, L"");
-    tb.AddItem(BTN, 142, 300, 72, 14, kIdSpPresetLoad3, BTN_CLS,
-               token_n(StringId::SystemPromptPresetLoad, 3));
-    tb.AddItem(BTN, 218, 300, 72, 14, kIdSpPresetSave3, BTN_CLS,
-               token_n(StringId::SystemPromptPresetSave, 3));
-    tb.AddItem(BTN, 294, 300, 72, 14, kIdSpPresetClear3, BTN_CLS,
-               token_n(StringId::SystemPromptPresetClear, 3));
-    tb.AddItem(LBL, 8, 318, 416, 10, kIdSpPresetProvenance, STATIC_CLS, L"");
-    tb.AddItem(ROE, 8, 330, 416, 48, kIdSpPresetInspect, EDIT_CLS, L"");
-    tb.AddItem(LBL, 8, 382, 100, 10, kIdSpTextLabel, STATIC_CLS,
+    tb.AddItem(COMBO_LIST, 84, 73, 146, 120, kIdSpPresetCombo, COMBO_CLS, L"");
+    tb.AddItem(BTN, 234, 72, 60, 14, kIdSpPresetLoad, BTN_CLS,
+               I18n::Get(StringId::SystemPromptPresetLoadBtn));
+    tb.AddItem(BTN, 298, 72, 60, 14, kIdSpPresetSave, BTN_CLS,
+               I18n::Get(StringId::SystemPromptPresetSaveBtn));
+    tb.AddItem(BTN, 362, 72, 62, 14, kIdSpPresetClear, BTN_CLS,
+               I18n::Get(StringId::SystemPromptPresetClearBtn));
+    tb.AddItem(LBL, 8, 89, 416, 18, kIdSpPresetActionHint, STATIC_CLS,
+               I18n::Get(StringId::SystemPromptPresetHint));
+    tb.AddItem(LBL, 8, 109, 416, 10, kIdSpPresetProvenance, STATIC_CLS, L"");
+    tb.AddItem(LBL, 8, 124, 260, 10, kIdSpTextLabel, STATIC_CLS,
                I18n::Get(StringId::SystemPromptTextLabel));
-    tb.AddItem(LBL, 330, 382, 94, 10, kIdSpCounter, STATIC_CLS, L"");
-    tb.AddItem(LBL, 8, 396, 416, 14, kIdSpHint, STATIC_CLS,
+    tb.AddItem(LBL_R, 272, 124, 152, 10, kIdSpCounter, STATIC_CLS, L"");
+    tb.AddItem(LBL, 8, 136, 416, 18, kIdSpHint, STATIC_CLS,
                I18n::Get(StringId::SystemPromptPlaceholderHint));
-    tb.AddItem(LBL, 8, 412, 416, 32, kIdSpWarning, STATIC_CLS,
+    tb.AddItem(EDT, 8, 156, 416, 132, kIdSpEdit, EDIT_CLS, L"");
+    tb.AddItem(LBL, 8, 292, 416, 34, kIdSpWarning, STATIC_CLS,
                I18n::Get(StringId::SystemPromptPlaintextWarning));
-    tb.AddItem(EDT, 8, 446, 416, 44, kIdSpEdit, EDIT_CLS, L"");
-    tb.AddItem(LBL, 8, 494, 416, 24, kIdSpStatus, STATIC_CLS, L"");
-    tb.AddItem(BTN | BS_DEFPUSHBUTTON, 8, 522, 90, 14, kIdSpOk, BTN_CLS,
+
+    // ---- Tab 1: Applied status & defaults (y=26..328, 7 items) ----
+    tb.AddItem(LBL_TAB1, 8, 26, 416, 10, kIdSpEffectiveLabel, STATIC_CLS,
+               I18n::Get(StringId::SystemPromptEffectivePanelLabel));
+    tb.AddItem(ROE_TAB1, 8, 38, 416, 78, kIdSpEffectivePanel, EDIT_CLS, L"");
+    tb.AddItem(LBL_TAB1, 8, 120, 416, 10, kIdSpBuiltinLabel, STATIC_CLS,
+               I18n::Get(StringId::SystemPromptPanelSchematicLabel));
+    tb.AddItem(ROE_TAB1, 8, 132, 416, 92, kIdSpBuiltinPanel, EDIT_CLS, L"");
+    tb.AddItem(LBL_TAB1, 8, 228, 416, 10, kIdSpPresetInspectLabel, STATIC_CLS,
+               I18n::Get(StringId::SystemPromptPresetLabel));
+    tb.AddItem(ROE_TAB1, 8, 240, 416, 50, kIdSpPresetInspect, EDIT_CLS, L"");
+    tb.AddItem(LBL_TAB1, 8, 294, 416, 32, kIdSpInheritHint, STATIC_CLS,
+               I18n::Get(StringId::SystemPromptInheritHint));
+
+    // ---- Footer: always visible on both tabs (y=332..369, 3 items) ----
+    tb.AddItem(LBL, 8, 332, 416, 20, kIdSpStatus, STATIC_CLS, L"");
+    tb.AddItem(BTN | BS_DEFPUSHBUTTON, 8, 355, 90, 14, kIdSpOk, BTN_CLS,
                I18n::Get(StringId::DialogOk));
-    tb.AddItem(BTN, 104, 522, 90, 14, kIdSpCancel, BTN_CLS,
+    tb.AddItem(BTN, 104, 355, 90, 14, kIdSpCancel, BTN_CLS,
                I18n::Get(StringId::DialogCancel));
 }
 

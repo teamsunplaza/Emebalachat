@@ -66,6 +66,7 @@ namespace {
 View BuildScopedView(const ViewInput& input) {
     View out;
     out.scope = input.scope;
+    out.user_gguf_model_dependent = (input.scope == Scope::UserGguf);
     const SystemPromptScopeState profile = input.active_profile != nullptr
         ? input.active_profile->prompt : SystemPromptScopeState{};
     SystemPromptScopeState resolved;
@@ -85,6 +86,7 @@ View BuildScopedView(const ViewInput& input) {
         out.builtin_system_text = BuildOpenAiSystemPrompt(input.source_lang,
                                                            input.target_lang);
         out.builtin_includes_system = true;
+        out.builtin_schematic_openai = kBuiltinSchematicOpenAi;
     } else {
         if (input.scope == Scope::Common) {
             resolved = input.common;
@@ -99,10 +101,13 @@ View BuildScopedView(const ViewInput& input) {
                    SameState(resolved, input.common)) {
             out.winner = Winner::Common;
         }
-        out.builtin_user_instruction = BuildPrompt(input.preview_source_text,
-                                                    input.target_lang,
-                                                    input.source_lang,
-                                                    input.prompt_template);
+        if (input.scope == Scope::Local) {
+            out.builtin_user_instruction = BuildPrompt(input.preview_source_text,
+                                                        input.target_lang,
+                                                        input.source_lang,
+                                                        input.prompt_template);
+            out.official_hymt3_reference = kOfficialHymt3UserReference;
+        }
     }
 
     if (resolved.mode == SystemPromptMode::Invalid ||
@@ -135,6 +140,10 @@ View BuildScopedView(const ViewInput& input) {
         out.effective_text = ResolveOpenAiRequestSystemPrompt(
             cfg, input.source_lang, input.target_lang, &include_system);
         out.effective_includes_system = include_system;
+        if (include_system) {
+            out.effective_system_role_text = out.effective_text;
+        }
+        out.effective_user_role_text = input.preview_source_text;
     } else {
         SystemPromptScopeState request_state;
         bool custom_nonempty = false;
@@ -145,8 +154,12 @@ View BuildScopedView(const ViewInput& input) {
                                         request_state, custom_nonempty);
         out.effective_includes_system = custom_nonempty;
         if (custom_nonempty) {
-            out.effective_text = RenderSystemPromptPlaceholders(
-                request_state.text, input.source_lang, input.target_lang);
+            out.effective_text = request_state.text;
+            out.effective_system_role_text = out.effective_text;
+            out.host_caveat = true;
+        }
+        if (input.scope == Scope::Local) {
+            out.effective_user_role_text = out.builtin_user_instruction;
         }
     }
 
@@ -170,6 +183,12 @@ RouteView ToRouteView(const View& view) {
     out.effective_text = view.effective_text;
     out.builtin_system_text = view.builtin_system_text;
     out.builtin_user_instruction = view.builtin_user_instruction;
+    out.user_gguf_model_dependent = view.user_gguf_model_dependent;
+    out.host_caveat = view.host_caveat;
+    out.effective_system_role_text = view.effective_system_role_text;
+    out.effective_user_role_text = view.effective_user_role_text;
+    out.builtin_schematic_openai = view.builtin_schematic_openai;
+    out.official_hymt3_reference = view.official_hymt3_reference;
     return out;
 }
 

@@ -7,10 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.10.12] - 2026-12-05
 
-Replaced in place on 2026-12-06 without a version bump: first-open prompt
-truth panels, one shared three-slot preset bank, live served-model identity,
-and heart support links. Existing models, official Hy-MT3 defaults, sampling
-values, and default request bytes remain unchanged.
+Same-version 0.10.12 replacements are documented below. The current public
+documentation describes the remediated implementation: exactly two prompt
+editor tabs, a typed four-state built-in model identity, a preset selector
+with three shared actions, and saved-versus-draft prompt state. Existing
+models, official Hy-MT3 defaults, sampling values, and default request bytes
+remain unchanged.
 
 ### Added
 
@@ -31,12 +33,18 @@ values, and default request bytes remain unchanged.
   keep the existing model unless `/MT3REPLACE=1` is passed. The legacy file
   is never silently deleted, and the app offers the same migration later.
 - **Optional system prompts**: Settings > Advanced and the named OpenAI
-  profile editor show the read-only **Built-in default** and **Currently
-  effective (saved)** panels together on first open. OpenAI shows its built-in
-  system instruction. Local and User GGUF explicitly have no additional
-  system prompt and show the separate user-message translation instruction.
-  The saved panel names the winning scope/profile and mode. An edited draft
-  stays separate and carries an unsaved marker until Apply.
+  profile editor each use exactly two tabs, opening on **Edit**. Tab 0 has
+  text, one preset selector, and shared **Load**, **Save**, and **Clear**
+  buttons, plus a mode selector in both editors and a scope selector in the hub. Tab 1, **Active status & defaults**, has three
+  scrollable read-only panels for the saved effective preview, built-in
+  defaults/official reference/rules, and full preset inspection. The saved
+  preview names the winning scope/profile and mode; an edited draft stays
+  separate with an unsaved marker until Apply, and switching tabs does not
+  save it. OpenAI shows its built-in system instruction separately from the
+  user message and labels its schematic as non-wire text. Local and User GGUF
+  explicitly have no additional system prompt. The hub's Local/Common panel
+  shows the official Hy-MT3 user-message instruction verbatim as a separate
+  reference, not a default system prompt; User GGUF follows its own template.
 - **Exact scope chains and modes**: Inherit, Custom, Empty (send none), and
   Built-in are supported. Resolution is active profile > OpenAI global >
   common > built-in, or local/user-GGUF scope > common > no system message.
@@ -48,19 +56,26 @@ values, and default request bytes remain unchanged.
   Longer saved text is shown in full but cannot be applied; no silent
   truncation occurs. Absent keys preserve existing request bytes.
 - **Shared presets 1/2/3**: one three-slot bank is shared by every scope and
-  named profile, with empty defaults and no request-layer precedence. Load
-  copies a slot into a Custom draft requiring Apply. Save-current persists
-  the bank slot immediately, asks before overwrite, and never changes the
-  active scope or saved winner. Clear persists immediately. Failed writes
-  restore the previous slot. The inspector shows each name and full text;
-  provenance reports Loaded from, Modified from, or No preset used. Names
-  cap at 96 UTF-8 bytes, text at 16,384. Malformed, extra, non-string, or
-  over-cap entries block saves while preserving source bytes.
-- **Truthful model identity**: the prompt editor's live model line shows
-  `Hy-MT3-1.8B-Q8_0`, `Hy-MT2-1.8B-Q8_0`, the actual User GGUF stem, or a
-  localized unavailable label. With no installed built-in model, the tray
-  tooltip says `Local (Model Missing)` rather than naming Hy-MT3. The
-  generation-neutral menu route label is unchanged.
+  named profile, with empty defaults and no request-layer precedence. A
+  single selector replaces the former nine numbered buttons, with shared
+  Load, Save-current, and Clear actions for the selected slot. Load copies
+  that slot into a Custom draft requiring Apply. Save-current persists the
+  bank slot immediately, asks before overwrite, and never changes the
+  active scope or saved winner. Clear persists immediately, including repair
+  of a damaged slot. Failed writes restore the previous slot. The inspector
+  shows each name and full text with the selected slot highlighted; provenance
+  reports Loaded from, Modified from, or No preset used. Names cap at 96 UTF-8
+  bytes, text at 16,384. Malformed, extra, non-string, or over-cap entries
+  block saves while preserving source bytes.
+- **Typed model identity**: tray, settings engine selector, and prompt model
+  line share four explicit built-in states: official stem known, family only,
+  absent, and status unknown. Official models display `Hy-MT3 1.8B` or
+  `Hy-MT2 1.8B`; the prompt line adds the official stem, for example
+  `Hy-MT3 1.8B (Hy-MT3-1.8B-Q8_0)`. Family-only, absent, and unknown states
+  keep separate localized labels and never infer a model from a filename
+  prefix. User GGUF uses its own identity, never a built-in fallback.
+  Successful model download or migration refreshes the engine, tray, and open
+  hub; hub re-show and tray-menu opening re-read the current identity.
 - **Heart support links**: Settings and About each provide a heart button
   labeled "Support on Gumroad" ("Gumroad에서 응원" in Korean), opening
   `https://teamsunplaza.gumroad.com/l/emebala` in the browser. Product UI uses
@@ -99,9 +114,10 @@ values, and default request bytes remain unchanged.
   presets and the 8192 context length are unchanged. `hymt2-official`
   remains a valid compatibility prompt alias, advanced variants are not
   activated, and the served-model display reflects the resolved model.
-- Same-version completion full-suite gate: **19,935 checks, 0 failures**
-  (session 261205_0002, measured 2026-12-06). The count is
-  environment-conditional by a few; failures must always be 0.
+- Current remediated implementation full-suite gate: **20,206 checks,
+  0 failures** (session 261207_0001, measured 2026-12-07). The count is
+  environment-conditional by a few, for example console-attachment checks;
+  failures must always be 0.
 - No official or adapted Hy-MT3 prompt candidate was activated. No offline
   prompt A/B evaluation was run, so no translation-quality improvement is
   claimed. Official defaults and the sampling presets are unchanged.
@@ -115,6 +131,13 @@ values, and default request bytes remain unchanged.
   Load/Apply/Save/Clear preset bank, profile-editor parity, live model
   identity, and the unsupported-host caveat. Settings and About gained
   heart support links. The version remains 0.10.12.
+- **2026-12-07, documentation prepared before commit/release**: current
+  public documentation now describes the remediated two-tab editors,
+  four-state model identity, preset selector with three shared actions,
+  and saved-versus-draft state, and records the 20,206-check measurement.
+  This note records a same-version documentation replacement only; it does
+  not claim that a new installer or deployment has already shipped. The
+  version remains 0.10.12 and the existing `v0.10.12` tag is not moved here.
 
 ### Known limitations
 

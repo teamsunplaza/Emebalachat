@@ -33,10 +33,10 @@ void TestSamplingI18n() {
 
     // ---- (a) enum count + tail adjacency + P5 sentinel --------------------
     volatile int enum_count = static_cast<int>(StringId::EnumCount);
-    TEST_CHECK(enum_count == 333,
-               "sampling-i18n: StringId::EnumCount is 333 (275 + the 3 "
+    TEST_CHECK(enum_count == 353,
+               "sampling-i18n: StringId::EnumCount is 353 (275 + the 3 "
                "261129_0200 Proposal B unit-4 S5/S7 ids + the 2 261203_0001 MT3 "
-               "upgrade-consent ids + the 1 261204 SP1-09 host-unsupported id + the 1 261205_0002 heart-links id + the 27 261205_0002 prompt-editor-v2 ids and the 1 261205_0002 S6 model-identity id)");
+               "upgrade-consent ids + the 1 261204 SP1-09 host-unsupported id + the 1 261205_0002 heart-links id + the 27 261205_0002 prompt-editor-v2 ids + the 1 261205_0002 S6 model-identity id + the 20 261206_0001 Wave 1C ids)");
     volatile int ml_body = static_cast<int>(StringId::ModelLoadFailedBody);
     volatile int first_new = static_cast<int>(StringId::SettingsSamplingSection);
     volatile int last_new = static_cast<int>(StringId::SettingsSamplingSyncFailed);
@@ -62,8 +62,11 @@ void TestSamplingI18n() {
     // close the tail after the support id.
     volatile int v2_first = static_cast<int>(StringId::SystemPromptBuiltinPanelLabel);
     volatile int v2_last = static_cast<int>(StringId::SystemPromptPresetDefaultName);
-    // 261205_0002 S6: the model-identity unavailable label closes the tail.
+    // 261205_0002 S6: the model-identity unavailable label.
     volatile int s6_unavailable = static_cast<int>(StringId::LocalModelUnavailable);
+    // 261206_0001 Wave 1C: the 20 model-identity & prompt-editor-v3 ids close the tail.
+    volatile int w1c_first = static_cast<int>(StringId::LocalModelStatusUnknown);
+    volatile int w1c_last = static_cast<int>(StringId::SystemPromptCloseBtn);
     volatile int no_match = static_cast<int>(StringId::LanguageSearchNoMatch);
     TEST_CHECK(ml_body + 1 == first_new && last_new + 1 == hdr_new &&
                    hdr_new + 1 == fix_first && fix_last + 1 == save_new &&
@@ -74,17 +77,19 @@ void TestSamplingI18n() {
                    host_unsupported + 1 == support_link &&
                    support_link + 1 == v2_first &&
                    v2_last + 1 == s6_unavailable &&
-                   s6_unavailable + 1 == enum_count &&
-                   enum_count - 121 == no_match,
+                   s6_unavailable + 1 == w1c_first &&
+                   w1c_last - w1c_first == 19 &&
+                   w1c_last + 1 == enum_count &&
+                   enum_count - 141 == no_match,
                "sampling-i18n: the 18 ids close the enum tail after "
                "ModelLoadFailedBody (the fix-r1 hotkey section-header id follows "
                "them, then the 4 fix-r1-remaining ids, then the 261128_0001 "
                "final-completion save-failure id, then the 3 261129_0200 S5/S7 ids, "
                "then the 2 261203_0001 MT3 upgrade-consent ids, then the 261204 "
                "SP1-09 host-unsupported id, then the 1 261205_0002 support id, then the 27 261205_0002 prompt-editor-v2 "
-               "ids and the 1 261205_0002 S6 model-identity id close the tail) "
+               "ids, the 1 261205_0002 S6 model-identity id, and the 20 261206_0001 Wave 1C ids close the tail) "
                "and the P5 sentinel reads "
-               "EnumCount - 121 == LanguageSearchNoMatch");
+               "EnumCount - 141 == LanguageSearchNoMatch");
 
     // ---- the inventory: enum id / struct field / en / ko -------------------
     static const StringId kIds[] = {
@@ -385,6 +390,30 @@ void TestSamplingI18n() {
             "    // block; the AUTO chip stays this table's LAST initializer per the\n"
             "    // P9b-3 U5 tail pin).\n"
             "    L\"Local model unavailable\",\n"
+            "    // 261206_0001 (Wave 1C, local model version & system-prompt UI v3): slots\n"
+            "    // 333..352, before the AUTO chip closer (positional, same MSVC C7556 rule\n"
+            "    // as every other tail block; the AUTO chip stays this table's LAST\n"
+            "    // initializer per the P9b-3 U5 tail pin).\n"
+            "    L\"Local model status unknown\",\n"
+            "    L\"Built-in translate model (version unknown)\",\n"
+            "    L\"Edit\",\n"
+            "    L\"Active status & defaults\",\n"
+            "    L\"Preset:\",\n"
+            "    L\"Load\",\n"
+            "    L\"Save\",\n"
+            "    L\"Clear\",\n"
+            "    L\"(Unnamed)\",\n"
+            "    L\"Save/Clear writes immediately; Load stages a Custom draft until Apply.\",\n"
+            "    L\"Follows the parent scope or built-in default.\",\n"
+            "    L\"Sends your custom instruction on every request ({source}/{target} language names expand).\",\n"
+            "    L\"Sends no system prompt, overriding any parent scope.\",\n"
+            "    L\"Uses the built-in default for this engine.\",\n"
+            "    L\"Saved override is invalid. Choose a valid mode above to repair before saving.\",\n"
+            "    L\"Built-in schematic, official reference & rules\",\n"
+            "    L\"[Explanatory schematic - not a stored custom prompt or literal wire text]\",\n"
+            "    L\"Official Hy-MT3 reference (user-message instruction, not a default system prompt):\",\n"
+            "    L\"User GGUF follows each model's chat template or raw completion format (no universal Hy-MT default). Models without a system role or in raw completion mode may ignore a custom system prompt even on a current host.\",\n"
+            "    L\"Close\",\n"
             "    L\"Auto - local for supported languages, cloud for the rest\",\n"
             "};";
         TEST_CHECK(src.find(en_tail) != std::string::npos,

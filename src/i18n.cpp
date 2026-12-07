@@ -719,6 +719,45 @@ struct LocalizedStrings {
     // default (the SP-3a pattern). Shown only when the authoritative resolver
     // reports Absent - the stem cases show the exact served stem instead.
     const wchar_t* local_model_unavailable = L"Local model unavailable";
+    // 261206_0001 (Wave 1C, local model version & system-prompt UI v3):
+    // neutral local-model identity labels + 2-tab prompt editor / preset bank /
+    // mode hints / built-in schematic & official reference / User GGUF caveat /
+    // modal Close button. Trailing defaults (NOT part of EMEBALA_LSTR_FIELDS,
+    // so kLocalizedStringsFieldCount stays 156): they sit AHEAD OF
+    // language_search_auto_chip, which stays this table's LAST initializer per
+    // the P9b-3 U5 tail pin. Korean and the English POSITIONAL table override
+    // them; the other 87 locale tables take these English defaults.
+    const wchar_t* local_model_status_unknown = L"Local model status unknown";
+    const wchar_t* local_model_family_only =
+        L"Built-in translate model (version unknown)";
+    const wchar_t* system_prompt_tab_edit = L"Edit";
+    const wchar_t* system_prompt_tab_status = L"Active status & defaults";
+    const wchar_t* system_prompt_preset_slot_label = L"Preset:";
+    const wchar_t* system_prompt_preset_load_btn = L"Load";
+    const wchar_t* system_prompt_preset_save_btn = L"Save";
+    const wchar_t* system_prompt_preset_clear_btn = L"Clear";
+    const wchar_t* system_prompt_preset_unnamed = L"(Unnamed)";
+    const wchar_t* system_prompt_preset_hint =
+        L"Save/Clear writes immediately; Load stages a Custom draft until Apply.";
+    const wchar_t* system_prompt_mode_hint_inherit =
+        L"Follows the parent scope or built-in default.";
+    const wchar_t* system_prompt_mode_hint_custom =
+        L"Sends your custom instruction on every request ({source}/{target} language names expand).";
+    const wchar_t* system_prompt_mode_hint_empty =
+        L"Sends no system prompt, overriding any parent scope.";
+    const wchar_t* system_prompt_mode_hint_builtin =
+        L"Uses the built-in default for this engine.";
+    const wchar_t* system_prompt_mode_hint_invalid =
+        L"Saved override is invalid. Choose a valid mode above to repair before saving.";
+    const wchar_t* system_prompt_panel_schematic_label =
+        L"Built-in schematic, official reference & rules";
+    const wchar_t* system_prompt_schematic_tag =
+        L"[Explanatory schematic - not a stored custom prompt or literal wire text]";
+    const wchar_t* system_prompt_official_ref_header =
+        L"Official Hy-MT3 reference (user-message instruction, not a default system prompt):";
+    const wchar_t* system_prompt_user_gguf_no_template =
+        L"User GGUF follows each model's chat template or raw completion format (no universal Hy-MT default). Models without a system role or in raw completion mode may ignore a custom system prompt even on a current host.";
+    const wchar_t* system_prompt_close_btn = L"Close";
 
     // 261116_0003 P9b-3 U5 (language-menu redesign, CEO decision 1.b,
     // decisions.md:540): the picker AUTO-view chip's dedicated label. The Auto
@@ -1226,6 +1265,37 @@ const LocalizedStrings kStringsKorean = {
     .system_prompt_status_summary = L"시스템 프롬프트: {s}",
     .system_prompt_preset_default_name = L"프리셋 {n}",
     .local_model_unavailable = L"로컬 모델 없음",
+    // 261206_0001 (Wave 1C, local model version & system-prompt UI v3, KO authored).
+    .local_model_status_unknown = L"로컬 모델 확인 불가",
+    .local_model_family_only = L"내장 번역 모델 (버전 확인 불가)",
+    .system_prompt_tab_edit = L"편집",
+    .system_prompt_tab_status = L"적용 상태·기본값",
+    .system_prompt_preset_slot_label = L"프리셋:",
+    .system_prompt_preset_load_btn = L"불러오기",
+    .system_prompt_preset_save_btn = L"저장",
+    .system_prompt_preset_clear_btn = L"지우기",
+    .system_prompt_preset_unnamed = L"(이름 없음)",
+    .system_prompt_preset_hint =
+        L"저장·지우기는 즉시 반영되며, 불러오기는 적용을 눌러야 저장됩니다.",
+    .system_prompt_mode_hint_inherit =
+        L"상위 범위 설정 또는 내장 기본값을 따릅니다.",
+    .system_prompt_mode_hint_custom =
+        L"직접 입력한 지침을 요청마다 전송합니다({source}/{target} 언어명 치환).",
+    .system_prompt_mode_hint_empty =
+        L"상위 설정을 덮어쓰고 시스템 프롬프트를 보내지 않습니다.",
+    .system_prompt_mode_hint_builtin =
+        L"이 엔진의 내장 기본값을 사용합니다.",
+    .system_prompt_mode_hint_invalid =
+        L"저장된 설정이 손상되었습니다. 저장하려면 위에서 유효한 모드를 선택해 복구하세요.",
+    .system_prompt_panel_schematic_label =
+        L"내장 기본값 도식 · 공식 참고문 · 규칙",
+    .system_prompt_schematic_tag =
+        L"[설명용 도식 - 저장되는 사용자 지정 값이나 실제 전송 원문이 아님]",
+    .system_prompt_official_ref_header =
+        L"공식 Hy-MT3 참고문 (기본 system 프롬프트가 아닌 user 메시지 번역 지침):",
+    .system_prompt_user_gguf_no_template =
+        L"사용자 GGUF는 각 모델의 chat template 또는 raw completion 형식을 따릅니다(Hy-MT 기본 템플릿을 보편 적용하지 않음). 모델 템플릿에 system 역할이 없거나 raw completion 형식이면 최신 호스트에서도 사용자 지정 시스템 프롬프트가 무시될 수 있습니다.",
+    .system_prompt_close_btn = L"닫기",
 
     .language_search_auto_chip = L"자동 - 지원 언어는 로컬, 나머지는 클라우드",
 };
@@ -3502,6 +3572,30 @@ const LocalizedStrings kStringsEnglish = {
     // block; the AUTO chip stays this table's LAST initializer per the
     // P9b-3 U5 tail pin).
     L"Local model unavailable",
+    // 261206_0001 (Wave 1C, local model version & system-prompt UI v3): slots
+    // 333..352, before the AUTO chip closer (positional, same MSVC C7556 rule
+    // as every other tail block; the AUTO chip stays this table's LAST
+    // initializer per the P9b-3 U5 tail pin).
+    L"Local model status unknown",
+    L"Built-in translate model (version unknown)",
+    L"Edit",
+    L"Active status & defaults",
+    L"Preset:",
+    L"Load",
+    L"Save",
+    L"Clear",
+    L"(Unnamed)",
+    L"Save/Clear writes immediately; Load stages a Custom draft until Apply.",
+    L"Follows the parent scope or built-in default.",
+    L"Sends your custom instruction on every request ({source}/{target} language names expand).",
+    L"Sends no system prompt, overriding any parent scope.",
+    L"Uses the built-in default for this engine.",
+    L"Saved override is invalid. Choose a valid mode above to repair before saving.",
+    L"Built-in schematic, official reference & rules",
+    L"[Explanatory schematic - not a stored custom prompt or literal wire text]",
+    L"Official Hy-MT3 reference (user-message instruction, not a default system prompt):",
+    L"User GGUF follows each model's chat template or raw completion format (no universal Hy-MT default). Models without a system role or in raw completion mode may ignore a custom system prompt even on a current host.",
+    L"Close",
     L"Auto - local for supported languages, cloud for the rest",
 };
 // ---- REQ-037 (P4 Batch B-3, design §2.1.2): 30 new locale tables below.
@@ -3515,12 +3609,12 @@ const LocalizedStrings kStringsEnglish = {
 // brand. Universal factual tokens remain: "Reddit", "Google Translate",
 // "Hy-MT 1.8B", contact data (org proper noun, address, phone, "KST",
 // "Yongtai Kim").
-// M1-10 (261203_0001 fix round 1): menu_engine_local carries the FAMILY-generic
-// stem "Hy-MT 1.8B" in every table - never an MT2/MT3 version claim - so the
-// tray label stays truthful on a declined MT2 install (which serves the legacy
-// built-in). The runtime served identity lives in ResolveBuiltinDisplayStem
-// (engine.cpp) for the active-engine name; the menu row is a static family
-// label and must not pin a version.
+// M1-10 (261203_0001 fix round 1; 261206_0001 Wave 1C): menu_engine_local carries
+// the FAMILY-generic stem "Hy-MT 1.8B" in every static table - never an MT2/MT3
+// version claim - so fallback copy stays truthful on a declined MT2 install.
+// Live tray menu and Settings Hub engine combo rows perform runtime substitution
+// of the live model version/status from the authoritative local-model identity
+// resolver (keeping the static table string generic).
 
 // 8. French (fr)
 const LocalizedStrings kStringsFrench = {
@@ -31389,6 +31483,32 @@ std::wstring I18n::Get(StringId id) {
         case StringId::SystemPromptStatusSummary: return s.system_prompt_status_summary;
         case StringId::SystemPromptPresetDefaultName: return s.system_prompt_preset_default_name;
         case StringId::LocalModelUnavailable: return s.local_model_unavailable;
+        // 261206_0001 (Wave 1C, local model version & system-prompt UI v3):
+        // neutral local-model identity labels + 2-tab prompt editor / preset
+        // bank / mode hints / schematic & official reference / User GGUF caveat
+        // / modal Close button (enum ids at the enum tail right before
+        // EnumCount, members ahead of the AUTO chip; switch order is
+        // irrelevant).
+        case StringId::LocalModelStatusUnknown: return s.local_model_status_unknown;
+        case StringId::LocalModelFamilyOnly: return s.local_model_family_only;
+        case StringId::SystemPromptTabEdit: return s.system_prompt_tab_edit;
+        case StringId::SystemPromptTabStatus: return s.system_prompt_tab_status;
+        case StringId::SystemPromptPresetSlotLabel: return s.system_prompt_preset_slot_label;
+        case StringId::SystemPromptPresetLoadBtn: return s.system_prompt_preset_load_btn;
+        case StringId::SystemPromptPresetSaveBtn: return s.system_prompt_preset_save_btn;
+        case StringId::SystemPromptPresetClearBtn: return s.system_prompt_preset_clear_btn;
+        case StringId::SystemPromptPresetUnnamed: return s.system_prompt_preset_unnamed;
+        case StringId::SystemPromptPresetHint: return s.system_prompt_preset_hint;
+        case StringId::SystemPromptModeHintInherit: return s.system_prompt_mode_hint_inherit;
+        case StringId::SystemPromptModeHintCustom: return s.system_prompt_mode_hint_custom;
+        case StringId::SystemPromptModeHintEmpty: return s.system_prompt_mode_hint_empty;
+        case StringId::SystemPromptModeHintBuiltin: return s.system_prompt_mode_hint_builtin;
+        case StringId::SystemPromptModeHintInvalid: return s.system_prompt_mode_hint_invalid;
+        case StringId::SystemPromptPanelSchematicLabel: return s.system_prompt_panel_schematic_label;
+        case StringId::SystemPromptSchematicTag: return s.system_prompt_schematic_tag;
+        case StringId::SystemPromptOfficialRefHeader: return s.system_prompt_official_ref_header;
+        case StringId::SystemPromptUserGgufNoTemplate: return s.system_prompt_user_gguf_no_template;
+        case StringId::SystemPromptCloseBtn: return s.system_prompt_close_btn;
 
 
         case StringId::EnumCount:

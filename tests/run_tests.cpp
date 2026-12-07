@@ -17976,6 +17976,294 @@ void TestEngineHostAvailabilityAndMigration() {
 
 // 261203_0001 MT3 phase 5 (U5): built-in display identity follows the shared
 // host decision over a hermetic registry/model store. No real user store is read.
+void TestBuiltinRegistrySnapshotRemediation() {
+    std::cout << "\n[RUN] Testing 261207_0001 cached built-in registry remediation..." << std::endl;
+    const int failures_before = g_failed_count;
+    namespace ehc = emebalachat::engine_host;
+    namespace ehr = emebalachat::engine_host_registry;
+    using emebalachat::BuiltinModelIdentityStatus;
+    using emebalachat::BuiltinLanguageModel;
+    using emebalachat::EngineType;
+    using emebalachat::TranslationManager;
+    namespace eh = emebalachat::enginehost;
+
+    wchar_t tmp[MAX_PATH] = {};
+    GetTempPathW(MAX_PATH, tmp);
+    const auto root = std::filesystem::path(tmp) /
+        ("eme_261207_identity_" + std::to_string(GetCurrentProcessId()));
+    const auto models = root / L"Emebala" / L"Common" / L"models";
+    std::filesystem::create_directories(models);
+    const auto host = root / L"Emebala.Engine.exe";
+    { std::ofstream f(host, std::ios::binary); f << "MZ"; }
+    ehc::SetPathsForTesting(nullptr, nullptr, host.c_str());
+    ScopedLocalAppData env(root);
+
+    auto write_registry = [&](std::string_view id, std::string_view filename,
+                              std::error_code& ec) {
+        const std::string json = "{\"schema_version\":1,\"models\":[{\"id\":\"" +
+            std::string(id) + "\",\"family\":\"ggml-translate\",\"files\":[\"" +
+            std::string(filename) +
+            "\"],\"capabilities\":[\"translate\"],\"origin\":\"bundled\"}]}";
+        std::ofstream f(models / L"registry.json", std::ios::binary | std::ios::trunc);
+        f << json;
+        f.close();
+        const auto stamp = std::filesystem::last_write_time(models / L"registry.json", ec);
+        if (!ec) std::filesystem::last_write_time(models / L"registry.json", stamp + std::chrono::seconds(2), ec);
+    };
+    auto write_model = [&](std::string_view filename) {
+        std::ofstream f(models / std::filesystem::u8path(filename), std::ios::binary | std::ios::trunc);
+        f << "fixture";
+    };
+    auto expect_state = [&](TranslationManager& mgr, BuiltinModelIdentityStatus status,
+                            BuiltinLanguageModel capability, const char* message) {
+        TEST_CHECK(mgr.GetActiveBuiltinModelIdentity().status == status, message);
+        TEST_CHECK(BuiltinLanguageModelSnapshot() == capability, message);
+    };
+
+    write_model(eh::kBuiltinLegacyFilename);
+    std::error_code ec;
+    { std::ofstream f(models / L"registry.json", std::ios::binary | std::ios::trunc); f << "{broken"; }
+    {
+        TranslationManager mgr(EngineType::LocalLlama, "");
+        expect_state(mgr, BuiltinModelIdentityStatus::kUnknown, BuiltinLanguageModel::Mt2,
+                     "261207: corrupt registry keeps Unknown display and MT2 capability");
+        TEST_CHECK(GetLanguagesForEngine(LanguageEngine::HyMt2, false).size() == 38 &&
+                       mgr.GetActiveBuiltinModelIdentity().official_stem.empty() &&
+                       mgr.GetActiveModelDisplay().empty(),
+                   "261207: corrupt registry with MT2 on disk fails closed to 38 without a display stem");
+
+        write_registry("hy-mt2-1.8b-q8", eh::kBuiltinLegacyFilename, ec);
+        mgr.SetEngineType(EngineType::LocalLlama);
+        expect_state(mgr, BuiltinModelIdentityStatus::kOfficialStemKnown, BuiltinLanguageModel::Mt2,
+                     "261207: repaired legacy registry refreshes identity and capability together");
+        TEST_CHECK(mgr.GetActiveBuiltinModelIdentity().choice == eh::BuiltinModelChoice::Legacy,
+                   "261207: repaired registry publishes the Legacy choice");
+
+        const auto registry = models / L"registry.json";
+        write_model(eh::kBuiltinCanonicalFilename);
+        const auto old_stamp = std::filesystem::last_write_time(registry, ec);
+        TEST_CHECK(!ec, "261207: legacy registry mtime is readable");
+        write_registry("hy-mt3-1.8b-q8", eh::kBuiltinCanonicalFilename, ec);
+        TEST_CHECK(!ec, "261207: canonical registry write succeeds");
+        std::filesystem::last_write_time(registry, old_stamp + std::chrono::seconds(10), ec);
+        TEST_CHECK(!ec, "261207: canonical registry mtime override succeeds");
+        mgr.SetEngineType(EngineType::LocalLlama);
+        expect_state(mgr, BuiltinModelIdentityStatus::kOfficialStemKnown, BuiltinLanguageModel::Mt3,
+                     "261207: same-size mtime-only registry change invalidates the snapshot");
+        TEST_CHECK(mgr.GetActiveBuiltinModelIdentity().choice == eh::BuiltinModelChoice::Canonical,
+                   "261207: mtime-only change publishes Canonical");
+
+        const auto before_size_change = std::filesystem::last_write_time(registry, ec);
+        write_registry("hy-mt2-1.8b-q8", eh::kBuiltinLegacyFilename, ec);
+        { std::ofstream f(models / L"registry.json", std::ios::binary | std::ios::app); f << ' '; }
+        std::filesystem::last_write_time(registry, before_size_change, ec);
+        mgr.SetEngineType(EngineType::LocalLlama);
+        expect_state(mgr, BuiltinModelIdentityStatus::kOfficialStemKnown, BuiltinLanguageModel::Mt2,
+                     "261207: size-only registry change invalidates the snapshot");
+
+        write_model(eh::kBuiltinCanonicalFilename);
+        std::filesystem::remove(models / std::filesystem::u8path(eh::kBuiltinLegacyFilename), ec);
+        mgr.SetEngineType(EngineType::LocalLlama);
+        expect_state(mgr, BuiltinModelIdentityStatus::kOfficialStemKnown, BuiltinLanguageModel::Mt3,
+                     "261207: model deletion is live even with an unchanged registry");
+        std::filesystem::remove(models / std::filesystem::u8path(eh::kBuiltinCanonicalFilename), ec);
+        mgr.SetEngineType(EngineType::LocalLlama);
+        expect_state(mgr, BuiltinModelIdentityStatus::kAbsent, BuiltinLanguageModel::Mt3,
+                     "261207: genuine Absent preserves the 102-target default");
+        TEST_CHECK(GetLanguagesForEngine(LanguageEngine::HyMt2, false).size() == 102,
+                   "261207: genuine Absent keeps default language capabilities");
+        TEST_CHECK(mgr.GetActiveModelDisplay().empty(),
+                   "261207: genuine Absent never publishes an official display stem");
+    }
+
+    const struct FamilyOnlyCase {
+        const char* id;
+        std::string_view file;
+    } family_cases[] = {
+        {"builtin", eh::kBuiltinLegacyFilename},
+        {"hy-mt2-1.8b-q8", eh::kBuiltinCanonicalFilename},
+        {"hy-mt3-1.8b-q8", eh::kBuiltinLegacyFilename},
+        {"hy-mt3-1.8b-q8", "Hy-MT3-1.8B-Q4_K_M.gguf"},
+    };
+    for (const auto& c : family_cases) {
+        write_registry(c.id, c.file, ec);
+        write_model(c.file);
+        TranslationManager mgr(EngineType::LocalLlama, "");
+        const auto capability = eh::BuiltinNameEquals(c.file, eh::kBuiltinLegacyFilename)
+                                    ? BuiltinLanguageModel::Mt2
+                                    : BuiltinLanguageModel::Mt3;
+        expect_state(mgr, BuiltinModelIdentityStatus::kFamilyOnly, capability,
+                     "261207 R2-DS-F01: SelectBundledTranslateFile refusal precedes disk fallback");
+        TEST_CHECK(mgr.GetActiveBuiltinModelIdentity().official_stem.empty() &&
+                       mgr.GetActiveModelDisplay().empty(),
+                   "261207 R2-DS-F01: a refused identity never invents an official stem");
+    }
+    std::filesystem::remove(models / L"registry.json", ec);
+    for (const auto& c : family_cases) {
+        std::filesystem::remove(models / std::filesystem::u8path(c.file), ec);
+    }
+
+    const std::string valid_unicode_file = "\xED\x95\x9C\xEA\xB8\x80.gguf";
+    const struct MalformedUtf8Case {
+        const char* label;
+        std::string_view filename;
+    } malformed_utf8_cases[] = {
+        {"invalid lead", "\xFF.gguf"},
+        {"overlong slash", "\xC0\xAF.gguf"},
+        {"encoded surrogate", "\xED\xA0\x80.gguf"},
+        {"truncated sequence", "\xF0\x9F.gguf"},
+    };
+    for (const auto& c : malformed_utf8_cases) {
+        std::filesystem::remove(models / std::filesystem::path(ToUtf16(valid_unicode_file)), ec);
+        std::filesystem::remove(models / std::filesystem::u8path(eh::kBuiltinLegacyFilename), ec);
+        std::filesystem::remove(models / std::filesystem::u8path(eh::kBuiltinCanonicalFilename), ec);
+        const std::string json =
+            "{\"schema_version\":1,\"models\":[{\"id\":\"hy-mt3-1.8b-q8\","
+            "\"family\":\"ggml-translate\",\"files\":[\"" +
+            std::string(c.filename) +
+            "\"],\"capabilities\":[\"translate\"],\"origin\":\"bundled\"}]}";
+        {
+            std::ofstream f(models / L"registry.json", std::ios::binary | std::ios::trunc);
+            f.write(json.data(), static_cast<std::streamsize>(json.size()));
+        }
+        const auto loaded = ehr::LoadDefaultRegistry();
+        TEST_CHECK(loaded.status == ehr::LoadStatus::Ok &&
+                       loaded.registry.models.size() == 1 &&
+                       loaded.registry.models.front().files.size() == 1 &&
+                       loaded.registry.models.front().files.front() == c.filename,
+                   "261207 R3-DS-SEC-F1: malformed UTF-8 reaches the consumer unchanged");
+        bool threw = false;
+        try {
+            write_model(eh::kBuiltinLegacyFilename);
+            TranslationManager mgr(EngineType::LocalLlama, "");
+            expect_state(mgr, BuiltinModelIdentityStatus::kFamilyOnly, BuiltinLanguageModel::Mt2,
+                         "261207 R3-DS-SEC-F1: malformed filename is FamilyOnly without throwing");
+            TEST_CHECK(mgr.GetActiveBuiltinModelIdentity().official_stem.empty() &&
+                           mgr.GetActiveModelDisplay().empty() &&
+                           FormatPromptModelLine(mgr.GetActiveBuiltinModelIdentity()) ==
+                               I18n::Get(StringId::LocalModelFamilyOnly),
+                       "261207 R3-DS-SEC-F1: malformed filename never invents an official stem");
+            mgr.SetUserModelDisplayStem("My-User-GGUF");
+            const bool user_stem_preserved = mgr.GetActiveModelDisplay() == "My-User-GGUF";
+            mgr.SetUserModelDisplayStem({});
+            TEST_CHECK(mgr.GetActiveBuiltinModelIdentity().status ==
+                           BuiltinModelIdentityStatus::kFamilyOnly &&
+                       user_stem_preserved && mgr.GetActiveModelDisplay().empty(),
+                   "261207 R3-DS-SEC-F1: refresh stays non-throwing and preserves only the user stem");
+        } catch (...) {
+            threw = true;
+        }
+        TEST_CHECK(!threw, c.label);
+    }
+
+    std::filesystem::remove(models / std::filesystem::u8path(eh::kBuiltinLegacyFilename), ec);
+    std::filesystem::remove(models / std::filesystem::u8path(eh::kBuiltinCanonicalFilename), ec);
+    write_registry("hy-mt3-1.8b-q8", valid_unicode_file, ec);
+    write_model(valid_unicode_file);
+    {
+        TranslationManager mgr(EngineType::LocalLlama, "");
+        expect_state(mgr, BuiltinModelIdentityStatus::kFamilyOnly, BuiltinLanguageModel::Mt3,
+                     "261207 R3-DS-SEC-F1: valid UTF-8 non-official filename stays FamilyOnly");
+        TEST_CHECK(mgr.GetActiveBuiltinModelIdentity().official_stem.empty() &&
+                       mgr.GetActiveModelDisplay().empty(),
+                   "261207 R3-DS-SEC-F1: valid non-official filename never becomes an official stem");
+    }
+    std::filesystem::remove(models / std::filesystem::path(ToUtf16(valid_unicode_file)), ec);
+    std::filesystem::remove(models / std::filesystem::u8path(eh::kBuiltinLegacyFilename), ec);
+
+    {
+        ScopedLocalAppData io_error_env(root / L"io:error");
+        TranslationManager mgr(EngineType::LocalLlama, "");
+        expect_state(mgr, BuiltinModelIdentityStatus::kUnknown, BuiltinLanguageModel::Mt2,
+                     "261207 R3-QWEN-F03: invalid model-store path keeps Unknown display and narrows capability");
+        TEST_CHECK(mgr.GetActiveBuiltinModelIdentity().official_stem.empty() &&
+                       mgr.GetActiveModelDisplay().empty() &&
+                       FormatPromptModelLine(mgr.GetActiveBuiltinModelIdentity()) ==
+                           I18n::Get(StringId::LocalModelStatusUnknown),
+                   "261207 R3-QWEN-F03: I/O error never publishes an official display stem");
+        TEST_CHECK(GetLanguagesForEngine(LanguageEngine::HyMt2, false).size() == 38,
+                   "261207 R3-QWEN-F03: I/O error fails closed to 38 capabilities");
+    }
+
+    std::filesystem::remove(models / L"registry.json", ec);
+    write_model(eh::kBuiltinCanonicalFilename);
+    {
+        TranslationManager mgr(EngineType::LocalLlama, "");
+        expect_state(mgr, BuiltinModelIdentityStatus::kOfficialStemKnown, BuiltinLanguageModel::Mt3,
+                     "261207 R2-DS-F01: Missing registry still falls back to the official file");
+    }
+
+    const auto engine_path = ResolveRepoFile(L"src\\engine.cpp");
+    TEST_CHECK(!engine_path.empty(), "261207: engine.cpp resolves for cache/log source pins");
+    if (!engine_path.empty()) {
+        std::ifstream in(engine_path, std::ios::binary);
+        const std::string src((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        TEST_CHECK(src.find("active_builtin_identity_ = ResolveBuiltinModelIdentity();") == std::string::npos &&
+                   src.find("const auto builtin_resolution = ResolveBuiltinModelFromCachedRegistry();") != std::string::npos &&
+                   src.find("active_builtin_identity_ = builtin_resolution.identity;") != std::string::npos,
+                   "261207: display and capability publish from one cached resolution");
+        TEST_CHECK(src.find("official_stem=%s legacy_path_len=%zu") != std::string::npos &&
+                   src.find("legacy model_path=%s") == std::string::npos &&
+                   src.find("legacy_model_path.c_str()") == std::string::npos,
+                   "261207: Translate/043 logs official shape and path length, never the path");
+        TEST_CHECK(src.find("localized token is display text only") != std::string::npos,
+                   "261207: locale-token display-only clarification is present");
+        TEST_CHECK(src.find("Win32 reports ENOENT through error_code") != std::string::npos,
+                   "261207: ENOENT versus real I/O error semantics are documented");
+        TEST_CHECK(src.find("const bool cacheable = !stat_error &&") != std::string::npos &&
+                   src.find("snapshot.status == engine_host_registry::LoadStatus::Missing") != std::string::npos,
+                   "261207: registry read/parse errors are fail-closed but retried");
+        TEST_CHECK(src.find("SelectBundledTranslateFile(loaded.registry,") != std::string::npos &&
+                   src.find("selection.identity_refused") != std::string::npos &&
+                   src.find("BundledTranslateFile::Unknown") != std::string::npos,
+                   "261207 R2-DS-F01: family signal uses the engine's authoritative selection");
+        const std::size_t parse = src.find("engine_host_registry::LoadDefaultRegistry();");
+        const std::size_t lock = src.find("std::lock_guard<std::mutex> lk(bundled_registry_cache_mu);");
+        const std::size_t lock_scope = src.find("}", lock);
+        TEST_CHECK(parse != std::string::npos && lock != std::string::npos &&
+                       lock_scope != std::string::npos && lock_scope < parse,
+                   "261207 R2-QWEN-SEC-M1: the cache lookup lock closes before registry parsing");
+        TEST_CHECK(src.find("engine_host_json::IsBareFilename(filename)") != std::string::npos &&
+                       src.find("enginehost::IsWellFormedUtf8(filename)") != std::string::npos &&
+                       src.find("dir / std::filesystem::path(ToUtf16(bundled_file))") != std::string::npos &&
+                       src.find("probe.bundled_exists = safe_filename && std::filesystem::is_regular_file(") !=
+                           std::string::npos &&
+                   src.find("std::filesystem::u8path") == std::string::npos,
+                   "261207 R3-DS-SEC-F1: shared filename/UTF gates and lenient wide conversion guard the probe");
+        const std::size_t choice_guard = src.find("if (probe.io_error) return enginehost::BuiltinModelChoice::Absent;");
+        const std::size_t choice_safe = src.find("const bool safe_filename = IsSafeBuiltinRegistryFilename(snapshot.file);");
+        const std::size_t choice_return = src.find("return ResolveBuiltinModelChoiceFrom(", choice_safe);
+        TEST_CHECK(choice_guard != std::string::npos && choice_safe != std::string::npos &&
+                       choice_return != std::string::npos && choice_guard < choice_safe && choice_safe < choice_return,
+                   "261207 R3-QWEN-F03: capability choice consumes io_error before the shared filename gate");
+        TEST_CHECK(src.find("if (snapshot.status == engine_host_registry::LoadStatus::ReadError)") !=
+                           std::string::npos &&
+                       src.find("probe.io_error = true;") != std::string::npos,
+                   "261207 R3-QWEN-F03: registry ReadError also reaches the capability fail-closed choice");
+        TEST_CHECK(src.find("active_builtin_identity_.status == BuiltinModelIdentityStatus::kUnknown ||") !=
+                           std::string::npos &&
+                       src.find("builtin_resolution.identity.status == BuiltinModelIdentityStatus::kUnknown ||") !=
+                           std::string::npos,
+                   "261207 R3-QWEN-F03: refresh and request routing both fail closed on Unknown");
+        TEST_CHECK(src.find("ResolveBuiltinModelChoiceFromCachedRegistry") == std::string::npos &&
+                   src.find("BundledFileCached") == std::string::npos,
+                   "261207 R2-QWEN-SEC-L3a/R4-QWEN-F01: no dead registry wrappers");
+        TEST_CHECK(src.find("served model '%s' != expected '%s'") == std::string::npos &&
+                   src.find("served_len=%zu expected_len=%zu engine_type=%s") != std::string::npos,
+                   "261207 R2-GLM-SEC-L3: /057 keeps shape-only diagnostics without model ids");
+    }
+
+    ehc::SetPathsForTesting(nullptr, nullptr, nullptr);
+    std::filesystem::remove_all(root, ec);
+    PublishBuiltinLanguageModel(BuiltinLanguageModel::Mt3);
+    if (g_failed_count == failures_before) {
+        std::cout << "[PASS] 261207_0001 cached built-in registry remediation tests completed." << std::endl;
+    } else {
+        std::cout << "[FAIL] 261207_0001 cached built-in registry remediation tests: "
+                  << (g_failed_count - failures_before) << " check(s) failed." << std::endl;
+    }
+}
+
 void TestBuiltinModelDisplayIdentity() {
     std::cout << "[RUN] Testing MT3/MT2 built-in display identity..." << std::endl;
     const int failures_before = g_failed_count;
@@ -17984,6 +18272,7 @@ void TestBuiltinModelDisplayIdentity() {
     using emebalachat::EngineHostConfig;
     using emebalachat::EngineType;
     using emebalachat::TranslationManager;
+    namespace eh = emebalachat::enginehost;
 
     wchar_t tmp[MAX_PATH] = {};
     GetTempPathW(MAX_PATH, tmp);
@@ -18004,8 +18293,11 @@ void TestBuiltinModelDisplayIdentity() {
         }
         if (bundled) {
             const std::string name(filename);
-            const std::string json = "{\"schema_version\":1,\"models\":[{\"id\":\"builtin\","
-                "\"family\":\"ggml-translate\",\"files\":[\"" + name +
+            const bool canonical = eh::BuiltinNameEquals(
+                filename, eh::kBuiltinCanonicalFilename);
+            const std::string json = "{\"schema_version\":1,\"models\":[{\"id\":\"" +
+                std::string(canonical ? "hy-mt3-1.8b-q8" : "hy-mt2-1.8b-q8") +
+                "\",\"family\":\"ggml-translate\",\"files\":[\"" + name +
                 "\"],\"capabilities\":[\"translate\"],\"origin\":\"bundled\"}]}";
             std::ofstream r(models / L"registry.json", std::ios::binary);
             r << json;
@@ -18292,10 +18584,22 @@ void TestBuiltinModelDisplayIdentity() {
             TEST_CHECK(eng_src.find("case enginehost::BuiltinModelChoice::Absent:") !=
                            std::string::npos,
                        "S6: the presentation helper handles Absent explicitly");
+            const std::size_t display_gate = eng_src.find(
+                "active_builtin_identity_.status == BuiltinModelIdentityStatus::kOfficialStemKnown &&");
+            const std::size_t display_publish = eng_src.find(
+                "model_display_stem_ = builtin_present", display_gate);
+            const std::size_t display_helper = eng_src.find(
+                "ServedModelDisplayStem(builtin_choice, user_model_stem_)", display_publish);
+            const std::size_t display_user_fallback = eng_src.find(
+                "std::string(user_model_stem_)", display_publish);
             TEST_CHECK(eng_src.find("BuiltinModelChoice::Absent") != std::string::npos &&
-                           eng_src.find("model_display_stem_ = ServedModelDisplayStem(") !=
-                               std::string::npos,
-                       "S6: RefreshActiveEngine publishes the identity from the helper");
+                       display_gate != std::string::npos &&
+                       display_publish != std::string::npos &&
+                       display_helper != std::string::npos &&
+                       display_user_fallback != std::string::npos &&
+                       display_gate < display_publish && display_publish < display_helper &&
+                       display_publish < display_user_fallback,
+                       "S6: RefreshActiveEngine publishes helper stems only for official identity");
             TEST_CHECK(count_of("find(\"Hy-MT") == 0 && count_of("find(\"hy-mt") == 0 &&
                            count_of("find(L\"Hy-MT") == 0,
                        "S6: no filename-substring generation detector was added");
@@ -18308,24 +18612,26 @@ void TestBuiltinModelDisplayIdentity() {
                                        std::istreambuf_iterator<char>());
             const std::size_t hub_open = main_src.find("tray.SetOpenSettingsHubCallback");
             TEST_CHECK(hub_open != std::string::npos, "S6: the hub open path is locatable");
-            const std::size_t resolver = main_src.find(
-                "std::string ResolveLocalModelDisplayStem()");
-            const std::size_t feed = hub_open == std::string::npos
+            // 261207_0001 CR-KIMI-02: the hub local feed resolves ONLY the
+            // typed identity at the single publish point; display strings
+            // derive at the render sites through the typed formatter, so they
+            // can never diverge from the typed value. R3-DS-F01: the write-only
+            // raw-display mirror field and its writes are removed, so the old
+            // name pin that kept main.cpp from duplicating them is retired -
+            // the typed identity is the sole source (the regression pin lives
+            // with the hub source pins in TestUiRemediationSourcePins).
+            const std::size_t typed = hub_open == std::string::npos
                 ? std::string::npos
-                : main_src.find("ResolveLocalModelDisplayStem()", hub_open);
-            const std::size_t unavailable = hub_open == std::string::npos
-                ? std::string::npos
-                : main_src.find("StringId::LocalModelUnavailable", hub_open);
-            TEST_CHECK(resolver != std::string::npos &&
-                           main_src.find("enginehost::ChooseServedBuiltinModel(", resolver) !=
-                               std::string::npos &&
-                           feed != std::string::npos && unavailable != std::string::npos &&
-                           feed < unavailable,
-                       "S6 R1-05: the hub local feed uses the authoritative built-in resolver "
-                       "and maps empty to the unavailable label");
-            const std::size_t end = main_src.find("});", unavailable == std::string::npos
-                                                          ? hub_open
-                                                          : unavailable);
+                : main_src.find(
+                      "hub_runtime.local_model_identity = "
+                      "emebalachat::ResolveBuiltinModelIdentity();",
+                      hub_open);
+            TEST_CHECK(typed != std::string::npos,
+                       "S6 R1-05: the hub local feed resolves the typed identity at the publish point");
+            TEST_CHECK(main_src.find("ResolveLocalModelDisplayStem") == std::string::npos,
+                       "S6 R1-05: the duplicate local display resolver is gone (one "
+                       "authoritative identity path feeds the hub)");
+            const std::size_t end = main_src.find("});", hub_open);
             const std::string block = (hub_open != std::string::npos && end != std::string::npos &&
                                        end > hub_open)
                 ? main_src.substr(hub_open, end - hub_open)
@@ -18342,6 +18648,211 @@ void TestBuiltinModelDisplayIdentity() {
         std::cout << "[PASS] MT3/MT2 built-in display identity tests completed." << std::endl;
     } else {
         std::cout << "[FAIL] MT3/MT2 built-in display identity tests: "
+                  << (g_failed_count - failures_before) << " check(s) failed." << std::endl;
+    }
+}
+
+// 261207_0001 UI remediation: source-scan pins for the accepted fix-list
+// items whose seams are only reachable through the live hub/tray surfaces
+// (CR-GLM-01 refresh wiring, SR-QWEN-F2 raw-stem contract, SR-KIMI-L1's
+// verified U7 save-on-refusal shape, CR-GLM-04 sample-stand-in labeling,
+// CR-MIMO-04 no hardcoded inheritance chain, SR-DS-L2 conditional Google
+// disclosure). Established ResolveRepoFile/ReadRepoSrc idiom.
+void TestUiRemediationSourcePins() {
+    std::cout << "[RUN] Testing 261207 UI remediation source pins..." << std::endl;
+    const int failures_before = g_failed_count;
+    auto count_of = [](const std::string& hay, const std::string& needle) {
+        std::size_t n = 0;
+        for (std::size_t p = hay.find(needle); p != std::string::npos;
+             p = hay.find(needle, p + needle.size())) ++n;
+        return n;
+    };
+    auto segment = [](const std::string& src, const std::string& from,
+                      const std::string& to) {
+        const std::size_t a = src.find(from);
+        if (a == std::string::npos) return std::string();
+        const std::size_t b = src.find(to, a + from.size());
+        if (b == std::string::npos || b <= a) return std::string();
+        return src.substr(a, b - a);
+    };
+    std::string main_cpp;
+    std::string hub_cpp;
+    std::string sp_cpp;
+    const bool have_main = ReadRepoSrc(L"src\\main.cpp", main_cpp);
+    const bool have_hub = ReadRepoSrc(L"src\\ui\\settings_hub_window.cpp", hub_cpp);
+    const bool have_sp = ReadRepoSrc(L"src\\ui\\openai_settings_window.cpp", sp_cpp);
+    TEST_CHECK(have_main && have_hub && have_sp,
+               "261207 UI: main.cpp / settings_hub_window.cpp / "
+               "openai_settings_window.cpp resolve for the source pins");
+    if (have_main) {
+        // CR-GLM-01 refresh point 1 (ShowLocalEngineUnavailableModal) and
+        // refresh point 2 (hub open_model_download) publish through the one
+        // shared g_refresh_builtin_model_state publisher after a successful
+        // download/repair.
+        const std::size_t modal_offer = main_cpp.find("OfferModelDownload(nullptr)");
+        TEST_CHECK(modal_offer != std::string::npos &&
+                       main_cpp.find("g_refresh_builtin_model_state();", modal_offer) !=
+                           std::string::npos &&
+                       main_cpp.find("RefreshLiveSettingsHubModelIdentity(", modal_offer) !=
+                           std::string::npos,
+                   "261207 CR-GLM-01: refresh point 1 (ShowLocalEngineUnavailableModal) "
+                   "publishes the model identity after a successful download/repair");
+        const std::size_t hub_offer =
+            main_cpp.find("OfferModelDownload(emebalachat::g_hControllerWnd)");
+        const std::size_t hub_publish =
+            hub_offer == std::string::npos ? std::string::npos
+                                           : main_cpp.find("g_refresh_builtin_model_state();", hub_offer);
+        const std::size_t hub_publish_before_guard =
+            hub_offer == std::string::npos ? std::string::npos
+                                           : main_cpp.rfind("if (emebalachat::g_refresh_builtin_model_state)",
+                                                            hub_publish);
+        TEST_CHECK(hub_offer != std::string::npos && hub_publish != std::string::npos &&
+                       hub_publish_before_guard != std::string::npos &&
+                       hub_publish_before_guard < hub_publish &&
+                       main_cpp.find("if (emebalachat::g_refresh_builtin_model_state)", hub_publish) ==
+                           std::string::npos,
+                   "261207 R3-QWEN-F02: hub download publisher call has the same null guard as the modal path");
+        TEST_CHECK(main_cpp.find("g_refresh_builtin_model_state = "
+                                "[&engine, &refresh_tray]()") != std::string::npos &&
+                       count_of(main_cpp, "g_refresh_builtin_model_state();") == 2,
+                   "261207 CR-GLM-01: the shared refresh publisher is assigned once and "
+                   "invoked from exactly the two gated refresh points");
+    }
+    if (have_hub) {
+        // CR-GLM-01 refresh point 3 (OpenSettingsHub re-show) and the shared
+        // publish function keep their hub/prompt-editor refresh wiring.
+        const std::string re_show = segment(
+            hub_cpp, "void OpenSettingsHub(",
+            "void RefreshLiveSettingsHubModelIdentity(");
+        TEST_CHECK(!re_show.empty() &&
+                       re_show.find("RefreshLiveSettingsHubModelIdentity("
+                                    "runtime.local_model_identity);") != std::string::npos,
+                   "261207 CR-GLM-01 R2-QWEN-F05: OpenSettingsHub re-show converges on the one publisher");
+        const std::string publish = segment(
+            hub_cpp, "void RefreshLiveSettingsHubModelIdentity(",
+            "bool TrySettingsHubIsDialogMessage");
+        TEST_CHECK(!publish.empty() &&
+                       publish.find("RefreshHubDerived(g_live->hwnd, *g_live->config);") !=
+                           std::string::npos,
+                   "261207 CR-GLM-01 R2-QWEN-F05: the shared publisher refreshes derived labels");
+        TEST_CHECK(!publish.empty() &&
+                       publish.find("UpdateActiveEngineComboLocalLabel(g_live->hwnd, id);") !=
+                           std::string::npos &&
+                       publish.find("RefreshLivePromptEditorBuiltinIdentity(id);") !=
+                           std::string::npos,
+                   "261207 CR-GLM-01: RefreshLiveSettingsHubModelIdentity publishes to the "
+                   "engine combo label and the prompt editor model line");
+        // SR-QWEN-F2: the identity-refresh path keeps the raw official stem
+        // (or the typed short label) in the raw-stem field — never a
+        // pre-formatted localized model line.
+        const std::string builtin_refresh = segment(
+            hub_cpp, "void RefreshLivePromptEditorBuiltinIdentity(const "
+                     "BuiltinModelIdentity& id) {",
+            "void PromptRefresh(HWND dlg)");
+        TEST_CHECK(!builtin_refresh.empty() &&
+                       builtin_refresh.find("DeriveBuiltinModelRawDisplay(id)") !=
+                           std::string::npos &&
+                       builtin_refresh.find("FormatPromptModelLine(") == std::string::npos,
+                   "261207 SR-QWEN-F2 R2-QWEN-F04: prompt identity refresh uses the one raw-display helper");
+        TEST_CHECK(count_of(hub_cpp, "std::string DeriveBuiltinModelRawDisplay(") == 1 &&
+                       count_of(hub_cpp, "DeriveBuiltinModelRawDisplay(") == 2 &&
+                       hub_cpp.find("RefreshLivePromptEditorRuntime") == std::string::npos,
+                   "261207 R2-QWEN-F04 R3-DS-F01: one raw-display derivation helper "
+                   "with its single prompt-editor raw-stem consumer");
+        // 261207_0001 R3-DS-F01: the write-only raw-display mirror field is
+        // gone from the hub source (header and impl); the typed identity is
+        // the sole display source. The needle is the removed field's
+        // identifier; it must appear in neither file.
+        std::string hub_hpp;
+        const bool have_hub_hpp =
+            ReadRepoSrc(L"src\\ui\\settings_hub_window.hpp", hub_hpp);
+        TEST_CHECK(have_hub_hpp &&
+                       hub_hpp.find("local_model_display") == std::string::npos &&
+                       hub_cpp.find("local_model_display") == std::string::npos,
+                   "261207 R3-DS-F01: no raw-display mirror field remains in "
+                   "settings_hub_window.hpp/.cpp; typed identity is the sole source");
+        // SR-KIMI-L1: the Invalid repair branch keeps the U7-required save
+        // attempt (real save refusal, fail-closed) with the repair wording and
+        // the contract comment.
+        const std::string invalid_branch = segment(
+            hub_cpp, "if (current_invalid) {", "HasInvalidSystemPromptPresets()");
+        TEST_CHECK(!invalid_branch.empty() &&
+                       invalid_branch.find("save_config") != std::string::npos &&
+                       invalid_branch.find("PromptStatusReason::ScopeInvalid") !=
+                           std::string::npos &&
+                       invalid_branch.find("261207_0001 SR-KIMI-L1") != std::string::npos,
+                   "261207 SR-KIMI-L1: the Invalid repair branch documents and keeps the "
+                   "U7 save-on-refusal contract");
+        // SR-DS-L2: the hub disclosure is conditional for Google while the
+        // no-secrets warning text stays verbatim.
+        const std::string truth = segment(hub_cpp, "void PromptRefreshTruth(HWND dlg)",
+                                          "void PromptReadCurrent");
+        TEST_CHECK(!truth.empty() &&
+                       truth.find("active_engine == \"google\"") != std::string::npos &&
+                       truth.find("StringId::SystemPromptPlaintextWarning") !=
+                           std::string::npos &&
+                       truth.find("StringId::SystemPromptGoogleNotApplicable") !=
+                           std::string::npos,
+                   "261207 SR-DS-L2: the hub disclosure is conditional for Google and "
+                   "carries the verbatim no-secrets warning");
+        // CR-GLM-04 (hub occurrence): the effective panel labels the
+        // `<source>` sample stand-in with the explanatory tag.
+        const std::string eff_panel = segment(
+            hub_cpp, "std::wstring SystemPromptEffectivePanelText(",
+            "std::wstring SystemPromptSavedStatusLine(");
+        TEST_CHECK(!eff_panel.empty() &&
+                       eff_panel.find("append_user_role") != std::string::npos &&
+                       eff_panel.find("StringId::SystemPromptSchematicTag") !=
+                           std::string::npos,
+                   "261207 CR-GLM-04: the hub effective panel labels the <source> stand-in "
+                   "as a sample stand-in");
+    }
+    if (have_sp) {
+        // CR-GLM-04: the profile effective preview labels the stand-in.
+        const std::string eff_body = segment(
+            sp_cpp, "std::wstring SpPromptEffectiveText()",
+            "std::wstring SpPromptBuiltinSectionText()");
+        TEST_CHECK(!eff_body.empty() &&
+                       eff_body.find("StringId::SystemPromptSchematicTag") !=
+                           std::string::npos &&
+                       eff_body.find("L\"<source>\"") != std::string::npos,
+                   "261207 CR-GLM-04: the profile effective preview labels the <source> "
+                   "user line as a sample stand-in");
+        // CR-MIMO-04: the hardcoded English inheritance chain is gone; Google
+        // non-applicability remains.
+        TEST_CHECK(sp_cpp.find("Profile > OpenAI global > Common > built-in") ==
+                       std::string::npos,
+                   "261207 CR-MIMO-04: the hardcoded English inheritance chain is gone "
+                   "from the profile editor");
+        const std::string builtin_body = segment(
+            sp_cpp, "std::wstring SpPromptBuiltinSectionText()",
+            "std::wstring SpPromptProvenanceText()");
+        TEST_CHECK(!builtin_body.empty() &&
+                       builtin_body.find("StringId::SystemPromptGoogleNotApplicable") !=
+                           std::string::npos,
+                   "261207 CR-MIMO-04: Google non-applicability stays on the profile "
+                   "Tab 1 panel");
+        // SR-DS-L2: the profile editor mirrors the conditional disclosure.
+        const std::string sp_truth = segment(sp_cpp, "void SpEditorRefreshTruth(",
+                                             "int SpSelectedPresetSlot(");
+        const std::string sp_truth_fallback =
+            sp_truth.empty() ? segment(sp_cpp, "void SpEditorRefreshTruth(",
+                                       "void SpPromptPresetPersist(")
+                             : sp_truth;
+        TEST_CHECK(!sp_truth_fallback.empty() &&
+                       sp_truth_fallback.find("engine_type == \"google\"") !=
+                           std::string::npos &&
+                       sp_truth_fallback.find("StringId::SystemPromptPlaintextWarning") !=
+                           std::string::npos &&
+                       sp_truth_fallback.find("StringId::SystemPromptGoogleNotApplicable") !=
+                           std::string::npos,
+                   "261207 SR-DS-L2: the profile warning is conditional for Google with "
+                   "the verbatim no-secrets warning");
+    }
+    if (g_failed_count == failures_before) {
+        std::cout << "[PASS] 261207 UI remediation source pins completed." << std::endl;
+    } else {
+        std::cout << "[FAIL] 261207 UI remediation source pins: "
                   << (g_failed_count - failures_before) << " check(s) failed." << std::endl;
     }
 }
@@ -19420,7 +19931,9 @@ struct Req044LstrMirror {
     // caption, inserted ahead of the AUTO chip).
     // 261204 SP1-09: 303 -> 304 (the 1 legacy-host system-prompt notice body,
     // inserted ahead of the AUTO chip).
-    const wchar_t* f[333];
+    // 261206_0001 Wave 1C: 333 -> 353 (the 20 model-identity & prompt-editor-v3
+    // strings, inserted ahead of the AUTO chip).
+    const wchar_t* f[353];
 };
 
 } // namespace
@@ -19433,9 +19946,9 @@ void TestReq044I18nFieldOrder() {
     static_assert(sizeof(Req044LstrMirror) % sizeof(const wchar_t*) == 0,
                   "REQ-044: Req044LstrMirror must be an array of uniform pointers");
     constexpr std::size_t kExpectedFieldCount =
-        sizeof(Req044LstrMirror) / sizeof(const wchar_t*);   // == 333
-    static_assert(kExpectedFieldCount == 333,
-                   "REQ-044/045/047/048/050/051/UC/MD/REQ-060/v0.10.5-theme/261108_0002-WS3/261116_0003-P5/P6a/P7/P9b-1/P9b3U5/P9c1b/261121_0001-U-C/261121_0002/261122_0001-BU2/261122_0002-P2/261122_0002-P3/261122_0002-P3MP/261123_0001/261123_0001-Ctx/261124_0001/261128_0001-sampling-i18n/261128_0001-fix-r1-remaining: LocalizedStrings field count changed - "
+        sizeof(Req044LstrMirror) / sizeof(const wchar_t*);   // == 353
+    static_assert(kExpectedFieldCount == 353,
+                   "REQ-044/045/047/048/050/051/UC/MD/REQ-060/v0.10.5-theme/261108_0002-WS3/261116_0003-P5/P6a/P7/P9b-1/P9b3U5/P9c1b/261121_0001-U-C/261121_0002/261122_0001-BU2/261122_0002-P2/261122_0002-P3/261122_0002-P3MP/261123_0001/261123_0001-Ctx/261124_0001/261128_0001-sampling-i18n/261128_0001-fix-r1-remaining/261206_0001-Wave1C: LocalizedStrings field count changed - "
                    "update the i18n.cpp X-macro list, the 89 locale tables, AND this mirror");
     // Read through a volatile so the runtime TEST_CHECK is a genuine runtime
     // comparison (avoids C4127 "conditional expression is constant" under /W4).
@@ -19443,11 +19956,11 @@ void TestReq044I18nFieldOrder() {
     // runtime record that the count held.
     volatile std::size_t observed_field_count = kExpectedFieldCount;
     volatile int observed_enum_count = static_cast<int>(StringId::EnumCount);
-    TEST_CHECK(observed_field_count == 333,
-                "REQ-044/045/047/048/050/051/UC/MD/REQ-060/v0.10.5-theme/261108_0002-WS3/261111_0001-U6/261116_0003-P5/261116_0003-P6a/261116_0003-P7/261116_0003-P9b-1/261116_0003-P9b3U5/261116_0003-P9c1b/261121_0001-U-C/261121_0002/261122_0001-BU2/261122_0002-P2/261122_0002-P3/261122_0002-P3MP/261123_0001/261123_0001-Ctx/261124_0001/261128_0001-sampling-i18n/261128_0001-fix-r1-remaining/261128_0001-final-completion/261129_0200-unit4/261204-SP1-09: LocalizedStrings field count is 333 "
+    TEST_CHECK(observed_field_count == 353,
+                "REQ-044/045/047/048/050/051/UC/MD/REQ-060/v0.10.5-theme/261108_0002-WS3/261111_0001-U6/261116_0003-P5/261116_0003-P6a/261116_0003-P7/261116_0003-P9b-1/261116_0003-P9b3U5/261116_0003-P9c1b/261121_0001-U-C/261121_0002/261122_0001-BU2/261122_0002-P2/261122_0002-P3/261122_0002-P3MP/261123_0001/261123_0001-Ctx/261124_0001/261128_0001-sampling-i18n/261128_0001-fix-r1-remaining/261128_0001-final-completion/261129_0200-unit4/261204-SP1-09/261206_0001-Wave1C: LocalizedStrings field count is 353 "
                 "(the real sizeof-vs-EnumCount assert lives in i18n.cpp; this is the mirror record)");
-    TEST_CHECK(observed_enum_count == 333,
-                "REQ-044/045/047/048/050/051/UC/MD/REQ-060/v0.10.5-theme/261108_0002-WS3/261111_0001-U6/261116_0003-P5/261116_0003-P6a/261116_0003-P7/261116_0003-P9b-1/261116_0003-P9b3U5/261116_0003-P9c1b/261121_0001-U-C/261121_0002/261122_0001-BU2/261122_0002-P2/261122_0002-P3/261122_0002-P3MP/261123_0001/261123_0001-Ctx/261124_0001/261128_0001-sampling-i18n/261128_0001-fix-r1/261128_0001-fix-r1-remaining/261128_0001-final-completion/261129_0200-unit4/261204-SP1-09: StringId::EnumCount is 333 (struct fields == switch cases; 157 pre-removal X-macro ids (156 after the SEC-M1 removal) + 4 theme + 5 WS3 back-translation ids + 3 user-model ids + 2 language-picker ids + 1 P6a flat-menu search-row id + 1 P7 picker engine-chip count id + 23 P9b-1 user-language surface ids + 2 P9c-1b OpenAI declaration checklist ids + 1 P9b-3 U5 picker AUTO chip id + the 4 261121_0001 U-C ids - the 1 dead 261121_0002 SEC-M1 translate_truncated_notice id + the 5 261121_0002 progress/cancel ids + the 6 261122_0001 B-U2 OpenAI profile ids + the 8 261122_0002 Phase-2 translation-card editor ids + the 7 261122_0002 Phase-3 settings-window redesign ids + the 19 261122_0002 Phase-3 micro-pass strings + the 1 261123_0001 user-model load-failure hint id + the 1 261123_0001 Unit-C local-context checkbox id + the 2 261124_0001 model-load-failed ids + the 18 261128_0001 sampling-i18n ids + the 1 261128_0001 fix-r1 hotkey section-header id + the 4 261128_0001 fix-r1-remaining ids + the 1 261128_0001 final-completion save-failure id + the 1 261204 SP1-09 host-unsupported id + the 1 261205_0002 heart-links id + the 27 261205_0002 prompt-editor-v2 ids and the 1 261205_0002 S6 model-identity id)");
+    TEST_CHECK(observed_enum_count == 353,
+                "REQ-044/045/047/048/050/051/UC/MD/REQ-060/v0.10.5-theme/261108_0002-WS3/261111_0001-U6/261116_0003-P5/261116_0003-P6a/261116_0003-P7/261116_0003-P9b-1/261116_0003-P9b3U5/261116_0003-P9c1b/261121_0001-U-C/261121_0002/261122_0001-BU2/261122_0002-P2/261122_0002-P3/261122_0002-P3MP/261123_0001/261123_0001-Ctx/261124_0001/261128_0001-sampling-i18n/261128_0001-fix-r1/261128_0001-fix-r1-remaining/261128_0001-final-completion/261129_0200-unit4/261204-SP1-09/261206_0001-Wave1C: StringId::EnumCount is 353 (struct fields == switch cases; 157 pre-removal X-macro ids (156 after the SEC-M1 removal) + 4 theme + 5 WS3 back-translation ids + 3 user-model ids + 2 language-picker ids + 1 P6a flat-menu search-row id + 1 P7 picker engine-chip count id + 23 P9b-1 user-language surface ids + 2 P9c-1b OpenAI declaration checklist ids + 1 P9b-3 U5 picker AUTO chip id + the 4 261121_0001 U-C ids - the 1 dead 261121_0002 SEC-M1 translate_truncated_notice id + the 5 261121_0002 progress/cancel ids + the 6 261122_0001 B-U2 OpenAI profile ids + the 8 261122_0002 Phase-2 translation-card editor ids + the 7 261122_0002 Phase-3 settings-window redesign ids + the 19 261122_0002 Phase-3 micro-pass strings + the 1 261123_0001 user-model load-failure hint id + the 1 261123_0001 Unit-C local-context checkbox id + the 2 261124_0001 model-load-failed ids + the 18 261128_0001 sampling-i18n ids + the 1 261128_0001 fix-r1 hotkey section-header id + the 4 261128_0001 fix-r1-remaining ids + the 1 261128_0001 final-completion save-failure id + the 1 261204 SP1-09 host-unsupported id + the 1 261205_0002 heart-links id + the 27 261205_0002 prompt-editor-v2 ids + the 1 261205_0002 S6 model-identity id + the 20 261206_0001 Wave 1C ids)");
 
     // ---- (b) Korean designated-initializer smoke check ----
     // The Korean table was converted to C++20 designated initializers; a wrong
@@ -23983,8 +24496,11 @@ void TestP7LanguageSearchCountStrings() {
     // bank ids close the tail after the support id (no landed id renumbered).
     volatile int v2_first = static_cast<int>(StringId::SystemPromptBuiltinPanelLabel);
     volatile int v2_last = static_cast<int>(StringId::SystemPromptPresetDefaultName);
-    // 261205_0002 S6: the model-identity unavailable label closes the tail.
+    // 261205_0002 S6: the model-identity unavailable label.
     volatile int s6_unavailable = static_cast<int>(StringId::LocalModelUnavailable);
+    // 261206_0001 Wave 1C: the 20 model-identity & prompt-editor-v3 ids close the tail.
+    volatile int w1c_first = static_cast<int>(StringId::LocalModelStatusUnknown);
+    volatile int w1c_last = static_cast<int>(StringId::SystemPromptCloseBtn);
     volatile int sentinel = static_cast<int>(StringId::EnumCount);
     TEST_CHECK(count_id == menu_search + 1 && count_id + 1 == cue &&
                    count_id + 2 == no_match && no_match + 1 == phase2_first &&
@@ -23999,8 +24515,11 @@ void TestP7LanguageSearchCountStrings() {
                    prompt_last + 1 == host_unsupported &&
                    host_unsupported + 1 == support_link &&
                    support_link + 1 == v2_first &&
-                   v2_last + 1 == s6_unavailable && s6_unavailable + 1 == sentinel &&
-                   sentinel - 121 == no_match,
+                   v2_last + 1 == s6_unavailable &&
+                   s6_unavailable + 1 == w1c_first &&
+                   w1c_last - w1c_first == 19 &&
+                   w1c_last + 1 == sentinel &&
+                   sentinel - 141 == no_match,
                "P7: the count id sits between MenuSearchLangs and the P5 pair, the "
                "261122_0002 Phase-2 block closes into the Phase-3 block "
                "(KeepTranslatedPart + 1 == SettingsTabGeneral), the Phase-3 block "
@@ -24018,9 +24537,9 @@ void TestP7LanguageSearchCountStrings() {
                "SettingsResetScope, SettingsUserLangManage + 1 == ModelDlUpgradeBody, "
                "ModelDlUpgradeNote + 1 == SystemPromptEditorTitle, "
                "SystemPromptLoadTruncated + 1 == SystemPromptHostUnsupported, "
-               "SystemPromptHostUnsupported + 1 == SupportEmebalaLink, SupportEmebalaLink + 1 == SystemPromptBuiltinPanelLabel, SystemPromptPresetDefaultName + 1 == LocalModelUnavailable, LocalModelUnavailable + 1 == EnumCount), "
+               "SystemPromptHostUnsupported + 1 == SupportEmebalaLink, SupportEmebalaLink + 1 == SystemPromptBuiltinPanelLabel, SystemPromptPresetDefaultName + 1 == LocalModelUnavailable, LocalModelUnavailable + 1 == LocalModelStatusUnknown, SystemPromptCloseBtn + 1 == EnumCount), "
                "and the P5 tail-order pin "
-               "(EnumCount - 121 == LanguageSearchNoMatch) holds");
+               "(EnumCount - 141 == LanguageSearchNoMatch) holds");
     if (g_failed_count == failures_before) {
         std::cout << "[PASS] 261116_0003 P7 LanguageSearchCount per-locale pins completed."
                   << std::endl;
@@ -24285,7 +24804,8 @@ void TestP9b1UserLanguageStrings() {
     // config save-failure id, so the pin reads EnumCount - 93 now.
     // 261204 SP1-09 added no net offset because the same session's MT3 block
     // added two ids before it. The support id, 27 prompt-editor-v2 ids and the
-    // model-identity id move the pin to EnumCount - 121.
+    // model-identity id move the pin to EnumCount - 121. 261206_0001 Wave 1C
+    // added 20 ids at the tail, moving the pin to EnumCount - 141.
     volatile int prev_tail = static_cast<int>(StringId::GgufManagerActivated);
     volatile int first_new = static_cast<int>(StringId::UserLangsGroup);
     volatile int last_new = static_cast<int>(StringId::OpenAiDeclaredHint);
@@ -24296,14 +24816,14 @@ void TestP9b1UserLanguageStrings() {
     volatile int sentinel = static_cast<int>(StringId::EnumCount);
     TEST_CHECK(first_new == prev_tail + 1 && last_new - first_new == 25 &&
                    last_new + 1 == menu_search && count_id == menu_search + 1 &&
-                   cue == count_id + 1 && no_match == cue + 1 && sentinel - 121 == no_match,
+                   cue == count_id + 1 && no_match == cue + 1 && sentinel - 141 == no_match,
                "P9b-1/P9b-3 U5/P9c-1b: the 26 ids are contiguous between the pre-P6a enum tail "
                "(GgufManagerActivated) and MenuSearchLangs, keeping the P6a/P7 adjacency "
-               "and the P5 tail pin (EnumCount - 121 == LanguageSearchNoMatch, the 8 "
+               "and the P5 tail pin (EnumCount - 141 == LanguageSearchNoMatch, the 8 "
                "261122_0002 Phase-2 ids + the 7 Phase-3 ids + the 19 Phase-3 micro-pass "
                "ids + the 1 261123_0001 user-model load-failure hint id + the 1 "
                "261123_0001 Unit-C local-context checkbox id + the 2 261124_0001 "
-               "model-load-failed ids and the 18 261128_0001 sampling-i18n ids and the 1 261128_0001 fix-r1 hotkey section-header id and the 4 261128_0001 fix-r1-remaining ids and the 1 261128_0001 final-completion save-failure id now close "
+               "model-load-failed ids and the 18 261128_0001 sampling-i18n ids and the 1 261128_0001 fix-r1 hotkey section-header id and the 4 261128_0001 fix-r1-remaining ids and the 1 261128_0001 final-completion save-failure id + the 3 261129_0200 S5/S7 ids + the 2 261203_0001 MT3 ids + the 1 261204 SP1-09 id + the 1 261205_0002 support id + the 27 261205_0002 prompt-editor-v2 ids + the 1 261205_0002 S6 model-identity id + the 20 261206_0001 Wave 1C ids now close "
                "the enum tail)");
     if (g_failed_count == failures_before) {
         std::cout << "[PASS] 261116_0003 P9b-1 user-language string pins completed." << std::endl;
@@ -24422,10 +24942,10 @@ void TestP9b3AutoChipStrings() {
     volatile int sentinel = static_cast<int>(StringId::EnumCount);
     TEST_CHECK(auto_chip == script_none + 1 && auto_chip + 1 == decl_title &&
                    decl_title + 1 == decl_hint && decl_hint + 1 == menu_search &&
-                   sentinel - 121 == no_match,
+                   sentinel - 141 == no_match,
                "P9b-3 U5/P9c-1b: the AUTO chip still follows UserLangScriptNone and the "
                "P9c-1b ids close the pre-MenuSearchLangs block; the P5 tail "
-               "pin (EnumCount - 121 == LanguageSearchNoMatch) still holds");
+               "pin (EnumCount - 141 == LanguageSearchNoMatch) still holds");
 
     // ---- palette wiring (source scan; the window is Win32-only) -------------
     std::string palette_src;
@@ -26539,6 +27059,185 @@ void Test261124ModelLoadFailed() {
     }
 }
 
+void TestWave1BuiltinModelIdentity() {
+    std::cout << "\n[RUN] Testing 261206_0001 Wave 1A/1B BuiltinModelIdentity..." << std::endl;
+    const int failures_before = g_failed_count;
+    using emebalachat::BuiltinModelIdentity;
+    using emebalachat::BuiltinModelIdentityStatus;
+    using emebalachat::FormatBuiltinModelShortLabel;
+    using emebalachat::FormatLocalEngineMenuLabel;
+    using emebalachat::FormatPromptModelLine;
+    using emebalachat::ResolveBuiltinModelIdentityFromInputs;
+    using Choice = emebalachat::enginehost::BuiltinModelChoice;
+    using LoadStatus = emebalachat::engine_host_registry::LoadStatus;
+    namespace eh = emebalachat::enginehost;
+
+    const BuiltinModelIdentity canonical_want{
+        BuiltinModelIdentityStatus::kOfficialStemKnown,
+        Choice::Canonical,
+        std::string(eh::kBuiltinCanonicalStem)};
+    const BuiltinModelIdentity legacy_want{
+        BuiltinModelIdentityStatus::kOfficialStemKnown,
+        Choice::Legacy,
+        std::string(eh::kBuiltinLegacyStem)};
+    const BuiltinModelIdentity family_want{
+        BuiltinModelIdentityStatus::kFamilyOnly,
+        Choice::Absent,
+        {}};
+    const BuiltinModelIdentity absent_want{
+        BuiltinModelIdentityStatus::kAbsent,
+        Choice::Absent,
+        {}};
+    const BuiltinModelIdentity unknown_want{
+        BuiltinModelIdentityStatus::kUnknown,
+        Choice::Absent,
+        {}};
+
+    // 1. ResolveBuiltinModelIdentityFromInputs: all 4 states + dir_empty + io_error + corrupt registry fail-closed
+    TEST_CHECK(ResolveBuiltinModelIdentityFromInputs(
+                   false, LoadStatus::Ok, eh::kBuiltinCanonicalFilename, true, false, false, false) == canonical_want,
+               "Wave 1A: Ok + canonical registry + canonical file on disk -> Canonical kOfficialStemKnown");
+    TEST_CHECK(ResolveBuiltinModelIdentityFromInputs(
+                   false, LoadStatus::Missing, {}, true, false, false, false) == canonical_want,
+               "Wave 1A: Missing registry + canonical file on disk -> Canonical kOfficialStemKnown");
+    TEST_CHECK(ResolveBuiltinModelIdentityFromInputs(
+                   false, LoadStatus::Ok, eh::kBuiltinLegacyFilename, false, true, false, false) == legacy_want,
+               "Wave 1A: Ok + legacy registry + legacy file on disk -> Legacy kOfficialStemKnown");
+    TEST_CHECK(ResolveBuiltinModelIdentityFromInputs(
+                   false, LoadStatus::Ok, eh::kBuiltinLegacyFilename, true, true, false, false) == legacy_want,
+               "Wave 1A: Ok + legacy registry pin present on disk beats co-present canonical file");
+    TEST_CHECK(ResolveBuiltinModelIdentityFromInputs(
+                   false, LoadStatus::Ok, {}, false, false, false, true) == family_want,
+               "Wave 1A: Ok + no official files + family_only_signal -> kFamilyOnly (empty official_stem)");
+    TEST_CHECK(ResolveBuiltinModelIdentityFromInputs(
+                   false, LoadStatus::Missing, {}, false, false, false, true) == absent_want,
+               "Wave 1A: Missing registry ignores family_only_signal -> kAbsent");
+    TEST_CHECK(ResolveBuiltinModelIdentityFromInputs(
+                   false, LoadStatus::Ok, {}, true, false, false, true) == family_want,
+               "Wave 1A R2-DS-F01: family_only_signal precedes the canonical disk fallback");
+    TEST_CHECK(ResolveBuiltinModelIdentityFromInputs(
+                   false, LoadStatus::Ok, eh::kBuiltinLegacyFilename, false, true, false, true) == family_want,
+               "Wave 1A R2-DS-F01: family_only_signal precedes the legacy disk fallback");
+    TEST_CHECK(ResolveBuiltinModelIdentityFromInputs(
+                   false, LoadStatus::Ok, {}, false, false, false, false) == absent_want &&
+                   ResolveBuiltinModelIdentityFromInputs(
+                       false, LoadStatus::Missing, {}, false, false, false, false) == absent_want,
+               "Wave 1A: Ok/Missing with no files and no family signal -> kAbsent");
+
+    TEST_CHECK(ResolveBuiltinModelIdentityFromInputs(
+                   true, LoadStatus::Ok, eh::kBuiltinCanonicalFilename, true, true, false, true) == unknown_want &&
+                   ResolveBuiltinModelIdentityFromInputs(
+                       true, LoadStatus::Missing, {}, false, false, false, false) == unknown_want,
+               "Wave 1A: dir_empty == true fails closed to kUnknown regardless of other inputs");
+    TEST_CHECK(ResolveBuiltinModelIdentityFromInputs(
+                   false, LoadStatus::Ok, eh::kBuiltinCanonicalFilename, true, false, true, false) == unknown_want &&
+                   ResolveBuiltinModelIdentityFromInputs(
+                       false, LoadStatus::Missing, {}, false, true, true, false) == unknown_want,
+               "Wave 1A: io_error == true fails closed to kUnknown regardless of disk flags");
+
+    for (LoadStatus bad_status : {LoadStatus::ReadError, LoadStatus::SchemaVersion,
+                                  LoadStatus::NotJson, LoadStatus::Malformed,
+                                  LoadStatus::DocumentTooLarge}) {
+        TEST_CHECK(ResolveBuiltinModelIdentityFromInputs(
+                       false, bad_status, eh::kBuiltinCanonicalFilename, true, true, false, true) == unknown_want,
+                   "Wave 1A: corrupt/unreadable registry LoadStatus fails closed to kUnknown");
+    }
+
+    // 2. FormatBuiltinModelShortLabel (EN + KO)
+    const UiLocale initial_locale = I18n::GetCurrentLocale();
+    for (UiLocale loc : {UiLocale::English, UiLocale::Korean}) {
+        I18n::SetLocale(loc);
+        TEST_CHECK(FormatBuiltinModelShortLabel(canonical_want) == L"Hy-MT3 1.8B",
+                   "Wave 1A: FormatBuiltinModelShortLabel(Canonical) == Hy-MT3 1.8B");
+        TEST_CHECK(FormatBuiltinModelShortLabel(legacy_want) == L"Hy-MT2 1.8B",
+                   "Wave 1A: FormatBuiltinModelShortLabel(Legacy) == Hy-MT2 1.8B");
+        TEST_CHECK(FormatBuiltinModelShortLabel(family_want) == I18n::Get(StringId::LocalModelFamilyOnly),
+                   "Wave 1A: FormatBuiltinModelShortLabel(kFamilyOnly) uses LocalModelFamilyOnly");
+        TEST_CHECK(FormatBuiltinModelShortLabel(absent_want) == I18n::Get(StringId::LocalModelUnavailable),
+                   "Wave 1A: FormatBuiltinModelShortLabel(kAbsent) uses LocalModelUnavailable");
+        TEST_CHECK(FormatBuiltinModelShortLabel(unknown_want) == I18n::Get(StringId::LocalModelStatusUnknown),
+                   "Wave 1A: FormatBuiltinModelShortLabel(kUnknown) uses LocalModelStatusUnknown");
+        const BuiltinModelIdentity inconsistent{
+            BuiltinModelIdentityStatus::kOfficialStemKnown, Choice::Absent, {}};
+        TEST_CHECK(FormatBuiltinModelShortLabel(inconsistent) == I18n::Get(StringId::LocalModelStatusUnknown),
+                   "Wave 1A: inconsistent kOfficialStemKnown+Absent falls back to LocalModelStatusUnknown");
+    }
+
+    // 3. FormatLocalEngineMenuLabel (Canonical/Legacy/FamilyOnly/Absent/Unknown/fallback)
+    I18n::SetLocale(UiLocale::English);
+    const std::wstring en_base = I18n::Get(StringId::MenuEngineLocal);
+    TEST_CHECK(FormatLocalEngineMenuLabel(en_base, canonical_want) ==
+                   L"Built-in Local Engine (Hy-MT3 1.8B Offline)",
+               "Wave 1A: FormatLocalEngineMenuLabel replaces Hy-MT 1.8B with Hy-MT3 1.8B");
+    TEST_CHECK(FormatLocalEngineMenuLabel(en_base, legacy_want) ==
+                   L"Built-in Local Engine (Hy-MT2 1.8B Offline)",
+               "Wave 1A: FormatLocalEngineMenuLabel replaces Hy-MT 1.8B with Hy-MT2 1.8B");
+    TEST_CHECK(FormatLocalEngineMenuLabel(en_base, family_want) ==
+                   L"Built-in Local Engine (Built-in translate model (version unknown))",
+               "Wave 1A: FormatLocalEngineMenuLabel(kFamilyOnly) replaces parenthetical with neutral family label");
+    TEST_CHECK(FormatLocalEngineMenuLabel(en_base, absent_want) ==
+                   L"Built-in Local Engine (Local model unavailable)",
+               "Wave 1A: FormatLocalEngineMenuLabel(kAbsent) replaces parenthetical with unavailable label");
+    TEST_CHECK(FormatLocalEngineMenuLabel(en_base, unknown_want) ==
+                   L"Built-in Local Engine (Local model status unknown)",
+               "Wave 1A: FormatLocalEngineMenuLabel(kUnknown) replaces parenthetical with status-unknown label");
+    TEST_CHECK(FormatLocalEngineMenuLabel(L"Local Engine", canonical_want) ==
+                   L"Local Engine [Hy-MT3 1.8B]",
+               "Wave 1A: FormatLocalEngineMenuLabel fallback appends [Hy-MT3 1.8B] when token absent");
+    TEST_CHECK(FormatLocalEngineMenuLabel(L"Local Engine", absent_want) ==
+                   L"Local Engine [Local model unavailable]",
+               "Wave 1A: FormatLocalEngineMenuLabel fallback appends [short_label] when no paren present");
+    TEST_CHECK(FormatLocalEngineMenuLabel(L"ローカル（Hy-MT 1.8B）", absent_want) ==
+                   L"ローカル (Local model unavailable)",
+               "Wave 1A: FormatLocalEngineMenuLabel handles fullwidth CJK parentheses");
+    TEST_CHECK(FormatLocalEngineMenuLabel(L"(Hy-MT 1.8B)", absent_want) ==
+                   L"Local model unavailable",
+               "Wave 1A: FormatLocalEngineMenuLabel returns short_label when prefix before paren is empty");
+
+    // 4. FormatPromptModelLine
+    TEST_CHECK(FormatPromptModelLine(canonical_want) == L"Hy-MT3 1.8B (Hy-MT3-1.8B-Q8_0)",
+               "Wave 1A: FormatPromptModelLine(Canonical) -> Hy-MT3 1.8B (Hy-MT3-1.8B-Q8_0)");
+    TEST_CHECK(FormatPromptModelLine(legacy_want) == L"Hy-MT2 1.8B (Hy-MT2-1.8B-Q8_0)",
+               "Wave 1A: FormatPromptModelLine(Legacy) -> Hy-MT2 1.8B (Hy-MT2-1.8B-Q8_0)");
+    TEST_CHECK(FormatPromptModelLine(family_want) == I18n::Get(StringId::LocalModelFamilyOnly),
+               "Wave 1A: FormatPromptModelLine(kFamilyOnly) -> LocalModelFamilyOnly");
+    TEST_CHECK(FormatPromptModelLine(absent_want) == I18n::Get(StringId::LocalModelUnavailable),
+               "Wave 1A: FormatPromptModelLine(kAbsent) -> LocalModelUnavailable");
+    TEST_CHECK(FormatPromptModelLine(unknown_want) == I18n::Get(StringId::LocalModelStatusUnknown),
+               "Wave 1A: FormatPromptModelLine(kUnknown) -> LocalModelStatusUnknown");
+    TEST_CHECK(FormatPromptModelLine({BuiltinModelIdentityStatus::kOfficialStemKnown, Choice::Absent, {}}) ==
+                   I18n::Get(StringId::LocalModelStatusUnknown),
+               "Wave 1A: FormatPromptModelLine(inconsistent) -> LocalModelStatusUnknown");
+    I18n::SetLocale(initial_locale);
+
+    // 5. SystemTray::EngineMenuView::local_model_identity contract + wiring
+    {
+        SystemTray::EngineMenuView default_view;
+        TEST_CHECK(default_view.local_model_identity == unknown_want,
+                   "Wave 1A: EngineMenuView::local_model_identity defaults to kUnknown/Absent");
+        default_view.local_model_identity = canonical_want;
+        TEST_CHECK(default_view.local_model_identity == canonical_want,
+                   "Wave 1A: EngineMenuView::local_model_identity stores Canonical identity");
+
+        std::string tray_hpp, tray_cpp, main_cpp;
+        TEST_CHECK(ReadRepoSrc(L"src\\ui\\tray.hpp", tray_hpp) &&
+                       ReadRepoSrc(L"src\\ui\\tray.cpp", tray_cpp) &&
+                       ReadRepoSrc(L"src\\main.cpp", main_cpp),
+                   "Wave 1A: tray and main sources resolve for EngineMenuView::local_model_identity wiring pin");
+        TEST_CHECK(tray_hpp.find("BuiltinModelIdentity local_model_identity;") != std::string::npos &&
+                       tray_cpp.find("FormatLocalEngineMenuLabel(\n        I18n::Get(StringId::MenuEngineLocal), view.local_model_identity)") != std::string::npos &&
+                       main_cpp.find("view.local_model_identity = emebalachat::ResolveBuiltinModelIdentity();") != std::string::npos,
+                   "Wave 1A: main populates EngineMenuView::local_model_identity and tray formats MenuEngineLocal with it");
+    }
+
+    if (g_failed_count == failures_before) {
+        std::cout << "[PASS] 261206_0001 Wave 1A/1B BuiltinModelIdentity tests completed." << std::endl;
+    } else {
+        std::cout << "[FAIL] 261206_0001 Wave 1A/1B BuiltinModelIdentity tests: "
+                  << (g_failed_count - failures_before) << " check(s) failed." << std::endl;
+    }
+}
+
 int main() {
     // 261203_0001 M1-09 (A-1): the cross-process probe's helper mode. When this
     // binary is re-spawned as `run_tests.exe --m109-append <dir> <prefix>
@@ -26741,6 +27440,8 @@ int main() {
     TestR107PeerIdentityGate();
     TestEngineHostAvailabilityAndMigration(); // REQ-043: host-as-local-source routing gate (T5: migration removed)
     TestBuiltinModelDisplayIdentity(); // 261203_0001 U5 + 261205_0002: model-aware names/languages
+    TestBuiltinRegistrySnapshotRemediation(); // 261207_0001: shared cache/error/capability/log pins
+    TestUiRemediationSourcePins(); // 261207_0001: UI remediation refresh/raw-stem/U7/disclosure pins
     TestBuiltinLanguageSnapshotConcurrency();
     // REQ-043 (M6 T5): embedded-removal suites — host-only routing + failure
     // UX (repair streak) + cloud-consent regression (registered after the
@@ -27555,6 +28256,10 @@ int main() {
     // 261203_0001 M1R2-08: consent-filter pure pins (header-extracted filter,
     // serves probe injected as a bool).
     m1r2_08_consent_filter_tests::TestM1R2_08ConsentFilter();
+
+    // 261206_0001 Wave 1A/1B: pure typed built-in model identity, formatters,
+    // and EngineMenuView::local_model_identity wiring.
+    TestWave1BuiltinModelIdentity();
 
     // 261203_0001 SP-1: the Option 2 system-prompt config/inheritance core.
     // Self-contained (in-memory AppConfig fixtures only, no shared state, no

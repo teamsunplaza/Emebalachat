@@ -1022,6 +1022,41 @@ enum class StringId {
     // take the English trailing default (the SP-3a pattern).
     LocalModelUnavailable,
 
+    // 261206_0001 (Wave 1C, local model version & system-prompt UI v3):
+    // neutral local-model identity labels (unknown status / family-only) +
+    // 2-tab system-prompt editor labels, shared single-selector preset bank
+    // buttons/hints, per-mode hints, built-in schematic/official-reference
+    // panels, User GGUF template caveat, and modal Close button.
+    // Appended at the enum tail immediately before EnumCount so every landed
+    // StringId keeps its numeric value and EnumCount absorbs +20 (333 -> 353;
+    // the P5 sentinel moves from EnumCount - 121 to EnumCount - 141). The
+    // STRUCT slots are trailing defaults in src/i18n.cpp ahead of
+    // language_search_auto_chip (the AUTO chip stays the struct-tail closer
+    // per the P9b-3 U5 pin); the enum order and the struct order differ on
+    // purpose and the Get() switch is the mapping. Per-locale fill: Korean and
+    // English authored; the other 87 designated locales take the English
+    // trailing defaults.
+    LocalModelStatusUnknown,
+    LocalModelFamilyOnly,
+    SystemPromptTabEdit,
+    SystemPromptTabStatus,
+    SystemPromptPresetSlotLabel,
+    SystemPromptPresetLoadBtn,
+    SystemPromptPresetSaveBtn,
+    SystemPromptPresetClearBtn,
+    SystemPromptPresetUnnamed,
+    SystemPromptPresetHint,
+    SystemPromptModeHintInherit,
+    SystemPromptModeHintCustom,
+    SystemPromptModeHintEmpty,
+    SystemPromptModeHintBuiltin,
+    SystemPromptModeHintInvalid,
+    SystemPromptPanelSchematicLabel,
+    SystemPromptSchematicTag,
+    SystemPromptOfficialRefHeader,
+    SystemPromptUserGgufNoTemplate,
+    SystemPromptCloseBtn,
+
     // R6 Phase 5: sentinel for the table-completeness unit test
     // (every StringId below it must return a non-empty value in all locales
     // exposed by GetSupportedUiLocales() - 89 since UI-language-89 phase 3,

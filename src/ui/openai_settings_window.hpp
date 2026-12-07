@@ -312,11 +312,11 @@ inline constexpr WORD kOpenAiPromptStripModeId = 131;
 // Published so the headless suite drives the real controls by id (the
 // kIdPrompt* posture).
 enum : WORD {
+    kIdSpTab = 6099,
     kIdSpModeLabel = 6100,
-    kIdSpInherit,
-    kIdSpCustom,
-    kIdSpEmpty,
-    kIdSpBuiltin,
+    kIdSpModeCombo,
+    kIdSpModeHint,
+    kIdSpSummary,
     kIdSpTextLabel,
     kIdSpEdit,
     kIdSpCounter,
@@ -331,26 +331,57 @@ enum : WORD {
     kIdSpEffectivePanel,
     kIdSpDraftMarker,
     kIdSpInheritHint,
-    kIdSpGoogleHint,
     kIdSpPresetLabel,
-    kIdSpPresetName1,
-    kIdSpPresetName2,
-    kIdSpPresetName3,
-    kIdSpPresetLoad1,
-    kIdSpPresetLoad2,
-    kIdSpPresetLoad3,
-    kIdSpPresetSave1,
-    kIdSpPresetSave2,
-    kIdSpPresetSave3,
-    kIdSpPresetClear1,
-    kIdSpPresetClear2,
-    kIdSpPresetClear3,
+    kIdSpPresetCombo,
+    kIdSpPresetLoad,
+    kIdSpPresetSave,
+    kIdSpPresetClear,
+    kIdSpPresetActionHint,
     kIdSpPresetProvenance,
+    kIdSpPresetInspectLabel,
     kIdSpPresetInspect,
-    kIdSpEditorItemCount = 35,
+    kIdSpEditorItemCount = 27,
 };
 inline constexpr short kSpEditorWidthDlu = 432;
-inline constexpr short kSpEditorHeightDlu = 540;
+inline constexpr short kSpEditorHeightDlu = 375;
+
+inline constexpr bool SpEditorChildVisibleOnTab(WORD id, int tab) {
+    switch (id) {
+    case kIdSpTab:
+    case kIdSpStatus:
+    case kIdSpOk:
+    case kIdSpCancel:
+        return true;
+    case kIdSpSummary:
+    case kIdSpDraftMarker:
+    case kIdSpModeLabel:
+    case kIdSpModeCombo:
+    case kIdSpModeHint:
+    case kIdSpPresetLabel:
+    case kIdSpPresetCombo:
+    case kIdSpPresetLoad:
+    case kIdSpPresetSave:
+    case kIdSpPresetClear:
+    case kIdSpPresetActionHint:
+    case kIdSpPresetProvenance:
+    case kIdSpTextLabel:
+    case kIdSpCounter:
+    case kIdSpHint:
+    case kIdSpEdit:
+    case kIdSpWarning:
+        return tab == 0;
+    case kIdSpEffectiveLabel:
+    case kIdSpEffectivePanel:
+    case kIdSpBuiltinLabel:
+    case kIdSpBuiltinPanel:
+    case kIdSpPresetInspectLabel:
+    case kIdSpPresetInspect:
+    case kIdSpInheritHint:
+        return tab == 1;
+    default:
+        return false;
+    }
+}
 
 // SP-3b/S5: the per-profile prompt editor (native controls).
 // Modal in production: [확인] writes the edited state to `out_state` and
@@ -359,11 +390,11 @@ inline constexpr short kSpEditorHeightDlu = 540;
 // / Builtin) and the over-cap refusal semantics are the SP-3a editor's exactly
 // (SystemPromptStateFromText / NormalizeSystemPromptUiState).
 // 261203_0001 SP-3b round3 (F3-01): while the seeded state is Invalid and the
-// user has clicked no radio, [확인] REFUSES (the dialog stays open with the
-// Advanced-tab notice) exactly like the over-cap gate — one OK click can never
+// user has selected no mode, [확인] REFUSES (the dialog stays open with the
+// Invalid notice) exactly like the over-cap gate — one OK click can never
 // launder Invalid into Inherit or lift the config's SaveToFile refusal. An
-// explicit radio click (Inherit / Custom / Empty / Builtin) repairs the state
-// and then applies normally.
+// explicit mode selection (Inherit / Custom / Empty / Builtin) repairs the
+// state and then applies normally.
 bool ShowOpenAiProfilePromptEditor(HWND parent, const std::wstring& title,
                                    const SystemPromptScopeState& seed,
                                    SystemPromptScopeState& out_state,

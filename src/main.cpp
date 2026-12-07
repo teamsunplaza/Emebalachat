@@ -24,6 +24,7 @@
 #include "user_language_probe.hpp" // 261116_0003 P9b-3 U3: first-use capability-probe runner
 #include "win32_input.hpp"
 #include "ui/about_window.hpp"
+#include "ui/builtin_model_identity.hpp"
 #include "ui/openai_settings_window.hpp" // REQ-045 P4-3: OpenAI settings dialog
 #include "ui/settings_hub_window.hpp" // V10F UX-2 (261122_0002 P3-C3): the 4-tab settings hub (SetHubActions/OpenSettingsHub)
 #include "ui/gguf_model_manager_window.hpp" // REQ-048 R2-D: user .gguf model manager
@@ -641,6 +642,11 @@ std::function<void()> g_open_engine_host_settings;
 // state.
 std::function<void()> g_open_user_lang_add;
 std::function<void()> g_open_user_lang_manager;
+// 261206_0001 Wave 2A: refreshes engine routing/language view, tray/badge, and
+// any open Settings Hub after an on-demand built-in model download/migration.
+// Set once at startup to a wWinMain lambda (ShowLocalEngineUnavailableModal
+// cannot name wWinMain's locals); cleared at shutdown with g_open_*.
+std::function<void()> g_refresh_builtin_model_state;
 // REQ-047 D3 (design §C.2 안 C-1 권장 저장소 (a), Tech Gate §D3 #2): the
 // deferred OpenAI dialog's GUI-thread state. Lives in namespace emebalachat
 // (NOT the anon namespace) so both ControllerWndProc and the wWinMain tray
@@ -778,6 +784,9 @@ void ShowLocalEngineUnavailableModal(std::wstring_view title, std::wstring_view 
     if (offer_model_download && !emebalachat::modeldownloader::ModelFilePresent() &&
         store_dir_resolvable) {
         if (emebalachat::OfferModelDownload(nullptr)) {
+            if (emebalachat::g_refresh_builtin_model_state) {
+                emebalachat::g_refresh_builtin_model_state();
+            }
             return; // installed (or already present) — no notice warranted
         }
         // Declined (or the dialog's own failure state was dismissed): no
@@ -2209,33 +2218,6 @@ void ApplyOpenAiSystemPromptBridge(AppConfig& config) {
         config.common_system_prompt);
     config.openai.system_prompt_mode = resolved.mode;
     config.openai.system_prompt = resolved.text;
-}
-
-std::string ResolveLocalModelDisplayStem() {
-    const auto loaded = engine_host_registry::LoadDefaultRegistry();
-    std::string bundled_file;
-    if (loaded.status == engine_host_registry::LoadStatus::Ok) {
-        const auto id = engine_host_registry::ResolveBundledModelId(loaded.registry);
-        if (const auto* entry = loaded.registry.FindModel(id);
-            entry != nullptr && !entry->files.empty()) {
-            bundled_file = entry->files[0];
-        }
-    }
-    const auto dir = engine_host_registry::DefaultModelsDir();
-    if (dir.empty()) return {};
-    const auto exists = [&](std::string_view name) {
-        std::error_code ec;
-        return std::filesystem::is_regular_file(
-            dir / std::filesystem::u8path(name), ec);
-    };
-    const bool bare = !bundled_file.empty() &&
-        bundled_file.find('/') == std::string::npos &&
-        bundled_file.find('\\') == std::string::npos;
-    const auto choice = enginehost::ChooseServedBuiltinModel(
-        bare ? bundled_file : std::string{}, bare && exists(bundled_file),
-        exists(enginehost::kBuiltinCanonicalFilename),
-        exists(enginehost::kBuiltinLegacyFilename));
-    return ServedModelDisplayStem(choice, {});
 }
 
 std::string ResolveUserGgufModelDisplayStem(const AppConfig& config) {
@@ -4122,6 +4104,13 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
         }
     };
 
+    emebalachat::g_refresh_builtin_model_state = [&engine, &refresh_tray]() {
+        engine.SetEngineType(engine.GetEngineType());
+        refresh_tray();
+        emebalachat::RefreshLiveSettingsHubModelIdentity(
+            emebalachat::ResolveBuiltinModelIdentity());
+    };
+
     // R6 Phase 6 (plan §5.4): locale-change propagation coordinator, mirroring
     // the ApplyLanguageChange pattern above. After I18n::SetLocale, re-render
     // every surface in the plan's order (tray -> badge -> tooltip -> About).
@@ -4981,14 +4970,14 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
     tray.SetOpenSettingsHubCallback([&badge, &config, &engine]() {
         emebalachat::HubRuntimeState hub_runtime;
         hub_runtime.badge_visible = badge.IsVisible();
+        hub_runtime.local_model_identity = emebalachat::ResolveBuiltinModelIdentity();
         // Local and User-GGUF are separate scopes, so the local line must not
         // inherit the active User-GGUF stem from GetActiveModelDisplay().
-        const std::string model_stem = emebalachat::ResolveLocalModelDisplayStem();
-        hub_runtime.local_model_display =
-            model_stem.empty()
-                ? emebalachat::ToUtf8(emebalachat::I18n::Get(
-                      emebalachat::StringId::LocalModelUnavailable))
-                : model_stem;
+        // 261207_0001 CR-KIMI-02: the legacy display string is DERIVED from
+        // the typed identity at this single publish point (the same rule as
+        // RefreshLiveSettingsHubModelIdentity) instead of a second
+        // registry/decision resolver, so the string and the typed value can
+        // never diverge and Unknown/FamilyOnly never render as "unavailable".
         hub_runtime.user_gguf_model_display = emebalachat::ResolveUserGgufModelDisplayStem(config);
         hub_runtime.openai_model_display = emebalachat::ResolveOpenAiModelDisplay(config);
         emebalachat::OpenSettingsHub(config, hub_runtime, emebalachat::g_hControllerWnd);
@@ -5042,6 +5031,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
         // ~1475 is the same pattern), so no lock is needed.
         view.local_host_available =
             config.engine_host.enabled && emebalachat::engine_host::IsHostBinaryPresent();
+        view.local_model_identity = emebalachat::ResolveBuiltinModelIdentity();
         // Bound id wins; an EMPTY binding falls back to the FIRST
         // origin=="user" registry entry so a registered model never
         // disappears from the menu; a registry miss shows the raw config id
@@ -6956,7 +6946,11 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
         [&]() {
             // The existing consent + progress flow (REQ-MD D9); the hub is
             // modeless so a modal parented to the controller is legal.
-            emebalachat::OfferModelDownload(emebalachat::g_hControllerWnd);
+            if (emebalachat::OfferModelDownload(emebalachat::g_hControllerWnd)) {
+                if (emebalachat::g_refresh_builtin_model_state) {
+                    emebalachat::g_refresh_builtin_model_state();
+                }
+            }
         },
         // Languages tab.
         /*open_user_language=*/
@@ -7597,6 +7591,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
     // kMsgOpenUserLangManager can never call into destroyed state.
     emebalachat::g_open_user_lang_add = nullptr;
     emebalachat::g_open_user_lang_manager = nullptr;
+    emebalachat::g_refresh_builtin_model_state = nullptr;
     // Post-retire verify-empty (SEC-B5, spec 234100 §7.4): with all producers
     // joined and the drain above already run, the deque is expected to be
     // empty; the swap-out releases any residue's std::string memory before

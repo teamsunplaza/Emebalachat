@@ -193,9 +193,14 @@ void TestFixR1Hub() {
             emebalachat::StringId::SystemPromptBuiltinPanelLabel);
         volatile int v2_last = static_cast<int>(
             emebalachat::StringId::SystemPromptPresetDefaultName);
-        // 261205_0002 S6: the model-identity unavailable label closes the tail.
+        // 261205_0002 S6: the model-identity unavailable label.
         volatile int s6_unavailable = static_cast<int>(
             emebalachat::StringId::LocalModelUnavailable);
+        // 261206_0001 Wave 1C: the 20 model-identity & prompt-editor-v3 ids close the tail.
+        volatile int w1c_first = static_cast<int>(
+            emebalachat::StringId::LocalModelStatusUnknown);
+        volatile int w1c_last = static_cast<int>(
+            emebalachat::StringId::SystemPromptCloseBtn);
         TEST_CHECK(sync_failed + 1 == hdr && hdr + 1 == fix_first &&
                        fix_last + 1 == save_id && save_id + 1 == s_scope &&
                        s_scope + 1 == s_empty && s_empty + 1 == s_manage &&
@@ -203,16 +208,17 @@ void TestFixR1Hub() {
                        upg_note + 1 == prompt_first && prompt_last + 1 == host_unsupported &&
                        host_unsupported + 1 == support_link &&
                        support_link + 1 == v2_first && v2_last + 1 == s6_unavailable &&
-                       s6_unavailable + 1 == enum_count,
+                       s6_unavailable + 1 == w1c_first && w1c_last - w1c_first == 19 &&
+                       w1c_last + 1 == enum_count,
                    "fix-r1 hub: the header id follows SettingsSamplingSyncFailed and "
                    "the 4 fix-r1-remaining ids follow the header (every landed "
                    "id keeps its value); the 261128_0001 final-completion "
                    "save-failure id and the 3 261129_0200 S5/S7 ids follow, the "
                    "261203_0001 legacy-upgrade pair and the 261204 SP1-09 "
                    "host-unsupported id, the support id, the 27 prompt-editor-v2 "
-                   "ids and the 1 261205_0002 S6 model-identity id close the tail");
-        TEST_CHECK(enum_count == 333,
-                   "fix-r1 hub: StringId::EnumCount is 333 (275 + the 3 261129_0200 Proposal B unit-4 S5/S7 ids + the 2 261203_0001 MT3 upgrade-consent ids + the 1 261204 SP1-09 host-unsupported id + the 1 261205_0002 heart-links id + the 27 261205_0002 prompt-editor-v2 ids and the 1 261205_0002 S6 model-identity id)");
+                   "ids, the 1 261205_0002 S6 model-identity id, and the 20 261206_0001 Wave 1C ids close the tail");
+        TEST_CHECK(enum_count == 353,
+                   "fix-r1 hub: StringId::EnumCount is 353 (275 + the 3 261129_0200 Proposal B unit-4 S5/S7 ids + the 2 261203_0001 MT3 upgrade-consent ids + the 1 261204 SP1-09 host-unsupported id + the 1 261205_0002 heart-links id + the 27 261205_0002 prompt-editor-v2 ids + the 1 261205_0002 S6 model-identity id + the 20 261206_0001 Wave 1C ids)");
     }
 
     // ---- 3. Behavioral R1-01/R1-02: hidden hub + real prefilter ----------

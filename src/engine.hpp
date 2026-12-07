@@ -56,6 +56,7 @@
 // the pure mapper below possible. Acyclic: config.hpp never includes
 // engine.hpp.
 #include "config.hpp"
+#include "ui/builtin_model_identity.hpp"
 
 namespace emebalachat {
 
@@ -83,8 +84,8 @@ std::wstring TruncateHeadTailWindow(std::wstring_view text, size_t keep_per_side
 //   user_stem non-empty -> the user GGUF stem (the user route serves it)
 //   Canonical           -> "Hy-MT3-1.8B-Q8_0" (kBuiltinCanonicalStem)
 //   Legacy              -> "Hy-MT2-1.8B-Q8_0" (kBuiltinLegacyStem)
-//   Absent              -> "" (no identity; callers show the localized
-//                          unavailable label, never a hardcoded generation)
+//   Absent              -> "" (the caller shows the localized unavailable
+//                          label, never a hardcoded generation)
 // Defined in engine.cpp (Emebalachat_core); pure and unit-pinned.
 std::string ServedModelDisplayStem(enginehost::BuiltinModelChoice choice,
                                    std::string_view user_stem);
@@ -635,16 +636,22 @@ public:
     std::string GetActiveEngineName() const;
 
     // 261205_0002 S6 (Option A model identity): the served-model identity for
-    // user-visible model lines (settings hub / system-prompt editor). Exact
-    // stem - the user GGUF stem, or the resolved Hy-MT3/Hy-MT2 built-in stem -
-    // or EMPTY when nothing is installed (BuiltinModelChoice::Absent with no
-    // user stem). Empty is the honest "unavailable" representation: the caller
-    // renders the localized unavailable label and must never fall back to an
-    // MT3 name, a menu label, or a config preference. Fed by the same
-    // RefreshActiveEngine decision that drives GetActiveEngineName, so the
-    // two can never disagree about which model serves. The frozen host
-    // welcome contract (Absent -> canonical stem on the wire) is unaffected.
+    // user-visible model lines (settings hub / system-prompt editor).
+    // RefreshActiveEngine publishes an official built-in stem only for
+    // kOfficialStemKnown; FamilyOnly, Unknown, and Absent leave that stem empty.
+    // An independent user GGUF stem is always preserved. Empty is the honest
+    // "unavailable" representation: the caller renders the localized label and
+    // must never fall back to an MT3 name, a menu label, or a config preference.
+    // Fed by the same RefreshActiveEngine decision that drives
+    // GetActiveEngineName, so the two can never disagree about which model
+    // serves. The frozen host welcome contract (Absent -> canonical stem on the
+    // wire) is unaffected.
     std::string GetActiveModelDisplay() const;
+
+    // 261206_0001 Wave 1A: typed built-in model identity snapshot resolved by
+    // RefreshActiveEngine under mutex_, distinguishing Canonical, Legacy,
+    // FamilyOnly, Absent, and Unknown.
+    BuiltinModelIdentity GetActiveBuiltinModelIdentity() const;
 
     // REQ-043 (M6 T5) SEMANTIC SHIFT: returns true when a local source can
     // serve — i.e. the shared inference host is deployed and enabled. The
@@ -839,12 +846,17 @@ private:
     std::string model_path_;
     EngineType active_type_ = EngineType::GoogleTranslate;
     std::string active_name_ = "Google Translate";
-    // R1-19: display-only unavailable state, independent of the name bytes so a
-    // user GGUF stem that matches the old sentinel remains verbatim.
+    // R1-19: display-only unavailable/unknown/family-only states, independent
+    // of the name bytes so a user GGUF stem that matches a sentinel remains
+    // verbatim.
     bool active_name_unavailable_ = false;
+    bool active_name_family_only_ = false;
+    bool active_name_unknown_ = false;
+    BuiltinModelIdentity active_builtin_identity_;
     // 261205_0002 S6: the served-model identity published by
-    // RefreshActiveEngine (ServedModelDisplayStem over the resolved choice and
-    // the user stem); empty = Absent/unavailable. Guarded by mutex_ like
+    // RefreshActiveEngine. Only kOfficialStemKnown can publish an official
+    // built-in stem; FamilyOnly, Unknown, and Absent publish an empty built-in
+    // stem, while a user GGUF stem is preserved. Guarded by mutex_ like
     // active_name_ and read through GetActiveModelDisplay().
     std::string model_display_stem_;
     bool local_model_available_ = false;

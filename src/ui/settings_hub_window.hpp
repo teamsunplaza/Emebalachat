@@ -86,6 +86,7 @@
 
 #include "../config.hpp"              // AppConfig, UserLanguage
 #include "../i18n.hpp"                // StringId (the tab captions)
+#include "builtin_model_identity.hpp" // BuiltinModelIdentity (Wave 2B)
 #include "engine_host_client.hpp"     // EngineHostConfig (warmup, REQ-060)
 #include "openai_settings_window.hpp" // TemplateBuilder (the DLGTEMPLATE contract)
 
@@ -98,11 +99,14 @@ namespace emebalachat {
 // ---------------------------------------------------------------------------
 struct HubRuntimeState {
     bool badge_visible = true;
-    // R1-05: route-specific served-model lines. The local field is the
-    // authoritative local resolver; OpenAI carries provider/profile identity.
-    std::string local_model_display;
+    // R1-05: route-specific served-model lines. OpenAI carries provider/
+    // profile identity. The local route reads ONLY the typed identity field
+    // below (261207_0001 R3-DS-F01: the write-only raw-display mirror is
+    // removed; display strings derive at the render sites from the typed
+    // value, so the typed identity stays the sole source).
     std::string user_gguf_model_display;
     std::string openai_model_display;
+    emebalachat::BuiltinModelIdentity local_model_identity;
 };
 
 // 261205_0002 fix round 2 R2-02: the one OpenAI provider/profile display
@@ -1587,6 +1591,14 @@ enum class SystemPromptScope : int {
     kCount = 4,
 };
 
+constexpr SystemPromptScope DefaultSystemPromptScopeForEngine(
+    std::string_view engine_token) {
+    return engine_token == "local"     ? SystemPromptScope::kLocal
+           : engine_token == "user_gguf" ? SystemPromptScope::kUserGguf
+           : engine_token == "openai"    ? SystemPromptScope::kOpenAi
+                                         : SystemPromptScope::kCommon;
+}
+
 struct SystemPromptEditorDraft {
     std::array<SystemPromptScopeState, static_cast<std::size_t>(SystemPromptScope::kCount)> scope;
 };
@@ -1638,6 +1650,9 @@ std::wstring SystemPromptBuiltinPanelText(const AppConfig& config,
 // 261205_0002 S4 (G3): the always-populated Advanced-tab one-liner for the
 // SAVED state, e.g. "System prompts: Profile "X" / local none".
 std::wstring SystemPromptSavedStatusLine(const AppConfig& config);
+std::wstring SystemPromptCompactSummaryLine(
+    const AppConfig& config, SystemPromptScope scope,
+    std::string_view active_engine_token = {});
 // 261205_0002 S7: preset provenance of the CURRENT scope draft vs the shared
 // three-slot bank (first match, slot order 1->3): loaded / modified / none.
 // `load_origin_slot` is the dialog's remembered Load origin for the scope
@@ -1659,6 +1674,8 @@ struct SystemPromptEditorActions {
     // leaves this empty and the editor shows a MB_YESNO confirm; tests inject
     // a lambda so no dialog blocks the headless run.
     std::function<bool(int slot)> confirm_overwrite;
+    BuiltinModelIdentity local_model_identity;
+    bool has_local_model_identity = false;
 };
 
 // ---- SECTION B: the window ----------------------------------------------
@@ -1679,6 +1696,8 @@ void BuildSettingsHubTemplate(TemplateBuilder& tb);
 void OpenSettingsHub(AppConfig& config,
                      const HubRuntimeState& runtime = HubRuntimeState{},
                      HWND parent = nullptr);
+
+void RefreshLiveSettingsHubModelIdentity(const emebalachat::BuiltinModelIdentity& id);
 
 // 261128_0001 fix-r1 (R1-01): the modeless pump prefilter. The app's ONE
 // message loop calls this BEFORE TranslateMessage/DispatchMessageW; when the
@@ -1701,56 +1720,116 @@ HWND CreateSettingsHubForTest(AppConfig& config,
 
 enum : WORD {
     kIdPromptScope = 5000,
-    kIdPromptScopeLabel,
-    kIdPromptModeLabel,
-    kIdPromptInherit,
-    kIdPromptCustom,
-    kIdPromptEmpty,
-    kIdPromptBuiltin,
-    kIdPromptTextLabel,
-    kIdPromptEdit,
-    kIdPromptCounter,
-    kIdPromptHint,
-    kIdPromptWarning,
-    kIdPromptEffective,
-    // 261205_0002 S4: the prominent Reset-to-Inherit button is RETIRED (the
-    // Inherit radio is the same repair path, settings_hub_window.cpp PromptRead
-    // Current/PromptSelectMode). The id stays reserved so every landed id keeps
-    // its numeric value; no template item references it any more.
-    kIdPromptReset,
-    kIdPromptStatus,
-    kIdPromptApply,
-    kIdPromptCancel,
-    // 261205_0002 S4/S7 additions (appended, so every landed id keeps its
-    // numeric value): model line, the two read-only truth panels, the draft
-    // marker, the Inherit chain hint, the Google non-applicability line and
-    // the shared three-slot preset bank row.
-    kIdPromptModelLine,
-    kIdPromptBuiltinLabel,
-    kIdPromptBuiltinPanel,
-    kIdPromptEffectiveLabel,
-    kIdPromptDraftMarker,
-    kIdPromptInheritHint,
-    kIdPromptGoogleHint,
-    kIdPromptPresetLabel,
-    kIdPromptPresetName1,
-    kIdPromptPresetName2,
-    kIdPromptPresetName3,
-    kIdPromptPresetLoad1,
-    kIdPromptPresetLoad2,
-    kIdPromptPresetLoad3,
-    kIdPromptPresetSave1,
-    kIdPromptPresetSave2,
-    kIdPromptPresetSave3,
-    kIdPromptPresetClear1,
-    kIdPromptPresetClear2,
-    kIdPromptPresetClear3,
-    kIdPromptPresetInspect,
-    kIdPromptPresetProvenance,
-    kIdPromptTemplateItemCount = 38,
+    kIdPromptScopeLabel = 5001,
+    kIdPromptModeLabel = 5002,
+    // 5003..5006 retired (former 4 mode radios replaced by kIdPromptModeCombo).
+    kIdPromptTextLabel = 5007,
+    kIdPromptEdit = 5008,
+    kIdPromptCounter = 5009,
+    kIdPromptHint = 5010,
+    kIdPromptWarning = 5011,
+    kIdPromptEffective = 5012,
+    kIdPromptReset = 5013, // retired
+    kIdPromptStatus = 5014,
+    kIdPromptApply = 5015,
+    kIdPromptCancel = 5016,
+    kIdPromptModelLine = 5017,
+    kIdPromptBuiltinLabel = 5018,
+    kIdPromptBuiltinPanel = 5019,
+    kIdPromptEffectiveLabel = 5020,
+    kIdPromptDraftMarker = 5021,
+    kIdPromptInheritHint = 5022,
+    // 5023 retired (former kIdPromptGoogleHint merged into summary & Tab 1).
+    kIdPromptPresetLabel = 5024,
+    // 5025..5036 retired (former 12 per-slot preset controls replaced by
+    // kIdPromptPresetCombo + 3 shared buttons).
+    kIdPromptPresetInspect = 5037,
+    kIdPromptPresetProvenance = 5038,
+    // 261206_0001 Wave 2B: 2-tab Hub System Prompt Editor controls.
+    kIdPromptTab = 5040, // runtime SysTabControl32 (never in DLGTEMPLATE)
+    kIdPromptSummary = 5041,
+    kIdPromptModeCombo = 5042,
+    kIdPromptModeHint = 5043,
+    kIdPromptPresetCombo = 5044,
+    kIdPromptPresetLoad = 5045,
+    kIdPromptPresetSave = 5046,
+    kIdPromptPresetClear = 5047,
+    kIdPromptPresetActionHint = 5048,
+    kIdPromptPresetInspectLabel = 5049,
+    kIdPromptTemplateItemCount = 30,
 };
-inline constexpr short kPromptDialogWidthDlu = 470;
-inline constexpr short kPromptDialogHeightDlu = 552;
+inline constexpr short kPromptDialogWidthDlu = 460;
+inline constexpr short kPromptDialogHeightDlu = 390;
+inline constexpr RECT kPromptTabStripDlu{8, 4, 452, 22};
+
+inline constexpr int kPromptTabEdit = 0;
+inline constexpr int kPromptTabStatus = 1;
+inline constexpr int kPromptTabCount = 2;
+
+constexpr StringId PromptTabCaptionId(int tab) {
+    return tab == kPromptTabStatus ? StringId::SystemPromptTabStatus
+                                   : StringId::SystemPromptTabEdit;
+}
+
+inline constexpr WORD kPromptPageControlIds[] = {
+    kIdPromptScopeLabel, kIdPromptScope, kIdPromptModelLine,
+    kIdPromptSummary, kIdPromptDraftMarker,
+    kIdPromptModeLabel, kIdPromptModeCombo, kIdPromptModeHint,
+    kIdPromptPresetLabel, kIdPromptPresetCombo,
+    kIdPromptPresetLoad, kIdPromptPresetSave, kIdPromptPresetClear,
+    kIdPromptPresetActionHint, kIdPromptPresetProvenance,
+    kIdPromptTextLabel, kIdPromptCounter, kIdPromptHint,
+    kIdPromptEdit, kIdPromptWarning,
+    kIdPromptEffectiveLabel, kIdPromptEffective,
+    kIdPromptBuiltinLabel, kIdPromptBuiltinPanel,
+    kIdPromptPresetInspectLabel, kIdPromptPresetInspect,
+    kIdPromptInheritHint,
+};
+inline constexpr std::size_t kPromptPageControlCount =
+    sizeof(kPromptPageControlIds) / sizeof(kPromptPageControlIds[0]);
+
+constexpr int PromptControlTab(WORD id) {
+    switch (id) {
+    case kIdPromptScopeLabel:
+    case kIdPromptScope:
+    case kIdPromptModelLine:
+    case kIdPromptSummary:
+    case kIdPromptDraftMarker:
+    case kIdPromptModeLabel:
+    case kIdPromptModeCombo:
+    case kIdPromptModeHint:
+    case kIdPromptPresetLabel:
+    case kIdPromptPresetCombo:
+    case kIdPromptPresetLoad:
+    case kIdPromptPresetSave:
+    case kIdPromptPresetClear:
+    case kIdPromptPresetActionHint:
+    case kIdPromptPresetProvenance:
+    case kIdPromptTextLabel:
+    case kIdPromptCounter:
+    case kIdPromptHint:
+    case kIdPromptEdit:
+    case kIdPromptWarning:
+        return kPromptTabEdit;
+    case kIdPromptEffectiveLabel:
+    case kIdPromptEffective:
+    case kIdPromptBuiltinLabel:
+    case kIdPromptBuiltinPanel:
+    case kIdPromptPresetInspectLabel:
+    case kIdPromptPresetInspect:
+    case kIdPromptInheritHint:
+        return kPromptTabStatus;
+    default:
+        return -1;
+    }
+}
+
+constexpr bool PromptChildVisibleOnTab(WORD id, int tab) {
+    return (id == kIdPromptTab || id == kIdPromptStatus ||
+            id == kIdPromptApply || id == kIdPromptCancel)
+               ? true
+               : (PromptControlTab(id) >= 0 && PromptControlTab(id) == tab);
+}
 
 void BuildSystemPromptEditorTemplate(TemplateBuilder& tb);
 

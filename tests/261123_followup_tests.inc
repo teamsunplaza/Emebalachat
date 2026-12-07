@@ -963,8 +963,8 @@ void Test261123LocalContextI18nWiring() {
     // run_tests.cpp:18330 precedent; the compile-time guards live at the ten
     // micro-pass pins).
     volatile int observed_enum_count = static_cast<int>(StringId::EnumCount);
-    TEST_CHECK(observed_enum_count == 333,
-               "261123 ctx: StringId::EnumCount is 333 after the Unit-C +1 id, the 261124_0001 +2 ids, the 261128_0001 +18 ids, the 261128_0001 fix-r1 +1 id, the 261128_0001 fix-r1-remaining +4 ids, the 261128_0001 final-completion +1 save-failure id, the 261203_0001 MT3 +2 ids and the 261204 SP1-09 +1 host-unsupported id, the 261205_0002 +1 support id and the 261205_0002 prompt-editor-v2 +27 ids");
+    TEST_CHECK(observed_enum_count == 353,
+               "261123 ctx: StringId::EnumCount is 353 after the Unit-C +1 id, the 261124_0001 +2 ids, the 261128_0001 +18 ids, the 261128_0001 fix-r1 +1 id, the 261128_0001 fix-r1-remaining +4 ids, the 261128_0001 final-completion +1 save-failure id, the 261203_0001 MT3 +2 ids and the 261204 SP1-09 +1 host-unsupported id, the 261205_0002 +1 support id, the 261205_0002 prompt-editor-v2 +27 ids, the 261205_0002 S6 +1 model-identity id, and the 261206_0001 Wave 1C +20 ids");
 
     I18n::SetLocale(before); // restore the shared locale state for later suites
 
