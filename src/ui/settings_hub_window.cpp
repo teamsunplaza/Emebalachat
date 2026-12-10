@@ -230,6 +230,10 @@ HubDraft MakeHubDraft(const AppConfig& config, const HubRuntimeState& runtime) {
     draft.sound = snap.sound_enabled;
     draft.drag_to_translate = snap.drag_to_translate;
     draft.ui_language = snap.ui_language;
+    draft.type_source_language = snap.type_source_language;
+    draft.type_target_language = snap.type_target_language;
+    draft.drag_source_language = snap.drag_source_language;
+    draft.drag_target_language = snap.drag_target_language;
     draft.ui_theme = AppConfig::NormalizeUiTheme(snap.ui_theme);
 
     // The two values AppConfig does not carry.
@@ -540,6 +544,77 @@ struct HubDialogState {
 HubActions g_actions;
 HubDialogState* g_live = nullptr;
 
+// 261209_0001: ONE caption authority for template creation and locale relabel.
+// Dynamic values and hotkey verdicts are deliberately absent.
+struct HubStaticCaption {
+    WORD id;
+    StringId text;
+    bool ellipsis;
+};
+constexpr HubStaticCaption kHubStaticCaptions[] = {
+    {kIdAutoSend, StringId::MenuAutoSend, false},
+    {kIdBackTranslation, StringId::MenuBackTranslation, false},
+    {kIdLocalContext, StringId::SettingsLocalContext, false},
+    {kIdSound, StringId::MenuSoundFeedback, false},
+    {kIdBadge, StringId::MenuShowBadge, false},
+    {kIdStartWithWindows, StringId::MenuStartWithWindows, false},
+    {kIdDragToTranslate, StringId::SettingsDragToTranslate, false},
+    {kIdUiLanguageLabel, StringId::MenuUiLanguage, false},
+    {kIdUiLanguageSearch, StringId::MenuSearchLangs, false},
+    {kIdUiThemeLabel, StringId::MenuUiTheme, false},
+    {kIdThemeFluent, StringId::ThemeFluent, false},
+    {kIdThemeEditorial, StringId::ThemeEditorial, false},
+    {kIdThemeMonolith, StringId::ThemeMonolith, false},
+    {kIdHotkeyHeader, StringId::SettingsHotkeySectionHeader, false},
+    {kIdHotkeyToggleLabel, StringId::SettingsHotkeyToggle, false},
+    {kIdHotkeyLangLabel, StringId::SettingsHotkeyLang, false},
+    {kIdHotkeyModeLabel, StringId::SettingsHotkeyMode, false},
+    {kIdHotkeySelectionLabel, StringId::SettingsHotkeySelection, false},
+    {kIdCheatSheet, StringId::MenuCheatSheet, false},
+    {kIdWarmupLabel, StringId::EngineLoadSettingsTitle, false},
+    {kIdActiveEngineLabel, StringId::SettingsActiveEngine, false},
+    {kIdCloudFallbackEngines, StringId::SettingsCloudFallback, false},
+    {kIdOpenAi, StringId::OpenAiSettingsAction, false},
+    {kIdGgufManager, StringId::MenuManageGgufModels, false},
+    {kIdModelDownload, StringId::ModelDlCaption, true},
+    {kIdResetDeclared, StringId::ResetDeclaredLanguages, false},
+    {kIdTypingPairLabel, StringId::MenuTypingGroup, false},
+    {kIdTypingPairChange, StringId::MenuSourceLang, true},
+    {kIdTypingTargetChange, StringId::MenuTargetLang, true},
+    {kIdDragPairLabel, StringId::MenuTooltipGroup, false},
+    {kIdDragPairChange, StringId::MenuSourceLang, true},
+    {kIdDragTargetChange, StringId::MenuTargetLang, true},
+    {kIdUserLangHeader, StringId::UserLangsGroup, false},
+    {kIdUserLangAdd, StringId::UserLangAddTitle, true},
+    {kIdUserLangManage, StringId::SettingsUserLangManage, false},
+    {kIdDiagLogEnabled, StringId::SettingsDiagLogEnabled, false},
+    {kIdDiagLogContent, StringId::SettingsDiagLogContent, false},
+    {kIdDiagContentWarning, StringId::SettingsDiagContentWarning, false},
+    {kIdSamplingSection, StringId::SettingsSamplingSection, false},
+    {kIdPresetAccurate, StringId::SettingsPresetAccurate, false},
+    {kIdPresetNatural, StringId::SettingsPresetNatural, false},
+    {kIdPresetBalanced, StringId::SettingsPresetBalanced, false},
+    {kIdPresetCustom, StringId::SettingsPresetCustom, false},
+    {kIdTemperatureLabel, StringId::SettingsTemperature, false},
+    {kIdTopPLabel, StringId::SettingsTopP, false},
+    {kIdTopKLabel, StringId::SettingsTopK, false},
+    {kIdRepPenaltyLabel, StringId::SettingsRepetitionPenalty, false},
+    {kIdOpenConfigFolder, StringId::OpenConfigFolder, false},
+    {kIdCheckUpdates, StringId::UpdateCheck, false},
+    {kIdResetScopeLabel, StringId::SettingsResetScope, false},
+    {kIdResetDefaults, StringId::AboutResetButton, false},
+    {kIdSystemPromptEditor, StringId::SystemPromptEditorAction, false},
+    {IDOK, StringId::DialogOk, false},
+    {IDCANCEL, StringId::DialogCancel, false},
+    {kIdSupportEmebala, StringId::SupportEmebalaLink, false},
+};
+
+std::wstring HubStaticCaptionText(const HubStaticCaption& caption) {
+    std::wstring text = I18n::Get(caption.text);
+    if (caption.ellipsis) text += L"\u2026";
+    return text;
+}
+
 void PromptSetCtrlText(HWND dlg, int id, std::wstring_view text) {
     if (HWND c = ::GetDlgItem(dlg, id)) {
         const std::wstring value(text);
@@ -585,19 +660,22 @@ int ReadComboIndex(HWND dlg, int id, int fallback) {
     return sel < 0 ? fallback : sel;
 }
 
-// The four page summaries + the UI-language value cell, always re-read from the
-// LIVE config: any callback the hub launches (picker / add dialog / manager /
-// declared reset) can move them while the window stays open.
+// The four page summaries + the UI-language and explicit Source/Target value
+// cells, always re-read from the LIVE config: any callback the hub launches
+// (picker / add dialog / manager / declared reset) can move them while the
+// window stays open. Unknown stored language names pass through unchanged.
 void RefreshDerivedLabels(HWND dlg, const AppConfig& config) {
     const AppConfig::Snapshot snap = config.GetSnapshot();
     PromptSetCtrlText(dlg, kIdUiLanguageValue,
                 settings_hub::DescribeUiLanguageValue(snap.ui_language));
     PromptSetCtrlText(dlg, kIdTypingPairValue,
-                settings_hub::ComposePairSummary(snap.type_source_language,
-                                                 snap.type_target_language));
+                I18n::GetLanguageDisplayName(snap.type_source_language));
+    PromptSetCtrlText(dlg, kIdTypingTargetValue,
+                I18n::GetLanguageDisplayName(snap.type_target_language));
     PromptSetCtrlText(dlg, kIdDragPairValue,
-                settings_hub::ComposePairSummary(snap.drag_source_language,
-                                                 snap.drag_target_language));
+                I18n::GetLanguageDisplayName(snap.drag_source_language));
+    PromptSetCtrlText(dlg, kIdDragTargetValue,
+                I18n::GetLanguageDisplayName(snap.drag_target_language));
     // 261129_0200 (Proposal B unit 4, S7): an EMPTY user-language list renders
     // the empty-state hint instead of the blank row the v3 review flagged (a
     // section header with nothing under it). The decision stays in this window
@@ -950,8 +1028,12 @@ void SyncActionGates(HWND dlg, const HubActions& actions) {
                    static_cast<bool>(actions.open_ui_language_picker));
     PromptSetCtrlEnabled(dlg, kIdTypingPairChange,
                    static_cast<bool>(actions.change_typing_pair));
+    PromptSetCtrlEnabled(dlg, kIdTypingTargetChange,
+                   static_cast<bool>(actions.change_typing_target));
     PromptSetCtrlEnabled(dlg, kIdDragPairChange,
                    static_cast<bool>(actions.change_drag_pair));
+    PromptSetCtrlEnabled(dlg, kIdDragTargetChange,
+                   static_cast<bool>(actions.change_drag_target));
     PromptSetCtrlEnabled(dlg, kIdOpenAi, static_cast<bool>(actions.open_openai));
     PromptSetCtrlEnabled(dlg, kIdGgufManager,
                    static_cast<bool>(actions.open_gguf_manager));
@@ -1114,7 +1196,7 @@ LRESULT CALLBACK HubPageHostSubclass(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
 // the BOTTOM of the z-order, behind every template control. NO reparenting:
 // the page controls stay direct children of the dialog (IsDialogMessageW tab
 // order walks direct children only; GetDlgItem pins resolve template
-// children; the template byte pins stay at 72 items). Visibility is ShowPage's
+// children; the template byte pins stay at 79 items). Visibility is ShowPage's
 // alone - the hosts are created WITHOUT WS_VISIBLE. The rect is the page
 // content band (x 8..412, y 36..284 DLU) through the dialog's own metric.
 // 261201_0001 (settings-live-paint): WS_CLIPSIBLINGS is MANDATORY on the
@@ -1427,6 +1509,7 @@ ui::chrome::DarkDialogBrushes& HubDarkBrushes() {
 // languages" header, and the Advanced sampling header. Every one is a
 // LBL|GRP STATIC in the template, so they are exactly the "section" rows and
 // no body label is swept up by accident.
+// 261209_0001: the pair group headings are body labels, not header-font rows.
 const WORD kHubHeaderIds[6] = {kIdUiThemeLabel,     kIdHotkeyHeader,
                                kIdWarmupLabel,      kIdActiveEngineLabel,
                                kIdUserLangHeader,   kIdSamplingSection};
@@ -2352,62 +2435,61 @@ void ApplyHubMeasuredLayout(HWND dlg) {
         }
     }
 
-    // ---- Languages page: pair-row adjacency + measured buttons (S8/S10) ---
+    // ---- Languages page: explicit Source/Target rows (261209_0001) --------
     {
-        const int typing_label_cx = measure_cx(I18n::Get(StringId::MenuTypingGroup));
-        const int drag_label_cx = measure_cx(I18n::Get(StringId::MenuTooltipGroup));
-        const int cue_cx = measure_cx(I18n::Get(StringId::LanguageSearchCue));
-        const int btn_w = HubFitWidthFor(cue_cx, m.text_pad, HubDluX(dlg, 72),
-                                         m.page_right - m.col_x);
-        int y = HubDluY(dlg, 34);
-        // 261129_0200 fix-r1 (review C2): the pair-summary cell is sized from
-        // the label's right edge to the change button's left edge (the span
-        // the planner's gutter reserves), never zero width - the old
-        // pair_value_cx = 0 applied a 0-px rect and hid the configured pair
-        // entirely.
-        // 261129_0200 fix-r2 (review R2-1): the span is authored HERE through
-        // HubPairSummaryLayoutFor - the same pure function the 89-locale gate
-        // sweeps - instead of being re-derived through HubLanguageRowLayoutFor
-        // with the button's LEFT edge as its budget. That call made the
-        // overflow clamp fire on every row (button_x + button_w = btn_x +
-        // btn_w > btn_x, always) and steal exactly btn_w back off the value
-        // cell, leaving a button-width dead gap; a narrow span collapsed to
-        // <= 0, which was the original C2 symptom.
-        const auto pair_row3 = [&](int label_id, int value_id, int btn_id,
-                                   int label_cx, int top_y) {
-            const HubPairSummaryLayout row = HubPairSummaryLayoutFor(
-                m.page_left, m.page_right, label_cx, m.text_pad, m.gap, btn_w,
-                top_y, row_h, m.line_h);
-            HubSetRect(dlg, label_id, row.label);
-            HubSetRect(dlg, value_id, row.value);
-            HubSetRect(dlg, btn_id, row.button);
-            return top_y + row_h;
+        // 261209_0001 review fix L-05: measure the actual rendered group text,
+        // not the Source role label that shares the same row.
+        const auto group_caption_cx = [&](WORD id) {
+            HWND heading = ::GetDlgItem(dlg, id);
+            if (heading == nullptr) return 0;
+            const int length = ::GetWindowTextLengthW(heading);
+            std::wstring caption(static_cast<std::size_t>(length) + 1, L'\0');
+            if (length > 0) {
+                ::GetWindowTextW(heading, caption.data(), length + 1);
+                caption.resize(static_cast<std::size_t>(length));
+            }
+            return measure_cx(caption);
         };
-        y = pair_row3(kIdTypingPairLabel, kIdTypingPairValue,
-                      kIdTypingPairChange, typing_label_cx, y);
-        y = pair_row3(kIdDragPairLabel, kIdDragPairValue, kIdDragPairChange,
-                      drag_label_cx, y) +
-            m.section_gap;
-        if (HWND header = ::GetDlgItem(dlg, kIdUserLangHeader)) {
-            // header_line_h (not m.line_h): the section header renders in the
-            // themed header font (review F-05).
-            ::SetWindowPos(header, nullptr, m.page_left, y,
-                           m.page_right - m.page_left, header_line_h,
-                           SWP_NOZORDER | SWP_NOACTIVATE);
+        const int label_cx[4] = {group_caption_cx(kIdTypingPairLabel),
+                                 measure_cx(I18n::Get(StringId::MenuTargetLang)),
+                                 group_caption_cx(kIdDragPairLabel),
+                                 measure_cx(I18n::Get(StringId::MenuTargetLang))};
+        const int source_btn_cx = measure_cx(I18n::Get(StringId::MenuSourceLang) + L"\u2026");
+        const int target_btn_cx = measure_cx(I18n::Get(StringId::MenuTargetLang) + L"\u2026");
+        const int button_cx[4] = {source_btn_cx, target_btn_cx,
+                                  source_btn_cx, target_btn_cx};
+        const int add_cx = measure_cx(I18n::Get(StringId::UserLangAddTitle) + L"\u2026");
+        const int manage_cx = measure_cx(I18n::Get(StringId::SettingsUserLangManage));
+        const int user_button_cx[2] = {add_cx, manage_cx};
+        const HubLanguagePairPageLayout plan = HubLanguagePairPageLayoutFor(
+            m.page_left, m.page_right, m.page_bottom, HubDluY(dlg, 38),
+            label_cx, button_cx, user_button_cx, m.text_pad, m.gap, row_h,
+            m.line_h, header_line_h, m.section_gap);
+        const WORD value_ids[4] = {kIdTypingPairValue, kIdTypingTargetValue,
+                                   kIdDragPairValue, kIdDragTargetValue};
+        const WORD button_ids[4] = {kIdTypingPairChange, kIdTypingTargetChange,
+                                    kIdDragPairChange, kIdDragTargetChange};
+        for (int i = 0; i < 4; ++i) {
+            HubSetRect(dlg, value_ids[i], plan.rows[i].value);
+            HubSetRect(dlg, button_ids[i], plan.rows[i].button);
         }
-        y += m.line_h + m.gap;
-        if (HWND summary = ::GetDlgItem(dlg, kIdUserLangSummary)) {
-            ::SetWindowPos(summary, nullptr, m.page_left, y,
-                           m.page_right - m.page_left, 2 * m.line_h,
-                           SWP_NOZORDER | SWP_NOACTIVATE);
+        // 261209_0001 review fix L-05: group headings use their rendered
+        // caption's measured width and full row height.
+        HubSetRect(dlg, kIdTypingPairLabel, plan.rows[0].label);
+        HubSetRect(dlg, kIdDragPairLabel, plan.rows[2].label);
+        HubSetRect(dlg, kIdUserLangHeader, plan.user_header);
+        HubSetRect(dlg, kIdUserLangSummary, plan.user_summary);
+        HubSetRect(dlg, kIdUserLangAdd,
+                   HubRect{plan.user_actions.x0, plan.user_actions.y0,
+                           plan.user_actions.w0,
+                           plan.user_actions.bottom - plan.user_actions.y0});
+        HubSetRect(dlg, kIdUserLangManage,
+                   HubRect{plan.user_actions.x1, plan.user_actions.y1,
+                           plan.user_actions.w1,
+                           plan.user_actions.bottom - plan.user_actions.y1});
+        if (!plan.fits) {
+            DIAG_F("UI/SettingsHub/017: Languages page exceeds measured bounds\n");
         }
-        y += 2 * m.line_h + m.section_gap;
-        const int add_cx =
-            measure_cx(I18n::Get(StringId::UserLangAddTitle) + L"\u2026");
-        const int manage_cx =
-            measure_cx(I18n::Get(StringId::SettingsUserLangManage));
-        HubApplyPairRow(dlg, kIdUserLangAdd, kIdUserLangManage, add_cx,
-                        manage_cx, y, m);
     }
 
     // ---- Advanced page: the action rows only (S6 measured widths) ----------
@@ -2785,7 +2867,12 @@ void RunAction(HWND dlg, HubDialogState* st, const std::function<void()>& action
         RefreshDerivedLabels(dlg, *st->config);
         // The picker persists the UI language itself; re-seed the draft half so
         // a later [확인] does not diff against a stale value.
-        st->seed.ui_language = st->config->GetSnapshot().ui_language;
+        const AppConfig::Snapshot snap = st->config->GetSnapshot();
+        st->seed.ui_language = snap.ui_language;
+        st->seed.type_source_language = snap.type_source_language;
+        st->seed.type_target_language = snap.type_target_language;
+        st->seed.drag_source_language = snap.drag_source_language;
+        st->seed.drag_target_language = snap.drag_target_language;
     }
 }
 
@@ -2819,6 +2906,7 @@ INT_PTR CALLBACK SettingsHubDialogProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
 
         // Fixed combo content (CBS_DROPDOWNLIST: no free text).
         if (HWND combo = ::GetDlgItem(dlg, kIdWarmupCombo)) {
+            ::SendMessageW(combo, CB_RESETCONTENT, 0, 0);
             ::SendMessageW(combo, CB_ADDSTRING, 0,
                            reinterpret_cast<LPARAM>(
                                I18n::Get(StringId::LoadModeOnUse).c_str()));
@@ -2835,6 +2923,7 @@ INT_PTR CALLBACK SettingsHubDialogProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
                 StringId::LanguageSearchAutoChip, StringId::MenuEngineLocal,
                 StringId::MenuEngineGoogle, StringId::MenuEngineOpenAi,
                 StringId::MenuEngineUserGguf};
+            ::SendMessageW(combo, CB_RESETCONTENT, 0, 0);
             for (int i = 0; i < kHubEngineTokenCount; ++i) {
                 const std::wstring label = (i == 1)
                     ? emebalachat::FormatLocalEngineMenuLabel(
@@ -3034,9 +3123,21 @@ INT_PTR CALLBACK SettingsHubDialogProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
                 return TRUE;
             }
             return FALSE;
+        case kIdTypingTargetChange:
+            if (code == BN_CLICKED) {
+                RunAction(dlg, st, st->actions.change_typing_target);
+                return TRUE;
+            }
+            return FALSE;
         case kIdDragPairChange:
             if (code == BN_CLICKED) {
                 RunAction(dlg, st, st->actions.change_drag_pair);
+                return TRUE;
+            }
+            return FALSE;
+        case kIdDragTargetChange:
+            if (code == BN_CLICKED) {
+                RunAction(dlg, st, st->actions.change_drag_target);
                 return TRUE;
             }
             return FALSE;
@@ -3432,7 +3533,129 @@ void RefreshHubDerived(HWND dlg, const AppConfig& config) {
     RefreshDerivedLabels(dlg, config);
 }
 
+std::string HubLanguagePickerEngineToken(HWND, const AppConfig& config) {
+    // 261209_0001 review fix L-01: callers may hold the controller HWND.
+    // Resolve the live hub through g_live; only its child combo is authoritative.
+    if (g_live != nullptr && g_live->hwnd != nullptr &&
+        ::IsWindow(g_live->hwnd)) {
+        const int index = ReadComboIndex(g_live->hwnd, kIdActiveEngineCombo, -1);
+        if (index >= 0 && index < kHubEngineTokenCount) {
+            const std::string_view token = HubEngineTokenAt(index);
+            if (!token.empty()) return std::string(token);
+        }
+    }
+    return config.engine_type;
+}
+
+void RefreshLiveSettingsHubAfterLanguageCommit() {
+    // 261209_0001: never SyncControlsFromDraft here. The language picker can
+    // return while hotkey, sampling, toggle or engine drafts are still unsaved.
+    if (g_live == nullptr || g_live->hwnd == nullptr ||
+        !::IsWindow(g_live->hwnd) || g_live->config == nullptr) {
+        return;
+    }
+    HWND dlg = g_live->hwnd;
+    const AppConfig::Snapshot snap = g_live->config->GetSnapshot();
+    RefreshDerivedLabels(dlg, *g_live->config);
+    g_live->seed.type_source_language = snap.type_source_language;
+    g_live->seed.type_target_language = snap.type_target_language;
+    g_live->seed.drag_source_language = snap.drag_source_language;
+    g_live->seed.drag_target_language = snap.drag_target_language;
+    SyncActionGates(dlg, g_live->actions);
+    ApplyHubMeasuredLayout(dlg);
+    ::InvalidateRect(dlg, nullptr, TRUE);
+    ::UpdateWindow(dlg);
+}
+
+void RefreshLiveSettingsHubForLocaleChange() {
+    // 261209_0001 / architect 14.5: relocalize the existing controls in place.
+    if (g_live == nullptr || g_live->hwnd == nullptr ||
+        !::IsWindow(g_live->hwnd) || g_live->config == nullptr) {
+        return;
+    }
+    HWND dlg = g_live->hwnd;
+    CancelHotkeyCaptureIfAny(dlg, g_live);
+    const HWND focus = ::GetFocus();
+    const std::wstring title = I18n::Get(StringId::SettingsHubTitle);
+    ::SetWindowTextW(dlg, title.c_str());
+
+    for (const HubStaticCaption& caption : kHubStaticCaptions) {
+        HWND control = ::GetDlgItem(dlg, caption.id);
+        if (control == nullptr) {
+            DIAG_F("UI/SettingsHub/012: relocalize missing id %d\n", caption.id);
+            continue;
+        }
+        const std::wstring text = HubStaticCaptionText(caption);
+        ::SetWindowTextW(control, text.c_str());
+    }
+    if (HWND tabs = ::GetDlgItem(dlg, kIdTab)) {
+        for (int i = 0; i < kHubTabCount; ++i) {
+            const std::wstring caption = I18n::Get(HubTabCaptionId(i));
+            TCITEMW item = {};
+            item.mask = TCIF_TEXT;
+            item.pszText = const_cast<wchar_t*>(caption.c_str());
+            ::SendMessageW(tabs, TCM_SETITEMW, static_cast<WPARAM>(i),
+                           reinterpret_cast<LPARAM>(&item));
+        }
+    }
+
+    const int warmup_sel = ReadComboIndex(dlg, kIdWarmupCombo, -1);
+    if (HWND combo = ::GetDlgItem(dlg, kIdWarmupCombo)) {
+        ::SendMessageW(combo, CB_RESETCONTENT, 0, 0);
+        ::SendMessageW(combo, CB_ADDSTRING, 0,
+                       reinterpret_cast<LPARAM>(I18n::Get(StringId::LoadModeOnUse).c_str()));
+        ::SendMessageW(combo, CB_ADDSTRING, 0,
+                       reinterpret_cast<LPARAM>(I18n::Get(StringId::LoadModeWarmup).c_str()));
+        ::SendMessageW(combo, CB_SETCURSEL, static_cast<WPARAM>(warmup_sel), 0);
+    }
+    const int engine_sel = ReadComboIndex(dlg, kIdActiveEngineCombo, -1);
+    if (HWND combo = ::GetDlgItem(dlg, kIdActiveEngineCombo)) {
+        static const StringId kEngineLabels[kHubEngineTokenCount] = {
+            StringId::LanguageSearchAutoChip, StringId::MenuEngineLocal,
+            StringId::MenuEngineGoogle, StringId::MenuEngineOpenAi,
+            StringId::MenuEngineUserGguf};
+        ::SendMessageW(combo, CB_RESETCONTENT, 0, 0);
+        for (int i = 0; i < kHubEngineTokenCount; ++i) {
+            const std::wstring label = (i == 1)
+                ? emebalachat::FormatLocalEngineMenuLabel(
+                      I18n::Get(StringId::MenuEngineLocal),
+                      g_live->runtime.local_model_identity)
+                : I18n::Get(kEngineLabels[i]);
+            ::SendMessageW(combo, CB_ADDSTRING, 0,
+                           reinterpret_cast<LPARAM>(label.c_str()));
+        }
+        ::SendMessageW(combo, CB_SETCURSEL, static_cast<WPARAM>(engine_sel), 0);
+    }
+    for (WORD id : kHotkeyMsgIds) PromptSetCtrlText(dlg, id, L"");
+    SyncWarmupDesc(dlg);
+    SyncSamplingGates(dlg, g_live->actions);
+    RefreshDerivedLabels(dlg, *g_live->config);
+    RestyleHub(dlg, /*relayout=*/false);
+    ApplyHubMeasuredLayout(dlg);
+    InvalidateHubDecorationHost(dlg);
+    ::InvalidateRect(dlg, nullptr, TRUE);
+    if (focus != nullptr && ::IsWindow(focus) && ::GetParent(focus) == dlg) {
+        ::SetFocus(focus);
+    }
+    ::UpdateWindow(dlg);
+}
+
 } // namespace settings_hub
+
+// 261209_0001 U3/U9 integration: the public APIs are declared in emebalachat,
+// matching main.cpp and the existing model-identity refresh API. The settings-hub
+// implementation helpers stay inside their own namespace.
+std::string HubLanguagePickerEngineToken(HWND hub, const AppConfig& config) {
+    return settings_hub::HubLanguagePickerEngineToken(hub, config);
+}
+
+void RefreshLiveSettingsHubAfterLanguageCommit() {
+    settings_hub::RefreshLiveSettingsHubAfterLanguageCommit();
+}
+
+void RefreshLiveSettingsHubForLocaleChange() {
+    settings_hub::RefreshLiveSettingsHubForLocaleChange();
+}
 
 std::string ResolveOpenAiModelDisplay(const AppConfig& config) {
     std::string provider = config.openai.base_url.empty()
@@ -3515,12 +3738,18 @@ void BuildSettingsHubTemplate(TemplateBuilder& tb) {
     const WORD BTN_CLS = 0x0080;    // "BUTTON"
     const WORD EDIT_CLS = 0x0081;   // "EDIT"
     const WORD COMBO_CLS = 0x0085;  // "COMBOBOX"
+    const auto caption = [](WORD id) -> std::wstring {
+        for (const HubStaticCaption& entry : kHubStaticCaptions) {
+            if (entry.id == id) return HubStaticCaptionText(entry);
+        }
+        return std::wstring();
+    };
 
     // ---- General (tab 0) --------------------------------------------------
     tb.AddItem(CHK | GRP, 8, 38, 196, 10, kIdAutoSend, BTN_CLS,
-               I18n::Get(StringId::MenuAutoSend));
+               caption(kIdAutoSend));
     tb.AddItem(CHK, 212, 38, 200, 10, kIdBackTranslation, BTN_CLS,
-               I18n::Get(StringId::MenuBackTranslation));
+               caption(kIdBackTranslation));
     // 261123_0001 ctx-pilot: the new checkbox owns the full-width slot DIRECTLY
     // 261128_0001: the cloud-fallback row that used to own y 92 moved to the
     // Engines tab. fix-r1 (R1-14) then ABSORBED that dead row: every General
@@ -3530,59 +3759,59 @@ void BuildSettingsHubTemplate(TemplateBuilder& tb) {
     // rows above keep their landed geometry byte-for-byte (the 8,52 / 8,64
     // pins in tests/261123_followup_tests.inc). No control id moved.
     tb.AddItem(CHK, 8, 52, 404, 10, kIdLocalContext, BTN_CLS,
-               I18n::Get(StringId::SettingsLocalContext));
+               caption(kIdLocalContext));
     tb.AddItem(CHK, 8, 64, 196, 10, kIdSound, BTN_CLS,
-               I18n::Get(StringId::MenuSoundFeedback));
+               caption(kIdSound));
     tb.AddItem(CHK, 212, 64, 200, 10, kIdBadge, BTN_CLS,
-               I18n::Get(StringId::MenuShowBadge));
+               caption(kIdBadge));
     tb.AddItem(CHK, 8, 78, 196, 10, kIdStartWithWindows, BTN_CLS,
-               I18n::Get(StringId::MenuStartWithWindows));
+               caption(kIdStartWithWindows));
     tb.AddItem(CHK, 212, 78, 200, 10, kIdDragToTranslate, BTN_CLS,
-               I18n::Get(StringId::SettingsDragToTranslate));
+               caption(kIdDragToTranslate));
     tb.AddItem(LBL | GRP, 8, 92, 80, 9, kIdUiLanguageLabel, STATIC_CLS,
-               I18n::Get(StringId::MenuUiLanguage));
+               caption(kIdUiLanguageLabel));
     tb.AddItem(LBL, 92, 92, 120, 9, kIdUiLanguageValue, STATIC_CLS, L"");
     tb.AddItem(BTN, 216, 88, 60, 14, kIdUiLanguageSearch, BTN_CLS,
-               I18n::Get(StringId::MenuSearchLangs));
+               caption(kIdUiLanguageSearch));
     tb.AddItem(LBL, 8, 108, 80, 9, kIdUiThemeLabel, STATIC_CLS,
-               I18n::Get(StringId::MenuUiTheme));
+               caption(kIdUiThemeLabel));
     // hub-interaction: the radios narrowed 100 -> 84 DLU; the freed 16-DLU
     // gutter to each cell's right carries the parent-painted swatch chip
     // (the chip needs no control and no owner draw).
     tb.AddItem(RDO | GRP, 92, 106, 84, 10, kIdThemeFluent, BTN_CLS,
-               I18n::Get(StringId::ThemeFluent));
+               caption(kIdThemeFluent));
     tb.AddItem(RDO, 196, 106, 84, 10, kIdThemeEditorial, BTN_CLS,
-               I18n::Get(StringId::ThemeEditorial));
+               caption(kIdThemeEditorial));
     tb.AddItem(RDO, 300, 106, 84, 10, kIdThemeMonolith, BTN_CLS,
-               I18n::Get(StringId::ThemeMonolith));
+               caption(kIdThemeMonolith));
     // fix-r1 (R1-14): the hotkey section header is a SHORT section title now
     // (SettingsHotkeySectionHeader) - the long capture prompt is NOT a header;
     // it stays the hotkey EDIT's own focus text (StartHotkeyCapture) and the
     // inline message rows carry the verdicts. The cheat-sheet BUTTON stays
     // here under the rows (D8: it belongs next to the hotkeys).
     tb.AddItem(LBL | GRP, 8, 124, 404, 9, kIdHotkeyHeader, STATIC_CLS,
-               I18n::Get(StringId::SettingsHotkeySectionHeader));
+               caption(kIdHotkeyHeader));
     tb.AddItem(LBL, 8, 138, 120, 9, kIdHotkeyToggleLabel, STATIC_CLS,
-               I18n::Get(StringId::SettingsHotkeyToggle));
+               caption(kIdHotkeyToggleLabel));
     tb.AddItem(EDT, 132, 135, 180, 13, kIdHotkeyToggle, EDIT_CLS, L"");
     // The inline verdict row: prompt/invalid/success replaces the old
     // beep + spring-back (the same information reaches deaf and hearing
     // users alike).
     tb.AddItem(LBL, 316, 138, 96, 9, kIdHotkeyToggleMsg, STATIC_CLS, L"");
     tb.AddItem(LBL, 8, 156, 120, 9, kIdHotkeyLangLabel, STATIC_CLS,
-               I18n::Get(StringId::SettingsHotkeyLang));
+               caption(kIdHotkeyLangLabel));
     tb.AddItem(EDT, 132, 153, 180, 13, kIdHotkeyLang, EDIT_CLS, L"");
     tb.AddItem(LBL, 316, 156, 96, 9, kIdHotkeyLangMsg, STATIC_CLS, L"");
     tb.AddItem(LBL, 8, 174, 120, 9, kIdHotkeyModeLabel, STATIC_CLS,
-               I18n::Get(StringId::SettingsHotkeyMode));
+               caption(kIdHotkeyModeLabel));
     tb.AddItem(EDT, 132, 171, 180, 13, kIdHotkeyMode, EDIT_CLS, L"");
     tb.AddItem(LBL, 316, 174, 96, 9, kIdHotkeyModeMsg, STATIC_CLS, L"");
     tb.AddItem(LBL, 8, 192, 120, 9, kIdHotkeySelectionLabel, STATIC_CLS,
-               I18n::Get(StringId::SettingsHotkeySelection));
+               caption(kIdHotkeySelectionLabel));
     tb.AddItem(EDT, 132, 189, 180, 13, kIdHotkeySelection, EDIT_CLS, L"");
     tb.AddItem(LBL, 316, 192, 96, 9, kIdHotkeySelectionMsg, STATIC_CLS, L"");
     tb.AddItem(BTN, 132, 208, 120, 14, kIdCheatSheet, BTN_CLS,
-               I18n::Get(StringId::MenuCheatSheet));
+               caption(kIdCheatSheet));
 
     // ---- Engines (tab 1) --------------------------------------------------
     // 261128_0001 layout: the warmup trio keeps its landed label/combo rows,
@@ -3593,21 +3822,21 @@ void BuildSettingsHubTemplate(TemplateBuilder& tb) {
     // page's primary routing control), the cloud-fallback switch MOVED from
     // General (P3-04 IA), then the four actions and the declared summary.
     tb.AddItem(LBL | GRP, 8, 38, 240, 9, kIdWarmupLabel, STATIC_CLS,
-               I18n::Get(StringId::EngineLoadSettingsTitle));
+               caption(kIdWarmupLabel));
     tb.AddItem(COMBO, 8, 52, 240, 40, kIdWarmupCombo, COMBO_CLS, L"");
     // Two lines tall so the longer locale descriptions never clip.
     tb.AddItem(LBL, 8, 70, 404, 22, kIdWarmupDesc, STATIC_CLS, L"");
     tb.AddItem(LBL | GRP, 8, 96, 240, 9, kIdActiveEngineLabel, STATIC_CLS,
-               I18n::Get(StringId::SettingsActiveEngine));
+               caption(kIdActiveEngineLabel));
     tb.AddItem(COMBO, 8, 110, 240, 40, kIdActiveEngineCombo, COMBO_CLS, L"");
     // Below the combo's declared rect (y 110 + 40 = 150), so the checkbox never
     // fights the dropdown's hit area; the switch itself is unchanged.
     tb.AddItem(CHK, 8, 154, 404, 10, kIdCloudFallbackEngines, BTN_CLS,
-               I18n::Get(StringId::SettingsCloudFallback));
+               caption(kIdCloudFallbackEngines));
     tb.AddItem(BTN, 8, 176, 190, 16, kIdOpenAi, BTN_CLS,
-               I18n::Get(StringId::OpenAiSettingsAction));
+               caption(kIdOpenAi));
     tb.AddItem(BTN, 204, 176, 190, 16, kIdGgufManager, BTN_CLS,
-               I18n::Get(StringId::MenuManageGgufModels));
+               caption(kIdGgufManager));
     tb.AddItem(BTN, 8, 198, 190, 16, kIdModelDownload, BTN_CLS,
                // 261129_0200 (Proposal B unit 4, S6): an action ellipsis on the
                // HUB button only. ModelDlCaption itself stays unellipsized
@@ -3615,36 +3844,37 @@ void BuildSettingsHubTemplate(TemplateBuilder& tb) {
                // TITLE (src/ui/model_download_dialog.cpp), where "..." would
                // be wrong. The append lives here, at the one surface that is a
                // command.
-               I18n::Get(StringId::ModelDlCaption) + L"\u2026");
+               caption(kIdModelDownload));
     tb.AddItem(BTN, 204, 198, 190, 16, kIdResetDeclared, BTN_CLS,
-               I18n::Get(StringId::ResetDeclaredLanguages));
+               caption(kIdResetDeclared));
     tb.AddItem(LBL, 8, 220, 404, 9, kIdDeclaredSummary, STATIC_CLS, L"");
 
     // ---- Languages (tab 2) ------------------------------------------------
-    // hub-interaction: the pair-change buttons reuse the palette's own cue
-    // string (LanguageSearchCue, "언어 검색…") instead of MenuSearchLangs
-    // ("검색…") - the rows open the language SEARCH, and the vaguer word
-    // mislabeled them (the designer's P3-09 correction with landed strings).
+    // 261209_0001: explicit Source/Target rows for both pairs. The measured
+    // flow owns their final geometry; these template positions are fallbacks.
     tb.AddItem(LBL | GRP, 8, 38, 100, 9, kIdTypingPairLabel, STATIC_CLS,
-               I18n::Get(StringId::MenuTypingGroup));
+               caption(kIdTypingPairLabel));
     tb.AddItem(LBL, 112, 38, 220, 9, kIdTypingPairValue, STATIC_CLS, L"");
-    tb.AddItem(BTN, 340, 34, 72, 14, kIdTypingPairChange, BTN_CLS,
-               I18n::Get(StringId::LanguageSearchCue));
-    tb.AddItem(LBL, 8, 58, 100, 9, kIdDragPairLabel, STATIC_CLS,
-               I18n::Get(StringId::MenuTooltipGroup));
-    tb.AddItem(LBL, 112, 58, 220, 9, kIdDragPairValue, STATIC_CLS, L"");
-    tb.AddItem(BTN, 340, 54, 72, 14, kIdDragPairChange, BTN_CLS,
-               I18n::Get(StringId::LanguageSearchCue));
-    tb.AddItem(LBL, 8, 86, 404, 9, kIdUserLangHeader, STATIC_CLS,
-               I18n::Get(StringId::UserLangsGroup));
-    tb.AddItem(LBL, 8, 100, 404, 22, kIdUserLangSummary, STATIC_CLS, L"");
-    tb.AddItem(BTN, 8, 128, 190, 16, kIdUserLangAdd, BTN_CLS,
-               I18n::Get(StringId::UserLangAddTitle) + L"\u2026");
-    // 261129_0200 (Proposal B unit 4, S7): the manage button used to REUSE
-    // UserLangsGroup - the very caption of the section header two rows above -
-    // so the two read as duplicates and neither carried the action ellipsis.
-    tb.AddItem(BTN, 204, 128, 190, 16, kIdUserLangManage, BTN_CLS,
-               I18n::Get(StringId::SettingsUserLangManage));
+    tb.AddItem(BTN, 320, 38, 92, 14, kIdTypingPairChange, BTN_CLS,
+               caption(kIdTypingPairChange));
+    tb.AddItem(LBL, 8, 52, 100, 9, kIdTypingTargetValue, STATIC_CLS, L"");
+    tb.AddItem(BTN, 320, 52, 92, 14, kIdTypingTargetChange, BTN_CLS,
+               caption(kIdTypingTargetChange));
+    tb.AddItem(LBL | GRP, 8, 70, 100, 9, kIdDragPairLabel, STATIC_CLS,
+               caption(kIdDragPairLabel));
+    tb.AddItem(LBL, 112, 70, 220, 9, kIdDragPairValue, STATIC_CLS, L"");
+    tb.AddItem(BTN, 320, 70, 92, 14, kIdDragPairChange, BTN_CLS,
+               caption(kIdDragPairChange));
+    tb.AddItem(LBL, 8, 84, 100, 9, kIdDragTargetValue, STATIC_CLS, L"");
+    tb.AddItem(BTN, 320, 84, 92, 14, kIdDragTargetChange, BTN_CLS,
+               caption(kIdDragTargetChange));
+    tb.AddItem(LBL | GRP, 8, 112, 404, 9, kIdUserLangHeader, STATIC_CLS,
+               caption(kIdUserLangHeader));
+    tb.AddItem(LBL, 8, 126, 404, 22, kIdUserLangSummary, STATIC_CLS, L"");
+    tb.AddItem(BTN, 8, 154, 190, 16, kIdUserLangAdd, BTN_CLS,
+               caption(kIdUserLangAdd));
+    tb.AddItem(BTN, 204, 154, 190, 16, kIdUserLangManage, BTN_CLS,
+               caption(kIdUserLangManage));
 
     // ---- Advanced (tab 3) -------------------------------------------------
     // 261128_0001: the sampling SECTION (header + four preset radios + the
@@ -3654,45 +3884,45 @@ void BuildSettingsHubTemplate(TemplateBuilder& tb) {
     // is two lines tall so the longest locale (the OpenAI "not applied"
     // sentence) wraps instead of clipping.
     tb.AddItem(CHK | GRP, 8, 38, 300, 10, kIdDiagLogEnabled, BTN_CLS,
-               I18n::Get(StringId::SettingsDiagLogEnabled));
+               caption(kIdDiagLogEnabled));
     tb.AddItem(CHK, 8, 52, 404, 10, kIdDiagLogContent, BTN_CLS,
-               I18n::Get(StringId::SettingsDiagLogContent));
+               caption(kIdDiagLogContent));
     tb.AddItem(LBL, 8, 66, 404, 20, kIdDiagContentWarning, STATIC_CLS,
-               I18n::Get(StringId::SettingsDiagContentWarning));
+               caption(kIdDiagContentWarning));
     tb.AddItem(LBL | GRP, 8, 92, 404, 9, kIdSamplingSection, STATIC_CLS,
-               I18n::Get(StringId::SettingsSamplingSection));
+               caption(kIdSamplingSection));
     // The preset radios: GRP on the first starts the radio run, TemperatureLabel
     // below ends it (the theme-radio pattern), so a click auto-unchecks exactly
     // these four. Two rows of two - the full captions never fit one404-DLU line
     // across four cells without clipping in the CJK locales.
     tb.AddItem(RDO | GRP, 8, 106, 196, 10, kIdPresetAccurate, BTN_CLS,
-               I18n::Get(StringId::SettingsPresetAccurate));
+               caption(kIdPresetAccurate));
     tb.AddItem(RDO, 212, 106, 200, 10, kIdPresetNatural, BTN_CLS,
-               I18n::Get(StringId::SettingsPresetNatural));
+               caption(kIdPresetNatural));
     tb.AddItem(RDO, 8, 120, 196, 10, kIdPresetBalanced, BTN_CLS,
-               I18n::Get(StringId::SettingsPresetBalanced));
+               caption(kIdPresetBalanced));
     tb.AddItem(RDO, 212, 120, 200, 10, kIdPresetCustom, BTN_CLS,
-               I18n::Get(StringId::SettingsPresetCustom));
+               caption(kIdPresetCustom));
     tb.AddItem(LBL | GRP, 8, 140, 120, 9, kIdTemperatureLabel, STATIC_CLS,
-               I18n::Get(StringId::SettingsTemperature));
+               caption(kIdTemperatureLabel));
     tb.AddItem(EDT, 132, 137, 80, 13, kIdTemperature, EDIT_CLS, L"");
     tb.AddItem(LBL, 220, 140, 100, 9, kIdTopPLabel, STATIC_CLS,
-               I18n::Get(StringId::SettingsTopP));
+               caption(kIdTopPLabel));
     tb.AddItem(EDT, 324, 137, 88, 13, kIdTopP, EDIT_CLS, L"");
     tb.AddItem(LBL, 8, 158, 120, 9, kIdTopKLabel, STATIC_CLS,
-               I18n::Get(StringId::SettingsTopK));
+               caption(kIdTopKLabel));
     tb.AddItem(EDT, 132, 155, 80, 13, kIdTopK, EDIT_CLS, L"");
     tb.AddItem(LBL, 220, 158, 100, 9, kIdRepPenaltyLabel, STATIC_CLS,
-               I18n::Get(StringId::SettingsRepetitionPenalty));
+               caption(kIdRepPenaltyLabel));
     tb.AddItem(EDT, 324, 155, 88, 13, kIdRepPenalty, EDIT_CLS, L"");
     // The honest applicability row (three states, SyncSamplingStatus).
     tb.AddItem(LBL, 8, 176, 404, 18, kIdSamplingStatus, STATIC_CLS, L"");
     tb.AddItem(BTN, 8, 200, 190, 16, kIdOpenConfigFolder, BTN_CLS,
-               I18n::Get(StringId::OpenConfigFolder));
+               caption(kIdOpenConfigFolder));
     tb.AddItem(BTN, 204, 200, 190, 16, kIdCheckUpdates, BTN_CLS,
-               I18n::Get(StringId::UpdateCheck));
+               caption(kIdCheckUpdates));
     tb.AddItem(BTN, 8, 219, 404, 16, kIdSystemPromptEditor, BTN_CLS,
-               I18n::Get(StringId::SystemPromptEditorAction));
+               caption(kIdSystemPromptEditor));
     tb.AddItem(LBL, 8, 239, 404, 10, kIdSystemPromptStatus, STATIC_CLS, L"");
     // hub-interaction: the DESTRUCTIVE reset moved out of the 2x2 action
     // grid into its own danger zone - a permanent scope sentence above it,
@@ -3703,9 +3933,9 @@ void BuildSettingsHubTemplate(TemplateBuilder& tb) {
     // SettingsResetConfirmBody - the MODAL confirmation question - so the
     // standing label read "... 계속할까요?" with nothing to answer.
     tb.AddItem(LBL, 8, 218, 404, 20, kIdResetScopeLabel, STATIC_CLS,
-               I18n::Get(StringId::SettingsResetScope));
+               caption(kIdResetScopeLabel));
     tb.AddItem(BTN, 8, 242, 190, 16, kIdResetDefaults, BTN_CLS,
-               I18n::Get(StringId::AboutResetButton));
+               caption(kIdResetDefaults));
 
     // ---- footer (always visible: HubControlTab -> -1, so the page switch
     // never touches them and they must carry WS_VISIBLE themselves) ----------
@@ -3715,11 +3945,11 @@ void BuildSettingsHubTemplate(TemplateBuilder& tb) {
     // the same validated ShellExecuteW path the About links use. The caption
     // discloses Gumroad at the affordance and carries no 'donation' wording.
     tb.AddItem(BTN | WS_VISIBLE, 144, 288, 120, 14, kIdSupportEmebala, BTN_CLS,
-               I18n::Get(StringId::SupportEmebalaLink));
+               caption(kIdSupportEmebala));
     tb.AddItem(BTN | WS_VISIBLE | BS_DEFPUSHBUTTON, 272, 288, 64, 14, IDOK,
-               BTN_CLS, I18n::Get(StringId::DialogOk));
+               BTN_CLS, caption(IDOK));
     tb.AddItem(BTN | WS_VISIBLE, 344, 288, 64, 14, IDCANCEL, BTN_CLS,
-               I18n::Get(StringId::DialogCancel));
+               caption(IDCANCEL));
 }
 
 namespace {

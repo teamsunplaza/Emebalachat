@@ -1729,6 +1729,15 @@ LanguageSyncPlan PlanLanguageSync(LanguageContext ctx,
                                 &user_languages);
 }
 
+// 261209_0001 U5: F2 pinning follows actual planned target changes, not the
+// mere presence of a target request. Startup/reset paths use SetDragLanguages
+// and SetDragTargetPinned directly, so they do not pass through this predicate.
+bool ShouldPinDragTarget(bool is_drag, bool plan_valid, bool target_requested,
+                         std::string_view current_target,
+                         std::string_view planned_target) {
+    return is_drag && plan_valid && target_requested && planned_target != current_target;
+}
+
 namespace {
 bool IsChineseLanguage(std::string_view lang) {
     if (EqualsIgnoreCaseAscii<char>(lang, "ZH") ||
@@ -4425,6 +4434,8 @@ AppConfig::Snapshot AppConfig::GetSnapshot() const {
     s.drag_target_pinned = drag_target_pinned;     // F2: provenance
     s.type_source_language = type_source_language;
     s.type_target_language = type_target_language;
+    s.type_target_revision = type_target_revision_; // 261209_0001 U5
+    s.drag_target_revision = drag_target_revision_;
     s.ui_language = ui_language; // R6 Phase 6: selector read-back
     s.ui_theme = ui_theme;
     s.auto_send = auto_send.load(std::memory_order_relaxed);
@@ -4831,20 +4842,32 @@ void AppConfig::SetLanguages(std::string source, std::string target) {
 
 // Phase 3 (plan §2.3): locked pair mutators - both fields of one context
 // update atomically under mutex_ so a snapshot never sees a half-applied pair.
+// 261209_0001 U5: compare before either move, then advance only the target's
+// own revision. Unsigned wrap makes a wrapped ledger identity fail closed.
 void AppConfig::SetDragLanguages(std::string source, std::string target) {
     std::lock_guard<std::mutex> lock(mutex_);
+    const bool target_changed = drag_target_language != target;
     drag_source_language = std::move(source);
     drag_target_language = std::move(target);
+    if (target_changed) {
+        ++drag_target_revision_;
+    }
 }
 
 void AppConfig::SetTypeLanguages(std::string source, std::string target) {
     std::lock_guard<std::mutex> lock(mutex_);
+    const bool target_changed = type_target_language != target;
     type_source_language = std::move(source);
     type_target_language = std::move(target);
+    if (target_changed) {
+        ++type_target_revision_;
+    }
 }
 
 // F2 (session 260908_0003): plain bool under mutex_ (not std::atomic) - the
 // same I4 discipline as the drag/type string fields it accompanies.
+// 261209_0001 U5: provenance is independent of the target revision. Pin-only
+// writes never advance drag_target_revision_.
 void AppConfig::SetDragTargetPinned(bool pinned) {
     std::lock_guard<std::mutex> lock(mutex_);
     drag_target_pinned = pinned;
@@ -5275,6 +5298,10 @@ bool AppConfig::FromJsonString(std::string_view json) {
     }
 
     const std::lock_guard<std::mutex> lock(mutex_); // I4: writes are visible to all reader threads
+    // 261209_0001 U5: identities describe this process's target-value history,
+    // not persisted config history. Every successful load starts a new epoch.
+    type_target_revision_ = 0;
+    drag_target_revision_ = 0;
     bool has_new_schema = false; // Phase 3: drag_target_language key present?
     // 261116_0003 P9a: the user-language block is DEFERRED to after the loop.
     // The version key may appear after the array in a hand-edited file, and the

@@ -201,9 +201,16 @@ void TestPolicySyncHardening() {
             peer_done = true;
         });
 
-        while (!peer_holding.load() && !peer_done.load()) {
+        // 261209_0001: bounded spin with explicit failure evidence (the
+        // pre-fix while/Sleep gate was unbounded: a peer thread that died
+        // before setting either flag would park the suite silently at 0 CPU).
+        bool peer_observed = false;
+        for (int spin = 0; spin < 2000 && !peer_holding.load() && !peer_done.load(); ++spin) {
             ::Sleep(5);
         }
+        peer_observed = peer_holding.load() || peer_done.load();
+        TEST_CHECK(peer_observed,
+                   "policy gate interleave: the peer thread announced within the 10 s bound");
         ::Sleep(30); // ensure the sync starts INSIDE the peer's hold window
         const ULONGLONG t0 = ::GetTickCount64();
         const SyncResult r = SyncChatSampling(path, kVals);
@@ -242,9 +249,15 @@ void TestPolicySyncHardening() {
                 ReleaseGatePeer(gate);
             }
         });
-        while (!holding.load()) {
+        // 261209_0001: bounded spin with explicit failure evidence (same
+        // unbounded-gate class as the interleave case above).
+        bool holder_observed = false;
+        for (int spin = 0; spin < 2000 && !holding.load(); ++spin) {
             ::Sleep(5);
         }
+        holder_observed = holding.load();
+        TEST_CHECK(holder_observed,
+                   "policy gate timeout: the holder thread acquired the gate within the 10 s bound");
         const ULONGLONG t0 = ::GetTickCount64();
         const SyncResult r = SyncChatSampling(path, kVals);
         const ULONGLONG elapsed = ::GetTickCount64() - t0;

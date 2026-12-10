@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/teamsunplaza/Emebalachat/releases"><img src="https://img.shields.io/badge/Release-v0.10.12-blue.svg?style=flat-square" alt="Release" /></a>
+  <a href="https://github.com/teamsunplaza/Emebalachat/releases"><img src="https://img.shields.io/badge/Release-v0.10.13-blue.svg?style=flat-square" alt="Release" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-green.svg?style=flat-square" alt="License: MIT" /></a>
   <a href="https://microsoft.com/windows"><img src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20x64-0078D6.svg?style=flat-square&logo=windows" alt="Platform" /></a>
   <a href="https://teamsunplaza.gumroad.com/l/emebala"><img src="https://img.shields.io/badge/Sponsor-Gumroad-FF90A0.svg?style=flat-square&logo=gumroad&logoColor=white" alt="Sponsor" /></a>
@@ -62,7 +62,7 @@ Traditional desktop translation utilities suffer from clunky Electron wrappers, 
 
 ## Download (Windows 10 / 11 x64)
 
-Download **`Emebalachat_Setup_0.10.12.exe`** from [**Releases**](https://github.com/teamsunplaza/Emebalachat/releases) and run it. The installer offers:
+Download **`Emebalachat_Setup_0.10.13.exe`** from [**Releases**](https://github.com/teamsunplaza/Emebalachat/releases) and run it. The installer offers:
 
 - Automatic installation to `%ProgramFiles%\Emebalachat`
 - Optional auto-start with Windows login
@@ -242,7 +242,7 @@ Every language menu (typing and drag source/target in the tray and badge menu, p
 The 107-target registry covers the mainstream set, but it cannot know what a free-form prompt engine (OpenAI-compatible, or a `.gguf` model you registered yourself) can actually serve. The app lets you register your own languages and judges them by evidence:
 
 - **Adding one.** The tray menu rows **Add my language…** and **My languages…** (directly below the typing and drag language groups) open the add dialog. You type the native name (required) and, optionally, the English name; the app then resolves a registry language code on its own (the built-in alias matrix first, then the language names of your installed Windows locales) and infers the script from the typed name, showing both next to the fields. A name that spells the app's own Auto Detect row, or one the registry already offers, is refused up front.
-- **Where it appears.** Your entries form a **My languages** group at the top of the cloud language menus (tray typing source/target, tray drag source/target, and both tooltip dropdowns). The built-in local engine offers no custom rows: its official 102-target Hy-MT3 set is fixed (or 38 targets when the legacy Hy-MT2 model is retained). An entry whose code resolved appears in the Google menu only when Google serves that code; the OpenAI-compatible and your-own-`.gguf` engines list every entry, and an entry with no code is served by those two alone. Under `auto` the menus show the cloud list, so the group appears there too.
+- **Where it appears.** Your entries form a **My languages** group at the top of the cloud language menus (tray typing source/target, tray drag source/target, and both tooltip dropdowns) and, since 0.10.13, in the searchable language picker's translation-target lists as well, with the same stored native/English names and no fabricated code prefix. The UI-language picker never shows them: user languages are translation targets, not interface languages. The built-in local engine offers no custom rows: its official 102-target Hy-MT3 set is fixed (or 38 targets when the legacy Hy-MT2 model is retained). An entry whose code resolved appears in the Google menu only when Google serves that code; the OpenAI-compatible and your-own-`.gguf` engines list every entry, and an entry with no code is served by those two alone. Under `auto` the menus show the cloud list, so the group appears there too.
 - **Capability probe.** The first time you translate into one of your languages on the OpenAI-compatible or your-own-`.gguf` engine, the app sends one fixed probe sentence (never anything you typed), checks the reply (a reply was received, it differs from the input, it carries the expected script), and caches the verdict for that engine and model. Google is publisher-declared and never probed. A cached verdict or your own override already answers the question, so the automatic test fires only once per engine, model, and language.
 - **Badges, evidence, retest, override.** Menu rows carry the cached verdict: Checking while the probe runs, then ✓ Supported or ✗ Possibly unsupported, plus a "Set by you" marker when the displayed verdict is your own. The manager dialog (**My languages…**) shows the shape-only evidence string behind the verdict (for example `nonempty=1 differs=1 script=1 expected=latin detected=latin`), re-runs the test on request, and lets you mark the language supported or unsupported yourself or clear your override. Support is a capability signal, not a quality score, and the dialog says so up front.
 - **Declaring what your OpenAI-compatible model supports (0.10.8+).** The OpenAI settings window carries an optional **Languages this model supports** checklist. Tick the languages your endpoint actually serves and the OpenAI-compatible menus (and the picker) then offer only that set; leave it empty and the menus keep offering the full set — the checklist never widens what the engine can serve, it only narrows. The declaration lives in `config.json` as `openai_declared_languages` and takes effect immediately; it changes nothing about what is sent to the endpoint.
@@ -277,7 +277,7 @@ Open **Settings…** from the tray menu to edit runtime options without hand-edi
 
 - **General**: auto-send, previous-sentence context pilot, floating back-translation, sound, badge visibility, start with Windows, drag-to-translate, UI language, theme, and all four hotkeys.
 - **Translation engines**: active engine, cloud-fallback consent, global local-model load policy, and entry points for OpenAI settings, the GGUF manager, model download, and declared-language reset.
-- **Languages**: typing and drag language pairs plus Add / Manage My languages.
+- **Languages**: the typing and drag pairs each show explicit **Source** and **Target** rows with their own **Change…** buttons (0.10.13), plus Add / Manage My languages. A language pick commits immediately as soon as the picker closes: no Apply step is required, Cancel never rolls a pick back, and an open hub refreshes its language rows after every pick and after a UI-language change without overwriting other drafts.
 - **Advanced**: diagnostic-log switches, optional system prompts, sampling presets, the config folder, update check, reset to defaults, and the hotkey guide. The footer immediately left of **OK** carries a heart button labeled **Support on Gumroad** (**Gumroad에서 응원** in Korean) that opens `https://teamsunplaza.gumroad.com/l/emebala` in your browser. The About window has the same heart button immediately left of **Check for updates**; neither product surface uses donation wording.
 
 **Apply** validates the whole draft before saving. A validation or sampling-policy failure keeps the window open, reveals the tab that owns the error, and leaves Cancel available to discard the pending edits. If saving `config.json` itself fails after other changes have reached their runtime stores, the status row says that some settings were not saved and some changes may already be active; Cancel closes the dialog but cannot roll those changes back. Hotkey, theme, engine, and diagnostic-log changes take effect in the running session; diagnostic consent follows the live logger gates even when saving the settings file fails. The hub uses native Win32 controls with custom themed painting, not a Direct2D rewrite, so keyboard navigation, IME, and UI Automation behavior remain native.
@@ -618,7 +618,7 @@ The output binaries will be placed in `build\`:
 
 ### Running Unit Tests
 
-Emebala Chat includes a self-contained unit test suite. The remediated v0.10.12 implementation measured **20,206 checks, 0 failures** (session 261207_0001, 2026-12-07). The total is environment-conditional and can vary by a few between machines (for example, console-attachment checks), but failures must always be 0. The suite verifies every core module:
+Emebala Chat includes a self-contained unit test suite. The current v0.10.13 NONLIVE run measured **21,075 checks, 0 failures** (session 261209_0001, 2026-12-10). The pass requirement is **Failures: 0**. The total is environment-conditional, for example console-attachment and clipboard-staging checks, so it is not an exact acceptance count. The trailing-orphan-context CT14 suite measured **79 checks, 0 failures** in NONLIVE mode. The suite verifies every core module:
 
 ```powershell
 .\build\run_tests.exe
@@ -637,11 +637,13 @@ Expected output (excerpt):
 [RUN] Testing Smart Bypass...
 [PASS] Smart Bypass tests completed.
 ...
-Total Checks: 20206
+Total Checks: approximately 21,075 in the current NONLIVE run (environment-conditional; Failures must be 0)
 Failures:     0
 ========================================
 >>> ALL CORE TESTS PASSED SUCCESSFULLY! <<<
 ```
+
+Shared engine stamp remains `0.10.13.r22`. The same binary is registered as the CTest suite `CoreTests`; `ctest --test-dir build` runs it together with the translate-pool, VRAM-gate, installer, and crash-isolation suites (**5/5** in the final r16 run). Independent acceptance probes passed **134/134**. The r17 final installed app, host, and worker hashes match the r16 build, and independent checks through the running installed host and worker passed **7/7, exit 0** with the installed legacy Hy-MT2 model. The exact 24,012-unit REQ-R01 input completed with **4,131 output units, 21 non-empty lines, and 10,293 ms**, followed by a successful normal translation; context-injected and no-context outputs contained no orphan closers. The post-install stock run with `EMEBALA_261209_LIVE=1` measured **21,075 checks, 0 failures, exit 0**, but its Hy-MT3-assertion blocks were skipped because no MT3 GGUF is installed, so those blocks are not counted as live PASS. The r17 installed MT2 checks supply the equivalent real host/worker completion evidence. All four installer gates passed again in r17, and the final installer compiled successfully. Interactive desktop E2E and final visual/manual QA remain unverified.
 
 ### Installer Generation (Inno Setup)
 
@@ -649,7 +651,7 @@ To package Emebala Chat into a single, self-extracting Windows installer:
 
 1. Download and install [Inno Setup 6.4+](https://jrsoftware.org/isinfo.php) (older compilers are rejected at compile time).
 2. Ensure `build\Emebala_chat.exe`, `build\Emebala.Engine.exe` (the shared inference host), **and** `build\Emebala.Engine.ggml-translate.exe` + `build\worker.ggml-translate.manifest` (its translation worker — both mandatory bundle components; the worker carries the unified family name since session 260930_0003; the manifest uses the per-family `worker.<family>.manifest` scheme since M7 A-1) have been built. The compile of the host target fails without them when the llama.cpp backend is enabled.
-3. Run the installer gates (`python tools\check_installer_encoding.py`, `python tools\check_installer_display_text.py`, and `python tools\check_uninstall_contract.py`), then the Inno Setup compiler:
+3. Run the installer gates (`python tools\check_installer_encoding.py`, `python tools\check_installer_display_text.py`, `python tools\check_uninstall_contract.py`, and `python tools\check_installer_mt3_state.py`), then the Inno Setup compiler:
 
 ```powershell
 & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer\setup.iss
@@ -658,7 +660,7 @@ To package Emebala Chat into a single, self-extracting Windows installer:
 The compiled installer will be output to:
 
 ```text
-installer\output\Emebalachat_Setup_0.10.12.exe
+installer\output\Emebalachat_Setup_0.10.13.exe
 ```
 
 </details>
@@ -673,13 +675,13 @@ C:\path\to\Emebalachat\
 ├── CMakeLists.txt              # Chat build; consumes the sibling engine repo (llama.cpp FetchContent)
 ├── LICENSE                     # MIT Permissive Open-Source License
 ├── README.md                   # This documentation
-├── CHANGELOG.md                # Release history through v0.10.12
+├── CHANGELOG.md                # Release history through v0.10.13
 ├── CHANGELOG.txt               # Legacy mirror; the installer ships this copy into {app}
 ├── AGENTS.md                   # Project guidance for coding agents
 ├── config.example.json         # Reference configuration template
 ├── installer\                  # Inno Setup 6.x packaging scripts
 │   ├── README.md               # Installer build guide
-│   ├── setup.iss               # Inno Setup installer script (0.10.12)
+│   ├── setup.iss               # Inno Setup installer script (0.10.13)
 │   ├── languages\              # Bundled non-default .isl files (Chinese S/T)
 │   ├── assets\                 # Optional setup icons & wizard graphics
 │   └── output\                 # Compiled installer binaries
@@ -742,7 +744,7 @@ C:\path\to\Emebalachat\
 │       └── window_chrome.hpp   # DWM/uxtheme native dark-chrome helpers
 └── tests\                      # Native unit test suite (run_tests.cpp + the
                                 # per-feature *.inc suites it includes)
-    └── run_tests.cpp           # 20,206 measured remediated v0.10.12 full-suite checks
+    └── run_tests.cpp           # ~21,075 measured v0.10.13 NONLIVE checks; environment-conditional
 ```
 
 ### Architecture

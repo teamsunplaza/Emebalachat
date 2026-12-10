@@ -2993,10 +2993,10 @@ void TestP9b3UserLanguageBadgeRows() {
         // build_language_menu (1 call site); the tooltip's two dropdowns carry
         // one call site each (2). A bare-label bypass on ANY surface breaks the
         // adjacency count while keeping the label count — the load-bearing pin.
-        TEST_CHECK(count_of(tray_sq, "FormatUserLanguageMenuLabel(*entry)") == 1 &&
+        TEST_CHECK(count_of(tray_sq, "FormatUserLanguageMenuLabel(*row.user)") == 1 &&
                        count_of(tray_sq,
-                                "FormatUserLanguageMenuLabel(*entry))+UserLanguageMenuBadgeSuf"
-                                "fix(*entry,view.user_lang_probe_engine,") == 1,
+                                "FormatUserLanguageMenuLabel(*row.user))+UserLanguageMenuBadgeSuf"
+                                "fix(*row.user,probe_engine,") == 1,
                    "P9b-3 U4a (b): the tray's FOUR submenus render their user rows through "
                    "the shared fold, keyed by the resolver view (one builder, one call)");
         TEST_CHECK(count_of(tooltip_sq, "FormatUserLanguageMenuLabel(*entry)") == 2 &&
@@ -3036,9 +3036,35 @@ void TestP9b3UserLanguageBadgeRows() {
                    "P9b-3 U4a (c): the add row reuses the landed UserLangAddTitle and the "
                    "manage row reuses the group's own name (no new StringIds; the ellipsis "
                    "marks the dialog-opening row)");
-        TEST_CHECK(tray_src.find("cmd == ID_TRAY_USER_LANG_ADD") != std::string::npos &&
-                       tray_src.find("cmd == ID_TRAY_USER_LANG_MANAGE") != std::string::npos,
-                   "P9b-3 U4a (c): both rows have dispatch arms");
+        {
+            // 261209_0001 U1 migration: the retired `cmd == ID_TRAY_USER_LANG_*`
+            // ladder pins move to the typed per-menu command table's Kind arms.
+            // Behavior is pinned THROUGH the arms: each arm's body must carry
+            // its own deferred-open post and never the sibling's, on top of the
+            // unchanged global PostMessage counts just below.
+            const auto arm_body = [&tray_sq](const char* arm) {
+                const std::size_t pos = tray_sq.find(arm);
+                const std::size_t end =
+                    pos == std::string::npos ? std::string::npos : tray_sq.find("break;", pos);
+                return (pos == std::string::npos || end == std::string::npos)
+                           ? std::string()
+                           : tray_sq.substr(pos, end - pos);
+            };
+            const std::string add_arm = arm_body("caseTrayCommand::Kind::OpenUserLangAdd:");
+            const std::string manage_arm =
+                arm_body("caseTrayCommand::Kind::OpenUserLangManage:");
+            TEST_CHECK(!add_arm.empty() && !manage_arm.empty() &&
+                           add_arm.find("::PostMessageW(hOwner_,WM_APP+0x504,0,0)") !=
+                               std::string::npos &&
+                           add_arm.find("WM_APP+0x505") == std::string::npos &&
+                           manage_arm.find("::PostMessageW(hOwner_,WM_APP+0x505,0,0)") !=
+                               std::string::npos &&
+                           manage_arm.find("WM_APP+0x504") == std::string::npos,
+                       "P9b-3 U4a (c): both rows have typed dispatch arms "
+                       "(TrayCommand::Kind::OpenUserLangAdd / OpenUserLangManage, "
+                       "261209_0001 U1 migration of the retired cmd == ladder) and each "
+                       "arm defers exactly its own modal open");
+        }
         TEST_CHECK(count_of(tray_sq, "::PostMessageW(hOwner_,WM_APP+0x504,0,0)") == 1 &&
                        count_of(tray_sq, "::PostMessageW(hOwner_,WM_APP+0x505,0,0)") == 1,
                    "P9b-3 U4a (c): both dispatch arms DEFER the modal open to the controller "

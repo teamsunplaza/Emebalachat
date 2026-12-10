@@ -24,7 +24,7 @@
 //     feedback is GONE (replaced by the inline STATIC), the capture subclass
 //     arms only on the four hotkey EDITs, the hotkey header carries the short
 //     section title (fix-r1 R1-14; the capture prompt is the EDIT's focus
-//     text), the pair-change buttons carry LanguageSearchCue, the
+//     text), the pair buttons carry explicit Source/Target captions, the
 //     reset button sits in its own danger-zone row with the scope label, and
 //     NO owner-draw style appears anywhere in the template.
 //
@@ -264,20 +264,19 @@ void TestHubInteraction() {
             // R1-14; the long capture prompt is the EDIT's focus text), and
             // MenuCheatSheet lives only on the cheat-sheet button (now on the
             // General page).
-            TEST_CHECK(hub_cpp.find("kIdHotkeyHeader, STATIC_CLS,\n"
-                                    "               I18n::Get(StringId::"
-                                    "SettingsHotkeySectionHeader)") !=
+            TEST_CHECK(hub_cpp.find("{kIdHotkeyHeader, "
+                                    "StringId::SettingsHotkeySectionHeader, false}") !=
                            std::string::npos,
                        "261128 hub-i: the hotkey header carries the short section header");
             TEST_CHECK(hub_cpp.find("tb.AddItem(BTN, 132, 208, 120, 14, "
                                     "kIdCheatSheet, BTN_CLS") != std::string::npos,
                        "261128 hub-i: the cheat-sheet button sits on the General "
                        "page under the hotkey rows (dead General row absorbed)");
-            TEST_CHECK(hub_cpp.find("kIdTypingPairChange, BTN_CLS,\n"
-                                    "               I18n::Get(StringId::"
-                                    "LanguageSearchCue)") != std::string::npos,
-                       "261128 hub-i: the pair-change buttons carry the palette "
-                       "cue string");
+            TEST_CHECK(hub_cpp.find("{kIdTypingPairChange, StringId::MenuSourceLang, true}") !=
+                           std::string::npos &&
+                       hub_cpp.find("{kIdTypingTargetChange, StringId::MenuTargetLang, true}") !=
+                           std::string::npos,
+                       "261209_0001 hub-i: both pairs carry explicit Source/Target captions");
             // The danger zone: the scope sentence above, the reset alone below.
             // 261129_0200 (Proposal B unit 4, S5): the scope label now carries
             // its OWN non-question copy (SettingsResetScope). This pin used to
@@ -368,8 +367,8 @@ void TestHubInteraction() {
                    "261128 hub-i: the message rows are General, the reset scope "
                    "label is Advanced");
         TEST_CHECK(sh::kHubItemCount == sh::kHubPageControlCount + 3 &&
-                       sh::kHubItemCount == 75,
-                   "261128 hub-i + SP-3a + 261205_0002 heart-links: 75 items = 72 page controls + OK + Cancel + heart");
+                       sh::kHubItemCount == 79,
+                   "261128 hub-i + SP-3a + 261205_0002 heart-links: 79 items = 76 page controls + OK + Cancel + heart");
     }
 
     if (g_failed_count == failures_before) {

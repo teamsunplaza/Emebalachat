@@ -209,10 +209,10 @@ void TestP6UiLanguagePicker() {
     {
         PickerState state(ui_init("ko"));
         const std::vector<const LanguageInfo*>& ui_pool = GetSupportedUiLocalePickerPool();
-        // The pool SOURCE is the mode switch: the same address the accessor
-        // hands out, never an engine view (a second source would drift).
-        TEST_CHECK(&state.pool() == &GetSupportedUiLocalePickerPool(),
-                   "P6-ui (1): the UI-language mode searches GetSupportedUiLocalePickerPool(), "
+        const auto& pool_source = state.pool();
+        TEST_CHECK(ui_pool.size() == static_cast<std::size_t>(90) &&
+                   state.pool() == ui_pool,
+                   "P6-ui (1): the UI-language mode contains the same authored locale rows, "
                    "not an engine view");
         bool order_ok = !ui_pool.empty() && state.hits().size() == ui_pool.size();
         bool tier_ok = true;
@@ -527,13 +527,14 @@ void TestP6UiLanguagePicker() {
     {
         PickerInit def; // TrayTyping x Source x Auto - the production default
         PickerState state(def);
-        const std::vector<const LanguageInfo*>& engine_view =
-            GetLanguagesForEngine(LanguageEngine::HyMt2, true);
-        TEST_CHECK(&state.pool() == &engine_view,
+        const LanguageMenuView default_view =
+            BuildLanguageMenuView(LanguageEngine::Auto, true, {});
+        TEST_CHECK(state.pool() == default_view.registry && !default_view.registry.empty(),
                    "P6-ui (10): a default PickerInit still searches the engine view "
                    "(the UI branch did not capture the translation surfaces)");
-        TEST_CHECK(state.hits().size() == engine_view.size() && !engine_view.empty() &&
-                       state.hits()[0].language == engine_view[0],
+        TEST_CHECK(state.hits().size() == default_view.registry.size() &&
+                   !default_view.registry.empty() &&
+                   state.hits()[0].language == default_view.registry[0],
                    "P6-ui (10): the default-init list is the engine view row-for-row");
         const PickerResolution flip = state.Apply(PickerCommand::FlipRole);
         TEST_CHECK(flip.changed && state.role() == PickerRole::Target,
@@ -857,14 +858,13 @@ void TestP6UiLanguagePicker() {
                                      "SystemTray::kCmdThemeFluent") != std::string::npos,
                    "P6-U4 (C): the adjacency assert binds the searched row to the theme band "
                    "2381..2383 (the real neighbour, not the far drag band)");
-        TEST_CHECK(tray_src.find("kTrayUserLangBase > ID_TRAY_UILANG_SEARCH &&") !=
-                       std::string::npos,
-                   "P6-U4 (C): the P9b-2 band assert reads the searched row instead of the "
-                   "retired 37-locale literal");
+        TEST_CHECK(tray_src.find("append_typed_fixed(hUiLangMenu, MF_STRING, ID_TRAY_UILANG_SEARCH,") !=
+                           std::string::npos,
+                   "P6-U4 (C): UI Search is issued by the typed table with its fixed id");
 
         // ---- (c) the build block: Auto + separator + 검색… ---------------
-        const std::size_t build_pos = tray_src.find("HMENU hUiLangMenu = ::CreatePopupMenu();");
-        const std::size_t build_end = tray_src.find("uiLangTitle.c_str()", build_pos);
+        const std::size_t build_pos = tray_src.find("HMENU hUiLangMenu = menu_handles.Create();");
+        const std::size_t build_end = tray_src.find("menu_handles.AppendPopup(hSettingsMenu, hUiLangMenu,", build_pos);
         const std::string build_block =
             (build_pos == std::string::npos || build_end == std::string::npos)
                 ? std::string()
@@ -903,33 +903,16 @@ void TestP6UiLanguagePicker() {
                    "canonical config-code spelling, the menu's own auto predicate (empty == "
                    "auto) and the inert Auto engine");
 
-        // ---- (e) the dispatch arm is the P6 deferred-open shape ----------
-        const std::size_t arm_pos = tray_src.find("cmd == ID_TRAY_UILANG_SEARCH");
-        const std::size_t arm_end = tray_src.find("} else if (", arm_pos);
-        const std::string arm_body =
-            (arm_pos == std::string::npos || arm_end == std::string::npos)
-                ? std::string()
-                : tray_src.substr(arm_pos, arm_end - arm_pos);
-        // Assembled at runtime: section (6) scans this file for the literal
-        // call token, and this pin must not trip its own self-call check.
-        const std::string deferred_call =
-            std::string("PostDeferredLanguage") + "PaletteOpen(hOwner_, ui_lang_req)";
-        TEST_CHECK(!arm_body.empty() &&
-                       arm_body.find("::SetLastError(ERROR_SUCCESS)") != std::string::npos &&
-                       arm_body.find(deferred_call) != std::string::npos,
-                   "P6-U4 (C): the search-row arm is the P6 deferred-open shape verbatim "
-                   "(PR6-03e SetLastError hygiene + the latched request posted by value)");
-        TEST_CHECK(arm_body.find("deferred language-picker open post failed (GLE %lu)") !=
+        // ---- (e) typed command payloads preserve the UI actions ----------
+        TEST_CHECK(tray_src.find("ui_auto.kind = TrayCommand::Kind::SetUiLanguage") !=
                            std::string::npos &&
-                       arm_body.find("coalesced or rejected") != std::string::npos,
-                   "P6-U4 (C): the arm keeps the cause-neutral diagnostic (a coalesced post is "
-                   "never mislabelled as a failure)");
-        TEST_CHECK(tray_src.find(
-                       "cmd == ID_TRAY_UILANG_AUTO && callbacks_.on_select_ui_language") !=
+                       tray_src.find("ui_auto.payload = \"auto\"") != std::string::npos,
+                   "P6-U4 (C): Auto is a typed SetUiLanguage payload, not a range");
+        TEST_CHECK(tray_src.find("ui_search.kind = TrayCommand::Kind::OpenPicker") !=
                            std::string::npos &&
-                       tray_src.find("callbacks_.on_select_ui_language(\"auto\");") !=
-                           std::string::npos,
-                   "P6-U4 (C): the Auto dispatch arm is unchanged (still dispatches \"auto\")");
+                       tray_src.find("ui_search.picker = ui_lang_req") != std::string::npos &&
+                       tray_src.find("case TrayCommand::Kind::OpenPicker:") != std::string::npos,
+                   "P6-U4 (C): Search is a typed picker request dispatched by exact id");
         TEST_CHECK(tray_hdr.find("title's endonym suffix") != std::string::npos,
                    "P6-U4 (C): tray.hpp documents the title suffix as the current-locale "
                    "signal that replaced the retired checkmarked rows");

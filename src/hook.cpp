@@ -4,6 +4,10 @@
 #include "sound.hpp"
 #include "unicode_utils.hpp"
 #include "win32_input.hpp"
+// 261209_0001 U2 (owned picker keyboard authority): LanguagePickerShowing /
+// LanguagePickerOwnsForegroundWindow / LanguagePickerSessionGeneration + the
+// pure DecideOwnedPickerKeyAction decision table.
+#include "ui/language_search_palette.hpp"
 
 #include <cctype>
 #include <chrono>
@@ -287,7 +291,8 @@ void KeyboardHook::StopAsyncWorker() {
 //
 // SetActive()/ToggleAutoSend() used to run config_.SaveToFile() (synchronous
 // disk I/O: CreateFileW + WriteFile + FlushFileBuffers + MoveFileExW) and
-// tray_.UpdateStatus() (synchronous Shell_NotifyIconW RPC into explorer.exe)
+// tray_.UpdateStatus() (before 261209_0001 it made a synchronous
+// Shell_NotifyIconW RPC into explorer.exe)
 // directly inside LowLevelKeyboardProc. Either can stall for hundreds of
 // milliseconds under antivirus scanning or a busy shell, and Windows silently
 // unhooks any WH_KEYBOARD_LL callback that outlives LowLevelHooksTimeout
@@ -916,6 +921,70 @@ LRESULT CALLBACK KeyboardHook::LowLevelKeyboardProc(int nCode, WPARAM wParam, LP
     }
 
     if (wParam == WM_KEYDOWN || wParam == WM_SYSKEYDOWN) {
+        // ---- 261209_0001 U2 (owned picker keyboard authority, architect U2) ----
+        // This block sits at keydown/syskeydown entry, BEFORE every translation
+        // side effect: the IME mirror, the line-break/K tracking, the bound
+        // hotkeys, the selection-replace path, the Ctrl+C/V gestures and BOTH
+        // Enter branches. Two independent effects, one pure decision table
+        // (language_palette::DecideOwnedPickerKeyAction):
+        //
+        // (1) Session generation. LanguagePickerSessionGeneration() moves on
+        //     every picker open/close (including a mouse-only open/close that
+        //     typed nothing). When it moved since the last keydown, retire the
+        //     stale hook context — the IME composing mirror, the K/epoch/
+        //     line-break block-slice state, the K anchor HWND and the
+        //     double-Ctrl-C timer — so picker interaction can never pollute
+        //     the translation state of the editor/console input that follows.
+        //     Nothing else is reset: suppress_win_keyup_, the worker's
+        //     pending/busy state, and the settings-hub/About Enter paths are
+        //     untouched (they are not picker-owned).
+        // (2) Owned-picker passthrough. Only while a picker is showing AND the
+        //     foreground GA_ROOT window is THIS process's palette window does
+        //     the key go to CallNextHookEx unchanged — Enter/IME/VK_PROCESSKEY/
+        //     F9/Esc/Tab all reach the picker instead of changing translation
+        //     state. A showing picker that is NOT foreground (another app, or
+        //     our settings hub/console) keeps the ordinary translation path,
+        //     so the exclusion never widens to "all input while any picker is
+        //     open" or "all same-process windows".
+        //
+        // Thread contract: s_last_picker_generation is hook-thread-only (the
+        // s_last_mirror_fg discipline); the generation itself is atomic; the
+        // ownership probe reads window properties only (no SendMessage, no GUI
+        // callback, no HWND-list lock, no content logging, no waits). When a
+        // window cannot be identified the probe returns false and the normal
+        // translation path runs (documented fail-open; see
+        // language_search_palette.hpp).
+        static uint64_t s_last_picker_generation = 0;
+        const uint64_t picker_generation = LanguagePickerSessionGeneration();
+        const bool picker_generation_changed =
+            (picker_generation != s_last_picker_generation);
+        if (picker_generation_changed) {
+            s_last_picker_generation = picker_generation;
+        }
+        // Short-circuit: the Win32 ownership probe runs only while a picker is
+        // actually showing, so a normal keystroke costs one atomic load.
+        const bool picker_showing = LanguagePickerShowing();
+        const bool owned_picker_foreground =
+            picker_showing && LanguagePickerOwnsForegroundWindow();
+        const language_palette::OwnedPickerKeyAction picker_action =
+            language_palette::DecideOwnedPickerKeyAction(
+                picker_generation_changed, picker_showing,
+                owned_picker_foreground);
+        if (picker_action.reset_translation_state) {
+            s_instance->ime_composing_.store(false, std::memory_order_relaxed);
+            // V10F FUP-07: epoch-bumped reset (see ResetShiftEnterKEpoched).
+            ResetShiftEnterKEpoched(s_instance->shift_enter_k_,
+                                    s_instance->k_epoch_,
+                                    s_instance->line_break_);
+            s_instance->k_anchor_hwnd_ = nullptr;
+            s_instance->last_ctrl_c_time_ = 0;
+            DIAG_LOG("HOOK", "picker_session_reset generation=%llu",
+                     static_cast<unsigned long long>(picker_generation));
+        }
+        if (picker_action.pass_through_to_picker) {
+            return ::CallNextHookEx(nullptr, nCode, wParam, lParam);
+        }
+
         // Input P1-6 (v0.10.5): a foreground HWND change retires the hook-local
         // IME composition mirror BEFORE the ImeMirrorNext update below can
         // re-arm it with this very key's vk (the new window's first jamo

@@ -12,9 +12,7 @@
 // Every pre-V10F TrayMenuId survives verbatim; only the DEPTH of the legacy
 // settings rows changed. The two new rows take the free 2017..2018 window
 // (ID_TRAY_OPENAI_SETTINGS / ID_TRAY_SETTINGS_HUB) and the recent-language
-// command band fills 2870..2885 (one kTrayRecentLanguageCapacity slot per
-// tray pair), above the P9b-3 rows (2865/2866) and below the tooltip user
-// band (2900) — all pinned by tray.cpp's own static_assert block.
+// recent rows use the shared dynamic command issuer (261209_0001 U1).
 //
 // Coverage:
 //   (a) TestP3C1RecentLanguageMru      - the pure MRU recorder
@@ -26,12 +24,8 @@
 //                                        (BuildRecentLanguageRows): only rows
 //                                        the live target view offers, dedupe,
 //                                        capacity, code/payload form.
-//   (c) TestP3C1RecentCommandBand      - the 2870..2885 command band:
-//                                        constexpr values, encode/decode
-//                                        round trip, out-of-band rejection,
-//                                        disjointness from the neighbouring
-//                                        bands (user rows 2609..2864, the
-//                                        P9b-3 rows 2865/2866, tooltip 2900).
+//   (c) TestP3C1RecentCommandBand      - typed recent issuance, exact payload
+//                                        round trip and retired-id rejection.
 //   (d) TestP3C1TraySlimSourcePins     - structural pins on tray.cpp/.hpp:
 //                                        the additive ids + band asserts, the
 //                                        ten-row top level in the F0..F9
@@ -55,6 +49,7 @@
 // ---------------------------------------------------------------------------
 
 #include "../src/ui/tray.hpp"
+#include "../src/ui/tray_command_model.hpp"
 
 namespace {
 
@@ -221,63 +216,45 @@ void TestP3C1RecentLanguageRows() {
     }
 }
 
-// ---- (c) the recent-row command band -----------------------------------------
+// ---- (c) recent rows use the shared typed issuer -------------------------
 
 void TestP3C1RecentCommandBand() {
-    std::cout << "[RUN] Testing P3-C1 recent-row command band..." << std::endl;
+    std::cout << "[RUN] Testing P3-C1 recent-row typed commands..." << std::endl;
     const int failures_before = g_failed_count;
-
-    using emebalachat::DecodeTrayRecentLangCommand;
-    using emebalachat::TrayRecentLangCommand;
-    using emebalachat::TrayRecentPair;
-
-    // The band facts are pinned at compile time in tray.cpp too; these mirror
-    // them at runtime so a drifted constant fails in BOTH places.
     static_assert(emebalachat::kTrayRecentLanguageCapacity == 8,
-                  "P3-C1: the MRU cap is 8 rows per the UX-1 brief (5..8 recent languages)");
-    static_assert(emebalachat::kTrayRecentLangBase == 2870,
-                  "P3-C1: the recent band starts directly above the P9b-3 rows");
-    static_assert(emebalachat::kTrayRecentLangBandEnd == 2886,
-                  "P3-C1: 2870 + 2 pairs * 8 rows = 2886 (exclusive)");
-    static_assert(TrayRecentLangCommand(TrayRecentPair::Typing, 0) == 2870 &&
-                      TrayRecentLangCommand(TrayRecentPair::Typing, 7) == 2877 &&
-                      TrayRecentLangCommand(TrayRecentPair::Drag, 0) == 2878 &&
-                      TrayRecentLangCommand(TrayRecentPair::Drag, 7) == 2885,
-                  "P3-C1: one contiguous 8-id slot per tray pair");
-    TEST_CHECK(true, "P3-C1: the command-band constants are constexpr");
-
-    // Encode/decode round trip over every slot of both pairs.
-    bool round_trip_ok = true;
-    for (int pair = 0; pair < 2 && round_trip_ok; ++pair) {
-        for (std::size_t i = 0; i < emebalachat::kTrayRecentLanguageCapacity; ++i) {
-            const UINT cmd = TrayRecentLangCommand(static_cast<TrayRecentPair>(pair), i);
-            const emebalachat::TrayRecentLangCommandRef ref = DecodeTrayRecentLangCommand(cmd);
-            if (!ref.decoded || static_cast<int>(ref.pair) != pair || ref.index != i) {
-                round_trip_ok = false;
-                break;
-            }
-        }
-    }
-    TEST_CHECK(round_trip_ok,
-               "P3-C1: every band id decodes back to its (pair, index)");
-
-    // Out-of-band ids can never be misread as a recent row: one below, the
-    // exclusive end, and the neighbouring bands on both sides.
-    const emebalachat::TrayRecentLangCommandRef low = DecodeTrayRecentLangCommand(2869);
-    const emebalachat::TrayRecentLangCommandRef high = DecodeTrayRecentLangCommand(2886);
-    const emebalachat::TrayRecentLangCommandRef user_row = DecodeTrayRecentLangCommand(2609);
-    const emebalachat::TrayRecentLangCommandRef dialog_row = DecodeTrayRecentLangCommand(2866);
-    const emebalachat::TrayRecentLangCommandRef tooltip_row = DecodeTrayRecentLangCommand(2900);
-    TEST_CHECK(!low.decoded && !high.decoded,
-               "P3-C1: the band is decodable exactly on [2870, 2886)");
-    TEST_CHECK(!user_row.decoded && !dialog_row.decoded && !tooltip_row.decoded,
-               "P3-C1: the user band (2609..2864), the P9b-3 rows (2865/2866) and the "
-               "tooltip band (2900) never decode as recent rows");
-
+                  "P3-C1: the MRU cap is 8 rows per the UX-1 brief");
+    emebalachat::TrayCommandTable commands;
+    emebalachat::TrayCommand first;
+    first.kind = emebalachat::TrayCommand::Kind::SelectLanguage;
+    first.context = emebalachat::LanguageContext::Type;
+    first.role = emebalachat::language_palette::PickerRole::Target;
+    first.payload = "Korean";
+    first.recent_code = "KO";
+    emebalachat::TrayCommand second = first;
+    second.context = emebalachat::LanguageContext::Drag;
+    const UINT typing_id = commands.IssueDynamic(first);
+    const UINT drag_id = commands.IssueDynamic(second);
+    TEST_CHECK(typing_id != 0 && drag_id != 0 && typing_id != drag_id &&
+                   typing_id >= emebalachat::kTrayDynamicCommandBase &&
+                   drag_id < 0x10000,
+               "P3-C1: each pair's recent row receives a distinct bounded dynamic id");
+    const auto* typing = emebalachat::ResolveTrayMenuAction(commands, typing_id);
+    const auto* drag = emebalachat::ResolveTrayMenuAction(commands, drag_id);
+    TEST_CHECK(typing != nullptr && drag != nullptr &&
+                   typing->context == emebalachat::LanguageContext::Type &&
+                   drag->context == emebalachat::LanguageContext::Drag &&
+                   typing->payload == "Korean" && drag->payload == "Korean" &&
+                   typing->recent_code == "KO" && drag->recent_code == "KO",
+               "P3-C1: recent ids round-trip their exact context, payload and MRU code");
+    TEST_CHECK(emebalachat::ResolveTrayMenuAction(commands, 2609) == nullptr &&
+                   emebalachat::ResolveTrayMenuAction(commands, 2866) == nullptr &&
+                   emebalachat::ResolveTrayMenuAction(commands, 2900) == nullptr &&
+                   emebalachat::ResolveTrayMenuAction(commands, 0) == nullptr,
+               "P3-C1: fixed, retired user and tooltip ids are never recent commands");
     if (g_failed_count == failures_before) {
-        std::cout << "[PASS] P3-C1 recent-row command band passed." << std::endl;
+        std::cout << "[PASS] P3-C1 recent-row typed commands passed." << std::endl;
     } else {
-        std::cout << "[FAIL] P3-C1 recent-row command band: "
+        std::cout << "[FAIL] P3-C1 recent-row typed commands: "
                   << (g_failed_count - failures_before) << " check(s) failed." << std::endl;
     }
 }
@@ -308,7 +285,8 @@ void TestP3C1TraySlimSourcePins() {
 
     // --- the additive command ids: the free 2017..2018 window, never a
     //     renumber of the frozen engine (2010..2016) or control (2020+)
-    //     bands; the recent band fills 2870..2885.
+    //     bands; 261209_0001 U1: recent rows issue through the shared typed
+    //     table instead of the retired 2870..2885 band.
     TEST_CHECK(tray_cpp.find("ID_TRAY_OPENAI_SETTINGS = 2017") != std::string::npos &&
                    tray_cpp.find("ID_TRAY_SETTINGS_HUB = 2018") != std::string::npos,
                "P3-C1 pin: the two additive rows own 2017/2018 (the free window)");
@@ -316,13 +294,9 @@ void TestP3C1TraySlimSourcePins() {
                        std::string::npos &&
                    tray_cpp.find("ID_TRAY_SETTINGS_HUB < ID_TRAY_SWAP") != std::string::npos,
                "P3-C1 pin: the band asserts pin the rows into the 2017..2019 window");
-    TEST_CHECK(tray_cpp.find("kTrayRecentLangBase == ID_TRAY_USER_LANG_MANAGE + 4") !=
-                       std::string::npos &&
-                   tray_cpp.find("kTrayRecentLangBandEnd <= 2900") != std::string::npos,
-               "P3-C1 pin: the recent band asserts pin 2870..2885 between the P9b-3 "
-               "rows and the tooltip user band");
-
-    // --- the header contract: the two wave-B seams + the MRU helpers.
+    TEST_CHECK(tray_cpp.find("append_dynamic(hTypingGroup, MF_STRING, recent,") != std::string::npos &&
+                   tray_cpp.find("TrayRecentLangCommand") == std::string::npos,
+               "P3-C1 pin: recent rows use typed issuance, not arithmetic commands");    // --- the header contract: the two wave-B seams + the MRU helpers.
     TEST_CHECK(tray_hpp.find("void SetOpenSettingsHubCallback(std::function<void()> cb);") !=
                        std::string::npos &&
                    tray_hpp.find("void NoteRecentLanguage(const std::string& code);") !=
@@ -340,18 +314,19 @@ void TestP3C1TraySlimSourcePins() {
 
     // --- the slim top level: exactly ten command rows in the F0..F9 order,
     //     four separators. The 18+-row flat menu cannot come back silently.
-    const size_t top_rows = count_of(tray_cpp, "::AppendMenuW(hMenu,");
+    const size_t top_rows = count_of(tray_cpp, "if (!append_fixed(hMenu,") +
+                             count_of(tray_cpp, "if (!menu_handles.AppendPopup(hMenu,");
     const size_t top_seps = count_of(tray_cpp, "hMenu, MF_SEPARATOR");
-    TEST_CHECK(top_rows == 14 && top_seps == 4,
+    TEST_CHECK(top_rows == 10 && top_seps == 4,
                "P3-C1 pin: the top level renders exactly 10 command rows + 4 separators");
 
     const size_t pos_status = tray_cpp.find("ID_TRAY_STATUS, statusLabel.c_str()");
-    const size_t pos_typing = tray_cpp.find("hTypingGroup), I18n::Get(StringId::MenuTypingGroup)");
-    const size_t pos_tooltip = tray_cpp.find("hTooltipGroup), I18n::Get(StringId::MenuTooltipGroup)");
-    const size_t pos_engine = tray_cpp.find("hEngineMenu), I18n::Get(StringId::MenuEngine)");
+    const size_t pos_typing = tray_cpp.find("AppendPopup(hMenu, hTypingGroup, I18n::Get(StringId::MenuTypingGroup)");
+    const size_t pos_tooltip = tray_cpp.find("AppendPopup(hMenu, hTooltipGroup, I18n::Get(StringId::MenuTooltipGroup)");
+    const size_t pos_engine = tray_cpp.find("AppendPopup(hMenu, hEngineMenu, I18n::Get(StringId::MenuEngine)");
     const size_t pos_autosend = tray_cpp.find("ID_TRAY_AUTOSEND, I18n::Get(StringId::MenuAutoSend)");
     const size_t pos_back = tray_cpp.find("ID_TRAY_BACK_TRANSLATE, I18n::Get(StringId::MenuBackTranslation)");
-    const size_t pos_settings = tray_cpp.find("hSettingsMenu), settingsLabel.c_str()");
+    const size_t pos_settings = tray_cpp.find("AppendPopup(hMenu, hSettingsMenu, settingsLabel.c_str()");
     const size_t pos_cheatsheet = tray_cpp.find("ID_TRAY_CHEATSHEET, I18n::Get(StringId::MenuCheatSheet)");
     const size_t pos_about = tray_cpp.find("ID_TRAY_ABOUT, I18n::Get(StringId::MenuAbout)");
     const size_t pos_exit = tray_cpp.find("ID_TRAY_EXIT, I18n::Get(StringId::MenuExit)");
@@ -373,21 +348,21 @@ void TestP3C1TraySlimSourcePins() {
     //     command: the hub row first, then UI 언어 ▾ + 테마 ▾ + the three
     //     toggles + the two "내 언어" rows. Every command id survives; only
     //     the depth changed.
-    TEST_CHECK(count_of(tray_cpp, "hSettingsMenu, MF_POPUP") == 2,
+    TEST_CHECK(count_of(tray_cpp, "AppendPopup(hSettingsMenu,") == 2,
                "P3-C1 pin: the settings container hosts exactly the UI-language and "
                "theme submenus");
-    TEST_CHECK(tray_cpp.find("hSettingsMenu, MF_STRING, ID_TRAY_SETTINGS_HUB") !=
+    TEST_CHECK(tray_cpp.find("append_fixed(hSettingsMenu, MF_STRING, ID_TRAY_SETTINGS_HUB") !=
                        std::string::npos &&
-                   tray_cpp.find("hSettingsMenu, MF_STRING | (sound_enabled_ ? MF_CHECKED : "
+                   tray_cpp.find("append_fixed(hSettingsMenu, MF_STRING | (sound_enabled_ ? MF_CHECKED : "
                                  "MF_UNCHECKED), ID_TRAY_SOUND") != std::string::npos &&
-                   tray_cpp.find("hSettingsMenu, MF_STRING | (badge_visible_ ? MF_CHECKED : "
+                   tray_cpp.find("append_fixed(hSettingsMenu, MF_STRING | (badge_visible_ ? MF_CHECKED : "
                                  "MF_UNCHECKED), ID_TRAY_BADGE") != std::string::npos &&
-                   tray_cpp.find("hSettingsMenu, MF_STRING | (startWithWin ? MF_CHECKED : "
+                   tray_cpp.find("append_fixed(hSettingsMenu, MF_STRING | (startWithWin ? MF_CHECKED : "
                                  "MF_UNCHECKED), ID_TRAY_START_WITH_WINDOWS") !=
                        std::string::npos &&
-                   tray_cpp.find("hSettingsMenu, MF_STRING, ID_TRAY_USER_LANG_ADD") !=
+                   tray_cpp.find("append_fixed(hSettingsMenu, MF_STRING, ID_TRAY_USER_LANG_ADD") !=
                        std::string::npos &&
-                   tray_cpp.find("hSettingsMenu, MF_STRING, ID_TRAY_USER_LANG_MANAGE") !=
+                   tray_cpp.find("append_fixed(hSettingsMenu, MF_STRING, ID_TRAY_USER_LANG_MANAGE") !=
                        std::string::npos,
                "P3-C1 pin: the hub row and all six legacy settings commands live in the "
                "settings container");
@@ -402,14 +377,15 @@ void TestP3C1TraySlimSourcePins() {
                    tray_cpp.find("StringId::OpenAiSettingsAction") != std::string::npos,
                "P3-C1 pin: the OpenAI settings row reuses OpenAiSettingsAction (no new "
                "StringId) and carries no check geometry");
-    TEST_CHECK(count_of(tray_sq, "callbacks_.on_select_engine(2);") == 2,
-               "P3-C1 pin: the OpenAI radio arm and the settings row's unset fallback "
-               "are the only on_select_engine(2) dispatches");
-    TEST_CHECK(tray_cpp.find("cmd == ID_TRAY_OPENAI_SETTINGS") != std::string::npos &&
+    TEST_CHECK(tray_cpp.find("callbacks_.on_select_engine(command.engine_index)") !=
+                       std::string::npos &&
+                   count_of(tray_sq, "callbacks_.on_select_engine(2);") == 1,
+               "P3-C1 pin: engine radio and the OpenAI settings fallback share typed dispatch");
+    TEST_CHECK(tray_cpp.find("case TrayCommand::Kind::OpenOpenAiSettings:") != std::string::npos &&
                    tray_cpp.find("callbacks_.on_open_openai_settings") != std::string::npos,
                "P3-C1 pin: the settings row dispatches the additive callback first and "
                "falls back to the radio behavior");
-    TEST_CHECK(tray_cpp.find("cmd == ID_TRAY_SETTINGS_HUB") != std::string::npos &&
+    TEST_CHECK(tray_cpp.find("case TrayCommand::Kind::OpenSettingsHub:") != std::string::npos &&
                    tray_cpp.find("open_settings_hub_()") != std::string::npos &&
                    tray_cpp.find("callbacks_.on_open_settings_hub") != std::string::npos,
                "P3-C1 pin: the hub row invokes the stored seam first, the Callbacks "
@@ -420,14 +396,12 @@ void TestP3C1TraySlimSourcePins() {
     TEST_CHECK(count_of(tray_cpp, "StringId::RecentLanguagesHeader") == 2,
                "P3-C1 pin: exactly the two pair submenus render the recent-languages "
                "header");
-    TEST_CHECK(tray_cpp.find("TrayRecentLangCommand(TrayRecentPair::Typing, i)") !=
-                       std::string::npos &&
-                   tray_cpp.find("TrayRecentLangCommand(TrayRecentPair::Drag, i)") !=
-                       std::string::npos,
-               "P3-C1 pin: both pair slots render their recent rows from the shared build");
-    const size_t swap_typing = tray_cpp.find("ID_TRAY_SWAP, I18n::Get(StringId::MenuSwapLangs)");
-    const size_t recent_typing = tray_cpp.find("TrayRecentLangCommand(TrayRecentPair::Typing, i)");
-    const size_t search_typing = tray_cpp.find("ID_TRAY_SEARCH_TGT, I18n::Get(StringId::MenuSearchLangs)");
+    TEST_CHECK(count_of(tray_cpp, "append_dynamic(hTypingGroup, MF_STRING, recent,") == 1 &&
+                   count_of(tray_cpp, "append_dynamic(hTooltipGroup, MF_STRING, recent,") == 1,
+               "P3-C1 pin: both pair slots issue their recent rows through the shared table");
+    const size_t swap_typing = tray_cpp.find("ID_TRAY_SWAP,");
+    const size_t recent_typing = tray_cpp.find("append_dynamic(hTypingGroup, MF_STRING, recent,");
+    const size_t search_typing = tray_cpp.find("append_dynamic(hTypingGroup, MF_STRING, typing_search,");
     TEST_CHECK(swap_typing != std::string::npos && recent_typing != std::string::npos &&
                    search_typing != std::string::npos && swap_typing < recent_typing &&
                    recent_typing < search_typing,
@@ -438,13 +412,13 @@ void TestP3C1TraySlimSourcePins() {
     //     and every target pick through this surface (registry, drag, user
     //     rows) feeds the one shared list. ONE definition + the
     //     NoteRecentLanguage wrapper + five dispatch sites = 7 mentions.
-    TEST_CHECK(count_of(tray_cpp, "RememberRecentLanguage(") == 7,
+    TEST_CHECK(count_of(tray_cpp, "RememberRecentLanguage(") == 3,
                "P3-C1 pin: the MRU recorder has one definition, one wrapper seam and "
-               "five dispatch recording sites - no surface can silently skip it");
-    TEST_CHECK(tray_cpp.find("cmd >= kTrayRecentLangBase && cmd < kTrayRecentLangBandEnd") !=
-                       std::string::npos &&
-                   tray_cpp.find("DecodeTrayRecentLangCommand(cmd)") != std::string::npos,
-               "P3-C1 pin: one range arm decodes both pair slots against the build-time rows");
+               "one typed target-dispatch recording site");
+    TEST_CHECK(tray_cpp.find("ResolveTrayMenuAction(commands, cmd)") != std::string::npos &&
+                   tray_cpp.find("DecodeTrayRecentLangCommand") == std::string::npos &&
+                   tray_cpp.find("cmd >= kTrayRecentLangBase") == std::string::npos,
+               "P3-C1 pin: typed exact lookup replaces the recent range decoder");
 
     // --- zero feature loss: every pre-V10F command id literal survives.
     const char* kLegacyIds[] = {
@@ -456,14 +430,11 @@ void TestP3C1TraySlimSourcePins() {
         "ID_TRAY_BACK_TRANSLATE = 2035", "ID_TRAY_SOUND = 2040",
         "ID_TRAY_BADGE = 2050", "ID_TRAY_START_WITH_WINDOWS = 2055",
         "ID_TRAY_CHEATSHEET = 2060", "ID_TRAY_ABOUT = 2065",
-        "ID_TRAY_EXIT = 2070", "ID_TRAY_SRC_BASE = 2100",
-        "ID_TRAY_TGT_BASE = 2200", "ID_TRAY_UILANG_AUTO = 2300",
-        "ID_TRAY_UILANG_SEARCH = 2301", "ID_TRAY_DRAG_SRC_BASE = 2400",
-        "ID_TRAY_DRAG_TGT_BASE = 2500", "ID_TRAY_DRAG_SWAP = 2600",
-        "ID_TRAY_SEARCH_SRC = 2601", "ID_TRAY_SEARCH_TGT = 2602",
-        "ID_TRAY_SEARCH_DRAG_SRC = 2603", "ID_TRAY_SEARCH_DRAG_TGT = 2604",
-        "ID_TRAY_GHOST_SRC = 2605", "ID_TRAY_GHOST_TGT = 2606",
-        "ID_TRAY_GHOST_DRAG_SRC = 2607", "ID_TRAY_GHOST_DRAG_TGT = 2608",
+        // 261209_0001 U1: the fixed ids below survive the typed-table rewrite
+        // verbatim (the retired 2100..2608 band/search/ghost literals stay
+        // out: those commands no longer exist).
+        "ID_TRAY_EXIT = 2070", "ID_TRAY_UILANG_AUTO = 2300",
+        "ID_TRAY_UILANG_SEARCH = 2301", "ID_TRAY_DRAG_SWAP = 2600",
         "ID_TRAY_USER_LANG_ADD = kTrayUserLangBandEnd",
         "ID_TRAY_USER_LANG_MANAGE = kTrayUserLangBandEnd + 1",
     };

@@ -895,8 +895,9 @@ private:
     // ---- Input P0-1 (v0.10.5): hotkey side-effects worker -------------------
     // The bound-hotkey dispatch (toggle / language-cycle / auto-send) used to
     // run config_.SaveToFile() (CreateFileW + FlushFileBuffers + MoveFileExW)
-    // and tray_.UpdateStatus() (synchronous Shell_NotifyIconW IPC into
-    // explorer.exe) INSIDE LowLevelKeyboardProc. A slow disk flush or a busy
+    // and tray_.UpdateStatus() (before 261209_0001 it made a synchronous
+    // Shell_NotifyIconW IPC into explorer.exe) INSIDE LowLevelKeyboardProc.
+    // A slow disk flush or a busy
     // shell past LowLevelHooksTimeout (~300 ms) gets WH_KEYBOARD_LL silently
     // removed. The heavy bodies are queued here and run off the hook thread;
     // only the in-memory atomic state flips stay in the callback. Same

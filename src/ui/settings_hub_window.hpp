@@ -23,9 +23,9 @@
 //               the four engine-management actions (OpenAI settings / GGUF model
 //               manager / bundled-model download / reset the OpenAI declared-
 //               language selection) through injected callbacks.
-//   Languages - the typing and drag language-pair summaries with a per-pair
-//               [변경…] action, and the user-language CRUD entries ([내 언어
-//               추가…] / [내 언어 관리…]).
+//   Languages - explicit Source and Target rows for both typing and drag
+//               pairs (language picks commit immediately), and the user-language
+//               CRUD entries ([내 언어 추가…] / [내 언어 관리…]).
 //   Advanced  - the two diagnostic-log switches (with the content-logging
 //               warning), the SAMPLING section (one of four presets - accurate
 //               / natural / balanced / custom - driving the four sampling
@@ -202,7 +202,8 @@ enum : WORD {
     kIdResetDeclared,
     kIdDeclaredSummary, // 4837
 
-    // Languages page (4840-4849)
+    // Languages page (4840-4849). 261209_0001: the original pair value/change
+    // controls are the Source row; the four Target controls append at 4885..4888.
     kIdTypingPairLabel = 4840,
     kIdTypingPairValue,
     kIdTypingPairChange,
@@ -213,6 +214,10 @@ enum : WORD {
     kIdUserLangSummary,
     kIdUserLangAdd,
     kIdUserLangManage,
+    kIdTypingTargetValue = 4885,
+    kIdTypingTargetChange,
+    kIdDragTargetValue,
+    kIdDragTargetChange,
 
     // Advanced page (4852-4866)
     kIdDiagLogEnabled = 4852,
@@ -257,8 +262,8 @@ enum : WORD {
     kIdResetScopeLabel,    // 4877
     // 261129_0200 (Proposal B unit 2, ADR-2): the four RUNTIME page backdrop
     // hosts, one per tab. They are created in WM_INITDIALOG (never in the
-    // template) and deliberately NOT in kHubPageControlIds, so the 70-control
-    // table pin and the p3_c3 cdit == 72 byte pin stay green. 4878..4881 are
+    // template) and deliberately NOT in kHubPageControlIds, so the 76-control
+    // table pin and the p3_c3 cdit == 79 item pin stay current. 4878..4881 are
     // the free band right after kIdResetScopeLabel. A host is an opaque card
     // surface behind its page's controls: no reparenting (IsDialogMessageW
     // tab order walks DIRECT children only, and GetDlgItem pins resolve
@@ -284,16 +289,18 @@ inline constexpr short kHubWidthDlu = 420;
 inline constexpr short kHubHeightDlu = 312;
 // {left, top, right, bottom} in DLU: x 8..412, y 6..30.
 inline constexpr RECT kHubTabStripDlu{8, 6, 412, 30};
-// 70 page controls (28 General + 11 Engines + 10 Languages + 21 Advanced) +
-// [확인] + [취소]. 261128_0001 hub-functional: General lost the cloud-fallback
-// row (-1), Engines gained the active-engine pair + the moved switch (+3),
-// Advanced gained the sampling section (+6): 57 -> 65. 261128_0001
-// hub-interaction: General gained the four hotkey inline-message rows + the
-// cheat-sheet button MOVED up from Advanced (28), Advanced gained the reset
-// scope label (+1): 65 -> 70 page controls, 67 -> 72 template items.
-// 261205_0002 designer heart-links: the footer heart/support button joined
-// [확인]/[취소] as chrome (+1): 74 -> 75 template items.
-inline constexpr WORD kHubItemCount = 75;
+// Current: 76 page controls (28 General + 11 Engines + 14 Languages +
+// 23 Advanced) + [확인] + [취소] + the support button.
+// 261128_0001 hub-functional: General lost the cloud-fallback row (-1), Engines
+// gained the active-engine pair + the moved switch (+3), Advanced gained the
+// sampling section (+6): 57 -> 65. 261128_0001 hub-interaction: General gained
+// the four hotkey inline-message rows + the cheat-sheet button MOVED up from
+// Advanced (28), Advanced gained the reset scope label (+1): 65 -> 70 page
+// controls, 67 -> 72 template items. SP-3a added the prompt editor/status (+2)
+// and 261205_0002 added the support button (+1): 74 -> 75 template items.
+// 261209_0001: explicit Source/Target values and buttons for both pairs add
+// four page controls: 72 -> 76 page controls, 75 -> 79 template items.
+inline constexpr WORD kHubItemCount = 79;
 
 // Every page control, in creation order. The ShowPage loop walks THIS table, so
 // a control added to the template but forgotten here stays hidden (and the
@@ -316,11 +323,12 @@ inline constexpr WORD kHubPageControlIds[] = {
     kIdWarmupLabel, kIdWarmupCombo, kIdWarmupDesc, kIdActiveEngineLabel,
     kIdActiveEngineCombo, kIdCloudFallbackEngines, kIdOpenAi, kIdGgufManager,
     kIdModelDownload, kIdResetDeclared, kIdDeclaredSummary,
-    // Languages (10).
-    kIdTypingPairLabel, kIdTypingPairValue, kIdTypingPairChange, kIdDragPairLabel,
-    kIdDragPairValue, kIdDragPairChange, kIdUserLangHeader, kIdUserLangSummary,
-    kIdUserLangAdd, kIdUserLangManage,
-    // Advanced (21): diagnostics, the sampling section (header + four preset
+    // Languages (14): each pair now has Source and Target value/button rows.
+    kIdTypingPairLabel, kIdTypingPairValue, kIdTypingPairChange,
+    kIdTypingTargetValue, kIdTypingTargetChange, kIdDragPairLabel,
+    kIdDragPairValue, kIdDragPairChange, kIdDragTargetValue, kIdDragTargetChange,
+    kIdUserLangHeader, kIdUserLangSummary, kIdUserLangAdd, kIdUserLangManage,
+    // Advanced (23): diagnostics, the sampling section (header + four preset
     // radios), the quad + engine-aware status row, then the actions. The
     // cheat-sheet button LEFT for the General tab (next to the hotkeys); the
     // reset scope label joined above the danger-zone reset button.
@@ -353,6 +361,7 @@ constexpr int HubControlTab(WORD id) {
            : (id >= kIdActiveEngineLabel && id <= kIdCloudFallbackEngines) ? 1
            : (id >= kIdWarmupLabel && id <= kIdDeclaredSummary)  ? 1
            : (id >= kIdTypingPairLabel && id <= kIdUserLangManage) ? 2
+           : (id >= kIdTypingTargetValue && id <= kIdDragTargetChange) ? 2
            : (id >= kIdDiagLogEnabled && id <= kIdSamplingStatus) ? 3
            : id == kIdResetScopeLabel                            ? 3
            : (id == kIdSystemPromptEditor || id == kIdSystemPromptStatus) ? 3
@@ -729,6 +738,12 @@ struct HubDraft {
     // Display-only: the persisted UI-language token (the picker callback is the
     // only writer, so the hub never persists it itself).
     std::string ui_language = "auto";
+    // 261209_0001: display/picker-seed mirrors only. The picker commits through
+    // ApplyLanguageChange; FoldHubDraft and HubApplyPlan never carry these.
+    std::string type_source_language;
+    std::string type_target_language;
+    std::string drag_source_language;
+    std::string drag_target_language;
     // Raw persisted theme token; folded through AppConfig::NormalizeUiTheme.
     std::string ui_theme = "fluent";
     // Four hotkey rows, in HubHotkeySlot order.
@@ -895,7 +910,7 @@ UserLanguageRemovalPlan PlanUserLanguageRemoval(
 // ---- 261129_0200 (Proposal B unit 2): page hosts + measured layout engine ----
 
 // The four page backdrop hosts, in page order. A SEPARATE table on purpose:
-// kHubPageControlIds stays at exactly 70 entries (the p3_c3 pin), and the
+// kHubPageControlIds stays at exactly 76 entries (the p3_c3 pin), and the
 // ShowPage loop walks both tables so a host can never be orphaned.
 inline constexpr WORD kHubPageHostIds[] = {
     kIdPageHostGeneral, kIdPageHostEngines, kIdPageHostLanguages,
@@ -1319,8 +1334,8 @@ constexpr HubPairSummaryLayout HubPairSummaryLayoutFor(
     const int g = gap > 0 ? gap : 0;
     const int bw = button_w > 0 ? button_w : 0;
     const int value_y = top_y + (row_h - line_h) / 2;
-    out.label = HubRect{page_left, value_y, (label_cx > 0 ? label_cx : 0) + pad,
-                        line_h};
+    out.label = HubRect{page_left, top_y, (label_cx > 0 ? label_cx : 0) + pad,
+                        row_h};
     out.button = HubRect{page_right - bw, top_y, bw, row_h};
     const int value_x = page_left + out.label.w + g;
     const int value_span = out.button.x - g - value_x;
@@ -1330,6 +1345,59 @@ constexpr HubPairSummaryLayout HubPairSummaryLayoutFor(
     // (a locale whose label + button leave nothing): the gate counts it as an
     // overflow instead of letting it hide the configured pair.
     out.fits = value_span > 0 && out.label.w > 0 && bw > 0;
+    return out;
+}
+
+// 261209_0001: the Languages page's four explicit role rows and user-language
+// block. One measured flow is shared by production and the locale/DPI gate.
+struct HubLanguagePairPageLayout {
+    HubPairSummaryLayout rows[4];
+    HubRect user_header;
+    HubRect user_summary;
+    HubRowPairLayout user_actions;
+    int bottom = 0;
+    bool fits = true;
+};
+
+constexpr HubLanguagePairPageLayout HubLanguagePairPageLayoutFor(
+    int page_left, int page_right, int page_bottom, int top_y,
+    const int label_cx[4], const int button_cx[4],
+    const int user_button_cx[2], int text_pad, int gap,
+    int row_h, int line_h, int header_line_h, int section_gap) {
+    HubLanguagePairPageLayout out;
+    int y = top_y;
+    for (int i = 0; i < 4; ++i) {
+        const int button_w = HubFitWidthFor(
+            button_cx[i], text_pad, 0, page_right - page_left);
+        out.rows[i] = HubPairSummaryLayoutFor(
+            page_left, page_right, label_cx[i], text_pad, gap, button_w,
+            y, row_h, line_h);
+        if ((i % 2) != 0) {
+            // Target rows have no separate STATIC role label, so the value
+            // starts at the page's left edge rather than after a label cell.
+            out.rows[i].value.x = page_left;
+            out.rows[i].value.w = out.rows[i].button.x - gap - page_left;
+            out.rows[i].value.y = y;
+            out.rows[i].value.h = row_h;
+            out.rows[i].fits = out.rows[i].value.w > 0 &&
+                               out.rows[i].button.w > 0;
+        }
+        if (!out.rows[i].fits) out.fits = false;
+        y += row_h;
+    }
+    y += section_gap;
+    out.user_header = HubRect{page_left, y, page_right - page_left,
+                              header_line_h};
+    y += header_line_h + gap;
+    out.user_summary = HubRect{page_left, y, page_right - page_left,
+                               2 * line_h};
+    y += 2 * line_h + gap;
+    const int half = (page_right - page_left) / 2;
+    out.user_actions = HubRowPairLayoutFor(
+        y, user_button_cx[0], user_button_cx[1], 2 * text_pad, page_left,
+        page_left + half, page_right, row_h, 0);
+    out.bottom = out.user_actions.bottom;
+    if (out.bottom > page_bottom) out.fits = false;
     return out;
 }
 
@@ -1548,8 +1616,10 @@ struct HubActions {
     // fields ride the struct but are applied through the locked config verbs,
     // V10F-R1 F-02), and the post-save surface re-push.
     std::function<void()> open_ui_language_picker;
-    std::function<void()> change_typing_pair;
-    std::function<void()> change_drag_pair;
+    std::function<void()> change_typing_pair;  // Source
+    std::function<void()> change_drag_pair;    // Source
+    std::function<void()> change_typing_target;
+    std::function<void()> change_drag_target;
     std::function<void(bool)> set_badge_visible;
     std::function<void(const settings_hub::HubExtraSettings&)> apply_extra;
     std::function<void(const settings_hub::HubApplyResult&)> after_apply;
@@ -1698,6 +1768,20 @@ void OpenSettingsHub(AppConfig& config,
                      HWND parent = nullptr);
 
 void RefreshLiveSettingsHubModelIdentity(const emebalachat::BuiltinModelIdentity& id);
+
+// 261209_0001 review fix L-01: picker-view preview from the live hub resolved
+// through g_live. The `hub` HWND parameter is intentionally ignored because
+// callers may hold the controller HWND, not the single live hub. Invalid or
+// absent selections fall back to the persisted token; this never saves.
+std::string HubLanguagePickerEngineToken(HWND hub, const AppConfig& config);
+
+// 261209_0001: language picks commit immediately outside the hub draft. Refresh
+// only their four values and seed mirrors, preserving every unsaved other field.
+void RefreshLiveSettingsHubAfterLanguageCommit();
+
+// 261209_0001: in-place relocalization after a UI-locale commit. Preserve control
+// values and focus, cancel hotkey capture safely, and recalculate dynamic rows.
+void RefreshLiveSettingsHubForLocaleChange();
 
 // 261128_0001 fix-r1 (R1-01): the modeless pump prefilter. The app's ONE
 // message loop calls this BEFORE TranslateMessage/DispatchMessageW; when the

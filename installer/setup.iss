@@ -55,12 +55,15 @@ AppName=Emebala Chat
 ; promoted to 0.10.12 on 2026-12-03 (session 261203_0001, Hy-MT3 migration -
 ; the bundled engine binaries ARE rebuilt with the fixed two-model identity
 ; table, so ENGINE_REVISION bumps to ".r21"; see CHANGELOG).
-AppVersion=0.10.12
+; promoted to 0.10.13 on 2026-12-09 (session 261209_0001, trailing context
+; output-boundary fix); the bundled engine binaries change, so the revision
+; bumps to ".r22"; see CHANGELOG).
+AppVersion=0.10.13
 AppPublisher=Team Sunplaza
 DefaultDirName={autopf}\Emebalachat
 DefaultGroupName=Emebalachat
 OutputDir=output
-OutputBaseFilename=Emebalachat_Setup_0.10.12
+OutputBaseFilename=Emebalachat_Setup_0.10.13
 WizardStyle=modern
 WizardSizePercent=110
 Compression=lzma2/ultra64
@@ -1001,7 +1004,11 @@ const
 // per MT3 phases 1a/1b), so the shipped orchestrator + worker binaries are
 // rebuilt and the revision bumps to .r21. The stamp also disambiguates the
 // post-MT3 engine from every 0.10.11 .r20 rebuild in the field.
-#define ENGINE_REVISION ".r21"
+// 261209_0001 (v0.10.13): the shared engine output boundary strips trailing
+// orphan context closers, so the shipped orchestrator + worker binaries are
+// rebuilt and the revision bumps to .r22. The stamp disambiguates this engine
+// from every 0.10.12 .r21 rebuild in the field.
+#define ENGINE_REVISION ".r22"
   ENGINE_BUNDLED_VERSION = '{#SetupSetting("AppVersion")}{#ENGINE_REVISION}';
 
   // REQ-006/M6 (engine-host v2, plan §V2-8.1/§V2-8.2, design 235200 §3.3/§6):

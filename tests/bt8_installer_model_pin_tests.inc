@@ -699,14 +699,14 @@ void TestBt8InstallerModelBundling() {
         TEST_CHECK(iss.find("Source: \"..\\LICENSE\"; DestDir: \"{app}\";") != std::string::npos,
                    "pin (MT3/7): the app MIT LICENSE entry is untouched");
 
-        // (8) Version/revision: 0.10.12 + .r21 with the rule-A-2 rationale.
-        TEST_CHECK(iss.find("AppVersion=0.10.12") != std::string::npos &&
-                       iss.find("OutputBaseFilename=Emebalachat_Setup_0.10.12") !=
+        // (8) Version/revision: 0.10.13 + .r22 with the rule-A-2 rationale.
+        TEST_CHECK(iss.find("AppVersion=0.10.13") != std::string::npos &&
+                       iss.find("OutputBaseFilename=Emebalachat_Setup_0.10.13") !=
                            std::string::npos,
-                   "pin (MT3/8): AppVersion/OutputBaseFilename are 0.10.12");
-        TEST_CHECK(iss.find("#define ENGINE_REVISION \".r21\"") != std::string::npos,
-                   "pin (MT3/8): ENGINE_REVISION is .r21 (the engine binaries are rebuilt "
-                   "with the two-model identity table, rule A-2 must replace the store copy)");
+                   "pin (MT3/8): AppVersion/OutputBaseFilename are 0.10.13");
+        TEST_CHECK(iss.find("#define ENGINE_REVISION \".r22\"") != std::string::npos,
+                   "pin (MT3/8): ENGINE_REVISION is .r22 (the engine binaries are rebuilt "
+                   "with the trailing context output-boundary fix, rule A-2 must replace the store copy)");
 
         // (9) The 11-language ModelUpgrade message family exists for every
         //     F1-policy language (the consent/choice families' coverage rule).

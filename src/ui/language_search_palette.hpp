@@ -10,7 +10,7 @@
 //   SECTION A — namespace language_palette: the PURE logic. Header-inline, zero
 //     Win32 calls, no window, no message loop, no global UI state. Everything
 //     tests/p5_language_picker_tests.inc exercises lives here: the engine-view
-//     filter (SearchLanguages over GetLanguagesForEngine), the best-match
+//     filter (SearchLanguages over BuildLanguageMenuView), the best-match
 //     preselection, ↑↓ wraparound, Enter/double-click resolution, Esc, the Tab
 //     source↔target flip (including the view swap), the empty-query state and
 //     the AUTO row's role asymmetry. 261119_0001 U2 (UI-language-89 phase 2)
@@ -34,8 +34,11 @@
 // dispatched by P6 through the EXISTING language-change callbacks with the
 // registry row's name_en bytes unchanged (LanguagePickerResult::name_en).
 
+#include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <optional>
+#include <utility>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -88,17 +91,22 @@ struct PickerInit {
     PickerSurface surface = PickerSurface::TrayTyping;
     PickerRole role = PickerRole::Source;
     LanguageEngine engine = LanguageEngine::Auto;
-    // The role's CURRENT value exactly as the config holds it: a registry code
-    // ("KO") or an English name ("Korean"); "" means unset. The tray passes
-    // name_en, the tooltip passes its display code — both resolve through
-    // FindLanguageByCode/FindLanguageByName below.
+    // 261209_0001 L-02/L-08: the role's CURRENT value, seeded through
+    // PickerSeedFromStored. Registry codes/names ("KO"/"Korean") keep their
+    // normalized seed; a registered user language keeps its raw stored/native/
+    // English/code spelling. "" means unset.
     std::string source_code;
     std::string target_code;
+    // 261209_0001 U4: translation rows are merged by the shared menu authority.
+    // UI-language mode ignores this vector. Carried by value through the
+    // deferred-open latch; no producer pointer survives into the picker.
+    std::vector<UserLanguage> user_languages;
 };
 
 // Pure state of one picker invocation: query -> ranked hits -> selection.
 // Constructed once per open; the window layer owns one instance and forwards
-// every user event here. Copyable and cheap (the hit vector only).
+// every user event here. User-row hits point into this object's owned storage,
+// so copy/move are deleted and the result payload is always copied by value.
 
 // Every user action the popup understands, expressed as DATA so the whole
 // key/mouse contract is testable headlessly: the window layer translates
@@ -125,6 +133,11 @@ struct PickerResolution {
 
 class PickerState {
 public:
+    PickerState(const PickerState&) = delete;
+    PickerState& operator=(const PickerState&) = delete;
+    PickerState(PickerState&&) = delete;
+    PickerState& operator=(PickerState&&) = delete;
+
     explicit PickerState(const PickerInit& init) : init_(init), role_(init.role) {
         RefreshHits();
         // Empty query = the unfiltered pool in registry order (the matcher's
@@ -167,9 +180,30 @@ public:
     const std::vector<LanguageSearchHit>& hits() const noexcept { return hits_; }
     bool HasHits() const noexcept { return !hits_.empty(); }
 
-    // The engine-filtered view this invocation searches (never a copy: pointers
-    // into the static registry, stable for the process lifetime).
-    const std::vector<const LanguageInfo*>& pool() const noexcept { return *pool_; }
+    // The merged engine-filtered view this invocation searches. Registry
+    // pointers are process-stable; synthetic user-row pointers stay valid until
+    // the next query/role rebuild. Hits and the pool are rebuilt together.
+    const std::vector<const LanguageInfo*>& pool() const noexcept { return combined_pool_; }
+
+    // 261209_0001 U4: TRUE only for an owned synthetic user row, never a
+    // registry row that merely shares its code.
+    bool IsUserRow(const LanguageInfo* row) const noexcept {
+        return UserForRow(row) != nullptr;
+    }
+
+    const UserLanguage* UserForRow(const LanguageInfo* row) const noexcept {
+        if (row == nullptr) {
+            return nullptr;
+        }
+        for (const auto& owner : user_row_owners_) {
+            if (owner.first == row) {
+                return owner.second;
+            }
+        }
+        return nullptr;
+    }
+
+    std::wstring RowLabel(const LanguageInfo& row) const;
 
     // ---- selection ---------------------------------------------------------
     int selection() const noexcept { return selection_; }
@@ -227,10 +261,9 @@ public:
         return hits_[static_cast<std::size_t>(index)].language;
     }
 
-    // The dispatch payload: the registry row's own name_en bytes, untouched.
-    // This is the flat menu's callback contract (tray.cpp passes
-    // allLangs[idx].name_en), so a pick made in the picker is byte-identical
-    // to the same pick made in the menu — no second dispatch path exists.
+    // The dispatch payload: a registry row's own name_en bytes, or a user
+    // row's stored name, untouched. This is the flat menu's callback contract,
+    // so a pick made in the picker has the same payload as the same menu pick.
     static std::string_view PayloadOf(const LanguageInfo* row) noexcept {
         return row == nullptr ? std::string_view{} : std::string_view{row->name_en};
     }
@@ -315,7 +348,8 @@ public:
     // P5 owns the PREDICATE only. The ghost ROW itself — the greyed, checked
     // row pinned above the list with its warning outline — is P6 menu scope:
     // a plain LISTBOX cannot express that visual without owner-draw, and the
-    // P5 unit must not pre-empt P6's row model. See the phase note.
+    // P5 unit must not pre-empt P6's row model. 261209_0001 U4 keeps this
+    // registry-only; user ghosts stay in the tray/tooltip menus.
     //
     // 261119_0001 U2: the UI-language mode has no engine view and no engine
     // capability gate, so "pinned but not offered" cannot exist there - the
@@ -335,10 +369,11 @@ public:
         if (row == nullptr || row->code == "AUTO") {
             return nullptr;
         }
-        // Capability check through the SAME view machinery the list uses, so
-        // the predicate can never drift from what the picker offers (Auto
-        // resolves to the HyMt2 view inside the registry accessor).
-        for (const LanguageInfo* offered : GetLanguagesForEngine(init_.engine, /*include_auto=*/true)) {
+        // Registry-only ghost predicate. User ghosts belong to the tray/tooltip
+        // menus, not this list (261209_0001 U4). A registry code claimed by an
+        // offered user row is no longer offered as a separate ghost either.
+        for (const LanguageInfo* offered :
+             GetLanguagesForEngine(init_.engine, /*include_auto=*/true)) {
             if (offered == row) {
                 return nullptr;
             }
@@ -349,21 +384,108 @@ public:
 private:
     // Re-derives the view + the ranked hit list from the current (role, query).
     void RefreshHits() {
-        // 261119_0001 U2 (UI-language-89 phase 2, architect-pick.md "Mode
-        // discriminator"): the tray's UI-language mode is the ONE surface that
-        // does not search an engine view. Its pool is the authored-gated
-        // UI-locale pool (AUTO first, then one registry row per authored
-        // selector entry), engine-mask independent and role independent - a UI
-        // chrome locale is offerable whatever the translation engine can do.
+        user_rows_.clear();
+        combined_pool_.clear();
+        user_row_owners_.clear();
+        hits_.clear();
+
+        // 261119_0001 U2: the UI-language mode keeps its authored pool verbatim,
+        // ignoring the translation engine and user-language vector.
         if (init_.surface == PickerSurface::TrayUiLanguage) {
-            pool_ = &GetSupportedUiLocalePickerPool();
-        } else {
-            // include_auto: the source role offers AUTO (first-class source
-            // setting), the target role never does — the same asymmetry the tray
-            // menus already ship (GetSupportedLanguages vs GetTargetLanguages).
-            pool_ = &GetLanguagesForEngine(init_.engine, role_ == PickerRole::Source);
+            const auto& authored = GetSupportedUiLocalePickerPool();
+            combined_pool_.assign(authored.begin(), authored.end());
+            hits_ = SearchLanguages(query_, combined_pool_);
+            return;
         }
-        hits_ = SearchLanguages(query_, *pool_);
+
+        // 261209_0001 U4: one merge/capability authority for every translation
+        // picker. The view owns Google filtering, local exclusion and dedupe.
+        const LanguageMenuView merged = BuildLanguageMenuView(
+            init_.engine, role_ == PickerRole::Source, init_.user_languages);
+        combined_pool_.reserve(merged.registry.size() + merged.user_group.size());
+        for (const LanguageInfo* row : merged.registry) {
+            combined_pool_.push_back(row);
+        }
+
+        // Two passes (architect 14.3): fill ALL synthetic storage before taking
+        // any &user_rows_[i]. Reserving both vectors also prevents reallocation
+        // if a malformed view ever contains a null owner.
+        user_rows_.reserve(merged.user_group.size());
+        user_row_owners_.reserve(merged.user_group.size());
+        for (const LanguageMenuRow& menu_row : merged.user_group) {
+            if (menu_row.user == nullptr) {
+                continue;
+            }
+            const UserLanguage& user = *menu_row.user;
+            LanguageInfo synthetic;
+            synthetic.code = user.code;
+            synthetic.name_en = UserLanguageStoredName(user);
+            synthetic.name_native = user.native_name;
+            synthetic.display_short = user.code.empty() ? synthetic.name_en : user.code;
+            // Stored-name-backed storage; the picker only searches/prints it.
+            synthetic.bcp47 = "en";
+            synthetic.engine_mask = 0;
+            user_rows_.push_back(std::move(synthetic));
+            user_row_owners_.push_back({&user_rows_.back(), &user});
+        }
+        for (const auto& owner : user_row_owners_) {
+            combined_pool_.push_back(owner.first);
+        }
+        hits_ = SearchLanguages(query_, combined_pool_);
+
+        // 261209_0001 U4 / architect 14.7 follow-up: a coded user row's alias
+        // group describes the registry language, not the user's custom native /
+        // English names. Search code-less copies through the same matcher so
+        // those names work too, then merge only the best match per user row.
+        if (!user_rows_.empty()) {
+            std::vector<LanguageInfo> name_rows;
+            std::vector<const LanguageInfo*> name_pool;
+            name_rows.reserve(user_rows_.size());
+            name_pool.reserve(user_rows_.size());
+            for (const LanguageInfo& row : user_rows_) {
+                LanguageInfo name_row = row;
+                name_row.code.clear();
+                name_rows.push_back(std::move(name_row));
+            }
+            for (const LanguageInfo& row : name_rows) {
+                name_pool.push_back(&row);
+            }
+            const std::vector<LanguageSearchHit> name_hits = SearchLanguages(query_, name_pool);
+            for (const LanguageSearchHit& name_hit : name_hits) {
+                if (name_hit.language == nullptr) {
+                    continue;
+                }
+                const std::size_t name_index =
+                    static_cast<std::size_t>(name_hit.language - name_rows.data());
+                const LanguageInfo* actual =
+                    name_index < user_rows_.size() ? &user_rows_[name_index] : nullptr;
+                if (actual == nullptr) {
+                    continue;
+                }
+                auto existing = std::find_if(
+                    hits_.begin(), hits_.end(),
+                    [actual](const LanguageSearchHit& hit) {
+                        return hit.language == actual;
+                    });
+                if (existing == hits_.end()) {
+                    LanguageSearchHit user_hit = name_hit;
+                    user_hit.language = actual;
+                    hits_.push_back(user_hit);
+                } else if (name_hit.tier < existing->tier ||
+                           (name_hit.tier == existing->tier &&
+                            name_hit.match < existing->match)) {
+                    *existing = name_hit;
+                    existing->language = actual;
+                }
+            }
+            std::stable_sort(hits_.begin(), hits_.end(),
+                             [](const LanguageSearchHit& a, const LanguageSearchHit& b) {
+                                 if (a.tier != b.tier) {
+                                     return a.tier < b.tier;
+                                 }
+                                 return a.match < b.match;
+                             });
+        }
     }
 
     // Selection := the role's current language when the current result list
@@ -387,13 +509,25 @@ private:
                     }
                 }
             }
+            // 261209_0001 U4: stored names have no registry row. Resolve the
+            // owning entry, then match its exact synthetic row by pointer.
+            if (const UserLanguage* user = FindUserLanguage(init_.user_languages, wanted)) {
+                for (std::size_t i = 0; i < hits_.size(); ++i) {
+                    if (UserForRow(hits_[i].language) == user) {
+                        selection_ = static_cast<int>(i);
+                        return;
+                    }
+                }
+            }
         }
         selection_ = 0;
     }
 
     PickerInit init_;
     PickerRole role_ = PickerRole::Source;
-    const std::vector<const LanguageInfo*>* pool_ = nullptr;
+    std::vector<LanguageInfo> user_rows_;
+    std::vector<const LanguageInfo*> combined_pool_;
+    std::vector<std::pair<const LanguageInfo*, const UserLanguage*>> user_row_owners_;
     std::string query_;
     std::vector<LanguageSearchHit> hits_;
     int selection_ = -1;
@@ -446,6 +580,121 @@ inline constexpr wchar_t kLanguagePaletteWindowClass[] = L"Emebalachat_LanguageS
 // the decision is unit-testable headlessly.)
 inline bool IsLanguagePaletteWindowClass(std::wstring_view class_name) noexcept {
     return class_name == kLanguagePaletteWindowClass;
+}
+
+// 261209_0001 U2 (owned picker keyboard authority, architect U2): the pure
+// half of the keyboard hook's foreground-ownership check. TRUE only when ALL
+// THREE hold:
+//   - the class name is EXACTLY the language picker's window class (the
+//     IsLanguagePaletteWindowClass predicate above; one shared definition);
+//   - the window's owning PID is non-zero (GetWindowThreadProcessId reports 0
+//     on failure and must never match anything);
+//   - that PID is the CURRENT process (the picker runs in-process; a foreign
+//     window that happens to reuse our class name is never ours).
+// The caller supplies the looked-up class name / window PID so the whole
+// matrix is unit-testable headlessly (the Win32 lookup itself lives in
+// LanguagePickerOwnsForegroundWindow, SECTION B). Deliberately NOT "any
+// same-process window": the settings hub, About, and any console/editor must
+// keep their ordinary Enter behaviour while a picker is open somewhere.
+inline bool IsLanguagePickerForegroundClass(std::wstring_view class_name,
+                                            DWORD window_pid,
+                                            DWORD current_pid) noexcept {
+    return window_pid != 0 && window_pid == current_pid &&
+           IsLanguagePaletteWindowClass(class_name);
+}
+
+// 261209_0001 U2: the hook-side per-keydown decision, expressed as DATA so the
+// guard's authority boundary is pinned headlessly (architect U2 test
+// "reset decision table"). Inputs mirror what LowLevelKeyboardProc computes:
+//   generation_changed - the picker session generation moved since the last
+//                        keydown (open/close transition, mouse-only included);
+//   picker_showing     - LanguagePickerShowing() (a picker modal loop is live);
+//   owned_foreground   - LanguagePickerOwnsForegroundWindow() (the foreground
+//                        GA_ROOT window is THIS process's palette window).
+// Outputs:
+//   reset_translation_state - retire the hook's stale K/IME/anchor/double-Ctrl-C
+//                             context on a session transition;
+//   pass_through_to_picker  - CallNextHookEx so the key (Enter / IME / F9 / …)
+//                             reaches the picker instead of changing
+//                             translation state.
+// Both effects are independent on purpose: the FIRST key typed into a freshly
+// opened picker resets AND passes through, and a mouse-only close resets on
+// the next editor keydown while taking the normal translation path.
+struct OwnedPickerKeyAction {
+    bool reset_translation_state = false;
+    bool pass_through_to_picker = false;
+};
+
+inline OwnedPickerKeyAction DecideOwnedPickerKeyAction(bool generation_changed,
+                                                       bool picker_showing,
+                                                       bool owned_foreground) noexcept {
+    OwnedPickerKeyAction out;
+    out.reset_translation_state = generation_changed;
+    out.pass_through_to_picker = picker_showing && owned_foreground;
+    return out;
+}
+
+// 261209_0001 L-02/L-08: one conditional seed for every translation producer.
+// A registered user language keeps the raw stored spelling so PickerState can
+// resolve its owned row by stored/native/English name or code. Every other
+// token keeps the registry normalizer's result, including a registry-name pin
+// whose row is claimed by a coded user entry (raw would lose that pin).
+inline std::string PickerSeedFromStored(const std::vector<UserLanguage>& user_languages,
+                                        std::string_view raw_stored) {
+    if (FindUserLanguage(user_languages, raw_stored) != nullptr) {
+        return std::string(raw_stored);
+    }
+    return NormalizeLanguageCode(raw_stored);
+}
+
+// 261209_0001 L-04/L-06: translation guidance has three measured forms. The
+// selector is pure so the threshold order is testable; the window supplies
+// GetTextExtentPoint32W extents from the header's current font and client width.
+// Tab / Shift+Tab are unchanged keyboard names (L-03 waiver), not new i18n prose.
+enum class TranslationHeaderVariant : unsigned char {
+    Full = 0,
+    ActiveAndTab = 1,
+    ActiveOnly = 2,
+};
+
+inline TranslationHeaderVariant SelectTranslationHeaderVariant(
+    PickerSurface surface, int available_cx, int full_cx,
+    int active_and_tab_cx) noexcept {
+    if (surface == PickerSurface::TrayUiLanguage || available_cx <= 0 ||
+        full_cx < 0 || active_and_tab_cx < 0) {
+        return TranslationHeaderVariant::ActiveOnly;
+    }
+    if (full_cx > available_cx) {
+        return active_and_tab_cx <= available_cx
+                   ? TranslationHeaderVariant::ActiveAndTab
+                   : TranslationHeaderVariant::ActiveOnly;
+    }
+    return TranslationHeaderVariant::Full;
+}
+
+inline std::wstring TranslationHeaderText(PickerSurface surface,
+                                          PickerRole role,
+                                          const std::wstring& surface_name,
+                                          const std::wstring& source_name,
+                                          const std::wstring& target_name,
+                                          TranslationHeaderVariant variant =
+                                              TranslationHeaderVariant::Full) {
+    if (surface == PickerSurface::TrayUiLanguage) {
+        return surface_name;
+    }
+    const std::wstring& current =
+        role == PickerRole::Source ? source_name : target_name;
+    if (variant == TranslationHeaderVariant::ActiveOnly) {
+        return surface_name + current;
+    }
+    std::wstring text = surface_name + L"  \u21C4  " + current + L"  (Tab)";
+    if (variant == TranslationHeaderVariant::Full) {
+        const std::wstring& other =
+            role == PickerRole::Source ? target_name : source_name;
+        text = surface_name + L"  \u21C4  " + current + L"  \u00B7  " + other +
+               L"  (Tab / Shift+Tab)";
+    }
+    return text;
 }
 
 } // namespace language_palette
@@ -531,5 +780,40 @@ LanguagePickerResult ShowLanguageSearchPalette(HWND owner,
 // latched and exits; the arm whose show() owns the running loop re-takes the
 // latched requests after its popup closes and serves them (the drain pass).
 bool LanguagePickerShowing();
+
+// ---- 261209_0001 U2 (owned picker keyboard authority) ---------------------
+// TRUE when the foreground GA_ROOT window is THIS process's language-picker
+// window (exact class + same PID — see the pure
+// language_palette::IsLanguagePickerForegroundClass half). Hook-thread-safe:
+// the body reads only GetForegroundWindow / GetAncestor / GetClassNameW /
+// GetWindowThreadProcessId / GetCurrentProcessId and emits no per-call log.
+// It never sends a message, never runs a GUI
+// callback, never enumerates HWNDs, never takes a lock, never logs content,
+// and never waits. Failure to identify the window (null foreground, class
+// lookup 0 or truncated, PID lookup 0) returns false, which leaves the
+// ordinary translation path in charge — documented fail-open: at worst one
+// Enter typed into the picker is treated as a translation request, no data
+// loss. The predicate says nothing about whether a picker is open; the hook
+// combines it with LanguagePickerShowing() (and ONLY then probes it, so an
+// idle hook thread pays no Win32 lookup and emits no log line per keystroke).
+bool LanguagePickerOwnsForegroundWindow();
+
+// The picker session generation: +1 when a picker open is committed
+// (ShowLanguageSearchPalette entry) and +1 when its OpenGuard tears the
+// session down (every close path — Esc, commit, deactivate, exception). The
+// hook thread reads it on each keydown; a change retires the stale
+// translation context (K/epoch/line-break, IME composing, anchor,
+// double-Ctrl-C time) BEFORE any translation side effect, which is what makes
+// a mouse-only open/close (zero keystrokes inside the picker) clean up after
+// itself on the next real editor input. Atomic acquire load / release bump;
+// safe from any thread. Monotonic for the process lifetime.
+uint64_t LanguagePickerSessionGeneration() noexcept;
+
+// The two generation bump sites, named so the session-transition contract is
+// headlessly testable without ever creating a window (a unit test never
+// reaches ShowLanguageSearchPalette). Production calls them from exactly
+// those two places; each bumps by exactly 1.
+void NoteLanguagePickerSessionOpened() noexcept;
+void NoteLanguagePickerSessionClosed() noexcept;
 
 } // namespace emebalachat

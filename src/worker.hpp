@@ -337,6 +337,37 @@ inline PasteLedgerVerdict AnalyzeCaptureVsLastPaste(std::wstring_view captured,
                                                 : PasteLedgerVerdict::PrefixWithTail;
 }
 
+// 261209_0001 U6 (v0.10.13, docs/261209_0001_session_language-settings-
+// v01013): the typing-ledger target-revision identity. Defect: with
+// auto_send=false the last successful paste's translation stays live in the
+// input; the user changes the TYPE target A->B in the settings hub and presses
+// Enter on that SAME unchanged text. The byte comparison still reports
+// ExactMatch (the pasted bytes did not change), so the worker skipped
+// re-translation and handed Enter to the app - A's translation was SENT as if
+// it were B's, and B never received a translation. The config side (U5,
+// 261209_0001) added AppConfig::Snapshot::type_target_revision, a
+// process-local counter that advances ONLY on an actual Type target value
+// change (source-only writes, same-value re-picks, and theme/UI writes never
+// advance it; A->B->A increments twice, so a round trip can never alias the
+// pre-round-trip identity; a config load resets it to zero, failing closed
+// against any pre-load ledger). The worker records that revision from the I4
+// snapshot AT the successful paste, and this pure predicate extends the
+// ledger-presence test from (same HWND, has text) to (same HWND, has text,
+// SAME Type target revision). On mismatch the capture takes the normal
+// no-ledger path - F3 block slice + full re-translation to the new target -
+// never the ExactMatch send-of-output, never the PrefixWithTail tail-only
+// slice, and never the REQ-F5 empty-capture promotion (A's output must not be
+// sent as B's send-of-output). The Drag revision never participates: the
+// Enter ledger is the TYPING context and the drag flow retranslates by
+// construction. One definition shared by worker.cpp and the unit tests (same
+// pure-predicate discipline as AnalyzeCaptureVsLastPaste /
+// EffectiveSliceKForVerdict).
+constexpr bool PasteLedgerTargetRevisionMatches(HWND ledger_hwnd, HWND task_hwnd,
+                                                std::uint64_t ledger_revision,
+                                                std::uint64_t snapshot_revision) {
+    return ledger_hwnd == task_hwnd && ledger_revision == snapshot_revision;
+}
+
 // REQ-041 (session 260917, Reddit 재번역 사용자 보고): dead-ledger NoMatch
 // 캡처에서 K를 0으로 강제하는 순수 판정. ledger_present = 이 창에 앱이
 // 붙여넣은 번역문이 아직 기억되어 있음(= 지난 Enter 어딘가에서 번역이
@@ -957,6 +988,26 @@ private:
     // cleared in the same maintenance block, so the three never diverge.
     // Single-worker-thread discipline, same as the ledger pair above.
     DWORD last_paste_end_offset_ = kEditCaretUnknown;
+    // 261209_0001 U6 (v0.10.13): the Type target revision (config U5's
+    // Snapshot::type_target_revision) captured from the I4 snapshot at the
+    // moment of the last successful paste - the identity the next Enter's
+    // ledger presence test compares against the fresh snapshot's revision
+    // (see PasteLedgerTargetRevisionMatches in this header). A target change
+    // A->B between paste and Enter invalidates the ExactMatch /
+    // PrefixWithTail / REQ-F5-promote arms even though the pasted bytes still
+    // match, routing the capture to the normal no-ledger re-translation path
+    // (the successful paste then re-anchors the ledger at the new revision).
+    // Lifecycle contract (same adjacent-write discipline as the S2 canonical
+    // twin): written next to the last_paste_target_/text_ stores at BOTH
+    // paste-success sites (the Enter path and the selection-replace flow -
+    // both refresh this ledger), reset to 0 next to EVERY
+    // last_paste_target_ = nullptr wipe (the /039 promote arm and the task-
+    // end ledger-maintenance clear), and left untouched by the smart-bypass
+    // re-anchor (the paste identity - and the target it was produced under -
+    // does not change when the remembered text is merely extended). When
+    // hwnd == nullptr ("no memory") the revision value is meaningless.
+    // Single-worker-thread discipline, same as the ledger members above.
+    std::uint64_t last_paste_type_target_revision_ = 0;
 
     std::mutex queue_mutex_;
     std::condition_variable cv_;

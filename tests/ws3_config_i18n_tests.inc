@@ -475,9 +475,11 @@ void TestWs3BackTranslationTray() {
                        std::string::npos,
                    "WS3 tray: the row renders the MF_CHECKED/MF_UNCHECKED state");
         // Dispatch: the command reaches the callback.
-        TEST_CHECK(tray_cpp.find("cmd == ID_TRAY_BACK_TRANSLATE && callbacks_.on_toggle_back_translate") !=
+        TEST_CHECK(tray_cpp.find("case ID_TRAY_BACK_TRANSLATE: command.kind = TrayCommand::Kind::ToggleBackTranslate;") !=
+                       std::string::npos &&
+                   tray_cpp.find("case TrayCommand::Kind::ToggleBackTranslate:") !=
                        std::string::npos,
-                   "WS3 tray: the command dispatch calls on_toggle_back_translate");
+                   "WS3 tray: the typed command dispatch selects on_toggle_back_translate");
         TEST_CHECK(tray_cpp.find("callbacks_.on_toggle_back_translate();") != std::string::npos,
                    "WS3 tray: the dispatch body invokes the callback");
         // The setter body stores the value.

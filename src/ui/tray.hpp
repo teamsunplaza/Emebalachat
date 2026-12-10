@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <functional>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -147,65 +148,13 @@ inline LanguageEngine TrayLanguageEngineFor(int preferred_engine) {
     }
 }
 
-// ---- 261116_0003 P9b-2: the "내 언어" user-row command band ----------------
-//
-// The four language submenus (TYPE source/target, DRAG source/target) carry the
-// config's user-defined languages as a "내 언어" group above the registry rows
-// (plan §3 D5 + §4 Phase 3). The data is BuildLanguageMenuView's merge (P9a),
-// which also removes every registry row a user entry claimed, so a language is
-// rendered exactly once per menu.
-//
-// The registry bands cannot absorb an unbounded user list, and the P6 block
-// (2601..2608 search/ghost) recorded 2609+ as the space the P9 redesign owns.
-// The group therefore gets a FLAT computed band: base + surface *
-// kMaxUserLanguages + user index, one 64-id slot per surface. P9a's
-// kMaxUserLanguages cap is the only bound the merge can produce
-// (BuildLanguageMenuView stops at that count), so four slots of exactly that
-// size hold every row every surface can ever render. tray.cpp's static_asserts
-// pin the arithmetic, the contiguity after the P6 ghost block and
-// non-collision with every other tray band; growing kMaxUserLanguages is a
-// re-pin obligation there in the same change (the registry-band literals'
-// documented duty).
-enum class TrayUserLangSurface : unsigned char {
-    TypingSource = 0, // keyboard-typing source menu (ID_TRAY_SRC_BASE rows)
-    TypingTarget = 1, // keyboard-typing target menu (ID_TRAY_TGT_BASE rows)
-    DragSource = 2,   // 번역툴팁 source menu (ID_TRAY_DRAG_SRC_BASE rows)
-    DragTarget = 3,   // 번역툴팁 target menu (ID_TRAY_DRAG_TGT_BASE rows)
-};
+// 261209_0001 U1: legacy layout marker retained only for tooltip/header and
+// historical test consumers. It is never used to issue or decode tray commands.
+inline constexpr UINT kTrayUserLangBandEnd = 2865;
 
-inline constexpr UINT kTrayUserLangBase = 2609;
-inline constexpr UINT kTrayUserLangSurfaceCount = 4;
-inline constexpr UINT kTrayUserLangStride = static_cast<UINT>(kMaxUserLanguages);
-inline constexpr UINT kTrayUserLangBandEnd =
-    kTrayUserLangBase + kTrayUserLangSurfaceCount * kTrayUserLangStride; // exclusive
-
-// Command id of one user row. Callers keep user_index < kMaxUserLanguages; the
-// menu build applies the same cap the merge does.
-inline constexpr UINT TrayUserLangCommand(TrayUserLangSurface surface, std::size_t user_index) {
-    return kTrayUserLangBase + static_cast<UINT>(surface) * kTrayUserLangStride +
-           static_cast<UINT>(user_index);
-}
-
-struct TrayUserLangCommandRef {
-    TrayUserLangSurface surface = TrayUserLangSurface::TypingSource;
-    std::size_t user_index = 0;
-    bool decoded = false;
-};
-
-// Decodes a dispatch command back to (surface, user index). decoded == false
-// for every id outside [kTrayUserLangBase, kTrayUserLangBandEnd), so no other
-// menu command can ever be read as a user row.
-inline TrayUserLangCommandRef DecodeTrayUserLangCommand(UINT cmd) {
-    TrayUserLangCommandRef ref;
-    if (cmd < kTrayUserLangBase || cmd >= kTrayUserLangBandEnd) {
-        return ref;
-    }
-    const UINT offset = cmd - kTrayUserLangBase;
-    ref.surface = static_cast<TrayUserLangSurface>(offset / kTrayUserLangStride);
-    ref.user_index = static_cast<std::size_t>(offset % kTrayUserLangStride);
-    ref.decoded = true;
-    return ref;
-}
+// 261209_0001 U1: user language rows are issued by TrayCommandTable at each
+// menu build. The retired 2609..2864 arithmetic and decoders are intentionally
+// gone; the typed command plan owns row identity, surface, role and payload.
 
 // ---- 261116_0003 P9b-2: the group's row form + its ghost half -------------
 // Row text of one "내 언어" row: the user's NATIVE name, plus the English name
@@ -445,51 +394,8 @@ enum class TrayRecentPair : unsigned char {
     Drag = 1,   // the 번역툴팁 pair (menu row F2)
 };
 
-// Command band for the recent rows: one kTrayRecentLanguageCapacity slot per
-// pair, contiguous, in the free window between the P9b-3 user-language dialog
-// rows (2865/2866) and the tooltip's own user band (2900). tray.cpp asserts
-// both directions, the same discipline as the P9b-2 user band.
-inline constexpr UINT kTrayRecentLangBase = 2870;
-inline constexpr UINT kTrayRecentLangPairCount = 2;
-inline constexpr UINT kTrayRecentLangBandEnd =
-    kTrayRecentLangBase + kTrayRecentLangPairCount *
-                             static_cast<UINT>(kTrayRecentLanguageCapacity); // 2886
-
-// Command id of one recent row. Callers keep index < the number of rows the
-// menu build actually rendered, which is bounded by kTrayRecentLanguageCapacity.
-inline constexpr UINT TrayRecentLangCommand(TrayRecentPair pair, std::size_t index) {
-    return kTrayRecentLangBase +
-           static_cast<UINT>(pair) * static_cast<UINT>(kTrayRecentLanguageCapacity) +
-           static_cast<UINT>(index);
-}
-
-struct TrayRecentLangCommandRef {
-    TrayRecentPair pair = TrayRecentPair::Typing;
-    std::size_t index = 0;
-    bool decoded = false;
-};
-
-// Decodes a dispatch command back to (pair, row index). decoded == false for
-// every id outside [kTrayRecentLangBase, kTrayRecentLangBandEnd), so no other
-// menu command can ever be read as a recent row.
-inline TrayRecentLangCommandRef DecodeTrayRecentLangCommand(UINT cmd) {
-    TrayRecentLangCommandRef ref;
-    if (cmd < kTrayRecentLangBase || cmd >= kTrayRecentLangBandEnd) {
-        return ref;
-    }
-    const UINT offset = cmd - kTrayRecentLangBase;
-    const UINT stride = static_cast<UINT>(kTrayRecentLanguageCapacity);
-    ref.pair = static_cast<TrayRecentPair>(offset / stride);
-    ref.index = static_cast<std::size_t>(offset % stride);
-    ref.decoded = true;
-    return ref;
-}
-
-// One rendered recent row. `code` is the normalized registry code (the row's
-// "CODE - display name" prefix, exactly the registry rows' form) and
-// `payload` is that row's name_en - the SAME payload every language command on
-// this surface dispatches, so main.cpp's handler cannot tell a recent pick
-// from a registry pick.
+// 261209_0001 U1: MRU rows are issued by the same per-menu command plan as
+// registry and user rows. No numeric command band remains.
 struct TrayRecentLanguageRow {
     std::string code;
     std::string payload;
@@ -510,6 +416,33 @@ std::vector<TrayRecentLanguageRow> BuildRecentLanguageRows(
     const std::vector<std::string>& recent_codes,
     const std::vector<const LanguageInfo*>& target_view,
     std::size_t capacity = kTrayRecentLanguageCapacity);
+
+// ---- 261209_0001 U8: the immutable-by-value display snapshot ----------------
+//
+// Every piece of tray DISPLAY state a reader on one thread can observe while a
+// writer on another thread refreshes it, copied by value. The hook/fx threads
+// (F9 / Ctrl+Shift+Enter / Ctrl+F9 refresh paths) and the GUI thread (the
+// refresh_tray single writer + the menu build) no longer share std::string
+// members directly: UpdateStatus stores the latest snapshot in a mutex-guarded
+// pending slot and posts a value-free WM_TRAY_APPLY_STATUS wake-up; the GUI
+// thread applies it (ApplyPendingStatus is the ONLY place that touches
+// nid_/HICON/Shell_NotifyIcon after Create). Readers copy a coherent snapshot
+// under the lock, so a tip can never pair one call's engine string with
+// another call's pair codes.
+struct TrayDisplaySnapshot {
+    bool active = true;
+    std::string active_engine = "Google Translate";
+    std::string src_code = "AUTO";
+    std::string tgt_code = "EN";
+    std::string drag_src_code = "AUTO";
+    std::string drag_tgt_code = "EN";
+    bool auto_send = false;
+    bool sound_enabled = true;
+    bool badge_visible = true;
+    bool back_translation_enabled = false;
+    std::string ui_language = "auto";
+    std::string ui_theme = "fluent";
+};
 
 class SystemTray {
 public:
@@ -634,6 +567,14 @@ public:
     // mark formula REQ-054) came from those push paths. ShowContextMenu now
     // asks main.cpp's resolver (SetEngineMenuResolver) at menu build time;
     // UpdateStatus carries only runtime state.
+    //
+    // 261209_0001 U8 (thread ownership): UpdateStatus NEVER touches nid_,
+    // hCurrentIcon_ or Shell_NotifyIcon. From the GUI thread it stores the
+    // snapshot and applies it synchronously; from any other thread it stores
+    // the snapshot and posts WM_TRAY_APPLY_STATUS to the owner window (the
+    // value-free wake-up; the payload travels in the mutex-guarded pending
+    // slot). A failed post RETAINS the pending snapshot, so the next refresh
+    // or apply still picks it up (latest-wins coalescing).
     void UpdateStatus(
         bool active,
         std::string_view active_engine,
@@ -646,11 +587,26 @@ public:
         bool badge_visible
     );
 
-    // W1 (R1-22) test seam: the tip text UpdateStatus last composed and copied
-    // into szTip. run_tests exercises UpdateStatus on a non-Created tray (the
-    // Shell_NotifyIcon call is a harmless no-op), so this lets the suite prove
-    // the REAL surface honours the szTip budget, not just the pure helper.
-    std::wstring_view TipTextForTest() const noexcept { return nid_.szTip; }
+    // 261209_0001 U8: the GUI-thread consumer of WM_TRAY_APPLY_STATUS
+    // (ControllerWndProc in main.cpp). Commits the newest pending snapshot to
+    // the display members and performs the shell-side application (icon
+    // recreation, nid_.szTip, Shell_NotifyIconW NIM_MODIFY). It recomposes the
+    // committed snapshot through ComposeTrayTipForSnapshot and copies that
+    // result to nid_.szTip with the kTrayTipMaxChars budget. GUI thread only —
+    // it is the single owner of nid_/HICON/HMENU. Safe on a non-Created tray
+    // (the shell calls are skipped) and a no-op when nothing is pending, so a
+    // late wake-up after Destroy drains harmlessly.
+    void ApplyPendingStatus();
+
+    // W1 (R1-22) test seam: the tip UpdateStatus last composed, stored as a
+    // locked copy (last_tip_) instead of reading GUI-owned nid_.szTip directly,
+    // so the seam stays meaningful and race-free on a non-Created tray where
+    // no shell call runs. It proves composition, not the applied shell buffer;
+    // tray_display_snapshot_tests separately pins ApplyPendingStatus's
+    // snapshot-to-nid_.szTip copy and truncation boundary by source span.
+    // The returned view addresses a per-thread copy and is valid until the
+    // next TipTextForTest call on the same thread.
+    std::wstring_view TipTextForTest() const;
 
     // REQ-056: derive-at-open view of the engine submenu's config-derived
     // values. Invoked ON THE GUI THREAD from ShowContextMenu at menu build
@@ -740,9 +696,12 @@ public:
     // (NormalizeLanguageCode maps them to AUTO, which is never a target).
     void NoteRecentLanguage(const std::string& code);
 
-    // V10F (P3-C1) test seam: the MRU the next menu build reads. Safe on a
-    // non-Created tray (pure state), the TipTextForTest precedent.
-    const std::vector<std::string>& RecentLanguagesForTest() const noexcept {
+    // V10F (P3-C1) test seam: an unlocked MRU copy for headless state checks,
+    // the TipTextForTest precedent. Callers must serialize test-seam access with
+    // NoteRecentLanguage and other production writers. The non-noexcept return
+    // is deliberate: making a copy can allocate, and locking alone would not
+    // make this a race-free production accessor.
+    std::vector<std::string> RecentLanguagesForTest() const {
         return recent_languages_;
     }
 
@@ -751,8 +710,21 @@ public:
 
     static constexpr UINT WM_TRAYICON = WM_USER + 100;
 
+    // 261209_0001 U8: the value-free wake-up UpdateStatus posts to the owner
+    // window from a non-GUI thread. WM_APP band usage is 0x500 OpenAI settings,
+    // 0x501 gguf manager, 0x502 engine load settings, 0x503 language palette,
+    // 0x504 user-language add, 0x505 user-language manager (0x300 language
+    // sync, 0x400 engine-unavailable modal live in other bands) — 0x506 is
+    // verified unused. wParam/LParam are always 0; the snapshot travels in the
+    // tray's own mutex-guarded pending slot (the SEC-ADJ shatter contract).
+    static constexpr UINT WM_TRAY_APPLY_STATUS = WM_APP + 0x506;
+
 private:
     HICON CreateStatusIcon(bool active);
+
+    // 261209_0001 U8: builds a TrayDisplaySnapshot from the committed display
+    // members. Callers must hold display_mu_.
+    TrayDisplaySnapshot CurrentDisplaySnapshotLocked() const;
 
     HWND hOwner_ = nullptr;
     HINSTANCE hInstance_ = nullptr;
@@ -761,9 +733,25 @@ private:
     Callbacks callbacks_;
     ThemeSelectCallback on_theme_select_;
 
+    // 261209_0001 U8: every display-state read/write below is serialized
+    // through display_mu_. UpdateStatus (hook/fx threads) writes ONLY the
+    // pending slot + last_tip_; the GUI thread (ApplyPendingStatus) is the
+    // only writer of the committed members AND the only owner of nid_/
+    // hCurrentIcon_/Shell_NotifyIcon.
+    mutable std::mutex display_mu_;
+    TrayDisplaySnapshot pending_;
+    bool pending_valid_ = false;
+    bool destroyed_ = false;
+    std::wstring last_tip_;
+    DWORD gui_thread_id_ = 0; // Create() thread; the apply/shell owner
+
     bool is_active_ = true;
     // REQ-029-B: display-only engine name (tooltip + tray_update log). The
     // Engine submenu check mark NO LONGER reads this string.
+    // 261209_0001 U8: the committed display state below (is_active_ ..
+    // ui_theme_) is written ONLY on the GUI thread (ApplyPendingStatus +
+    // the locked setters) and read cross-thread ONLY under display_mu_
+    // (UpdateStatus's snapshot base + the ShowContextMenu locked copy).
     std::string active_engine_ = "Google Translate";
     // REQ-056: derive-at-open — the engine submenu's config-derived values
     // (check index + user-model stem) are resolved from main.cpp at menu
@@ -783,8 +771,12 @@ private:
     // V10F (261122_0002 P3-C1): the settings-hub seam (see
     // SetOpenSettingsHubCallback) and the recent-TARGET-language MRU the two
     // pair submenus render (newest first, normalized registry codes, capped at
-    // kTrayRecentLanguageCapacity). GUI-thread only: written by dispatch and by
-    // NoteRecentLanguage, read by ShowContextMenu.
+    // kTrayRecentLanguageCapacity). 261209_0001 U8: every production
+    // recent_languages_ read/write takes display_mu_ (NoteRecentLanguage, the
+    // ShowContextMenu locked copy, the dispatch-time recording).
+    // RecentLanguagesForTest is the explicitly unlocked test seam;
+    // resolver_/open_settings_hub_/callbacks_ stay GUI-thread only (menu
+    // dispatch and startup wiring).
     std::function<void()> open_settings_hub_;
     std::vector<std::string> recent_languages_;
 };

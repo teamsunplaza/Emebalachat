@@ -326,11 +326,11 @@ void TestP1U1V10FStructuralPins() {
             ++reset_sites;
             pos += 10; // step past this occurrence
         }
-        TEST_CHECK(reset_sites == 8,
-                   "P1-U1: exactly 8 reset sites use ResetShiftEnterKEpoched "
+        TEST_CHECK(reset_sites == 9,
+                   "P1-U1: exactly 9 reset sites use ResetShiftEnterKEpoched "
                    "(Alt/Win+Enter, Ctrl+V, Ctrl+A/X/Z, Ctrl+Enter, Shift+Enter "
                    "window-switch, composing promoted, composing pass-through, "
-                   "bare-Enter gate)");
+                   "bare-Enter gate, and picker-session generation reset)");
     }
     TEST_CHECK(hookcpp.find("s_instance->k_epoch_.fetch_add(1, std::memory_order_acq_rel);") != std::string::npos,
                "P1-U1: the foreground-change mirror gate bumps the epoch");

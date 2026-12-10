@@ -522,6 +522,12 @@ public:
         return latest_request_gen_.load(std::memory_order_relaxed);
     }
     uint64_t DroppedStaleShowsForTest() const { return dropped_stale_shows_; }
+    // 261209_0001 U7: how many times Render() was entered (including the
+    // no-target early-out). Lets headless tests prove a locale-only repaint
+    // re-rendered while a same-target sync did not.
+    uint64_t RenderCountForTest() const noexcept {
+        return render_count_.load(std::memory_order_relaxed);
+    }
 
     bool IsMessageMode() const { return is_message_mode_; }
     const std::wstring& GetMessageHeader() const { return message_header_; }
@@ -1429,6 +1435,18 @@ public:
     // Repaints the tooltip immediately when the active UI theme changes.
     void RefreshTheme();
 
+    // 261209_0001 U7 (v0.10.13): locale-only repaint seam. Repaints a visible
+    // translation card in place when the UI locale changes while the target
+    // language is unchanged - the RefreshTargetLanguageFromConfig early return
+    // ("already in sync") is the TARGET-SYNC path's contract only and must not
+    // swallow a locale repaint. Painted content changes (Render reads I18n::Get
+    // every frame); target_lang_, the pinned state, and the body text are never
+    // touched, and no new content logging is added. GUI THREAD ONLY: cross-
+    // thread calls are a documented no-op (RefreshAllUiForLocaleChange already
+    // runs on the GUI thread). Hidden cards and REQ-R08 message notices no-op
+    // (the notice has no language furniture to relocalize).
+    void RepaintForLocaleChange();
+
     // Audio & Clipboard actions
     void SpeakCurrentText();
     void StopTTS();
@@ -1748,6 +1766,8 @@ private:
     // dropped_stale_shows_: GUI-thread-only diagnostic counter (test seam).
     std::atomic<uint64_t> latest_request_gen_{kGenNone};
     uint64_t dropped_stale_shows_ = 0;
+    // 261209_0001 U7: Render() entry counter (test seam; relaxed increments).
+    std::atomic<uint64_t> render_count_{0};
 
     int current_width_ = 360;  // DIP
     int current_height_ = 160; // DIP

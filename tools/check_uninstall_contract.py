@@ -40,8 +40,8 @@ from the script source on every run:
            in CleanupSharedEngineStore's owned-file list, so the last-app
            uninstall no longer orphans them (session 260930_0003, defect B).
   CHECK 12 261123_0001 engine-choice: the shared-engine replace/keep choice
-           is wired end to end: ENGINE_REVISION is '.r21' (261203_0001
-           v0.10.12 Hy-MT3 migration bump), the radio page is
+           is wired end to end: ENGINE_REVISION is '.r22' (261209_0001
+           v0.10.13 trailing-context engine rebuild bump), the radio page is
            created right after SharedEnginePage, the keep latch global exists
            and is consumed in BOTH owned-slot decision functions (host +
            worker/manifest unit), the downgrade-keep rule marker is present,
@@ -371,13 +371,12 @@ def check_contract(text: str) -> list[str]:
     # the keep latch global, its consumption in BOTH owned-slot decision
     # functions, the downgrade-keep rule, the visibility gate, and the
     # pre-copy read window.
-    if '#define ENGINE_REVISION ".r21"' not in text:
+    if '#define ENGINE_REVISION ".r22"' not in text:
         failures.append(
-            "CHECK 12: ENGINE_REVISION is not '.r21' "
-            "(261203_0001 v0.10.12 Hy-MT3 migration: the engine binaries are "
-            "rebuilt with the fixed two-model identity table, so the stamp "
-            "must advance per rule A-2 and disambiguate the post-MT3 engine "
-            "from the 0.10.11 .r20 rebuilds)")
+            "CHECK 12: ENGINE_REVISION is not '.r22' "
+            "(261209_0001 v0.10.13 trailing-context fix: the engine binaries "
+            "change, so the stamp must advance per rule A-2 and disambiguate "
+            "the 0.10.13 engine from the 0.10.12 .r21 rebuilds)")
     for literal, label in (
         ("SharedEngineChoicePage := CreateInputOptionPage(SharedEnginePage.ID,",
          "the choice page creation site right after SharedEnginePage"),

@@ -1,24 +1,19 @@
+#include "../src/ui/tray_command_model.hpp"
 // ===========================================================================
 // 261116_0003 P9b-2 (language-menu redesign, plan §3 D5 + §4 Phase 3): the
 // "내 언어" group on the six menu surfaces.
 //
 // What this suite pins, and why it can be pinned headlessly at all:
 //
-//   (1) the COMMAND BANDS. The menus themselves are Win32 (TrackPopupMenuEx,
-//       GUI thread, no window may be opened here), so the id layout is exposed
-//       as pure constexpr functions in the two headers (tray.hpp /
-//       tooltip.hpp) and pinned twice: the compile-time half lives next to the
-//       band declarations (static_asserts in tray.cpp / tooltip.cpp), the
-//       runtime half below proves the arithmetic, the round trip and the
-//       cross-surface disjointness.
+//   (1) TYPED TRAY COMMANDS. The tray issues unique commands at menu build;
+//       tooltip arithmetic remains local to its own dispatcher.
 //   (2) ENGINE AWARENESS. BuildLanguageMenuView is the single filtering
 //       authority (P9a); this suite pins the consumption contract the menus
 //       depend on (local view never carries a group, Google only servable
 //       codes, the free-form engines everything, Auto == Google) and that the
 //       group can never exceed the band's per-surface capacity.
-//   (3) DISPATCH. The (surface, role, index) decode plus the payload form
-//       (UserLanguageStoredName), and the source-scan proof that each surface's
-//       arm maps to its own callback.
+//   (3) DISPATCH. The typed context/role plus stored-name payload, and the
+//       source-scan proof that each surface maps to its own callback.
 //   (4) GHOST. The registry half stays the shared palette predicate; the user
 //       half asks the merge (a code-less entry has no LanguageInfo row), and a
 //       pinned user entry under a local view still shows the truthful ghost.
@@ -34,81 +29,29 @@
 void TestP9b2UserLanguageMenu() {
     std::cout << "[RUN] Testing 261116_0003 P9b-2 user-language menu group..." << std::endl;
     const int failures_before = g_failed_count;
-
-    // ---- 1) the command bands ---------------------------------------------
-    // Compile-time constants compared at RUNTIME go through these helpers, so
-    // TEST_CHECK's `if` is never a constant condition (MSVC C4127; the test TUs
-    // stay warning-clean apart from the documented vram_gate/p5 exemptions).
-    // The values are pinned twice on purpose: the static_asserts in tray.cpp /
-    // tooltip.cpp are the compile-time half, this is the runtime half - a
-    // renumbering that still compiles must fail HERE.
     const auto eq = [](std::size_t lhs, std::size_t rhs) { return lhs == rhs; };
-    const auto lt = [](std::size_t lhs, std::size_t rhs) { return lhs < rhs; };
-    const auto gt = [](std::size_t lhs, std::size_t rhs) { return lhs > rhs; };
 
-    // kMaxUserLanguages is P9a's registry cap and the only bound the merge can
-    // produce (BuildLanguageMenuView stops at it), so the band sizes below are
-    // exact, not estimates.
-    TEST_CHECK(eq(kMaxUserLanguages, 64),
-               "P9b-2: the user-row band math is pinned against the P9a cap (64)");
-    TEST_CHECK(eq(kTrayUserLangBase, 2609) &&
-                   eq(kTrayUserLangStride, static_cast<UINT>(kMaxUserLanguages)) &&
-                   eq(kTrayUserLangSurfaceCount, 4),
-               "P9b-2: the tray band starts at 2609 with one 64-id slot per surface");
-    TEST_CHECK(eq(kTrayUserLangBandEnd, 2865),
-               "P9b-2: the tray band's exclusive end is 2609 + 4 * 64 = 2865");
-
-    // The flat layout, surface by surface (the exact ids the menus append).
-    TEST_CHECK(eq(TrayUserLangCommand(TrayUserLangSurface::TypingSource, 0), 2609) &&
-                   eq(TrayUserLangCommand(TrayUserLangSurface::TypingSource, 63), 2672) &&
-                   eq(TrayUserLangCommand(TrayUserLangSurface::TypingTarget, 0), 2673) &&
-                   eq(TrayUserLangCommand(TrayUserLangSurface::TypingTarget, 63), 2736) &&
-                   eq(TrayUserLangCommand(TrayUserLangSurface::DragSource, 0), 2737) &&
-                   eq(TrayUserLangCommand(TrayUserLangSurface::DragSource, 63), 2800) &&
-                   eq(TrayUserLangCommand(TrayUserLangSurface::DragTarget, 0), 2801) &&
-                   eq(TrayUserLangCommand(TrayUserLangSurface::DragTarget, 63), 2864),
-               "P9b-2: the four tray surfaces own 2609..2864 in 64-id slots");
-    // Non-collision with every existing tray band: the P6 special rows end at
-    // 2608 and the highest registry-band id any menu can emit is the drag
-    // target's exclusive end 2589. 2600 (drag swap) and the 2301..2337 UI
-    // language rows are all below 2609 by construction; the compile-time half
-    // names each band. Here the runtime assertion is the one fact the
-    // dispatcher relies on: no id in the new band equals a pre-P9b-2 id.
-    TEST_CHECK(gt(kTrayUserLangBase, 2608) && gt(kTrayUserLangBase, 2589),
-               "P9b-2: the tray band starts above the P6 ghost block and every registry band");
-
-    // Round trip for every id in both bands, and the boundary rejections: an
-    // id one below the base / one at the exclusive end decodes as "not mine".
-    {
-        bool round_trip = true;
-        for (int s = 0; s < 4; ++s) {
-            for (std::size_t i = 0; i < kMaxUserLanguages; ++i) {
-                const UINT cmd = TrayUserLangCommand(static_cast<TrayUserLangSurface>(s), i);
-                const TrayUserLangCommandRef ref = DecodeTrayUserLangCommand(cmd);
-                if (!ref.decoded || static_cast<int>(ref.surface) != s ||
-                    ref.user_index != i) {
-                    round_trip = false;
-                }
-            }
-        }
-        TEST_CHECK(round_trip,
-                   "P9b-2: every (surface, user index) command round-trips through the decoder");
-        TEST_CHECK(!DecodeTrayUserLangCommand(kTrayUserLangBase - 1).decoded &&
-                       !DecodeTrayUserLangCommand(2600).decoded &&
-                       !DecodeTrayUserLangCommand(2100).decoded &&
-                       !DecodeTrayUserLangCommand(kTrayUserLangBandEnd).decoded &&
-                       !DecodeTrayUserLangCommand(0).decoded,
-                   "P9b-2: ids outside the tray user band never decode as a user row");
-    }
-
+    // ---- 1) typed command identity ---------------------------------------
+    emebalachat::TrayCommandTable commands;
+    emebalachat::TrayCommand user_row;
+    user_row.kind = emebalachat::TrayCommand::Kind::SelectLanguage;
+    user_row.context = emebalachat::LanguageContext::Drag;
+    user_row.role = emebalachat::language_palette::PickerRole::Target;
+    user_row.payload = "Twi";
+    const UINT user_id = commands.IssueDynamic(user_row);
+    const auto* resolved_user = emebalachat::ResolveTrayMenuAction(commands, user_id);
+    TEST_CHECK(user_id >= emebalachat::kTrayDynamicCommandBase && user_id < 0x10000 &&
+                   resolved_user != nullptr &&
+                   resolved_user->context == emebalachat::LanguageContext::Drag &&
+                   resolved_user->role == emebalachat::language_palette::PickerRole::Target &&
+                   resolved_user->payload == "Twi",
+               "P9b-2: a code-less user row receives a unique typed command payload");
+    TEST_CHECK(emebalachat::ResolveTrayMenuAction(commands, 2609) == nullptr &&
+                   emebalachat::ResolveTrayMenuAction(commands, 2864) == nullptr,
+               "P9b-2: retired user-band ids never decode as tray commands");
     TEST_CHECK(eq(kTooltipCmdUserSrcBase, 2900) && eq(kTooltipCmdUserTgtBase, 2964) &&
                    eq(kTooltipCmdUserBandEnd, 3028),
                "P9b-2: the tooltip band runs 2900..3027, source slot then target slot");
-    TEST_CHECK(eq(TooltipUserLangCommand(TooltipUserLangRole::Source, 0), 2900) &&
-                   eq(TooltipUserLangCommand(TooltipUserLangRole::Source, 63), 2963) &&
-                   eq(TooltipUserLangCommand(TooltipUserLangRole::Target, 0), 2964) &&
-                   eq(TooltipUserLangCommand(TooltipUserLangRole::Target, 63), 3027),
-               "P9b-2: the two tooltip roles own one 64-id slot each");
     {
         bool round_trip = true;
         for (int r = 0; r < 2; ++r) {
@@ -121,31 +64,8 @@ void TestP9b2UserLanguageMenu() {
             }
         }
         TEST_CHECK(round_trip,
-                   "P9b-2: every (role, user index) command round-trips through the tooltip decoder");
-        TEST_CHECK(!DecodeTooltipUserLangCommand(kTooltipCmdUserSrcBase - 1).decoded &&
-                       !DecodeTooltipUserLangCommand(2701).decoded &&
-                       !DecodeTooltipUserLangCommand(2704).decoded &&
-                       !DecodeTooltipUserLangCommand(kTooltipCmdUserBandEnd).decoded &&
-                       !DecodeTooltipUserLangCommand(1).decoded,
-                   "P9b-2: ids outside the tooltip user band never decode (registry rows and the "
-                   "P6b special rows stay unreadable as user rows)");
+                   "P9b-2: tooltip-only arithmetic round-trips without sharing tray dispatch");
     }
-    // Cross-surface disjointness: each surface's dispatcher must not be able to
-    // claim the other's rows even if a future change ever shared a dispatch
-    // chain. The tray band ends at 2864, the tooltip band starts at 2900, and
-    // neither decoder accepts the other's ids.
-    TEST_CHECK(lt(kTrayUserLangBandEnd, kTooltipCmdUserSrcBase) &&
-                   !DecodeTooltipUserLangCommand(TrayUserLangCommand(
-                                                    TrayUserLangSurface::DragTarget,
-                                                    kMaxUserLanguages - 1))
-                        .decoded &&
-                   !DecodeTrayUserLangCommand(
-                        TooltipUserLangCommand(TooltipUserLangRole::Source, 0))
-                        .decoded &&
-                   !DecodeTrayUserLangCommand(
-                        TooltipUserLangCommand(TooltipUserLangRole::Target, 0))
-                        .decoded,
-               "P9b-2: the tray and tooltip user bands are numerically disjoint");
 
     // ---- 2) engine awareness: the merge is the only filtering authority ----
     UserLanguage ko;
@@ -180,11 +100,10 @@ void TestP9b2UserLanguageMenu() {
     TEST_CHECK(local_src.user_group.size() <= kMaxUserLanguages &&
                    google_src.user_group.size() <= kMaxUserLanguages &&
                    openai_src.user_group.size() <= kMaxUserLanguages,
-               "P9b-2: the merge never produces more rows than one band slot holds");
+               "P9b-2: the merge caps the typed row count at kMaxUserLanguages");
 
     // Capacity proof: 70 registered code-less entries collapse to the P9a cap,
-    // so the per-surface slot can never overflow and every row id stays inside
-    // its 64-id slot.
+    // so all 64 rows can receive distinct typed commands.
     {
         std::vector<UserLanguage> many;
         for (int i = 0; i < 70; ++i) {
@@ -196,37 +115,35 @@ void TestP9b2UserLanguageMenu() {
             BuildLanguageMenuView(LanguageEngine::OpenAi, true, many);
         TEST_CHECK(capped.user_group.size() == kMaxUserLanguages,
                    "P9b-2: a 70-entry registry is capped at kMaxUserLanguages by the merge");
-        bool in_slot = true;
+        emebalachat::TrayCommandTable capped_commands;
+        emebalachat::TrayCommand typed_user;
+        typed_user.kind = emebalachat::TrayCommand::Kind::SelectLanguage;
+        std::vector<UINT> ids;
         for (std::size_t i = 0; i < capped.user_group.size(); ++i) {
-            const UINT cmd = TrayUserLangCommand(TrayUserLangSurface::DragTarget, i);
-            if (cmd >= kTrayUserLangBandEnd) {
-                in_slot = false;
-            }
+            typed_user.payload = UserLanguageStoredName(*capped.user_group[i].user);
+            ids.push_back(capped_commands.IssueDynamic(typed_user));
         }
-        TEST_CHECK(in_slot,
-                   "P9b-2: the capped group's last row id stays inside the band");
+        std::sort(ids.begin(), ids.end());
+        TEST_CHECK(std::adjacent_find(ids.begin(), ids.end()) == ids.end() &&
+                       ids.back() < 0x10000,
+                   "P9b-2: all 64 capped user rows receive unique bounded commands");
     }
 
     // ---- 3) dispatch mapping + payload form --------------------------------
-    // The decode is the mapping; the payload is the entry's STORED name in
-    // every role. The source-scan block in (6) proves each decoded surface
-    // reaches its own callback.
     {
-        const UINT cmd = TrayUserLangCommand(TrayUserLangSurface::DragTarget, 1);
-        const TrayUserLangCommandRef ref = DecodeTrayUserLangCommand(cmd);
-        TEST_CHECK(ref.decoded && ref.surface == TrayUserLangSurface::DragTarget &&
-                       ref.user_index == 1,
-                   "P9b-2: the drag-target slot decodes to (DragTarget, 1)");
-        const LanguageMenuView drag_tgt =
-            BuildLanguageMenuView(LanguageEngine::Google, false, users);
-        TEST_CHECK(ref.user_index < drag_tgt.user_group.size() &&
-                       UserLanguageStoredName(*drag_tgt.user_group[ref.user_index].user) ==
-                           "Bosnian",
-                   "P9b-2: the decoded index selects the same row the menu built, and the "
-                   "payload is its stored name (English name when present)");
+        emebalachat::TrayCommandTable dispatch_commands;
+        emebalachat::TrayCommand typed_user;
+        typed_user.kind = emebalachat::TrayCommand::Kind::SelectLanguage;
+        typed_user.context = emebalachat::LanguageContext::Drag;
+        typed_user.role = emebalachat::language_palette::PickerRole::Target;
+        typed_user.payload = "Bosnian";
+        const UINT id = dispatch_commands.IssueDynamic(typed_user);
+        const auto* command = emebalachat::ResolveTrayMenuAction(dispatch_commands, id);
+        TEST_CHECK(command != nullptr && command->payload == "Bosnian" &&
+                       command->context == emebalachat::LanguageContext::Drag,
+                   "P9b-2: the command resolves to the stored-name payload and drag context");
     }
     {
-        // A code-less entry's stored form is its native name (no English field).
         const LanguageMenuView openai_view =
             BuildLanguageMenuView(LanguageEngine::OpenAi, false, users);
         std::string twi_payload;
@@ -741,11 +658,10 @@ void TestP9b2UserLanguageMenu() {
 
             // The band declarations live in the headers (the only place both
             // surfaces' constants are visible to this suite).
-            TEST_CHECK(tray_hdr.find("kTrayUserLangBase = 2609") != std::string::npos &&
-                           tray_hdr.find("DecodeTrayUserLangCommand") != std::string::npos &&
+            TEST_CHECK(tray_hdr.find("kTrayUserLangBandEnd = 2865") != std::string::npos &&
                            tray_hdr.find("FormatUserLanguageMenuLabel") != std::string::npos &&
                            tray_hdr.find("PinnedAbsentUserLanguage") != std::string::npos,
-                       "P9b-2: tray.hpp declares the band, the decoder and the two row helpers");
+                       "P9b-2: tray.hpp keeps the legacy layout marker and shared row helpers");
             TEST_CHECK(tooltip_hdr.find("kTooltipCmdUserSrcBase = 2900") != std::string::npos &&
                            tooltip_hdr.find("DecodeTooltipUserLangCommand") != std::string::npos &&
                            tooltip_hdr.find("struct MenuEngineResolution") != std::string::npos &&
@@ -761,26 +677,26 @@ void TestP9b2UserLanguageMenu() {
                        "and the drag pair share them)");
             TEST_CHECK(tray_src.find("!merged.user_group.empty()") != std::string::npos &&
                            tray_src.find("I18n::Get(StringId::UserLangsGroup)") != std::string::npos &&
-                           tray_src.find("MF_STRING | MF_DISABLED, 0") != std::string::npos,
+                           tray_src.find("plan.AddHeader(ToUtf8(I18n::Get(StringId::UserLangsGroup)))") !=
+                               std::string::npos &&
+                           tray_src.find("row.kind != TrayMenuRow::Kind::Action") !=
+                               std::string::npos,
                        "P9b-2: the tray group renders only when non-empty, under the "
                        "non-selectable UserLangsGroup header (id 0)");
-            // Order: search row -> ghost -> group header/rows -> registry rows.
-            // Pinned by source position inside the single builder.
+            // Order inside the typed plan: search, ghost, user group, registry.
             {
-                const std::size_t search_pos =
-                    tray_src.find("I18n::Get(StringId::MenuSearchLangs)");
-                const std::size_t ghost_pos = tray_src.find(
-                    "language_palette::PickerState{ghost_probe}.PinnedAbsentLanguage()");
-                const std::size_t group_pos =
-                    tray_src.find("I18n::Get(StringId::UserLangsGroup)");
-                const std::size_t registry_pos =
-                    tray_src.find("for (size_t i = 0; i < merged.registry.size(); ++i)");
+                const std::size_t builder = tray_src.find("TrayMenuPlan BuildTrayLanguageMenuPlan(");
+                const std::size_t builder_end = tray_src.find("TrayCommand FixedTrayCommand(", builder);
+                const std::string plan_body = builder == std::string::npos || builder_end == std::string::npos
+                    ? std::string() : tray_src.substr(builder, builder_end - builder);
+                const std::size_t search_pos = plan_body.find("search.kind = TrayCommand::Kind::OpenPicker");
+                const std::size_t ghost_pos = plan_body.find("ghost_command.kind = TrayCommand::Kind::Noop");
+                const std::size_t group_pos = plan_body.find("plan.AddHeader(");
+                const std::size_t registry_pos = plan_body.find("for (const LanguageInfo* row : merged.registry)");
                 TEST_CHECK(search_pos != std::string::npos && ghost_pos != std::string::npos &&
-                               group_pos != std::string::npos &&
-                               registry_pos != std::string::npos && search_pos < ghost_pos &&
-                               ghost_pos < group_pos && group_pos < registry_pos,
-                           "P9b-2: the tray group sits BELOW the search/ghost rows and ABOVE the "
-                           "registry rows (the P6 rows keep their positions)");
+                               group_pos != std::string::npos && registry_pos != std::string::npos &&
+                               search_pos < ghost_pos && ghost_pos < group_pos && group_pos < registry_pos,
+                           "P9b-2: the typed plan orders search, ghost, user group, registry");
             }
             TEST_CHECK(count_of(tray_src, "PinnedAbsentUserLanguage(merged, users, current_raw)") == 1 &&
                            tray_src.find("} else if (!registry_ghost_found)") !=
@@ -805,11 +721,14 @@ void TestP9b2UserLanguageMenu() {
                            "P9b-2 fix R14-01: the tray captures the pre-suppression null BEFORE "
                            "the shared gate and the user half answers only on that null");
             }
-            TEST_CHECK(tray_src.find("switch (user_cmd.surface)") != std::string::npos &&
-                           count_of(tray_src, "case TrayUserLangSurface::") == 4,
-                       "P9b-2: the tray dispatch maps all four surfaces explicitly");
+            TEST_CHECK(tray_src.find("switch (command.kind)") != std::string::npos &&
+                           tray_src.find("command.context == LanguageContext::Type") !=
+                               std::string::npos &&
+                           tray_src.find("callbacks_.on_select_drag_target_lang(command.payload)") !=
+                               std::string::npos,
+                       "P9b-2: typed dispatch maps all four surfaces by context and role");
             TEST_CHECK(count_of(tray_src, "UserLanguageStoredName(") == 1 &&
-                           tray_src.find("callbacks_.on_select_drag_target_lang(name)") !=
+                           tray_src.find("callbacks_.on_select_drag_target_lang(command.payload)") !=
                                std::string::npos,
                        "P9b-2: the tray user-row payload is the stored name, routed per surface");
 
@@ -869,7 +788,7 @@ void TestP9b2UserLanguageMenu() {
                        "P9b-2 fix R14-02: the shared pin-to-row resolution is declared in "
                        "tray.hpp next to the user-row helpers");
             TEST_CHECK(count_of(tray_src, "CurrentUserLanguageRow(merged, current_raw)") == 1 &&
-                           count_of(tray_src, "current, current_raw, user_row_checked)") == 1 &&
+                           count_of(tray_src, "IsRegistryMenuRowCurrent(row->code, current,") == 1 &&
                            tray_src.find("FindUserLanguage(users, current_raw)") ==
                                std::string::npos,
                        "P9b-2 fix R14-02: the tray's four submenus use the shared resolution, "

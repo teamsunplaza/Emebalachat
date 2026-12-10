@@ -214,11 +214,16 @@ void TestHeartLinksI18nAndWording() {
         TEST_CHECK(a_src.find("kSupportLinkUrl") != std::string::npos &&
                        h_src.find("kSupportLinkUrl") != std::string::npos,
                    "R1-20: both surfaces consume the shared kSupportLinkUrl");
-        TEST_CHECK(a_src.find("I18n::Get(StringId::SupportEmebalaLink)") !=
-                       std::string::npos &&
-                       h_src.find("I18n::Get(StringId::SupportEmebalaLink)") !=
-                           std::string::npos,
-                   "R2-04: the About tooltip and hub caption consume the Gumroad disclosure string");
+        // 261209_0001 R-02: two INDEPENDENT surface pins. The previous OR was
+        // vacuous - its right conjunct re-asserted the kSupportLinkUrl pin
+        // above, so a missing About tooltip could never fail it. Each surface
+        // must consume the shared support caption on its own (AND semantics as
+        // two separately falsifiable assertions).
+        TEST_CHECK(a_src.find("I18n::Get(StringId::SupportEmebalaLink)") != std::string::npos,
+                   "R2-04/R-02: the About tooltip consumes the shared support caption");
+        TEST_CHECK(h_src.find("{kIdSupportEmebala, StringId::SupportEmebalaLink") !=
+                       std::string::npos,
+                   "R2-04/R-02: the hub heart button binds the shared support caption");
         TEST_CHECK(a_src.find("ShellExecuteW") != std::string::npos &&
                        h_src.find("ShellExecuteW") != std::string::npos,
                    "heart-links: both surfaces open the URL through the validated ShellExecuteW primitive");

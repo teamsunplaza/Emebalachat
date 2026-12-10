@@ -616,9 +616,8 @@ void TestFixR1Hub() {
                        "fix-r1 hub: the sync failure path is NON-MODAL (status row only; "
                        "the hub's only MessageBoxW calls are the R1-22 N2 declared-reset confirm and the S7 preset overwrite/clear confirm)");
             // R1-14: the header carries the SHORT section title.
-            TEST_CHECK(hub_cpp.find("kIdHotkeyHeader, STATIC_CLS,\n"
-                                    "               I18n::Get(StringId::"
-                                    "SettingsHotkeySectionHeader)") !=
+            TEST_CHECK(hub_cpp.find("{kIdHotkeyHeader, "
+                                    "StringId::SettingsHotkeySectionHeader, false}") !=
                            std::string::npos,
                        "fix-r1 hub: kIdHotkeyHeader carries the short section header");
             // R1-02: the armed swallow set is wired in the subclass.

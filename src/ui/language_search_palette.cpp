@@ -87,6 +87,16 @@ language_palette::PickerInit s_pending_init[kPickerSlotCount];
 // and the tooltip share the module).
 std::atomic<bool> s_palette_open{false};
 
+// 261209_0001 U2 (owned picker keyboard authority): the picker SESSION
+// generation. +1 at ShowLanguageSearchPalette entry (right after the
+// s_palette_open release store) and +1 in the OpenGuard destructor (right
+// after the flag is cleared), so a full open/close pair advances it by 2 even
+// when zero keystrokes happened inside the picker. The keyboard hook reads it
+// on each keydown (acquire) and retires its stale translation context when it
+// moves. GUI thread is still the only WRITER (the same discipline as
+// s_palette_open's write side); readers may be any thread.
+std::atomic<uint64_t> s_palette_generation{0};
+
 // Defensive surface->slot mapping. The enum is closed (four values, zero
 // holes) and every producer passes a literal, so the false branch is
 // unreachable in practice; it exists so a corrupted/unknown tag can never
@@ -228,19 +238,16 @@ HFONT CreatePaletteFont(UINT dpi) {
     return ::CreateFontIndirectW(&lf);
 }
 
-// Row text: the flat menus' own shape ("KO - 한국어 (Korean)"), so a row the
-// user already recognises in the menu is the same row here. Reuses
-// GetLanguageDisplayName — zero new i18n keys, and the native/English order
-// follows the existing per-locale convention inside it.
-//
-// 261119_0001 U3 (UI-language mode): the UI pool's row 0 is the registry AUTO
-// row, whose registry display name is the TRANSLATION auto-detect label —
-// wrong chrome for a UI-locale list. That ONE row renders the selector's own
-// MenuUiLanguageAuto label instead; every other row, in every mode, keeps the
-// existing shape verbatim.
-std::wstring RowText(const LanguageInfo& language, bool ui_mode) {
+// 261209_0001 U4: registry rows keep their flat-menu shape; synthetic user
+// rows print native + English names without a fabricated code prefix.
+std::wstring RowText(const language_palette::PickerState& state,
+                     const LanguageInfo& language,
+                     bool ui_mode) {
     if (ui_mode && language.code == "AUTO") {
         return I18n::Get(StringId::MenuUiLanguageAuto);
+    }
+    if (state.IsUserRow(&language)) {
+        return state.RowLabel(language);
     }
     return ToUtf16(language.code) + L" - " + I18n::GetLanguageDisplayName(language.code);
 }
@@ -311,23 +318,73 @@ std::wstring CountPhrase(std::size_t count) {
     return phrase;
 }
 
+// 261209_0001 L-04: measure exactly the header's current font and client width.
+// A failed DC/font/extent lookup selects the shortest form, never the full one.
+int MeasureHeaderTextCx(HWND header, const std::wstring& text) {
+    HDC dc = ::GetDC(header);
+    if (dc == nullptr) {
+        return -1;
+    }
+    HFONT font = reinterpret_cast<HFONT>(::SendMessageW(header, WM_GETFONT, 0, 0));
+    if (font == nullptr) {
+        ::ReleaseDC(header, dc);
+        return -1;
+    }
+    HGDIOBJ previous = ::SelectObject(dc, font);
+    if (previous == nullptr) {
+        ::ReleaseDC(header, dc);
+        return -1;
+    }
+    SIZE extent = {};
+    const BOOL measured = text.empty()
+                              ? TRUE
+                              : ::GetTextExtentPoint32W(
+                                    dc, text.c_str(),
+                                    static_cast<int>(text.size()), &extent);
+    if (previous) {
+        ::SelectObject(dc, previous);
+    }
+    ::ReleaseDC(header, dc);
+    return measured ? static_cast<int>(extent.cx) : -1;
+}
+
 void UpdateHeader(PaletteWindow& w) {
     // 261119_0001 U3 (UI-language mode): the header names the SURFACE ("UI
     // 언어"), not a translation direction, and the engine chip is meaningless
     // here — no translation engine exists in this mode — so the chip is HIDDEN
-    // (SW_HIDE) rather than relabeled with a fabricated count. The translation
-    // surfaces fall through to the pinned role/engine arms below, byte-
-    // identical; this branch returns before any of them runs.
+    // (SW_HIDE) rather than relabeled with a fabricated count. Translation
+    // surfaces use the measured role header and engine chip below; this branch
+    // returns before either arm runs.
     if (w.state.surface() == language_palette::PickerSurface::TrayUiLanguage) {
         ::SetWindowTextW(w.header, I18n::Get(StringId::MenuUiLanguage).c_str());
         ::ShowWindow(w.chip, SW_HIDE);
         return;
     }
 
-    const StringId id = (w.state.role() == language_palette::PickerRole::Source)
-                            ? StringId::MenuSourceLang
-                            : StringId::MenuTargetLang;
-    ::SetWindowTextW(w.header, I18n::Get(id).c_str());
+    // 261209_0001 L-04/L-06: keep the active role visible by dropping the other
+    // role first, then the keyboard hint, only as the measured header requires.
+    // The caller omits the surface name. Tab / Shift+Tab stay the L-03 key names.
+    const std::wstring source = I18n::Get(StringId::MenuSourceLang);
+    const std::wstring target = I18n::Get(StringId::MenuTargetLang);
+    const auto compose = [&](language_palette::TranslationHeaderVariant variant) {
+        return language_palette::TranslationHeaderText(
+            w.state.surface(), w.state.role(), L"", source, target, variant);
+    };
+    RECT header_rect = {};
+    int available_cx = 0;
+    if (::GetClientRect(w.header, &header_rect)) {
+        available_cx = header_rect.right - header_rect.left;
+    }
+    const auto header_width = [&](language_palette::TranslationHeaderVariant variant) {
+        return MeasureHeaderTextCx(w.header, compose(variant));
+    };
+    const int full_cx = header_width(language_palette::TranslationHeaderVariant::Full);
+    const int active_and_tab_cx =
+        header_width(language_palette::TranslationHeaderVariant::ActiveAndTab);
+    const language_palette::TranslationHeaderVariant variant =
+        language_palette::SelectTranslationHeaderVariant(
+            w.state.surface(), available_cx, full_cx, active_and_tab_cx);
+    ::SetWindowTextW(w.header, compose(variant).c_str());
 
     // 261116_0003 P7: the chip names the engine whose VIEW this list is and
     // how many languages that view offers, so the user can never mistake the
@@ -360,7 +417,7 @@ void SyncList(PaletteWindow& w) {
     const bool ui_mode =
         w.state.surface() == language_palette::PickerSurface::TrayUiLanguage;
     for (const LanguageSearchHit& hit : hits) {
-        const std::wstring row = RowText(*hit.language, ui_mode);
+        const std::wstring row = RowText(w.state, *hit.language, ui_mode);
         ::SendMessageW(w.list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(row.c_str()));
     }
     const int sel = w.state.selection();
@@ -385,9 +442,9 @@ void SyncList(PaletteWindow& w) {
 // 261116_0003 PR5-S1: nothing on this path reaches ANY log (no shape record,
 // no length record). 261116_0003 PR5-10: the diag sites ELSEWHERE carry the
 // audited shape fields only — result=/reason= enum tokens, surface=/role=,
-// engine=, pool size, dpi=, gle=, and the committed row's registry code
-// (code=, a static identifier such as "KO") — never the query text, its
-// length, or any byte the user typed.
+// engine=, pool size, dpi=, gle=, and the committed row's code length
+// (code_len=) — never the query text, its length, any user-language code,
+// or any byte the user typed.
 void OnQueryChanged(PaletteWindow& w) {
     std::wstring text;
     const int len = ::GetWindowTextLengthW(w.cue);
@@ -543,9 +600,12 @@ void CommitRow(PaletteWindow& w, const LanguageInfo* row) {
     w.committed = true;
     w.committed_code = row->code;
     w.committed_name_en = std::string(language_palette::PickerState::PayloadOf(row));
-    DIAG_LOG("UI", "lang_palette_commit surface=%d role=%d code=%s",
+    // 261209_0001 S-01: shape-only commit diagnostics — a committed code is a
+    // config token (a registered user-language code is user-defined), so the
+    // log carries its length, never the text.
+    DIAG_LOG("UI", "lang_palette_commit surface=%d role=%d code_len=%zu",
              static_cast<int>(w.state.surface()), static_cast<int>(w.state.role()),
-             w.committed_code.c_str());
+             w.committed_code.size());
     ClosePalette(w);
 }
 
@@ -707,6 +767,7 @@ LRESULT CALLBACK PaletteWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             w->dpi = ui::WindowDpi(hwnd);
             ApplyFont(*w);
             Layout(*w);
+            UpdateHeader(*w);
             const int width = ui::ScaleDipsToPixels(kWidthDips, w->dpi);
             const int height = PaletteHeightPx(*w);
             if (suggested != nullptr) {
@@ -769,6 +830,23 @@ LRESULT CALLBACK PaletteWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
 
 } // namespace
 
+namespace language_palette {
+
+std::wstring PickerState::RowLabel(const LanguageInfo& row) const {
+    if (const UserLanguage* user = UserForRow(&row)) {
+        std::wstring label = ToUtf16(user->native_name);
+        if (!user->english_name.empty() && user->english_name != user->native_name) {
+            label += L" (";
+            label += ToUtf16(user->english_name);
+            label += L")";
+        }
+        return label;
+    }
+    return ToUtf16(row.code) + L" - " + I18n::GetLanguageDisplayName(row.code);
+}
+
+} // namespace language_palette
+
 bool PostDeferredLanguagePaletteOpen(HWND controller,
                                      const language_palette::PickerInit& init) {
     if (controller == nullptr) {
@@ -829,6 +907,61 @@ bool LanguagePickerShowing() {
     return s_palette_open.load(std::memory_order_acquire);
 }
 
+uint64_t LanguagePickerSessionGeneration() noexcept {
+    // 261209_0001 U2: acquire load, matching the release bumps below.
+    return s_palette_generation.load(std::memory_order_acquire);
+}
+
+void NoteLanguagePickerSessionOpened() noexcept {
+    // 261209_0001 U2: release bump, +1 per open commit.
+    s_palette_generation.fetch_add(1, std::memory_order_release);
+}
+
+void NoteLanguagePickerSessionClosed() noexcept {
+    // 261209_0001 U2: release bump, +1 per close (every exit path).
+    s_palette_generation.fetch_add(1, std::memory_order_release);
+}
+
+bool LanguagePickerOwnsForegroundWindow() {
+    // 261209_0001 U2 (hook-thread contract, architect U2) + S-02 (fix3):
+    // read-only property lookups on the foreground window — GetForegroundWindow
+    // / GetAncestor (GA_ROOT) / GetClassNameW / GetWindowThreadProcessId /
+    // GetCurrentProcessId. No SendMessage, no GUI callback, no HWND-list walk,
+    // no lock, no content, no waits — and no per-keystroke diagnostic (S-02
+    // removed the unthrottled probe line; the once-per-session reset evidence
+    // stays in the hook's picker_session_reset log). Failure to identify the
+    // window is FALSE = ordinary translation path (documented fail-open; see
+    // the header).
+    HWND target = ::GetForegroundWindow();
+    if (target != nullptr) {
+        const HWND root = ::GetAncestor(target, GA_ROOT);
+        if (root != nullptr) {
+            target = root;
+        }
+    }
+    wchar_t class_name[128] = {};
+    int class_len = 0;
+    DWORD window_pid = 0;
+    if (target != nullptr) {
+        class_len = ::GetClassNameW(target, class_name, 128);
+        // 0 = lookup failure, >=128 = would-be truncation (defensive; the
+        // buffer is 128 wide so GetClassNameW reports at most 127) — both are
+        // "cannot identify" and fall through to the normal path.
+        if (class_len > 0 && class_len < 128) {
+            ::GetWindowThreadProcessId(target, &window_pid);
+        } else {
+            class_len = 0;
+        }
+    }
+    bool owned = false;
+    if (class_len > 0 && window_pid != 0) {
+        owned = language_palette::IsLanguagePickerForegroundClass(
+            std::wstring_view(class_name, static_cast<std::size_t>(class_len)),
+            window_pid, ::GetCurrentProcessId());
+    }
+    return owned;
+}
+
 LanguagePickerResult ShowLanguageSearchPalette(HWND owner,
                                                const language_palette::PickerInit& init,
                                                const POINT* anchor) {
@@ -848,9 +981,21 @@ LanguagePickerResult ShowLanguageSearchPalette(HWND owner,
     // V10F FUP-02: release store — publishes "the modal loop is running" to
     // the hook-thread readers before any picker state exists.
     s_palette_open.store(true, std::memory_order_release);
+    // 261209_0001 U2: bump the session generation right after the open commit
+    // so the next keydown anywhere (the picker's own first key, or the next
+    // editor key after a mouse-only open/close) sees the transition and
+    // retires the stale translation context. +1 here, +1 on close.
+    NoteLanguagePickerSessionOpened();
     struct OpenGuard {
         std::atomic<bool>* flag;
-        ~OpenGuard() { flag->store(false, std::memory_order_release); }
+        ~OpenGuard() {
+            flag->store(false, std::memory_order_release);
+            // 261209_0001 U2: the close half of the pair. Runs on EVERY exit
+            // path (Esc, commit, click-outside deactivate, create failure,
+            // modal-loop exception) so "mouse-only close" still retires the
+            // hook's K/IME/anchor/double-Ctrl-C context on the next keydown.
+            NoteLanguagePickerSessionClosed();
+        }
     } open_guard{&s_palette_open};
 
     POINT pt = {};
@@ -952,9 +1097,9 @@ LanguagePickerResult ShowLanguageSearchPalette(HWND owner,
         // children (the settings hub's CreateTabStrip precedent).
         ApplyPaletteChrome(w.hwnd);
         ApplyFont(w);
+        Layout(w);
         UpdateHeader(w);
         SyncList(w);
-        Layout(w);
         const int height = PaletteHeightPx(w);
 
         // Clamp into the work area of the monitor the anchor is on, so the popup
@@ -974,9 +1119,10 @@ LanguagePickerResult ShowLanguageSearchPalette(HWND owner,
         ::SetForegroundWindow(w.hwnd);
         ::SetFocus(w.cue);
 
-        DIAG_LOG("UI", "lang_palette_open surface=%d role=%d engine=%d pool=%zu dpi=%u",
+        DIAG_LOG("UI", "lang_palette_open surface=%d role=%d engine=%d pool=%zu users=%zu dpi=%u",
                  static_cast<int>(init.surface), static_cast<int>(init.role),
-                 static_cast<int>(init.engine), w.state.pool().size(), w.dpi);
+                 static_cast<int>(init.engine), w.state.pool().size(),
+                 init.user_languages.size(), w.dpi);
 
         // ---- the modal loop ---------------------------------------------------
         // Pumps this thread's messages (the same scope DialogBoxIndirectParamW

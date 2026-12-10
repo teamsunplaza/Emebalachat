@@ -650,10 +650,23 @@ void PipelineWorker::ExecuteTask(const PipelineTask& task) {
     // REQ-041: ledger presence/verdict as named state (was an anonymous
     // inline switch). k_eff below consumes both; the reader no longer
     // re-derives "was the ledger alive" from side effects.
+    // 261209_0001 U6 (v0.10.13): presence additionally requires the SAME
+    // Type target revision as at the paste (the I4 snapshot carries
+    // type_target_revision; the paste-success block below records it in the
+    // ledger). A target change A->B between the paste and this Enter leaves
+    // the bytes matching but the identity stale: the gate below refuses, so
+    // the capture routes to the normal no-ledger re-translation path (never
+    // ExactMatch, never PrefixWithTail, never the REQ-F5 promote) and a
+    // successful paste re-anchors the ledger at the new revision. The
+    // same-revision arms (same target, source-only/theme changes, same-value
+    // re-picks - none of which advance the U5 revision) keep the established
+    // send-of-output contracts byte-identical.
     bool ledger_present = false;
     PasteLedgerVerdict ledger_verdict = PasteLedgerVerdict::NoMatch;
-    if (!line.empty() && last_paste_target_ == task.target_hwnd &&
-        !last_paste_canonical_.empty()) {
+    if (!line.empty() && !last_paste_canonical_.empty() &&
+        PasteLedgerTargetRevisionMatches(last_paste_target_, task.target_hwnd,
+                                         last_paste_type_target_revision_,
+                                         snap.type_target_revision)) {
         ledger_present = true;
         const std::wstring line_canonical = CanonicalFormForLedger(line);
         switch (AnalyzeCaptureVsLastPaste(line_canonical, last_paste_canonical_)) {
@@ -678,6 +691,20 @@ void PipelineWorker::ExecuteTask(const PipelineTask& task) {
             case PasteLedgerVerdict::NoMatch:
                 break;
         }
+    } else if (!line.empty() && !last_paste_canonical_.empty() &&
+               last_paste_target_ == task.target_hwnd &&
+               last_paste_type_target_revision_ != snap.type_target_revision) {
+        // 261209_0001 U6: same window, remembered text, but the Type target
+        // changed since the paste - the ledger is ignored for THIS capture
+        // (the stale ExactMatch A->B defect). Shape-only: revisions only,
+        // never content. The entry itself is left in place: the successful
+        // re-translation below re-anchors it, and the U5 counter never
+        // returns to the old value (A->B->A increments twice), so a stale
+        // entry can never alias back into validity.
+        DIAG_LOG("PIPELINE", "stage=ledger_skip reason=target_revision_mismatch "
+                             "ledger_rev=%llu snap_rev=%llu decision=no_ledger_retranslate",
+                 static_cast<unsigned long long>(last_paste_type_target_revision_),
+                 static_cast<unsigned long long>(snap.type_target_revision));
     }
     // REQ-041 (session 260917, Reddit 재번역 사용자 보고): the K the F3 slice
     // may actually use. ledger_present && NoMatch means this window received
@@ -1051,8 +1078,16 @@ void PipelineWorker::ExecuteTask(const PipelineTask& task) {
     // ExactMatch send-through contract instead of the 035 hold. Every other
     // empty capture (moved caret, deletion, typed-then-cleared, no ledger,
     // different hwnd, unknown offset) refuses and keeps the 035 hold.
-    const bool last_paste_valid = (last_paste_target_ == task.target_hwnd) &&
-                                  (last_paste_end_offset_ != kEditCaretUnknown);
+    // 261209_0001 U6: the ledger validity test is the SAME
+    // PasteLedgerTargetRevisionMatches predicate as the byte-comparison gate
+    // above - after a target change A->B the remembered paste is no longer
+    // this target's output, so an empty capture must NOT promote A's text to
+    // a send-through; it keeps the normal no-ledger empty-capture path.
+    const bool last_paste_valid =
+        PasteLedgerTargetRevisionMatches(last_paste_target_, task.target_hwnd,
+                                         last_paste_type_target_revision_,
+                                         snap.type_target_revision) &&
+        (last_paste_end_offset_ != kEditCaretUnknown);
     const DWORD now_caret =
         last_paste_valid ? EditCaretTracker_SampleCaret(task.target_hwnd)
                          : kEditCaretUnknown;
@@ -1079,6 +1114,9 @@ void PipelineWorker::ExecuteTask(const PipelineTask& task) {
         // S2 (spec §7.1.1): the canonical twin clears ADJACENT to the
         // original - no code path may clear one without the other.
         last_paste_canonical_.clear();
+        // 261209_0001 U6: the target-revision identity resets with the same
+        // adjacency discipline (0 = the meaningless/no-memory value).
+        last_paste_type_target_revision_ = 0;
         last_paste_end_offset_ = kEditCaretUnknown;
         return;
     }
@@ -1168,11 +1206,18 @@ void PipelineWorker::ExecuteTask(const PipelineTask& task) {
         // still START with it (strict canonical byte prefix, ADR-001 - no
         // fuzzy matching). A capture that already diverged is left alone; the
         // existing self-invalidation then routes the next Enter to F3.
+        // 261209_0001 U6: the guard is the SAME PasteLedgerTargetRevisionMatches
+        // predicate as the presence gate - after a target change A->B the
+        // stale A-paste must not be re-anchored/extended under the new target
+        // (the entry stays in place but is ignored until a successful paste
+        // re-anchors it at the new revision).
         // This arm RETURNS below, so the task-end ledger-maintenance block
         // (which clears on cross-window / empty-ledger shapes) never runs
         // here - the re-anchor is the only ledger action on this path.
-        if (!line.empty() && last_paste_target_ == task.target_hwnd &&
-            !last_paste_canonical_.empty()) {
+        if (!line.empty() && !last_paste_canonical_.empty() &&
+            PasteLedgerTargetRevisionMatches(last_paste_target_, task.target_hwnd,
+                                             last_paste_type_target_revision_,
+                                             snap.type_target_revision)) {
             const std::wstring line_canonical_reanchor = CanonicalFormForLedger(line);
             if (line_canonical_reanchor.size() >= last_paste_canonical_.size() &&
                 line_canonical_reanchor.compare(0, last_paste_canonical_.size(),
@@ -1512,6 +1557,11 @@ void PipelineWorker::ExecuteTask(const PipelineTask& task) {
             // audit trail (spec §2.6). The original store is the
             // G6-4-pinned single ledger store and remains untouched.
             last_paste_target_ = task.target_hwnd;
+            // 261209_0001 U6: record the Type target revision this paste was
+            // produced under (from the I4 snapshot) so a later target change
+            // invalidates the ledger before the byte comparison can route the
+            // next Enter to the stale ExactMatch.
+            last_paste_type_target_revision_ = snap.type_target_revision;
             last_paste_text_ = translated;
             last_paste_canonical_ = CanonicalFormForLedger(translated);
             // REQ-F5: remember the paste END offset (live caret right after
@@ -1891,6 +1941,9 @@ void PipelineWorker::ExecuteTask(const PipelineTask& task) {
             // S2 (spec §7.1.1): the canonical twin clears ADJACENT to the
             // original - no code path may clear one without the other.
             last_paste_canonical_.clear();
+            // 261209_0001 U6: the target-revision identity resets with the
+            // same adjacency discipline (0 = the meaningless/no-memory value).
+            last_paste_type_target_revision_ = 0;
             last_paste_end_offset_ = kEditCaretUnknown;
         }
     }
@@ -2063,9 +2116,12 @@ void PipelineWorker::ExecuteSelectionReplaceTask(const PipelineTask& task,
     // this window compares its capture against what is now LIVE text. The pair
     // (text, canonical twin) is written adjacently - the S2 §7.1.1 lifecycle
     // rule - and the paste-end offset plus the paste-time stamp feed the
-    // REQ-034 / REQ-F5 gates on that next Enter.
+    // REQ-034 / REQ-F5 gates on that next Enter. 261209_0001 U6: the Type
+    // target revision is recorded with the same adjacency so a later target
+    // change invalidates this ledger for the Enter path's presence gate.
     last_paste_ms_.store(::GetTickCount64(), std::memory_order_relaxed);
     last_paste_target_ = task.target_hwnd;
+    last_paste_type_target_revision_ = snap.type_target_revision;
     last_paste_text_ = translated;
     last_paste_canonical_ = CanonicalFormForLedger(translated);
     last_paste_end_offset_ = EditCaretTracker_SampleCaret(task.target_hwnd);

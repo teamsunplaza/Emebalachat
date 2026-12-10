@@ -387,7 +387,7 @@ void TestSettingsHubLayoutI18n() {
         int overflow_combo = 0;
         int overflow_edit = 0;
         int overflow_pair = 0;
-        for (const UINT dpi : {96u, 144u}) {
+        for (const UINT dpi : {96u, 144u, 192u}) {
             HFONT font = HubLayMakeFont(dpi);
             HDC dc = ::CreateCompatibleDC(nullptr);
             HGDIOBJ old = (font && dc) ? ::SelectObject(dc, font) : nullptr;
@@ -466,13 +466,16 @@ void TestSettingsHubLayoutI18n() {
                 if (g.cheat_button.w < m.cheat_cx + 2 * m.text_pad) {
                     ++overflow_cheat;
                 }
-                const int cue_cx = cx(StringId::LanguageSearchCue);
-                const int btn_w = sh::HubFitWidthFor(
-                    cue_cx, m.text_pad, MulDiv(anchor96[10], scale, 96),
-                    m.page_right - m.col_x);
-                if (btn_w < cue_cx + 2 * m.text_pad) {
-                    ++overflow_btn;
+                const int source_cx = cx(StringId::MenuSourceLang) + HubLayMeasureCx(dc, L"\u2026");
+                const int target_cx = cx(StringId::MenuTargetLang) + HubLayMeasureCx(dc, L"\u2026");
+                const int role_buttons[4] = {source_cx, target_cx, source_cx, target_cx};
+                int role_btn_bad = 0;
+                for (int i = 0; i < 4; ++i) {
+                    const int measured_w = sh::HubFitWidthFor(
+                        role_buttons[i], m.text_pad, 0, m.page_right - m.page_left);
+                    if (measured_w < role_buttons[i] + 2 * m.text_pad) ++role_btn_bad;
                 }
+                overflow_btn += role_btn_bad;
                 // The two combos: the widest item must fit un-clamped (including
                 // all Wave 1A/2A formatted local-engine identity labels).
                 const std::wstring local_base =
@@ -524,29 +527,42 @@ void TestSettingsHubLayoutI18n() {
                     g.hotkey_edits[0].w) {
                     ++overflow_edit;
                 }
-                // 261129_0200 fix-r2 (review R2-1): the Languages pair-summary
-                // row over ALL 89 locales - the round-1 gate only covered four
-                // (en/ko/de/ja), which is how a clamp that fired on every row
-                // in every locale could stay green. Both pair rows are swept
-                // through the production HubPairSummaryLayoutFor with the real
-                // measured label/button extents.
-                for (const StringId label_id :
-                     {StringId::MenuTypingGroup, StringId::MenuTooltipGroup}) {
-                    const int label_cx = cx(label_id);
-                    const sh::HubPairSummaryLayout row =
-                        sh::HubPairSummaryLayoutFor(
-                            m.page_left, m.page_right, label_cx, m.text_pad,
-                            m.gap, btn_w, m.top, m.line_h + 2 * m.text_pad,
-                            m.line_h);
-                    // The authored span must be delivered exactly: one gap
-                    // from the label, one gap short of the button.
-                    const int want_x = m.page_left + row.label.w + m.gap;
+                // 261209_0001: four explicit Source/Target rows plus the
+                // user-language block, through the production page planner.
+                const int role_labels[4] = {cx(StringId::MenuTypingGroup),
+                                             cx(StringId::MenuTargetLang),
+                                             cx(StringId::MenuTooltipGroup),
+                                             cx(StringId::MenuTargetLang)};
+                const int add_cx = cx(StringId::UserLangAddTitle) +
+                                   HubLayMeasureCx(dc, L"\u2026");
+                const int manage_cx = cx(StringId::SettingsUserLangManage);
+                const int role_button_widths[4] = {source_cx, target_cx,
+                                                    source_cx, target_cx};
+                const int user_button_widths[2] = {add_cx, manage_cx};
+                const sh::HubLanguagePairPageLayout page =
+                    sh::HubLanguagePairPageLayoutFor(
+                        m.page_left, m.page_right, m.page_bottom, m.top,
+                        role_labels, role_button_widths, user_button_widths,
+                        m.text_pad, m.gap, m.line_h + 2 * m.text_pad,
+                        m.line_h, m.line_h, m.section_gap);
+                if (!page.fits || page.bottom > m.page_bottom) ++overflow_pair;
+                for (int i = 0; i < 4; ++i) {
+                    const auto& row = page.rows[i];
+                    const int want_x = ((i % 2) != 0)
+                        ? m.page_left : m.page_left + row.label.w + m.gap;
                     const int want_w = row.button.x - m.gap - want_x;
                     if (!row.fits || row.value.x != want_x ||
                         row.value.w != want_w || row.value.w <= 0 ||
-                        row.button.x + row.button.w != m.page_right) {
+                        row.button.x + row.button.w != m.page_right ||
+                        row.button.w < role_button_widths[i] + 2 * m.text_pad ||
+                        (i > 0 && row.value.y < page.rows[i - 1].button.y +
+                                                  page.rows[i - 1].button.h)) {
                         ++overflow_pair;
                     }
+                }
+                if (page.user_actions.w0 < add_cx + 2 * m.text_pad ||
+                    page.user_actions.w1 < manage_cx + 2 * m.text_pad) {
+                    ++overflow_pair;
                 }
             }
             if (old != nullptr) ::SelectObject(dc, old);
@@ -564,17 +580,17 @@ void TestSettingsHubLayoutI18n() {
                   << " combo=" << overflow_combo << " edit=" << overflow_edit
                   << " pair=" << overflow_pair << ")" << std::endl;
         TEST_CHECK(overflow == 0,
-                   "261129 u2 T1 #4: ZERO measured overflow across 89 locales "
-                   "x 96/144 DPI (theme rail, toggle bands, language "
+                   "261129 u2 + 261209_0001: ZERO measured overflow across 89 locales "
+                   "x 96/144/192 DPI (theme rail, toggle bands, language "
                    "adjacency, two-line verdict wrap, cheat sheet, pair "
                    "buttons, combos, edit contents, pair-summary span)");
         // 261129_0200 fix-r2 (review R2-1): the pair-summary check above is the
         // 89-locale half of the row; a nonzero counter here is the exact
         // regression the round-1 four-locale pin missed.
         TEST_CHECK(overflow_pair == 0,
-                   "261129 fix-r2 R2-1: the Languages pair-summary span is the "
-                   "authored label-right -> button-left width in ALL 89 locales "
-                   "x 96/144 DPI (the planner clamp never fires)");
+                   "261129 fix-r2 R2-1 + 261209_0001 L-05: rendered group-caption "
+                   "widths and all four role rows plus the user-language block "
+                   "fit in ALL 89 locales x 96/144/192 DPI");
         TEST_CHECK(worst_rows <= 3,
                    "261129 u2 T1 #4 (S3): the theme rail wraps to at most "
                    "three rows across the whole sweep (2-row path is the "
@@ -597,6 +613,8 @@ void TestSettingsHubLayoutI18n() {
         seam.open_ui_language_picker = [] {};
         seam.change_typing_pair = [] {};
         seam.change_drag_pair = [] {};
+        seam.change_typing_target = [] {};
+        seam.change_drag_target = [] {};
         seam.set_badge_visible = [](bool) {};
         seam.apply_extra = [](const sh::HubExtraSettings&) {};
         seam.after_apply = [](const sh::HubApplyResult&) {};
@@ -747,6 +765,55 @@ void TestSettingsHubLayoutI18n() {
                            "the change button (label-right -> button-left "
                            "span; the planner clamp no longer steals a button "
                            "width)");
+            }
+
+            // 261209_0001: applied Source/Target rows are disjoint and the
+            // user-language block stays inside the page above the footer.
+            {
+                const int ids[14] = {
+                    sh::kIdTypingPairLabel, sh::kIdTypingPairValue,
+                    sh::kIdTypingPairChange, sh::kIdTypingTargetValue,
+                    sh::kIdTypingTargetChange, sh::kIdDragPairLabel,
+                    sh::kIdDragPairValue, sh::kIdDragPairChange,
+                    sh::kIdDragTargetValue, sh::kIdDragTargetChange,
+                    sh::kIdUserLangHeader, sh::kIdUserLangSummary,
+                    sh::kIdUserLangAdd, sh::kIdUserLangManage};
+                bool rows_inside = true;
+                bool rows_disjoint = true;
+                const int row_controls[4][3] = {
+                    {0, 1, 2}, {3, 4}, {5, 6, 7}, {8, 9}};
+                const int row_counts[4] = {3, 2, 3, 2};
+                RECT previous{};
+                for (int row = 0; row < 4; ++row) {
+                    RECT row_union = rect_of(ids[row_controls[row][0]]);
+                    for (int k = 1; k < row_counts[row]; ++k) {
+                        const RECT cell = rect_of(ids[row_controls[row][k]]);
+                        ::UnionRect(&row_union, &row_union, &cell);
+                    }
+                    if (row > 0 && row_union.top < previous.bottom) {
+                        rows_disjoint = false;
+                    }
+                    previous = row_union;
+                }
+                for (int i = 0; i < 14; ++i) {
+                    const RECT rc = rect_of(ids[i]);
+                    rows_inside = rows_inside &&
+                        rc.left >= page.left - 1 && rc.right <= page.right + 1 &&
+                        rc.top >= page.top - 1 && rc.bottom <= page.bottom + 1;
+                    if (!rows_inside || !rows_disjoint) {
+                        std::cout << "[NOTE] 261209 layout id=" << ids[i]
+                                  << " rect=" << rc.left << "," << rc.top << "-"
+                                  << rc.right << "," << rc.bottom
+                                  << " page=" << page.left << "," << page.top
+                                  << "-" << page.right << "," << page.bottom
+                                  << " inside=" << rows_inside
+                                  << " disjoint=" << rows_disjoint
+                                  << " dpi=" << ui::WindowDpi(dlg) << std::endl;
+                    }
+                }
+                TEST_CHECK(rows_inside && rows_disjoint,
+                           "261209_0001: applied language rows and user block "
+                           "stay inside the page without overlap");
             }
 
             // 261129_0200 fix-r1 (review C6): the swatch chip must sit in its radio's

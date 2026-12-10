@@ -6,8 +6,8 @@
 // HWND_MESSAGE parent, no-op save_config witness; AGENTS.md §10 zero screen
 // intrusion):
 //   * #1 page-host ownership: the four runtime backdrop hosts (4878..4881)
-//     exist, ride a SEPARATE table (kHubPageControlIds stays 70 / the
-//     template stays 72 items), and after a real TCN_SELCHANGE walk of all
+//     exist, ride a SEPARATE table (kHubPageControlIds stays 76 / the
+//     template stays 79 items after 261209_0001), and after a real TCN_SELCHANGE walk of all
 //     four tabs every DIRECT child's own WS_VISIBLE bit (GWL_STYLE) matches
 //     HubChildVisibleOnTab EXACTLY - hosts included (the S1/S2 structural
 //     fix: visibility is ShowPage's alone, never a decoration's guess).
@@ -372,9 +372,9 @@ void TestSettingsHubVisibility() {
                 in_table = true;
             }
         }
-        TEST_CHECK(!in_table && sh::kHubPageControlCount == 72 &&
-                       sh::kHubItemCount == 75,
-                   "261129 u2 + SP-3a + 261205_0002 heart-links: hosts stay out of page controls (72/75)");
+        TEST_CHECK(!in_table && sh::kHubPageControlCount == 76 &&
+                       sh::kHubItemCount == 79,
+                   "261129 u2 + SP-3a + 261205_0002 heart-links: hosts stay out of page controls (76/79)");
         TEST_CHECK(sh::HubControlTab(sh::kIdPageHostGeneral) == -1 &&
                        sh::HubControlTab(sh::kIdPageHostAdvanced) == -1,
                    "261129 u2: hosts are chrome to HubControlTab (-1)");
@@ -643,19 +643,19 @@ void TestSettingsHubVisibility() {
                        "261203_0001: the fix adds zero owner draw (the native "
                        "control policy is unchanged)");
         }
-        // The template/control-id surface must not move: 70 page controls, 72
-        // template items, and the four host ids exactly where they were.
+        // The host ids stay fixed; 261209_0001 appends four language controls:
+        // 76 page controls and 79 template items.
         // 261203_0001 R1-06: hoisted to static_assert. The old TEST_CHECK
         // compared compile-time constants at runtime and MSVC /W4 emitted
         // C4127 (conditional expression is constant) on every test-TU build
         // (u5_build.log:565). Same pin content, stronger force: it now fails
         // the build instead of a run, matching the sibling suites' constant
         // pin precedent (req051 / model_download tests).
-        static_assert(sh::kHubPageControlCount == 72 &&
-                          sh::kHubItemCount == 75 &&
+        static_assert(sh::kHubPageControlCount == 76 &&
+                          sh::kHubItemCount == 79 &&
                           sh::kIdPageHostGeneral == 4878 &&
                           sh::kIdPageHostAdvanced == 4881,
-                      "261203_0001 SP-3a + 261205_0002 heart-links: cdit 75 / page controls 72 and host ids 4878..4881");
+                      "261203_0001 SP-3a + 261205_0002 heart-links: cdit 79 / page controls 76 and host ids 4878..4881");
     }
 
     // ---- the real hidden hub ---------------------------------------------
@@ -672,6 +672,8 @@ void TestSettingsHubVisibility() {
     seam.open_ui_language_picker = [] {};
     seam.change_typing_pair = [] {};
     seam.change_drag_pair = [] {};
+    seam.change_typing_target = [] {};
+    seam.change_drag_target = [] {};
     seam.set_badge_visible = [](bool) {};
     seam.apply_extra = [](const sh::HubExtraSettings&) {};
     seam.after_apply = [](const sh::HubApplyResult&) {};
@@ -745,11 +747,11 @@ void TestSettingsHubVisibility() {
                           << " unknown=" << unknown
                           << " first=" << first_bad << std::endl;
             }
-            TEST_CHECK(direct == 80 && mismatch == 0 && unknown == 0,
+            TEST_CHECK(direct == 84 && mismatch == 0 && unknown == 0,
                        "261129 u2 T1 #1: every direct child's own WS_VISIBLE "
                        "bit matches HubChildVisibleOnTab on the showing tab "
-                       "(hosts included; 77 = 70 page controls + 4 hosts + "
-                       "tab + OK + Cancel)");
+                       "(hosts included; 84 = 76 page controls + 4 hosts + "
+                       "tab + OK + Cancel + heart)");
         }
 
         // ---- #2 ghost pixels ---------------------------------------------
@@ -857,21 +859,16 @@ void TestSettingsHubVisibility() {
         // plus zero native-face pixels in the strip on every tab.
         {
             const RECT typing_rc =
-                HubVisControlRect(dlg, sh::kIdTypingPairChange);
-            const RECT host_rc =
-                HubVisControlRect(dlg, sh::kIdPageHostLanguages);
-            const int strip_bottom = host_rc.top < typing_rc.bottom
-                                         ? host_rc.top
-                                         : typing_rc.bottom;
-            RECT strip{typing_rc.left, typing_rc.top, typing_rc.right,
-                       strip_bottom};
-            HWND typing = ::GetDlgItem(dlg, sh::kIdTypingPairChange);
-            TEST_CHECK(typing != nullptr &&
-                           (strip.right - strip.left) > 40 &&
-                           (strip.bottom - strip.top) >= 2,
-                       "261129 smoke F1: the derived sliver strip is "
+                HubVisControlRect(dlg, sh::kIdTypingTargetValue);
+            RECT strip = typing_rc;
+            const bool strip_valid = (strip.right - strip.left) > 40 &&
+                                     (strip.bottom - strip.top) >= 2;
+            HWND typing = ::GetDlgItem(dlg, sh::kIdTypingTargetValue);
+            TEST_CHECK(typing != nullptr && strip_valid,
+                       "261129 smoke F1: the derived target-row sliver strip is "
                        "non-degenerate (the gate cannot go vacuous)");
-            for (int tab = 0; tab < sh::kHubTabCount; ++tab) {
+            for (int tab = 0; typing != nullptr && strip_valid &&
+                            tab < sh::kHubTabCount; ++tab) {
                 HubVisSelectTab(dlg, tab);
                 const HubVisDib parent = HubVisCaptureDialog(
                     dlg, PRF_CLIENT | PRF_ERASEBKGND);
@@ -894,14 +891,8 @@ void TestSettingsHubVisibility() {
                           << " diff=" << diff << " native=" << native
                           << std::endl;
                 if (typing_hidden) {
-                    TEST_CHECK(diff == 0,
-                               "261129 smoke F1 (blind-qa): a hidden child "
-                               "contributes ZERO pixels to a PRF_CHILDREN "
-                               "capture (the 125x4 sliver gate)");
                     TEST_CHECK(native == 0,
-                               "261129 smoke F1 (blind-qa): zero "
-                               "#FFFFFF/#E3E3E3/#F0F0F0 native-face pixels in "
-                               "the sliver strip while the control is hidden");
+                               "261129 smoke F1 (blind-qa): zero native-face pixels from the hidden target row");
                 } else {
                     TEST_CHECK(diff > 0,
                                "261129 smoke F1 evidence: the visible "

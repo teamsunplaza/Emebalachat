@@ -2012,6 +2012,23 @@ LRESULT CALLBACK ControllerWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
         }
     }
 
+    if (msg == SystemTray::WM_TRAY_APPLY_STATUS) {
+        // 261209_0001 U8: the hook/fx-thread UpdateStatus stores an immutable
+        // TrayDisplaySnapshot in the tray's own mutex-guarded pending slot and
+        // posts this pure (0,0) wake-up; the shell icon, hover tip and HICON
+        // are touched ONLY here, on the GUI thread (SystemTray::ApplyPending-
+        // Status is the single nid_/HICON/Shell_NotifyIcon owner). wParam/
+        // LPARAM are IGNORED entirely (SEC-ADJ contract: any value an external
+        // process posts is untrusted by design; the payload travels by value
+        // through the tray). A late wake-up after shutdown is a harmless no-op
+        // (Destroy dropped the pending slot; g_pTray is cleared at teardown).
+        // return 0 is MANDATORY on every path.
+        if (g_pTray) {
+            g_pTray->ApplyPendingStatus();
+        }
+        return 0;
+    }
+
     if (msg == SystemTray::WM_TRAYICON) {
         if (lParam == WM_RBUTTONUP) {
             if (g_pTray) {
@@ -3756,20 +3773,22 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
                     emebalachat::TrayPreferredEngineIndex(snap.engine_type));
             probe_service.MaybeTriggerForPick(probe_engine, plan.target_language);
         }
-        // F2 (session 260908_0003): any VALID explicit Drag-TARGET request
-        // pins the provenance flag - even a no-change re-pick of the
-        // already-active target is the user re-affirming a deliberate
-        // choice, and a pick that happens to collide with the detected
-        // source must be honoured verbatim (zero pivot on user choice).
-        // `changed` alone cannot gate this: a same-value re-pick is changed==false,
-        // yet the user intent ("this value is MINE") is identical. The pin
-        // write happens for explicit target requests only; source-only picks
-        // (req_tgt empty) leave the target provenance untouched. This is the
-        // ONLY place user picks set the pin; the reset coordinator clears it.
-        // INV-3 disk discipline: a re-pick that neither changes the pair nor
-        // flips the pin (already pinned) stays a no-op write - the flag is
-        // already persisted, only the log line fires.
-        if (drag && plan.valid && !req_tgt.empty()) {
+        // F2 (session 260908_0003; 261209_0001 U5/U9): an explicit Drag-TARGET
+        // request pins the provenance flag only when the planned target VALUE
+        // actually changes. ShouldPinDragTarget (config.hpp) is the one pure
+        // authority: Drag context + valid plan + explicit target request +
+        // planned != current. A same-value re-pick no longer re-affirms the
+        // pin (the design decision's "pin drag target only on an actual
+        // explicit target-value change"), and source-only picks (req_tgt
+        // empty) leave the target provenance untouched. A pick that happens
+        // to collide with the detected source must be honoured verbatim
+        // (zero pivot on user choice). This is the ONLY place user picks set
+        // the pin; the reset coordinator clears it.
+        // INV-3 disk discipline: the pair write above already persisted a
+        // changed plan, so the SaveToFile below runs only when the pin itself
+        // flips; a request that changes nothing stays a no-op write.
+        if (emebalachat::ShouldPinDragTarget(drag, plan.valid, !req_tgt.empty(),
+                                             cur_tgt, plan.target_language)) {
             const bool was_pinned = snap.drag_target_pinned;
             config.SetDragTargetPinned(true);
             if (!plan.changed || !was_pinned) {
@@ -3822,6 +3841,13 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
                     break;
             }
         }
+        // 261209_0001 U9: after the badge/tray/tooltip updates, refresh an
+        // OPEN settings hub even on a same-value self-heal (plan.changed
+        // false). RefreshLiveSettingsHubAfterLanguageCommit touches only the
+        // four language values and their seed mirrors (never
+        // SyncControlsFromDraft), so unsaved hotkey/sampling/toggle/engine
+        // drafts survive; a closed hub is a no-op.
+        emebalachat::RefreshLiveSettingsHubAfterLanguageCommit();
         if (plan.changed && play_chime) {
             emebalachat::PlayLangChange();
         }
@@ -4120,9 +4146,14 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
     //   * tray: menu rebuilds lazily on every ShowContextMenu (fresh I18n::Get
     //     each build); UpdateStatus refreshes the localized icon tip.
     //   * badge: SetLanguages nudge forces a repaint of the localized parts.
-    //   * tooltip: RefreshTargetLanguageFromConfig repaints while visible (the
-    //     same value is fine - it is a view-refresh nudge); hidden tooltips
-    //     pick up new strings on the next Show (plan: acceptable).
+    //   * tooltip: RefreshTargetLanguageFromConfig is the TARGET-SYNC path
+    //     only (261209_0001 U7: its same-target early return makes it a
+    //     no-op on a locale switch); the visible translation card's
+    //     locale-only repaint rides RepaintForLocaleChange, which never
+    //     touches target/pin; hidden tooltips pick up new strings on the
+    //     next Show (plan: acceptable).
+    //   * settings hub: RefreshLiveSettingsHubForLocaleChange relocalizes an
+    //     open hub in place (drafts and focus preserved), no-op when closed.
     //   * About: RequestLocaleRefresh re-applies the caption and repaints the
     //     localized body while visible.
     auto RefreshAllUiForLocaleChange = [&]() {
@@ -4134,6 +4165,11 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
         badge.SetLanguages(emebalachat::ToUtf16(snap.type_source_language),
                            emebalachat::ToUtf16(snap.type_target_language));
         tooltip.RefreshTargetLanguageFromConfig(snap.drag_target_language);
+        // 261209_0001 U7/U9: locale-only tooltip repaint (target unchanged),
+        // then the in-place hub relocalization (U3/U9). Neither changes the
+        // target or the drag pin.
+        tooltip.RepaintForLocaleChange();
+        emebalachat::RefreshLiveSettingsHubForLocaleChange();
         about_window.RequestLocaleRefresh();
     };
 
@@ -6868,6 +6904,19 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
     // is ALSO the badge double-click's verb, so both affordances can never
     // drift. SetSwapRequestCallback is the ONLY swap executor when set (the
     // zone callback is never handed zone 1), so wiring both cannot swap twice.
+    // ---- 261209_0001 L-02/L-08 (fix round 1 integration): the picker-seed
+    // rule lives in ONE shared helper, language_palette::PickerSeedFromStored
+    // (the PickerInit contract in language_search_palette.hpp). A registered
+    // user language's stored spelling reaches the picker RAW so the U4
+    // stored-name path (ReselectRoleCurrent's FindUserLanguage fallback) can
+    // resolve it; every OTHER token (registry codes and names, empty, garbage)
+    // keeps the normalized registry seed - the conditional rule preserves a
+    // name-form registry pin whose row is claimed by a coded user entry (an
+    // always-raw seed would fall back to row 0 and let Enter commit the wrong
+    // row over the pin). Every translation producer (badge zone, hub
+    // post_pair_picker, tooltip pills, tray requests) routes through the
+    // shared helper; no local copy remains. NormalizeLanguageCode itself
+    // stays the registry-only spelling authority and is NOT broadened here.
     badge.SetZoneLanguageClickCallback([&](int zone) {
         if (zone != 0 && zone != 2) {
             // Zone 1 (the arrow) arrives here ONLY when no swap callback is
@@ -6879,7 +6928,8 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
         // Mirror the tray's typing-picker request verbatim (tray.cpp
         // typing_src_req/typing_tgt_req): the same surface/role the tray's
         // "검색…" rows latch, the active engine's registry view, and the
-        // normalized persisted pair as the preselection anchors. The commit
+        // persisted pair through the 261209_0001 L-02/L-08 shared
+        // PickerSeedFromStored rule above as the preselection anchors. The commit
         // dispatches through the controller drain into ApplyLanguageChange
         // (LanguageContext::Type), so the badge path and the tray path are
         // ONE code path end to end.
@@ -6890,8 +6940,14 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
                                : emebalachat::language_palette::PickerRole::Target;
         req.engine = emebalachat::TrayLanguageEngineFor(
             emebalachat::TrayPreferredEngineIndex(snap.engine_type));
-        req.source_code = emebalachat::NormalizeLanguageCode(snap.type_source_language);
-        req.target_code = emebalachat::NormalizeLanguageCode(snap.type_target_language);
+        req.source_code = emebalachat::language_palette::PickerSeedFromStored(
+            config.user_languages, snap.type_source_language);
+        req.target_code = emebalachat::language_palette::PickerSeedFromStored(
+            config.user_languages, snap.type_target_language);
+        // 261209_0001 U9: the badge mirror stays verbatim with the tray's
+        // typing-picker request, which carries the user-language registry so
+        // the picker offers the custom rows on every surface.
+        req.user_languages = config.user_languages;
         ::SetLastError(ERROR_SUCCESS);
         if (!emebalachat::PostDeferredLanguagePaletteOpen(emebalachat::g_hControllerWnd,
                                                           req)) {
@@ -6930,6 +6986,45 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
     // window is opened with the CONTROLLER as owner, so a live hub at exit is
     // destroyed with the controller BEFORE those locals die (the C3 risk
     // note's owner contract).
+    //
+    // 261209_0001 U9 (main integration): ONE builder for the four hub
+    // language-pair picker posts. Each hub Source/Target button opens the
+    // SHARED picker through the same deferred-open seam the tray rows use;
+    // the commit returns through the deferred result into the existing
+    // ApplyLanguageChange single path, so hub language commits are immediate
+    // and never enter the hub draft. The picker view previews the hub's
+    // DRAFT engine combo (HubLanguagePickerEngineToken, never persisted),
+    // seeds from the CURRENT committed pair of the context, and carries the
+    // user-language registry so the custom rows render like everywhere else.
+    const auto post_pair_picker =
+        [&config](emebalachat::LanguageContext ctx,
+                  emebalachat::language_palette::PickerRole role) -> bool {
+        const auto snap = config.GetSnapshot(); // I4: consistent read
+        const bool type_ctx = (ctx == emebalachat::LanguageContext::Type);
+        emebalachat::language_palette::PickerInit req;
+        req.surface = type_ctx
+                          ? emebalachat::language_palette::PickerSurface::TrayTyping
+                          : emebalachat::language_palette::PickerSurface::TrayTooltip;
+        req.role = role;
+        req.engine = emebalachat::TrayLanguageEngineFor(
+            emebalachat::TrayPreferredEngineIndex(
+                emebalachat::HubLanguagePickerEngineToken(
+                    emebalachat::g_hControllerWnd, config)));
+        // 261209_0001 L-02/L-08: registered user languages keep their raw
+        // stored value (the PickerInit contract), registry tokens keep the
+        // normalized seed - the shared language_palette::PickerSeedFromStored
+        // rule, the same authority the badge-zone producer above uses.
+        req.source_code = emebalachat::language_palette::PickerSeedFromStored(
+            config.user_languages,
+            type_ctx ? snap.type_source_language : snap.drag_source_language);
+        req.target_code = emebalachat::language_palette::PickerSeedFromStored(
+            config.user_languages,
+            type_ctx ? snap.type_target_language : snap.drag_target_language);
+        req.user_languages = config.user_languages;
+        ::SetLastError(ERROR_SUCCESS);
+        return emebalachat::PostDeferredLanguagePaletteOpen(
+            emebalachat::g_hControllerWnd, req);
+    };
     emebalachat::SetHubActions({
         // Engines tab.
         /*open_openai=*/open_openai_settings_deferred,
@@ -7042,18 +7137,12 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
             }
         },
         /*change_typing_pair=*/
-        [&config]() {
-            const auto snap = config.GetSnapshot();
-            emebalachat::language_palette::PickerInit req;
-            req.surface = emebalachat::language_palette::PickerSurface::TrayTyping;
-            req.role = emebalachat::language_palette::PickerRole::Source; // Tab flips to target
-            req.engine = emebalachat::TrayLanguageEngineFor(
-                emebalachat::TrayPreferredEngineIndex(snap.engine_type));
-            req.source_code = emebalachat::NormalizeLanguageCode(snap.type_source_language);
-            req.target_code = emebalachat::NormalizeLanguageCode(snap.type_target_language);
-            ::SetLastError(ERROR_SUCCESS);
-            if (!emebalachat::PostDeferredLanguagePaletteOpen(
-                    emebalachat::g_hControllerWnd, req)) {
+        [&post_pair_picker]() {
+            // 261209_0001 U9: Source role (Tab flips to target inside the
+            // picker); the deferred result commits through the existing
+            // ApplyLanguageChange single path.
+            if (!post_pair_picker(emebalachat::LanguageContext::Type,
+                                  emebalachat::language_palette::PickerRole::Source)) {
                 const DWORD post_gle = ::GetLastError();
                 if (post_gle != ERROR_SUCCESS) {
                     DIAG_F("MAIN/HubPicker/002: deferred typing-pair picker post failed (GLE %lu)\n",
@@ -7062,21 +7151,38 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
             }
         },
         /*change_drag_pair=*/
-        [&config]() {
-            const auto snap = config.GetSnapshot();
-            emebalachat::language_palette::PickerInit req;
-            req.surface = emebalachat::language_palette::PickerSurface::TrayTooltip;
-            req.role = emebalachat::language_palette::PickerRole::Source; // Tab flips to target
-            req.engine = emebalachat::TrayLanguageEngineFor(
-                emebalachat::TrayPreferredEngineIndex(snap.engine_type));
-            req.source_code = emebalachat::NormalizeLanguageCode(snap.drag_source_language);
-            req.target_code = emebalachat::NormalizeLanguageCode(snap.drag_target_language);
-            ::SetLastError(ERROR_SUCCESS);
-            if (!emebalachat::PostDeferredLanguagePaletteOpen(
-                    emebalachat::g_hControllerWnd, req)) {
+        [&post_pair_picker]() {
+            // 261209_0001 U9: Source role, Drag context (the tooltip pair).
+            if (!post_pair_picker(emebalachat::LanguageContext::Drag,
+                                  emebalachat::language_palette::PickerRole::Source)) {
                 const DWORD post_gle = ::GetLastError();
                 if (post_gle != ERROR_SUCCESS) {
                     DIAG_F("MAIN/HubPicker/003: deferred drag-pair picker post failed (GLE %lu)\n",
+                           post_gle);
+                }
+            }
+        },
+        /*change_typing_target=*/
+        [&post_pair_picker]() {
+            // 261209_0001 U9: Target role, Type context.
+            if (!post_pair_picker(emebalachat::LanguageContext::Type,
+                                  emebalachat::language_palette::PickerRole::Target)) {
+                const DWORD post_gle = ::GetLastError();
+                if (post_gle != ERROR_SUCCESS) {
+                    DIAG_F("MAIN/HubPicker/004: deferred typing-target picker post failed (GLE %lu)\n",
+                           post_gle);
+                }
+            }
+        },
+        /*change_drag_target=*/
+        [&post_pair_picker]() {
+            // 261209_0001 U9: Target role, Drag context. An explicit target
+            // pick is what F2's ShouldPinDragTarget gate may pin downstream.
+            if (!post_pair_picker(emebalachat::LanguageContext::Drag,
+                                  emebalachat::language_palette::PickerRole::Target)) {
+                const DWORD post_gle = ::GetLastError();
+                if (post_gle != ERROR_SUCCESS) {
+                    DIAG_F("MAIN/HubPicker/005: deferred drag-target picker post failed (GLE %lu)\n",
                            post_gle);
                 }
             }
@@ -7469,8 +7575,10 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
     // pick in the join window could dispatch new work or a config write while
     // the teardown is bounded-waiting - Destroy() removes the notify icon so
     // the interaction surface is gone (the later language-sync drain's
-    // refresh_tray() call is benign: SystemTray::UpdateStatus's NIM_MODIFY
-    // simply fails on the deleted icon); (b) if a bounded join escalates to
+    // refresh_tray() call is benign: 261209_0001 U8, UpdateStatus never
+    // touches the shell directly, it only stores a pending display snapshot,
+    // and Destroy() gates that store off, so no NIM_MODIFY can follow the
+    // icon delete); (b) if a bounded join escalates to
     // the TerminateProcess backstop (probe_service.ShutdownJoinWorkers, the
     // last bounded join below), everything after this point would never run -
     // persisting config HERE guarantees the session's writes survive that

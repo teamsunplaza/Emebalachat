@@ -2708,6 +2708,9 @@ void TooltipWindow::RefreshTargetLanguageFromConfig(std::string_view new_target)
         return;
     }
     if (target_lang_ == new_target) {
+        // 261209_0001 U7: early return is the TARGET-SYNC path's contract
+        // only. A UI-locale change with an unchanged target must repaint
+        // through RepaintForLocaleChange(), never through this seam.
         return; // already in sync (tooltip-initiated change re-shows below)
     }
     target_lang_ = new_target;
@@ -2724,6 +2727,27 @@ void TooltipWindow::RefreshTheme() {
         Render();
         UpdateLayered();
     }
+}
+
+// 261209_0001 U7 (v0.10.13): locale-only repaint. The UI locale changed while
+// the card shows a translation; the painted strings (Render reads I18n::Get
+// every frame) must follow immediately even when target_lang_ is unchanged -
+// RefreshTargetLanguageFromConfig's "already in sync" early return is the
+// target-sync path's contract and must not swallow this. Deliberately NOT
+// marshaled (unlike RefreshTargetLanguageFromConfig): the sole caller is
+// main.cpp's RefreshAllUiForLocaleChange on the GUI thread, so an off-thread
+// call is a documented no-op instead of a queued repaint. No target/pin/body
+// mutation and no content logging: repaint only.
+void TooltipWindow::RepaintForLocaleChange() {
+    if (!hwnd_) return;
+    if (::GetCurrentThreadId() != gui_thread_id_) {
+        return;
+    }
+    if (!card_visibility_.IsVisible() || is_message_mode_) {
+        return;
+    }
+    Render();
+    UpdateLayered();
 }
 
 void TooltipWindow::Dismiss() {
@@ -3447,6 +3471,11 @@ void TooltipWindow::RenderBackTranslation() {
 }
 
 void TooltipWindow::Render() {
+    // 261209_0001 U7: test seam - counts every Render() entry (including the
+    // no-target early-out below) so headless tests can prove a locale-only
+    // repaint re-rendered while a same-target sync did not. Relaxed: a
+    // counter, never a gate.
+    render_count_.fetch_add(1, std::memory_order_relaxed);
     if (!dc_render_target_) return;
 
     // REQ-R15: DIP layout authored below; BindDC rect is the physical buffer.
@@ -4718,15 +4747,28 @@ LRESULT CALLBACK TooltipWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
                 const std::string norm_tgt = NormalizeLanguageCode(pThis->target_lang_);
                 // 261116_0003 P6b: the (surface, role) picker request, latched
                 // at menu-build time. It drives BOTH the ghost probe below AND
-                // the search row's deferred open in the dispatch — the menu is
+                // the search row's deferred open in the dispatch (the menu is
                 // modal, so the dispatch path cannot re-derive the values (the
                 // tray's PR6-03d build-time snapshot contract, mirrored).
+                // 261209_0001 L-02/L-08: the request seeds carry the RAW card
+                // payload through the shared language_palette::
+                // PickerSeedFromStored (the PickerInit contract), so a
+                // registered user language's stored name reaches the picker's
+                // U4 path instead of collapsing to "AUTO"; norm_src/norm_tgt
+                // above stay for the check-mark rule only.
                 language_palette::PickerInit picker_req;
                 picker_req.surface = language_palette::PickerSurface::TooltipPill;
                 picker_req.role = language_palette::PickerRole::Source;
                 picker_req.engine = menu_engine.engine;
-                picker_req.source_code = norm_src;
-                picker_req.target_code = norm_tgt;
+                picker_req.source_code = language_palette::PickerSeedFromStored(
+                    menu_engine.user_languages, pThis->source_lang_code_);
+                picker_req.target_code = language_palette::PickerSeedFromStored(
+                    menu_engine.user_languages, pThis->target_lang_);
+                // 261209_0001 U7: the picker's custom-user rows ride the SAME
+                // resolved menu engine view the dropdown just built (by value;
+                // the deferred-open latch copies PickerInit, so no producer
+                // pointer outlives the menu dispatch).
+                picker_req.user_languages = menu_engine.user_languages;
                 // Menu shape per the tray's build_language_menu (261116_0003
                 // P6): the "검색…" row first, a separator, then — only when the
                 // resolved engine does NOT offer the menu's current source —
@@ -5011,16 +5053,25 @@ LRESULT CALLBACK TooltipWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
                         : NormalizeLanguageCode(pThis->source_lang_code_);
                 const std::string norm_tgt = NormalizeLanguageCode(pThis->target_lang_);
                 // 261116_0003 P6b: the (surface, role) picker request, latched
-                // at menu-build time — same snapshot contract as the source
-                // menu (PR6-03d). Role = Target: the probe checks the target
+                // at menu-build time (same snapshot contract as the source
+                // menu, PR6-03d). Role = Target: the probe checks the target
                 // code, and the dispatch routes a committed pick through the
                 // target callback.
+                // 261209_0001 L-02/L-08: raw card payload through the shared
+                // language_palette::PickerSeedFromStored (the PickerInit
+                // contract), mirroring the source producer above;
+                // norm_src/norm_tgt stay for the check-mark rule only.
                 language_palette::PickerInit picker_req;
                 picker_req.surface = language_palette::PickerSurface::TooltipPill;
                 picker_req.role = language_palette::PickerRole::Target;
                 picker_req.engine = menu_engine.engine;
-                picker_req.source_code = norm_src;
-                picker_req.target_code = norm_tgt;
+                picker_req.source_code = language_palette::PickerSeedFromStored(
+                    menu_engine.user_languages, pThis->source_lang_code_);
+                picker_req.target_code = language_palette::PickerSeedFromStored(
+                    menu_engine.user_languages, pThis->target_lang_);
+                // 261209_0001 U7: same by-value user-language supply as the
+                // source producer above - one snapshot per menu build.
+                picker_req.user_languages = menu_engine.user_languages;
                 // Menu shape per the tray's build_language_menu: the "검색…"
                 // row first, a separator, then the optional pinned-absent
                 // ghost row (same "설정 유지됨" contract, same reused

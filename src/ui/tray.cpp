@@ -1,4 +1,5 @@
 #include "tray.hpp"
+#include "ui/tray_command_model.hpp"
 #include "ui/theme.hpp"
 #include "ui/window_chrome.hpp" // 261128_0001: native dark tray menu (ordinal 135/136, gated)
 #include "../diag_logger.hpp"
@@ -15,6 +16,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <initializer_list>
 #include <utility>
 #include <vector>
 
@@ -26,60 +28,15 @@ enum TrayMenuId : UINT {
     ID_TRAY_STATUS = 2001,
     ID_TRAY_ENGINE_GOOGLE = 2010,
     ID_TRAY_ENGINE_LOCAL = 2011,
-    // REQ-045 P4-3 (design §3b): OpenAI Compatible engine. Uses the next
-    // free slot in the engine band (2010/2011/2012) — no collision with the
-    // 2020+ control band.
     ID_TRAY_ENGINE_OPENAI = 2012,
-    // REQ-045 P4-5 (item 3a-2) + REQ-046 P4-2 (Rev2 §B-3): index 3 of the
-    // engine submenu — flat checkable "사용자 선택(.gguf)" entry (the nested
-    // POPUP is gone; ID unchanged). Sits in the 2010-band (2013), far below
-    // the 2020 control band and the 2400 DRAG band — no collision.
     ID_TRAY_ENGINE_USER_GGUF = 2013,
-    // REQ-045 P4-5 / REQ-046 P4-2: the always-active file-picker row that
-    // used to follow the checkable user-model entry. REQ-050: that row is
-    // MERGED into the single manager row below (2015) — the constant stays
-    // defined (and never renumbered) so the frozen engine ID band 2010~2014
-    // remains intact; nothing appends it to a menu anymore.
     ID_TRAY_BROWSE_GGUF = 2014,
-    // REQ-048 R2-D + REQ-050: the single user-model manager row ("모델 관리…")
-    // — the ONE entry point for everything user-model: add-from-file,
-    // add-from-Hugging-Face, rename, delete. PLAIN item — deliberately NOT
-    // part of the frozen 4-way radio contract (2010~2014) and below the 2020
-    // control band, so the radio IDs and the band layout are untouched.
-    // Clicking it defers to the GUI thread via WM_APP+0x501 (same modality
-    // contract as the OpenAI settings' WM_APP+0x500, REQ-047 D3) instead of a
-    // tray callback.
     ID_TRAY_MANAGE_GGUF = 2015,
-    // REQ-060 (session 261009_0001, engine-idle-eviction-warmup): the engine
-    // submenu's "번역 모델 로드 설정…" entry row, appended BELOW the manager
-    // row (2015) per mockup-tray-menu.png. PLAIN item (opens the load-mode
-    // dialog; no check geometry) — the frozen 4-way radio band 2010~2014 is
-    // untouched and 2016 stays clear of the 2020 control band. Dispatch routes
-    // through on_open_engine_load_settings; main.cpp owns the deferred modal
-    // open (the REQ-047 D3 contract, kMsgOpenEngineLoadSettings = WM_APP+0x502).
     ID_TRAY_ENGINE_LOAD_SETTINGS = 2016,
-    // V10F (261122_0002 P3-C1, UX-1 Option B): the two ADDITIVE rows the slim
-    // menu introduces, both in the free 2017..2019 window between the frozen
-    // engine band's last entry (ID_TRAY_ENGINE_LOAD_SETTINGS, 2016) and the
-    // 2020 control band:
-    //   ID_TRAY_OPENAI_SETTINGS  the engine submenu's separate
-    //                            "OpenAI 호환 엔진 설정…" entry (the radio item
-    //                            above it is the INSTANT engine switch). A
-    //                            PLAIN row: no check geometry, so the frozen
-    //                            4-way radio contract 2010~2014 is untouched.
-    //   ID_TRAY_SETTINGS_HUB     the settings container's first row, which
-    //                            invokes main.cpp's hub callback.
-    // The static_asserts after the band block pin both into that window and
-    // keep every pre-V10F id byte-identical.
     ID_TRAY_OPENAI_SETTINGS = 2017,
     ID_TRAY_SETTINGS_HUB = 2018,
     ID_TRAY_SWAP = 2020,
     ID_TRAY_AUTOSEND = 2030,
-    // 261108_0002 (WS3, v0.10.6): the "역번역 플로팅 표시 (번역 검증)" check row,
-    // appended directly BELOW the auto-send row in the toggles group. 2035 is
-    // the next free slot in the 2020~2054 control band (2030 auto-send, 2040
-    // sound, 2050 badge, 2055 start-with-Windows) — no existing id is
-    // renumbered and the 2010~2016 engine band stays untouched.
     ID_TRAY_BACK_TRANSLATE = 2035,
     ID_TRAY_SOUND = 2040,
     ID_TRAY_BADGE = 2050,
@@ -87,236 +44,266 @@ enum TrayMenuId : UINT {
     ID_TRAY_CHEATSHEET = 2060,
     ID_TRAY_ABOUT = 2065,
     ID_TRAY_EXIT = 2070,
-    // 261116_0003 P3 fix round 3 (PR3-04 — the PR2-06 obligation from
-    // fix-list-round2.md, re-pinned here against the 90-row registry): the
-    // bands are sized by the LIVE registry, 90 source rows (AUTO + 89 targets,
-    // GetSupportedLanguages()) and 89 target rows (GetTargetLanguages()). The
-    // range comment names the last ID used; the static_asserts below check the
-    // exclusive bound BASE + count. (REQ-025: TYPE pair - unchanged IDs.)
-    ID_TRAY_SRC_BASE = 2100, // 2100..2189 (90 rows; exclusive end 2190)
-    ID_TRAY_TGT_BASE = 2200, // 2200..2288 (89 targets; exclusive end 2289)
-    // R6 Phase 6 (plan §5.4), expanded by REQ-037 (P4 B-4, design §2-Q3),
-    // RESHAPED by 261119_0001 U4 (UI-language-89 phase 2, architect-pick.md
-    // "Search-row command ID"): the UI-language submenu is a TWO-ROW launcher
-    // now, not a flat endonym band -
-    //   Auto   (2300)  inline muscle-memory row; its check mark tracks the
-    //                  PERSISTED config value, not the resolved locale;
-    //   검색…  (2301)  opens the shared searchable picker, which carries the
-    //                  UI-locale pool (89 rows wide at phase 3, so a flat
-    //                  band of endonyms can never represent it).
-    // Both rows are static: no loop and no size-dynamic ID arithmetic here.
-    // The retired flat band would have been 2301..2389 for 89 locales, and
-    // 2381..2383 are the UI-theme commands (SystemTray::kCmdTheme* below) -
-    // that collision is RECORDED here and pinned by the assert block below,
-    // which binds this row to the theme band as its real neighbour.
     ID_TRAY_UILANG_AUTO = 2300,
-    ID_TRAY_UILANG_SEARCH = 2301, // the retired band's historical first slot
-    // UI Theme selector submenu (Fluent / Editorial / Monolith = 2381..2383).
+    ID_TRAY_UILANG_SEARCH = 2301,
     ID_TRAY_THEME_FLUENT = SystemTray::kCmdThemeFluent,
     ID_TRAY_THEME_EDITORIAL = SystemTray::kCmdThemeEditorial,
     ID_TRAY_THEME_MONOLITH = SystemTray::kCmdThemeMonolith,
-    // REQ-025 (Phase A §2.1.A3-25): DRAG ("번역툴팁") pair submenu IDs. The
-    // existing 2100/2200 bands stay TYPE-only (regression guard); the drag
-    // pair gets fresh non-overlapping bands with the same 90/89 split:
-    // 2400..2489 / 2500..2588 (exclusive ends 2490 / 2589).
-    ID_TRAY_DRAG_SRC_BASE = 2400,
-    ID_TRAY_DRAG_TGT_BASE = 2500,
-    // W2 (R1-22, session 261029_0001): the 번역툴팁 group's Swap row — a plain
-    // item BELOW the two drag pickers, in a fresh ≥2600 band (the 2500 band
-    // ends at 2588, so 2600 kept an 11-ID gap — IDs 2589..2599 — for future
-    // target languages; it was 63 IDs before the P3 registry growth; the gap
-    // BELOW 2600 is still what the drag-target static_assert guards, since
-    // 89 future targets must fit before 2600).
-    // Label reuses MenuSwapLangs (zero new i18n keys); the dispatch mirrors the
-    // type-swap AUTO-pivot policy through PlanLanguageSwap and applies it to
-    // the DRAG pair (ApplyLanguageChange(LanguageContext::Drag, ...)).
     ID_TRAY_DRAG_SWAP = 2600,
-    // 261116_0003 P6 (language-menu redesign, plan §5 P6 + D3): the "검색…"
-    // search row and the pinned-absent ghost row, ONE PAIR PER LANGUAGE MENU
-    // (four menus: TYPE source/target, DRAG source/target), in the ≥2601 band
-    // directly above the Swap row. The search row opens the shared searchable
-    // language picker (src/ui/language_search_palette.hpp) through the REQ-047
-    // D3 deferred open posted in the dispatch below; the ghost row renders the
-    // pinned language the ACTIVE engine does not offer (greyed + checked —
-    // the "설정 유지됨" contract: the config value is preserved and still
-    // honored raw, it is just not offered here). The language rows above/
-    // below keep their UNCHANGED BASE+i IDs — these special rows are prepended
-    // in menu ORDER, they never shift the language bands.
-    ID_TRAY_SEARCH_SRC = 2601,
-    ID_TRAY_SEARCH_TGT = 2602,
-    ID_TRAY_SEARCH_DRAG_SRC = 2603,
-    ID_TRAY_SEARCH_DRAG_TGT = 2604,
-    ID_TRAY_GHOST_SRC = 2605,
-    ID_TRAY_GHOST_TGT = 2606,
-    ID_TRAY_GHOST_DRAG_SRC = 2607,
-    // 2609..2864 is the P9b-2 "내 언어" user-row band (kMaxUserLanguages per
-    // surface, four surfaces; the band asserts below pin the layout).
-    ID_TRAY_GHOST_DRAG_TGT = 2608,
-    // 261116_0003 P9b-3 U4a: the main menu's "내 언어 추가…" / "내 언어…"
-    // rows. The two ids DIRECTLY above the P9b-2 user band — 2865 is exactly
-    // kTrayUserLangBandEnd, so the rows stay contiguous with the band whose
-    // entries they manage, inside the 16-bit WM_COMMAND space and below the
-    // tooltip's own user band (2900, tooltip.hpp kTooltipCmdUserSrcBase; the
-    // assert blocks on BOTH surfaces pin the two directions, the same
-    // cross-surface discipline as the P9b-2 band). Both rows open modal
-    // dialogs, so their dispatch arms DEFER the open to the controller
-    // (WM_APP + 0x504 / + 0x505 — the kMsgOpenGgufManager house contract).
-    ID_TRAY_USER_LANG_ADD = kTrayUserLangBandEnd,        // 2865
-    ID_TRAY_USER_LANG_MANAGE = kTrayUserLangBandEnd + 1, // 2866
+    ID_TRAY_USER_LANG_ADD = kTrayUserLangBandEnd,
+    ID_TRAY_USER_LANG_MANAGE = kTrayUserLangBandEnd + 1,
 };
 
-// REQ-037/B-4 compile-time guard for the band layout asserted above.
-// 261119_0001 U4 retired the flat UILANG band (Auto + 37 selector codes =>
-// 2300..2337), so the 37 - an I18N count, never a registry count - is gone
-// from this file. Two facts still need a guard:
-//   1. ADJACENCY: the 검색… row sits directly above Auto, so the group reads
-//      as one unit in the menu and in the dispatch ladder.
-//   2. THE THEME BAND: 2381..2383 are SystemTray::kCmdThemeFluent /
-//      Editorial / Monolith - the band a re-growth of this row group hits
-//      FIRST. The retired 89-locale layout (2301..2389) would have swallowed
-//      them whole; the old assert compared against the DRAG band (2400), which
-//      guarded nothing this side of 2381. This binds the real neighbour.
 static_assert(ID_TRAY_UILANG_SEARCH == ID_TRAY_UILANG_AUTO + 1 &&
                   ID_TRAY_UILANG_SEARCH + 1 <= SystemTray::kCmdThemeFluent,
               "tray UI-language rows must be contiguous and stay below the theme band");
-
-// 261116_0003 P3 fix round 3 (PR3-04, the PR2-06 obligation): the language-band
-// guards are pinned to the LIVE registry size — 90 source rows (AUTO + 89
-// targets) and 89 target rows (both pinned by run_tests.cpp's size checks).
-// They stay literals because kAllLanguages is a runtime vector, so EVERY
-// registry growth must re-pin them here in the same change:
-//   2100 + 90 = 2190 <= 2200   (TYPE source stays inside its 100-ID slot)
-//   2200 + 89 = 2289 <= 2300   (TYPE target stays below the UILANG row)
-//   2400 + 90 = 2490 <= 2500   (drag source stays inside its slot)
-//   2500 + 89 = 2589 <= 2600   (drag target keeps an 11-ID gap to the Swap row)
-// P6/P9 OBLIGATION — recorded, never left silent: P9's user-defined languages
-// join these SAME menus, so the per-row ID band must be re-designed (widened,
-// or replaced by a dynamic command map) BEFORE that growth; static literals
-// cannot absorb an unbounded user registry.
-static_assert(ID_TRAY_SRC_BASE + 90 <= ID_TRAY_TGT_BASE,
-              "tray TYPE source band (AUTO + 89 rows) must stay below the target band");
-static_assert(ID_TRAY_TGT_BASE + 89 <= ID_TRAY_UILANG_AUTO,
-              "tray TYPE target band (89 targets) must stay below the UI-language row");
-static_assert(ID_TRAY_DRAG_SRC_BASE + 90 <= ID_TRAY_DRAG_TGT_BASE,
-              "tray drag source band (AUTO + 89 rows) must stay below the drag-target band");
-static_assert(ID_TRAY_DRAG_TGT_BASE + 89 <= ID_TRAY_DRAG_SWAP,
-              "tray drag-target band (89 targets) must not collide with the drag-swap row");
-static_assert(ID_TRAY_DRAG_SWAP >= 2600,
-              "the drag-pair Swap row belongs to the >=2600 band (W2/R1-22)");
-
-// 261116_0003 P6: the search/ghost band sits contiguous 2601..2608, directly
-// above the Swap row — a later renumber must never wander a special row into a
-// language band or the engine/control bands. (The P9 band-redesign obligation
-// recorded above still owns any growth BEYOND this block.)
-static_assert(ID_TRAY_SEARCH_SRC == ID_TRAY_DRAG_SWAP + 1 &&
-                  ID_TRAY_SEARCH_TGT == ID_TRAY_SEARCH_SRC + 1 &&
-                  ID_TRAY_SEARCH_DRAG_SRC == ID_TRAY_SEARCH_TGT + 1 &&
-                  ID_TRAY_SEARCH_DRAG_TGT == ID_TRAY_SEARCH_DRAG_SRC + 1 &&
-                  ID_TRAY_GHOST_SRC == ID_TRAY_SEARCH_DRAG_TGT + 1 &&
-                  ID_TRAY_GHOST_TGT == ID_TRAY_GHOST_SRC + 1 &&
-                  ID_TRAY_GHOST_DRAG_SRC == ID_TRAY_GHOST_TGT + 1 &&
-                  ID_TRAY_GHOST_DRAG_TGT == ID_TRAY_GHOST_DRAG_SRC + 1,
-              "the P6 search/ghost rows must stay the contiguous 2601..2608 band above the Swap row");
-
-// 261116_0003 P9b-2 (plan §3 D5 + §3d.5 shared-surface discipline): the
-// "내 언어" user-row band, the redesign the P6 block above recorded as an
-// obligation (ID_TRAY_GHOST_DRAG_TGT's "2609+ stays free until the P9
-// redesign"). The band is the flat computed layout from tray.hpp:
-//   base 2609 + surface * kMaxUserLanguages + user index, four surfaces.
-// The asserts below state the three properties the dispatcher relies on:
-//   1. CONTIGUITY: the base is exactly the first free id after the P6 block,
-//      so no gap can hide an id another band later claims.
-//   2. DISJOINTNESS from every other tray band, by literal facts rather than a
-//      range sweep: each assert names the highest id that band can reach, and
-//      every one of them is strictly below 2609.
-//   3. SLOT SEPARATION + headroom: each surface's last id stays below the next
-//      surface's first id, and the exclusive end stays inside the 16-bit
-//      WM_COMMAND space the menus are addressed in.
-// Growing kMaxUserLanguages is a re-pin duty HERE, exactly like the registry
-// band literals above (the merge caps the group at that constant, so 4 slots of
-// that size always suffice).
-static_assert(kTrayUserLangBase == ID_TRAY_GHOST_DRAG_TGT + 1,
-              "the P9b-2 user-row band must start directly above the P6 ghost block (2609)");
-static_assert(kTrayUserLangBase > ID_TRAY_SRC_BASE + 90 &&
-                  kTrayUserLangBase > ID_TRAY_TGT_BASE + 89 &&
-                  kTrayUserLangBase > ID_TRAY_UILANG_SEARCH &&
-                  kTrayUserLangBase > SystemTray::kCmdThemeMonolith &&
-                  kTrayUserLangBase > ID_TRAY_DRAG_SRC_BASE + 90 &&
-                  kTrayUserLangBase > ID_TRAY_DRAG_TGT_BASE + 89 &&
-                  kTrayUserLangBase > ID_TRAY_DRAG_SWAP &&
-                  kTrayUserLangBase > ID_TRAY_EXIT,
-              "the P9b-2 user-row band must stay above every existing tray band");
-static_assert(kTrayUserLangStride == static_cast<UINT>(kMaxUserLanguages),
-              "one user-row slot per surface must mirror the P9a registry cap");
-static_assert(TrayUserLangCommand(TrayUserLangSurface::TypingSource, kMaxUserLanguages - 1) <
-                      TrayUserLangCommand(TrayUserLangSurface::TypingTarget, 0) &&
-                  TrayUserLangCommand(TrayUserLangSurface::TypingTarget, kMaxUserLanguages - 1) <
-                      TrayUserLangCommand(TrayUserLangSurface::DragSource, 0) &&
-                  TrayUserLangCommand(TrayUserLangSurface::DragSource, kMaxUserLanguages - 1) <
-                      TrayUserLangCommand(TrayUserLangSurface::DragTarget, 0) &&
-                  TrayUserLangCommand(TrayUserLangSurface::DragTarget, kMaxUserLanguages - 1) + 1 ==
-                      kTrayUserLangBandEnd,
-              "the four P9b-2 user-row slots must be contiguous and pairwise disjoint");
-static_assert(kTrayUserLangBandEnd <= 0x10000,
-              "the P9b-2 user-row band must stay inside the 16-bit menu-command space");
-
-// 261116_0003 P9b-3 U4a: the two user-language dialog rows own the two ids
-// directly above the P9b-2 band. The asserts state the three properties the
-// layout relies on, in the band block's own idiom:
-//   1. CONTIGUITY: the add row is exactly the band's exclusive end and the
-//      manage row follows it — no gap another band can later claim.
-//   2. HEADROOM TO THE TOOLTIP BAND: the tooltip's own user band starts at
-//      2900 (tooltip.hpp kTooltipCmdUserSrcBase, pinned there by that header's
-//      constants and tooltip.cpp's assert block, which pins the opposite
-//      direction against kTrayUserLangBandEnd) — the rows must stay below it
-//      so the two surfaces can never address one another's commands.
-//   3. The 16-bit WM_COMMAND bound.
-static_assert(ID_TRAY_USER_LANG_ADD == kTrayUserLangBandEnd &&
-                  ID_TRAY_USER_LANG_MANAGE == ID_TRAY_USER_LANG_ADD + 1,
-              "the P9b-3 user-language dialog rows must sit directly above the P9b-2 user band");
-static_assert(ID_TRAY_USER_LANG_MANAGE < 2900,
-              "the P9b-3 user-language dialog rows must stay below the tooltip user band "
-              "(2900, tooltip.hpp kTooltipCmdUserSrcBase)");
-static_assert(ID_TRAY_USER_LANG_MANAGE <= 0xFFFF,
-              "the P9b-3 user-language dialog rows must stay inside the 16-bit menu-command space");
-
-// V10F (261122_0002 P3-C1, UX-1 Option B): the slim menu's two additive
-// command rows sit in the free window between the frozen engine band's last
-// entry (2016) and the 2020 control band, and the recent-row band fills the
-// free window between the P9b-3 dialog rows (2866) and the tooltip's own user
-// band (2900). The asserts state the three properties the dispatcher relies on:
-//   1. WINDOW: both id-2017/2018 rows stay above ID_TRAY_ENGINE_LOAD_SETTINGS
-//      and strictly below ID_TRAY_SWAP, so no frozen band is renumbered
-//      (the 2010~2014 radio band, 2015 manager, 2016 load settings all keep
-//      their values - the id pins in tests read the literals).
-//   2. CONTIGUITY: the recent band starts directly above the P9b-3 rows with
-//      no gap another band can later claim, and its two pair slots are
-//      contiguous and pairwise disjoint.
-//   3. HEADROOM: the band's exclusive end stays below the tooltip's user band
-//      (2900, tooltip.hpp kTooltipCmdUserSrcBase) and inside the 16-bit
-//      WM_COMMAND space, so the two surfaces can never address one another's
-//      commands. Growing kTrayRecentLanguageCapacity is a re-pin duty HERE.
 static_assert(ID_TRAY_OPENAI_SETTINGS > ID_TRAY_ENGINE_LOAD_SETTINGS &&
                   ID_TRAY_SETTINGS_HUB > ID_TRAY_OPENAI_SETTINGS &&
                   ID_TRAY_SETTINGS_HUB < ID_TRAY_SWAP,
-              "the V10F rows must fill the free 2017..2019 window without renumbering "
-              "the frozen engine/control bands");
-static_assert(kTrayRecentLangBase == ID_TRAY_USER_LANG_MANAGE + 4,
-              "the V10F recent band must sit in the free window above the P9b-3 rows (2870)");
-static_assert(kTrayRecentLangPairCount == 2,
-              "the V10F recent band holds one slot per tray pair");
-static_assert(TrayRecentLangCommand(TrayRecentPair::Typing, kTrayRecentLanguageCapacity - 1) <
-                      TrayRecentLangCommand(TrayRecentPair::Drag, 0) &&
-                  TrayRecentLangCommand(TrayRecentPair::Drag, kTrayRecentLanguageCapacity - 1) + 1 ==
-                      kTrayRecentLangBandEnd,
-              "the two V10F recent slots must be contiguous and pairwise disjoint");
-static_assert(kTrayRecentLangBandEnd <= 2900,
-              "the V10F recent band must stay below the tooltip user band (2900, "
-              "tooltip.hpp kTooltipCmdUserSrcBase)");
-static_assert(kTrayRecentLangBandEnd <= 0x10000,
-              "the V10F recent band must stay inside the 16-bit menu-command space");
+              "the V10F rows must fill the free 2017..2019 window");
+static_assert(ID_TRAY_USER_LANG_ADD == kTrayUserLangBandEnd &&
+                  ID_TRAY_USER_LANG_MANAGE == ID_TRAY_USER_LANG_ADD + 1 &&
+                  ID_TRAY_USER_LANG_MANAGE < 2900 &&
+                  ID_TRAY_USER_LANG_MANAGE < kTrayFixedTopLevelCeiling,
+              "tray fixed ids must stay below the dynamic allocation range");
 
 } // namespace
+
+// 261209_0001 U1: every actionable row receives its identity here, before
+// AppendMenuW. Duplicate fixed ids are reissued dynamically so row uniqueness
+// does not depend on dispatch order.
+UINT TrayCommandTable::Issue(const TrayCommand& command, UINT preferred_id) {
+    UINT id = preferred_id;
+    if (id != 0 && id < kTrayDynamicCommandBase && !Contains(id)) {
+        commands_.reserve(commands_.size() + 1);
+        issued_ids_.reserve(issued_ids_.size() + 1);
+        commands_.push_back(command);
+        issued_ids_.push_back(id);
+        return id;
+    }
+    if (id != 0 && Contains(id)) {
+        DIAG_LOG("UI", "tray_command_duplicate_fixed id=%lu", id);
+    }
+    while (next_dynamic_ < kTrayDynamicCommandCeiling && Contains(next_dynamic_)) {
+        ++next_dynamic_;
+    }
+    if (next_dynamic_ >= kTrayDynamicCommandCeiling) {
+        DIAG_LOG("UI", "tray_command_exhausted next=%lu", next_dynamic_);
+        return 0;
+    }
+    id = next_dynamic_++;
+    commands_.reserve(commands_.size() + 1);
+    issued_ids_.reserve(issued_ids_.size() + 1);
+    commands_.push_back(command);
+    issued_ids_.push_back(id);
+    return id;
+}
+
+UINT TrayCommandTable::IssueFixed(UINT id, const TrayCommand& command) {
+    return Issue(command, id);
+}
+
+UINT TrayCommandTable::IssueDynamic(const TrayCommand& command) {
+    return Issue(command, 0);
+}
+
+const TrayCommand* TrayCommandTable::Find(UINT id) const noexcept {
+    if (id == 0) {
+        return nullptr;
+    }
+    std::size_t index = 0;
+    while (index < issued_ids_.size()) {
+        if (issued_ids_[index] == id) {
+            return &commands_[index];
+        }
+        ++index;
+    }
+    return nullptr;
+}
+
+bool TrayCommandTable::Contains(UINT id) const noexcept {
+    return Find(id) != nullptr;
+}
+
+UINT TrayMenuPlan::AddAction(TrayCommandTable& commands, const TrayCommand& command,
+                             std::string label, UINT flags, UINT preferred_id) {
+    const UINT id = commands.IssueFixed(preferred_id, command);
+    if (id == 0) {
+        return 0;
+    }
+    TrayMenuRow row;
+    row.kind = TrayMenuRow::Kind::Action;
+    row.id = id;
+    row.flags = flags;
+    row.label = std::move(label);
+    row.command = command;
+    rows.push_back(std::move(row));
+    return id;
+}
+
+void TrayMenuPlan::AddSeparator() {
+    TrayMenuRow row;
+    row.kind = TrayMenuRow::Kind::Separator;
+    rows.push_back(std::move(row));
+}
+
+void TrayMenuPlan::AddHeader(std::string label) {
+    TrayMenuRow row;
+    row.kind = TrayMenuRow::Kind::Header;
+    row.label = std::move(label);
+    rows.push_back(std::move(row));
+}
+
+bool TrayMenuPlan::AppendTo(HMENU menu) const {
+    if (menu == nullptr) {
+        return false;
+    }
+    std::vector<UINT> ids;
+    ids.reserve(rows.size());
+    for (const TrayMenuRow& row : rows) {
+        const UINT_PTR value = row.kind == TrayMenuRow::Kind::Action
+            ? static_cast<UINT_PTR>(row.id) : 0;
+        if (row.kind != TrayMenuRow::Kind::Action) {
+            // 261209_0001 fix-list-1 T-02: the caller records this refusal with
+            // shape-only flags and GLE; no user text reaches the diagnostic.
+            ::SetLastError(ERROR_SUCCESS);
+            if (::AppendMenuW(menu, row.kind == TrayMenuRow::Kind::Separator
+                                   ? MF_SEPARATOR : MF_STRING | MF_DISABLED,
+                              value, ToUtf16(row.label).c_str()) == FALSE) {
+                return false;
+            }
+            continue;
+        }
+        if (row.kind == TrayMenuRow::Kind::Action) {
+            ::SetLastError(ERROR_SUCCESS);
+            if (row.id == 0 || std::find(ids.begin(), ids.end(), row.id) != ids.end() ||
+                ::AppendMenuW(menu, row.flags, value, ToUtf16(row.label).c_str()) == FALSE) {
+                return false;
+            }
+            ids.push_back(row.id);
+        }
+    }
+    return true;
+}
+
+TrayMenuPlan BuildTrayLanguageMenuPlan(TrayCommandTable& commands,
+                                       const LanguageMenuView& merged,
+                                       std::string_view current,
+                                       std::string_view current_raw,
+                                       const language_palette::PickerInit& picker,
+                                       const TrayLanguageGhost& ghost,
+                                       std::string_view probe_engine,
+                                       std::string_view probe_model,
+                                       std::function<bool(const UserLanguage&)> in_flight) {
+    TrayMenuPlan plan;
+    TrayCommand search;
+    search.kind = TrayCommand::Kind::OpenPicker;
+    search.context = picker.surface == language_palette::PickerSurface::TrayTooltip
+        ? LanguageContext::Drag : LanguageContext::Type;
+    search.role = picker.role;
+    search.picker = picker;
+    plan.AddAction(commands, search, ToUtf8(I18n::Get(StringId::MenuSearchLangs)), MF_STRING);
+    plan.AddSeparator();
+
+    if (ghost.kind == TrayLanguageGhost::Kind::Registry && !ghost.code.empty()) {
+        TrayCommand ghost_command;
+        ghost_command.kind = TrayCommand::Kind::Noop;
+        plan.AddAction(commands, ghost_command,
+                       ToUtf8(ToUtf16(ghost.code) + L" - " +
+                              I18n::GetLanguageDisplayName(ghost.code)),
+                       MF_STRING | MF_GRAYED | MF_CHECKED);
+    } else if (ghost.kind == TrayLanguageGhost::Kind::User) {
+        TrayCommand ghost_command;
+        ghost_command.kind = TrayCommand::Kind::Noop;
+        plan.AddAction(commands, ghost_command, ghost.label,
+                       MF_STRING | MF_GRAYED | MF_CHECKED);
+    }
+
+    const UserLanguage* current_user = CurrentUserLanguageRow(merged, current_raw);
+    const bool user_row_checked = current_user != nullptr;
+    if (!merged.user_group.empty()) {
+        plan.AddHeader(ToUtf8(I18n::Get(StringId::UserLangsGroup)));
+        for (const LanguageMenuRow& row : merged.user_group) {
+            if (row.user == nullptr) {
+                continue;
+            }
+            TrayCommand command;
+            command.kind = TrayCommand::Kind::SelectLanguage;
+            command.context = picker.surface == language_palette::PickerSurface::TrayTooltip
+                ? LanguageContext::Drag : LanguageContext::Type;
+            command.role = picker.role;
+            command.payload = UserLanguageStoredName(*row.user);
+            command.recent_code = row.user->code;
+            const std::wstring text = ToUtf16(FormatUserLanguageMenuLabel(*row.user)) +
+                UserLanguageMenuBadgeSuffix(*row.user, probe_engine, probe_model,
+                                            in_flight && in_flight(*row.user));
+            plan.AddAction(commands, command, ToUtf8(text), MF_STRING |
+                           (row.user == current_user ? MF_CHECKED : MF_UNCHECKED));
+        }
+        plan.AddSeparator();
+    }
+    // 261209_0001 U1: AUTO is a source-only setting (the P6 contract already
+    // pairs include_auto=true with the two SOURCE menus at the view level).
+    // The plan builder re-asserts the invariant so a future caller can never
+    // render an AUTO row on a target menu even with a mismatched view.
+    const bool target_role = picker.role == language_palette::PickerRole::Target;
+    for (const LanguageInfo* row : merged.registry) {
+        if (row == nullptr || (target_role && row->code == "AUTO")) {
+            continue;
+        }
+        TrayCommand command;
+        command.kind = TrayCommand::Kind::SelectLanguage;
+        command.context = picker.surface == language_palette::PickerSurface::TrayTooltip
+            ? LanguageContext::Drag : LanguageContext::Type;
+        command.role = picker.role;
+        command.payload = row->name_en;
+        command.recent_code = row->code;
+        plan.AddAction(commands, command,
+                       ToUtf8(ToUtf16(row->code) + L" - " +
+                                  I18n::GetLanguageDisplayName(row->code)),
+                       MF_STRING | (IsRegistryMenuRowCurrent(row->code, current,
+                                                              current_raw,
+                                                              user_row_checked)
+                                        ? MF_CHECKED : MF_UNCHECKED));
+    }
+    return plan;
+}
+
+// 261209_0001 U1: fixed rows keep their legacy ids unless another row already
+// claimed the id. The returned id is the only value allowed into AppendMenuW.
+TrayCommand FixedTrayCommand(UINT id) {
+    TrayCommand command;
+    switch (id) {
+        case ID_TRAY_STATUS: command.kind = TrayCommand::Kind::ToggleActive; break;
+        case ID_TRAY_ENGINE_GOOGLE: command.kind = TrayCommand::Kind::SelectEngine; command.engine_index = 0; break;
+        case ID_TRAY_ENGINE_LOCAL: command.kind = TrayCommand::Kind::SelectEngine; command.engine_index = 1; break;
+        case ID_TRAY_ENGINE_OPENAI: command.kind = TrayCommand::Kind::SelectEngine; command.engine_index = 2; break;
+        case ID_TRAY_ENGINE_USER_GGUF: command.kind = TrayCommand::Kind::SelectEngine; command.engine_index = 3; break;
+        case ID_TRAY_MANAGE_GGUF: command.kind = TrayCommand::Kind::OpenGgufManager; break;
+        case ID_TRAY_ENGINE_LOAD_SETTINGS: command.kind = TrayCommand::Kind::OpenEngineLoadSettings; break;
+        case ID_TRAY_OPENAI_SETTINGS: command.kind = TrayCommand::Kind::OpenOpenAiSettings; break;
+        case ID_TRAY_SETTINGS_HUB: command.kind = TrayCommand::Kind::OpenSettingsHub; break;
+        case ID_TRAY_SWAP: command.kind = TrayCommand::Kind::SwapType; break;
+        case ID_TRAY_DRAG_SWAP: command.kind = TrayCommand::Kind::SwapDrag; break;
+        case ID_TRAY_AUTOSEND: command.kind = TrayCommand::Kind::ToggleAutoSend; break;
+        case ID_TRAY_BACK_TRANSLATE: command.kind = TrayCommand::Kind::ToggleBackTranslate; break;
+        case ID_TRAY_SOUND: command.kind = TrayCommand::Kind::ToggleSound; break;
+        case ID_TRAY_BADGE: command.kind = TrayCommand::Kind::ToggleBadge; break;
+        case ID_TRAY_START_WITH_WINDOWS: command.kind = TrayCommand::Kind::ToggleStartWithWindows; break;
+        case ID_TRAY_CHEATSHEET: command.kind = TrayCommand::Kind::OpenCheatSheet; break;
+        case ID_TRAY_ABOUT: command.kind = TrayCommand::Kind::OpenAbout; break;
+        case ID_TRAY_EXIT: command.kind = TrayCommand::Kind::Exit; break;
+        case ID_TRAY_USER_LANG_ADD: command.kind = TrayCommand::Kind::OpenUserLangAdd; break;
+        case ID_TRAY_USER_LANG_MANAGE: command.kind = TrayCommand::Kind::OpenUserLangManage; break;
+        // 261209_0001 U1 fix: the file-scope aliases, not SystemTray::kCmdTheme*
+        // (those are class members and unresolvable in this free function).
+        case ID_TRAY_THEME_FLUENT: command.kind = TrayCommand::Kind::SelectTheme; command.payload = "fluent"; break;
+        case ID_TRAY_THEME_EDITORIAL: command.kind = TrayCommand::Kind::SelectTheme; command.payload = "editorial"; break;
+        case ID_TRAY_THEME_MONOLITH: command.kind = TrayCommand::Kind::SelectTheme; command.payload = "monolith"; break;
+        default: command.kind = TrayCommand::Kind::None; break;
+    }
+    return command;
+}
 
 // 261116_0003 P9b-2: one "내 언어" row label. Native name first, the English
 // name in parentheses only when the entry carries one; no code prefix (that is
@@ -781,6 +768,23 @@ std::wstring ComposeTrayStatusLabel(std::wstring_view state_label,
     return out;
 }
 
+// 261209_0001 U8: ONE tip composition for BOTH the locked UpdateStatus path
+// (last_tip_ store) and the GUI-side ApplyPendingStatus (nid_.szTip), so the
+// stored test seam and the shell surface can never drift. Pure with respect to
+// the tray object: it reads only the snapshot it is given (the I18n lookups
+// are the same localized reads the pre-U8 UpdateStatus performed, now fed a
+// coherent by-value snapshot instead of the live members).
+std::wstring ComposeTrayTipForSnapshot(const TrayDisplaySnapshot& snapshot) {
+    const std::wstring state_label = snapshot.active ? I18n::Get(StringId::BadgeActive)
+                                                     : I18n::Get(StringId::BadgePaused);
+    return ComposeTrayTip(TrayTipParts{
+        I18n::Get(StringId::TooltipTitle), state_label,
+        ToUtf16(TrayEngineLabel(snapshot.active_engine)),
+        I18n::GetLanguageDisplayName(snapshot.src_code),
+        I18n::GetLanguageDisplayName(snapshot.tgt_code),
+        I18n::Get(StringId::MenuAutoSend), snapshot.auto_send});
+}
+
 // ---- W2 (R1-22): one swap policy for both language pairs ----
 LanguageSwapPlan PlanLanguageSwap(std::string_view cur_source,
                                   std::string_view cur_target,
@@ -880,12 +884,105 @@ std::vector<TrayRecentLanguageRow> BuildRecentLanguageRows(
     return rows;
 }
 
+// 261209_0001 U1 fix-list-1 T-01/T-02/T-03: one owner for every HMENU created
+// during this build. The root is destroyed once; every unattached child is
+// destroyed once separately, including an OOM or append-refusal path before it
+// reaches the root. A child rejected by AppendMenu(MF_POPUP) is destroyed and
+// removed here, so cleanup never double-destroys a handle. Diagnostics carry
+// flags and error codes only, never menu labels or command payloads.
+class TrayMenuHandles {
+public:
+    TrayMenuHandles() = default;
+    TrayMenuHandles(const TrayMenuHandles&) = delete;
+    TrayMenuHandles& operator=(const TrayMenuHandles&) = delete;
+
+    ~TrayMenuHandles() {
+        for (const OwnedMenu& owned : menus_) {
+            if (owned.handle != nullptr && owned.handle != root_ && !owned.attached) {
+                ::DestroyMenu(owned.handle);
+            }
+        }
+        if (root_ != nullptr) {
+            ::DestroyMenu(root_);
+        }
+    }
+
+    HMENU Create() {
+        HMENU menu = ::CreatePopupMenu();
+        if (menu == nullptr) {
+            DIAG_LOG("UI", "tray_menu_create_failed gle=%lu",
+                     static_cast<unsigned long>(::GetLastError()));
+            return nullptr;
+        }
+        try {
+            menus_.push_back(OwnedMenu{menu, false});
+        } catch (...) {
+            ::DestroyMenu(menu);
+            throw;
+        }
+        if (root_ == nullptr) {
+            root_ = menu;
+        }
+        return menu;
+    }
+
+    bool AppendMenu(HMENU menu, UINT flags, UINT_PTR value, const wchar_t* text) {
+        ::SetLastError(ERROR_SUCCESS);
+        if (::AppendMenuW(menu, flags, value, text) != FALSE) {
+            return true;
+        }
+        DIAG_LOG("UI", "tray_menu_append_failed flags=%lu gle=%lu", flags,
+                 static_cast<unsigned long>(::GetLastError()));
+        return false;
+    }
+
+    bool AppendPopup(HMENU parent, HMENU child, const wchar_t* text) {
+        ::SetLastError(ERROR_SUCCESS);
+        if (::AppendMenuW(parent, MF_POPUP, reinterpret_cast<UINT_PTR>(child), text) != FALSE) {
+            for (OwnedMenu& owned : menus_) {
+                if (owned.handle == child) {
+                    owned.attached = true;
+                    break;
+                }
+            }
+            return true;
+        }
+        const DWORD gle = ::GetLastError();
+        const auto owned = std::find_if(menus_.begin(), menus_.end(),
+            [child](const OwnedMenu& entry) { return entry.handle == child; });
+        if (owned != menus_.end()) {
+            ::DestroyMenu(child);
+            menus_.erase(owned);
+        }
+        DIAG_LOG("UI", "tray_menu_append_popup_failed gle=%lu",
+                 static_cast<unsigned long>(gle));
+        return false;
+    }
+
+private:
+    struct OwnedMenu {
+        HMENU handle;
+        bool attached;
+    };
+    HMENU root_ = nullptr;
+    std::vector<OwnedMenu> menus_;
+};
+
 bool SystemTray::Create(HWND hOwner, HINSTANCE hInstance, const Callbacks& callbacks) {
     hOwner_ = hOwner;
     hInstance_ = hInstance;
     callbacks_ = callbacks;
     if (callbacks_.on_select_theme && !on_theme_select_) {
         on_theme_select_ = callbacks_.on_select_theme;
+    }
+    // 261209_0001 U8: the create thread owns the shell surface from here on
+    // (UpdateStatus applies synchronously when it runs on this thread) and a
+    // re-created tray starts with an empty pending slot.
+    {
+        std::lock_guard<std::mutex> lk(display_mu_);
+        gui_thread_id_ = ::GetCurrentThreadId();
+        destroyed_ = false;
+        pending_valid_ = false;
     }
 
     hCurrentIcon_ = CreateStatusIcon(is_active_);
@@ -933,8 +1030,27 @@ bool SystemTray::Create(HWND hOwner, HINSTANCE hInstance, const Callbacks& callb
 // R6 Phase 6: mirror of the persisted config.ui_language for the submenu
 // check mark. The context menu itself rebuilds on every ShowContextMenu, so
 // no invalidation is required here.
+// 261209_0001 U8: locked store; a still-pending status snapshot is patched so
+// an in-flight hook refresh can never resurrect a stale UI-language value at
+// the next apply.
 void SystemTray::SetUiLanguage(std::string_view persisted_code) {
+    std::lock_guard<std::mutex> lk(display_mu_);
     ui_language_ = persisted_code;
+    if (pending_valid_) {
+        pending_.ui_language = ui_language_;
+    }
+}
+
+// 261209_0001 U8 (W1 test seam definition; declared in tray.hpp): the tip
+// UpdateStatus last composed, stored as a locked copy. The returned view
+// addresses a per-thread copy — valid until this thread's NEXT TipTextForTest
+// call — so a reader thread (the writer/reader stress in
+// tray_display_snapshot_tests) can never race a writer's last_tip_ store.
+std::wstring_view SystemTray::TipTextForTest() const {
+    std::lock_guard<std::mutex> lk(display_mu_);
+    thread_local std::wstring tip_copy;
+    tip_copy = last_tip_;
+    return tip_copy;
 }
 
 void SystemTray::SetOnThemeSelectCallback(ThemeSelectCallback cb) {
@@ -943,14 +1059,24 @@ void SystemTray::SetOnThemeSelectCallback(ThemeSelectCallback cb) {
 }
 
 void SystemTray::SetUiTheme(std::string_view theme_key) {
+    std::lock_guard<std::mutex> lk(display_mu_);
     ui_theme_ = ui::ThemeIdToKey(ui::ParseThemeId(theme_key));
+    if (pending_valid_) {
+        pending_.ui_theme = ui_theme_;
+    }
 }
 
 // 261108_0002 (WS3): mirror of AppConfig::back_translation_enabled for the
 // "역번역 플로팅 표시" check mark (same lazy-rebuild contract as
 // SetUiLanguage - ShowContextMenu re-reads this on every open).
+// 261209_0001 U8: locked store + pending patch (same contract as
+// SetUiLanguage).
 void SystemTray::SetBackTranslationEnabled(bool enabled) {
+    std::lock_guard<std::mutex> lk(display_mu_);
     back_translation_enabled_ = enabled;
+    if (pending_valid_) {
+        pending_.back_translation_enabled = enabled;
+    }
 }
 
 // V10F (261122_0002 P3-C1): the settings-hub seam. Pure state store, exactly
@@ -963,12 +1089,21 @@ void SystemTray::SetOpenSettingsHubCallback(std::function<void()> cb) {
 
 // V10F (P3-C1): the external half of the recent-language MRU (see tray.hpp).
 // Same pure store: the rule lives in RememberRecentLanguage.
+// 261209_0001 U8: locked — the menu build takes its own locked copy, and this
+// seam can run on the GUI thread at any time relative to it.
 void SystemTray::NoteRecentLanguage(const std::string& code) {
+    std::lock_guard<std::mutex> lk(display_mu_);
     RememberRecentLanguage(recent_languages_, code);
 }
 
 void SystemTray::RefreshTheme() {
-    ui_theme_ = ui::ThemeIdToKey(ui::GetActiveThemeId());
+    {
+        std::lock_guard<std::mutex> lk(display_mu_);
+        ui_theme_ = ui::ThemeIdToKey(ui::GetActiveThemeId());
+        if (pending_valid_) {
+            pending_.ui_theme = ui_theme_;
+        }
+    }
     if (hCurrentIcon_) {
         ::DestroyIcon(hCurrentIcon_);
     }
@@ -980,9 +1115,22 @@ void SystemTray::RefreshTheme() {
 }
 
 void SystemTray::Destroy() {
-    if (nid_.hWnd) {
-        ::Shell_NotifyIconW(NIM_DELETE, &nid_);
+    // 261209_0001 U8: lock; flag teardown; drop any pending snapshot WITHOUT
+    // applying it (the shell icon is about to be deleted, so a late GUI apply
+    // must not NIM_MODIFY a deleted icon); detach nid_ from the window under
+    // the lock. The shell calls themselves happen after the unlock — Destroy
+    // runs on the GUI thread at shutdown, and nid_ is GUI-owned, so the local
+    // copy below is race-free.
+    NOTIFYICONDATAW nid_to_delete = nid_;
+    const bool have_shell_icon = (nid_.hWnd != nullptr);
+    {
+        std::lock_guard<std::mutex> lk(display_mu_);
+        destroyed_ = true;
+        pending_valid_ = false;
         nid_.hWnd = nullptr;
+    }
+    if (have_shell_icon) {
+        ::Shell_NotifyIconW(NIM_DELETE, &nid_to_delete);
     }
     if (hCurrentIcon_) {
         ::DestroyIcon(hCurrentIcon_);
@@ -992,6 +1140,28 @@ void SystemTray::Destroy() {
 
 void SystemTray::SetEngineMenuResolver(std::function<EngineMenuView()> resolver) {
     resolver_ = std::move(resolver);
+}
+
+// 261209_0001 U8 (errata 14.4): builds the incoming snapshot from the NEWEST
+// coherent state — a still-pending snapshot wins over the committed members —
+// so a hook-thread burst preserves the GUI-resolved engine stem (and the
+// ui_language/ui_theme/back-translation the caller does not carry) even when
+// the GUI apply has not run yet. Caller must hold display_mu_.
+TrayDisplaySnapshot SystemTray::CurrentDisplaySnapshotLocked() const {
+    TrayDisplaySnapshot snapshot;
+    snapshot.active = is_active_;
+    snapshot.active_engine = active_engine_;
+    snapshot.src_code = src_code_;
+    snapshot.tgt_code = tgt_code_;
+    snapshot.drag_src_code = drag_src_code_;
+    snapshot.drag_tgt_code = drag_tgt_code_;
+    snapshot.auto_send = auto_send_;
+    snapshot.sound_enabled = sound_enabled_;
+    snapshot.badge_visible = badge_visible_;
+    snapshot.back_translation_enabled = back_translation_enabled_;
+    snapshot.ui_language = ui_language_;
+    snapshot.ui_theme = ui_theme_;
+    return snapshot;
 }
 
 void SystemTray::UpdateStatus(
@@ -1005,92 +1175,225 @@ void SystemTray::UpdateStatus(
     bool sound_enabled,
     bool badge_visible
 ) {
-    bool iconChanged = (is_active_ != active);
-    is_active_ = active;
-    // REQ-029-B: display-only capture (tooltip + tray_update log below); the
-    // Engine submenu check mark is derived at open (REQ-056), never from
-    // this string.
-    //
-    // R2-5 (FIX-B2): an EMPTY view means "the caller has no resolved display
-    // stem" - the hook-thread refreshes (F9 pause/resume, Ctrl+Shift+Enter
-    // auto-send, Ctrl+F9 cycle). Those paths only hold the persisted
-    // engine_type TOKEN, which cannot answer "which model is serving": under
-    // "auto"/"local" the real answer is the shared host's Hy-MT2-1.8B, and
-    // under "user_gguf" it is the user's model stem. Pushing the token here
-    // overwrote the GUI-resolved stem in the hover tip ("Hy-MT2-1.8B" flipped
-    // to "Google Translate", "Local" or "User model" after every F9). The
-    // single authority for that string is the GUI thread's refresh_tray()
-    // (engine.GetActiveEngineName()), so an empty push preserves it - and
-    // leaves the non-atomic std::string untouched from the hook thread.
-    if (!active_engine.empty()) {
-        active_engine_ = active_engine;
+    // 261209_0001 U8: cross-thread producers (the hook/fx F9 / Ctrl+Shift+Enter
+    // / Ctrl+F9 refresh paths) and the GUI refresh_tray() funnel into ONE
+    // discipline:
+    //   1. Build an immutable-by-value snapshot, preserving the fields
+    //      UpdateStatus does not carry (errata 14.4: an EMPTY active_engine
+    //      keeps the current stem - the R2-5 contract; ui_language/ui_theme/
+    //      back_translation keep the current values).
+    //   2. Store it in the mutex-guarded pending slot as the single latest
+    //      value (latest-wins coalescing: N rapid refreshes leave exactly one
+    //      pending snapshot).
+    //   3. Wake the GUI thread: synchronous ApplyPendingStatus when already
+    //      on it, else a value-free PostMessageW. The pending snapshot is NOT
+    //      cleared on a failed post, so nothing is lost (the next refresh or
+    //      apply replays it).
+    // UpdateStatus therefore never touches the notification icon data, the
+    // current icon handle or the shell notification API from a worker thread
+    // (the pre-U8 synchronous explorer.exe icon RPC was exactly the
+    // cross-thread Win32-handle violation this unit removes).
+    TrayDisplaySnapshot snapshot;
+    std::wstring tip;
+    std::string log_engine;
+    bool icon_changed = false;
+    HWND wake_hwnd = nullptr;
+    bool wake_on_gui = false;
+    {
+        std::lock_guard<std::mutex> lk(display_mu_);
+        const TrayDisplaySnapshot committed = CurrentDisplaySnapshotLocked();
+        icon_changed = (committed.active != active);
+        snapshot = pending_valid_ ? pending_ : committed;
+        snapshot.active = active;
+        if (!active_engine.empty()) {
+            snapshot.active_engine = std::string(active_engine);
+        }
+        snapshot.src_code = std::string(src_code);
+        snapshot.tgt_code = std::string(tgt_code);
+        // REQ-025: drag pair feeds ONLY the "번역툴팁" submenu check marks; the
+        // hover tip below intentionally keeps displaying the type pair.
+        snapshot.drag_src_code = std::string(drag_src_code);
+        snapshot.drag_tgt_code = std::string(drag_tgt_code);
+        snapshot.auto_send = auto_send;
+        snapshot.sound_enabled = sound_enabled;
+        snapshot.badge_visible = badge_visible;
+        // errata 14.4: ui_language / ui_theme / back_translation_enabled are
+        // NOT UpdateStatus arguments; they ride the base snapshot unchanged.
+        // Snapshot + tip composition read the same locked state, so a reader
+        // can never observe a tip pairing one call's engine with another
+        // call's pair codes.
+        tip = ComposeTrayTipForSnapshot(snapshot);
+        if (destroyed_) {
+            // Post-shutdown refresh: the shell icon is gone; keep the stored
+            // tip/members at their last live value (same end state as the old
+            // NIM_MODIFY into a deleted icon).
+            return;
+        }
+        pending_ = std::move(snapshot);
+        pending_valid_ = true;
+        last_tip_ = tip;
+        wake_hwnd = hOwner_;
+        wake_on_gui = (::GetCurrentThreadId() == gui_thread_id_);
+        // The diagnostic below reads the string_view arguments and this local
+        // copy only — never the members — so nothing here leaks the lock.
+        log_engine = pending_.active_engine;
     }
-    src_code_ = src_code;
-    tgt_code_ = tgt_code;
-    // REQ-025: drag pair feeds ONLY the "번역툴팁" submenu check marks; the
-    // hover tip below intentionally keeps displaying the type pair.
-    drag_src_code_ = drag_src_code;
-    drag_tgt_code_ = drag_tgt_code;
-    auto_send_ = auto_send;
-    sound_enabled_ = sound_enabled;
-    badge_visible_ = badge_visible;
+    if (diag::ContentLoggingEnabled()) {
+        DIAG_LOG("UI", "tray_update active=%d engine=%s src=%s tgt=%s drag_src=%s drag_tgt=%s auto_send=%d icon_changed=%d",
+                 active ? 1 : 0, log_engine.c_str(),
+                 std::string(src_code).c_str(), std::string(tgt_code).c_str(),
+                 std::string(drag_src_code).c_str(), std::string(drag_tgt_code).c_str(),
+                 auto_send ? 1 : 0, icon_changed ? 1 : 0);
+    } else {
+        DIAG_LOG("UI", "tray_update active=%d engine=%s src_len=%zu tgt_len=%zu drag_src_len=%zu drag_tgt_len=%zu auto_send=%d icon_changed=%d",
+                 active ? 1 : 0, log_engine.c_str(),
+                 src_code.size(), tgt_code.size(),
+                 drag_src_code.size(), drag_tgt_code.size(),
+                 auto_send ? 1 : 0, icon_changed ? 1 : 0);
+    }
+    if (wake_on_gui) {
+        // refresh_tray() on the GUI thread: the tip/checks are current the
+        // moment UpdateStatus returns (the pre-U8 synchronous behavior).
+        ApplyPendingStatus();
+        return;
+    }
+    if (wake_hwnd) {
+        if (!::PostMessageW(wake_hwnd, WM_TRAY_APPLY_STATUS, 0, 0)) {
+            // Post failure retains pending_: the next refresh or GUI-side
+            // apply still picks the snapshot up (latest-wins; nothing lost).
+            DIAG_LOG("UI", "tray_status_wakeup_post_failed gle=%lu",
+                     static_cast<unsigned long>(::GetLastError()));
+        }
+    }
+}
 
-    if (iconChanged) {
+// 261209_0001 U8: the GUI-thread commit of the pending snapshot (the
+// WM_TRAY_APPLY_STATUS consumer; also invoked synchronously from a GUI-thread
+// UpdateStatus and at the top of ShowContextMenu so a menu never renders a
+// stale row). Sole owner of nid_/hCurrentIcon_/Shell_NotifyIcon.
+void SystemTray::ApplyPendingStatus() {
+    TrayDisplaySnapshot snapshot;
+    std::wstring tip;
+    bool icon_changed = false;
+    {
+        std::lock_guard<std::mutex> lk(display_mu_);
+        if (!pending_valid_) {
+            return; // coalesced wake-up or a late post after Destroy: no-op.
+        }
+        snapshot = std::move(pending_);
+        pending_valid_ = false;
+        // The shell tip is recomposed from the SAME committed snapshot (not
+        // the drained members), so nid_.szTip and last_tip_ stay in lockstep.
+        tip = ComposeTrayTipForSnapshot(snapshot);
+        icon_changed = (is_active_ != snapshot.active);
+        is_active_ = snapshot.active;
+        active_engine_ = snapshot.active_engine;
+        src_code_ = std::move(snapshot.src_code);
+        tgt_code_ = std::move(snapshot.tgt_code);
+        drag_src_code_ = std::move(snapshot.drag_src_code);
+        drag_tgt_code_ = std::move(snapshot.drag_tgt_code);
+        auto_send_ = snapshot.auto_send;
+        sound_enabled_ = snapshot.sound_enabled;
+        badge_visible_ = snapshot.badge_visible;
+        back_translation_enabled_ = snapshot.back_translation_enabled;
+        ui_language_ = std::move(snapshot.ui_language);
+        // The theme member is owned by the theme setters / dispatch; a status
+        // snapshot carries the base value only, so apply it verbatim.
+        ui_theme_ = std::move(snapshot.ui_theme);
+    }
+    // ---- shell side (GUI thread only; nid_/HICON ownership lives here) ----
+    if (icon_changed) {
         if (hCurrentIcon_) {
             ::DestroyIcon(hCurrentIcon_);
         }
         hCurrentIcon_ = CreateStatusIcon(is_active_);
         nid_.hIcon = hCurrentIcon_;
     }
-
-    // W1 (R1-22): the hover tip now answers "which engine / which pair / is
+    // W1 (R1-22): the hover tip answers "which engine / which pair / is
     // auto-send on?" without opening any submenu. Composition (and the szTip
     // 128-wchar budget) lives in the pure ComposeTrayTip helper so both the
     // drop order and the cap are unit-tested headlessly; the engine segment
     // uses the SHORT token because the localized MenuEngine* rows are full
     // sentences (research §8 residual risk 1).
-    const std::wstring state_label = is_active_ ? I18n::Get(StringId::BadgeActive)
-                                                : I18n::Get(StringId::BadgePaused);
-    const std::wstring engine_label = ToUtf16(TrayEngineLabel(active_engine_));
-    const std::wstring src_label = I18n::GetLanguageDisplayName(src_code_);
-    const std::wstring tgt_label = I18n::GetLanguageDisplayName(tgt_code_);
-    const std::wstring auto_send_label = I18n::Get(StringId::MenuAutoSend);
-    const std::wstring tip = ComposeTrayTip(TrayTipParts{
-        I18n::Get(StringId::TooltipTitle), state_label, engine_label,
-        src_label, tgt_label, auto_send_label, auto_send});
     // Defensive: ComposeTrayTip already caps at kTrayTipMaxChars, _TRUNCATE
     // keeps the copy safe even if that invariant is ever broken.
     wcsncpy_s(nid_.szTip, tip.c_str(), _TRUNCATE);
-
-    ::Shell_NotifyIconW(NIM_MODIFY, &nid_);
-    // 260905 diagnostics: every tray status refresh (language changes old→new
-    // are visible through successive lines of this tag). REQ-025 adds the drag
-    // pair so the DP-2 check (drag change must NOT alter src/tgt = type tip)
-    // is directly readable from this log line.
-    // 261116_0003 P9b-3 F-1 (R15-12): the src/tgt/drag codes can BE
-    // user-typed stored names (a user-language pick stores its name as the
-    // planner token), so the pair fields are content: REQ-003 records them
-    // only behind diag::ContentLoggingEnabled() (default off) — the same
-    // gate R14-06 gave menu_select_user; the else branch keeps the
-    // shape-only len= fields.
-    if (diag::ContentLoggingEnabled()) {
-        DIAG_LOG("UI", "tray_update active=%d engine=%s src=%s tgt=%s drag_src=%s drag_tgt=%s auto_send=%d icon_changed=%d",
-                 active ? 1 : 0, active_engine_.c_str(),
-                 std::string(src_code).c_str(), std::string(tgt_code).c_str(),
-                 std::string(drag_src_code).c_str(), std::string(drag_tgt_code).c_str(),
-                 auto_send ? 1 : 0, iconChanged ? 1 : 0);
-    } else {
-        DIAG_LOG("UI", "tray_update active=%d engine=%s src_len=%zu tgt_len=%zu drag_src_len=%zu drag_tgt_len=%zu auto_send=%d icon_changed=%d",
-                 active ? 1 : 0, active_engine_.c_str(),
-                 src_code.size(), tgt_code.size(),
-                 drag_src_code.size(), drag_tgt_code.size(),
-                 auto_send ? 1 : 0, iconChanged ? 1 : 0);
+    if (nid_.hWnd) {
+        ::Shell_NotifyIconW(NIM_MODIFY, &nid_);
     }
 }
 
+// 261209_0001 U8: the whole build below reads ONLY the locked snapshot copies
+// declared here. The locals intentionally keep the legacy member spellings
+// (is_active_, src_code_, ui_language_, ...) so the menu code is unchanged
+// line-for-line and the pinned structural tokens keep matching; every one of
+// them is a by-value copy taken under display_mu_ — the live members are
+// never read here. C4458 (local hides class member) is suppressed for exactly
+// this scope.
+#pragma warning(push)
+#pragma warning(disable: 4458)
 void SystemTray::ShowContextMenu() {
-    HMENU hMenu = ::CreatePopupMenu();
+    // A menu never renders a stale row: commit the newest pending status
+    // FIRST (the hook/fx wake-up may still be in flight), then copy.
+    ApplyPendingStatus();
+    TrayDisplaySnapshot snap;
+    std::vector<std::string> recent_languages;
+    {
+        std::lock_guard<std::mutex> lk(display_mu_);
+        snap = CurrentDisplaySnapshotLocked();
+        recent_languages = recent_languages_;
+    }
+    const bool is_active_ = snap.active;
+    const std::string src_code_ = snap.src_code;
+    const std::string tgt_code_ = snap.tgt_code;
+    const std::string drag_src_code_ = snap.drag_src_code;
+    const std::string drag_tgt_code_ = snap.drag_tgt_code;
+    const bool auto_send_ = snap.auto_send;
+    const bool sound_enabled_ = snap.sound_enabled;
+    const bool badge_visible_ = snap.badge_visible;
+    const bool back_translation_enabled_ = snap.back_translation_enabled;
+    const std::string ui_language_ = snap.ui_language;
+    // (active_engine_ / ui_theme_ are deliberately NOT shadowed: the menu
+    // build never reads them — the engine submenu derives at open and the
+    // theme rows read the active theme id — and the SelectTheme dispatch
+    // writes the member explicitly under the lock.)
+
+    TrayMenuHandles menu_handles;
+    HMENU hMenu = menu_handles.Create();
     if (!hMenu) return;
+
+    // 261209_0001 U1: every actionable row is registered before it is appended.
+    TrayCommandTable commands;
+    const auto append_legacy_fixed = [&](HMENU menu, UINT flags, UINT id, const wchar_t* text) {
+        const UINT issued = commands.IssueFixed(id, FixedTrayCommand(id));
+        if (issued == 0) {
+            DIAG_LOG("UI", "tray_command_issue_failed preferred_id=%lu", id);
+            return false;
+        }
+        return menu_handles.AppendMenu(menu, flags, issued, text);
+    };
+    const auto append_fixed = append_legacy_fixed;
+    const auto append_typed_fixed = [&](HMENU menu, UINT flags, UINT id,
+                                        const wchar_t* text, const TrayCommand& command) {
+        const UINT issued = commands.IssueFixed(id, command);
+        if (issued == 0) {
+            DIAG_LOG("UI", "tray_command_issue_failed preferred_id=%lu", id);
+            return false;
+        }
+        return menu_handles.AppendMenu(menu, flags, issued, text);
+    };
+    const auto append_dynamic = [&](HMENU menu, UINT flags, const TrayCommand& command,
+                                    const wchar_t* text) {
+        const UINT issued = commands.IssueDynamic(command);
+        if (issued == 0) {
+            DIAG_LOG("UI", "tray_command_issue_failed preferred_id=0");
+            return false;
+        }
+        return menu_handles.AppendMenu(menu, flags, issued, text);
+    };
+    const auto fail = [](const char* stage) {
+        DIAG_LOG("UI", "tray_menu_build_failed stage=%s", stage);
+    };
 
     // ---- F0. status + pair summary (top row) ----------------------------
     // W1 (R1-22): the top row carries the TYPE pair as well, so the pair is
@@ -1108,8 +1411,14 @@ void SystemTray::ShowContextMenu() {
                    : I18n::Get(StringId::MenuStatusPaused),
         I18n::GetLanguageDisplayName(src_code_),
         I18n::GetLanguageDisplayName(tgt_code_));
-    ::AppendMenuW(hMenu, MF_STRING | (is_active_ ? MF_CHECKED : MF_UNCHECKED), ID_TRAY_STATUS, statusLabel.c_str());
-    ::AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
+    if (!append_fixed(hMenu, MF_STRING | (is_active_ ? MF_CHECKED : MF_UNCHECKED), ID_TRAY_STATUS, statusLabel.c_str())) {
+        fail("append");
+        return;
+    }
+    if (!menu_handles.AppendMenu(hMenu, MF_SEPARATOR, 0, nullptr)) {
+        fail("append");
+        return;
+    }
 
     // ---- F6. settings container (created here, filled by the blocks below)
     // V10F (UX-1 Option B): the six legacy settings commands - the UI-language
@@ -1123,12 +1432,19 @@ void SystemTray::ShowContextMenu() {
     // 261122_0002 Phase-3 i18n micro-pass: the dedicated MenuSettings id
     // ("환경설정" / "Settings") landed in all 89 tables, so both the container
     // title and the hub row draw it (the P3-C1 I18N REQUEST is closed).
-    HMENU hSettingsMenu = ::CreatePopupMenu();
+    HMENU hSettingsMenu = menu_handles.Create();
+    if (!hSettingsMenu) { fail("create"); return; }
     {
         std::wstring hubLabel = I18n::Get(StringId::MenuSettings);
         hubLabel += L"\u2026";
-        ::AppendMenuW(hSettingsMenu, MF_STRING, ID_TRAY_SETTINGS_HUB, hubLabel.c_str());
-        ::AppendMenuW(hSettingsMenu, MF_SEPARATOR, 0, nullptr);
+        if (!append_fixed(hSettingsMenu, MF_STRING, ID_TRAY_SETTINGS_HUB, hubLabel.c_str())) {
+            fail("append");
+            return;
+        }
+        if (!menu_handles.AppendMenu(hSettingsMenu, MF_SEPARATOR, 0, nullptr)) {
+            fail("append");
+            return;
+        }
     }
 
     // ---- F3. engine submenu (built here, appended in visual order) ------
@@ -1163,23 +1479,36 @@ void SystemTray::ShowContextMenu() {
     // parameter — the registry language view — shadows this EngineMenuView.)
     const bool local_host_available = view.local_host_available;
     const std::string user_model_stem = view.user_model_stem;
-    HMENU hEngineMenu = ::CreatePopupMenu();
+    HMENU hEngineMenu = menu_handles.Create();
+    if (!hEngineMenu) { fail("create"); return; }
     // REQ-045 P4-3 + REQ-046 P4-2 (Rev2 §B-3): flat 4-way check (0 = Google,
     // 1 = Local, 2 = OpenAI, 3 = 사용자 선택(.gguf)). The nested POPUP from
     // REQ-045 P4-5 is replaced by a CHECKABLE engine entry (the state the
     // user actually selects) plus a separate always-active file-picker row.
-    ::AppendMenuW(hEngineMenu, MF_STRING | (pref == 0 ? MF_CHECKED : MF_UNCHECKED), ID_TRAY_ENGINE_GOOGLE, I18n::Get(StringId::MenuEngineGoogle).c_str());
+    if (!append_fixed(hEngineMenu, MF_STRING | (pref == 0 ? MF_CHECKED : MF_UNCHECKED), ID_TRAY_ENGINE_GOOGLE, I18n::Get(StringId::MenuEngineGoogle).c_str())) {
+        fail("append");
+        return;
+    }
     const std::wstring local_engine_label = FormatLocalEngineMenuLabel(
         I18n::Get(StringId::MenuEngineLocal), view.local_model_identity);
-    ::AppendMenuW(hEngineMenu, MF_STRING | (pref == 1 ? MF_CHECKED : MF_UNCHECKED), ID_TRAY_ENGINE_LOCAL, local_engine_label.c_str());
-    ::AppendMenuW(hEngineMenu, MF_STRING | (pref == 2 ? MF_CHECKED : MF_UNCHECKED), ID_TRAY_ENGINE_OPENAI, I18n::Get(StringId::MenuEngineOpenAi).c_str());
+    if (!append_fixed(hEngineMenu, MF_STRING | (pref == 1 ? MF_CHECKED : MF_UNCHECKED), ID_TRAY_ENGINE_LOCAL, local_engine_label.c_str())) {
+        fail("append");
+        return;
+    }
+    if (!append_fixed(hEngineMenu, MF_STRING | (pref == 2 ? MF_CHECKED : MF_UNCHECKED), ID_TRAY_ENGINE_OPENAI, I18n::Get(StringId::MenuEngineOpenAi).c_str())) {
+        fail("append");
+        return;
+    }
 
     // REQ-047 U1 (designer 164500 §1.2 Layer 3, decision #1): visual boundary
     // between the "built-in engines" group (Google / Built-in Local / OpenAI)
     // and the "user-provided model" group below. A separator is NOT a menu
     // item — the 4-way radio contract (REQ-046) and the 2010~2014 ID band
     // are untouched.
-    ::AppendMenuW(hEngineMenu, MF_SEPARATOR, 0, nullptr);
+    if (!menu_handles.AppendMenu(hEngineMenu, MF_SEPARATOR, 0, nullptr)) {
+        fail("append");
+        return;
+    }
 
     // REQ-050 (user items 3-1 + 3-2): the checkable 사용자 선택(.gguf) entry
     // is appended ONLY while a user model is registered — the stem the
@@ -1195,8 +1524,12 @@ void SystemTray::ShowContextMenu() {
     if (!user_model_stem.empty()) {
         std::wstring user_gguf_label = I18n::Get(StringId::MenuEngineUserGguf);
         user_gguf_label += L" - " + ToUtf16(user_model_stem);
-        ::AppendMenuW(hEngineMenu, MF_STRING | (pref == 3 ? MF_CHECKED : MF_UNCHECKED),
-                      ID_TRAY_ENGINE_USER_GGUF, user_gguf_label.c_str());
+        if (!append_fixed(hEngineMenu,
+                     MF_STRING | (pref == 3 ? MF_CHECKED : MF_UNCHECKED),
+                     ID_TRAY_ENGINE_USER_GGUF, user_gguf_label.c_str())) {
+            fail("append");
+            return;
+        }
     }
     // REQ-050: the former two plain rows — "다른 .gguf 모델 등록…"
     // (ID_TRAY_BROWSE_GGUF) and "모델 관리…" (ID_TRAY_MANAGE_GGUF) — are merged
@@ -1209,13 +1542,19 @@ void SystemTray::ShowContextMenu() {
     // user-model entry in the submenu (REQ-050 3-1); main.cpp's INV-B3 guard
     // keeps the deferred manager open as a defensive path for a config/stem
     // desync (deferred via WM_APP+0x501 like this row's dispatch below).
-    ::AppendMenuW(hEngineMenu, MF_STRING, ID_TRAY_MANAGE_GGUF,
-                  I18n::Get(StringId::MenuManageGgufModels).c_str());
+    if (!append_fixed(hEngineMenu, MF_STRING, ID_TRAY_MANAGE_GGUF,
+                 I18n::Get(StringId::MenuManageGgufModels).c_str())) {
+        fail("append");
+        return;
+    }
     // REQ-060: the load-mode settings row sits BELOW the manager row (the
     // mockup-tray-menu.png order). PLAIN entry row — no check mark by design
     // (it opens a dialog; the 4-way radio contract is untouched).
-    ::AppendMenuW(hEngineMenu, MF_STRING, ID_TRAY_ENGINE_LOAD_SETTINGS,
-                  I18n::Get(StringId::EngineLoadSettingsMenuRow).c_str());
+    if (!append_fixed(hEngineMenu, MF_STRING, ID_TRAY_ENGINE_LOAD_SETTINGS,
+                 I18n::Get(StringId::EngineLoadSettingsMenuRow).c_str())) {
+        fail("append");
+        return;
+    }
     // V10F (261122_0002 P3-C1, UX-1 Option B): the OpenAI row SPLIT. The radio
     // item above (ID_TRAY_ENGINE_OPENAI, frozen id + check mark) is now the
     // INSTANT engine switch; this PLAIN row is the settings dialog, so a user
@@ -1226,8 +1565,11 @@ void SystemTray::ShowContextMenu() {
     // no new id band: 2017 sits in the free 2017..2019 window. Unset callback
     // falls back to on_select_engine(2) in the dispatch below, i.e. exactly
     // today's behavior, so this row is live before wave B splits the radio.
-    ::AppendMenuW(hEngineMenu, MF_STRING, ID_TRAY_OPENAI_SETTINGS,
-                  I18n::Get(StringId::OpenAiSettingsAction).c_str());
+    if (!append_fixed(hEngineMenu, MF_STRING, ID_TRAY_OPENAI_SETTINGS,
+                 I18n::Get(StringId::OpenAiSettingsAction).c_str())) {
+        fail("append");
+        return;
+    }
     // V10F (UX-1 Option B): the engine row is appended to hMenu in VISUAL order
     // with the rest of the slim menu (see the append block below) - the
     // submenu handle is built here because the language views below read
@@ -1255,8 +1597,18 @@ void SystemTray::ShowContextMenu() {
     // does not offer). The endonym is DATA (UiLocaleEntry::native_name), so no
     // new StringId is involved, and the lookup reuses the selector list plus
     // the exact equality test the retired per-row check marks used.
-    HMENU hUiLangMenu = ::CreatePopupMenu();
+    HMENU hUiLangMenu = menu_handles.Create();
+    if (!hUiLangMenu) { fail("create"); return; }
     const bool autoChecked = (ui_language_ == "auto" || ui_language_.empty());
+    language_palette::PickerInit ui_lang_req;
+    ui_lang_req.surface = language_palette::PickerSurface::TrayUiLanguage;
+    ui_lang_req.role = language_palette::PickerRole::Source;
+    ui_lang_req.engine = LanguageEngine::Auto;
+    ui_lang_req.source_code =
+        I18n::LocaleToString(I18n::StringToLocale(autoChecked ? "auto" : ui_language_));
+    // 261209_0001 U9: ui_lang_req.user_languages is deliberately left EMPTY -
+    // the UI-locale picker never offers the translation user-language rows.
+
     std::wstring uiLangTitle = I18n::Get(StringId::MenuUiLanguage);
     for (const UiLocaleEntry& entry : GetSupportedUiLocales()) {
         if (!autoChecked && ui_language_ == I18n::LocaleToString(entry.locale)) {
@@ -1267,43 +1619,75 @@ void SystemTray::ShowContextMenu() {
         }
     }
     {
-        ::AppendMenuW(hUiLangMenu, MF_STRING | (autoChecked ? MF_CHECKED : MF_UNCHECKED),
-                      ID_TRAY_UILANG_AUTO, I18n::Get(StringId::MenuUiLanguageAuto).c_str());
-        ::AppendMenuW(hUiLangMenu, MF_SEPARATOR, 0, nullptr);
-        ::AppendMenuW(hUiLangMenu, MF_STRING, ID_TRAY_UILANG_SEARCH,
-                      I18n::Get(StringId::MenuSearchLangs).c_str());
+        TrayCommand ui_auto;
+        ui_auto.kind = TrayCommand::Kind::SetUiLanguage;
+        ui_auto.payload = "auto";
+        if (!append_typed_fixed(hUiLangMenu, MF_STRING | (autoChecked ? MF_CHECKED : MF_UNCHECKED),
+                           ID_TRAY_UILANG_AUTO, I18n::Get(StringId::MenuUiLanguageAuto).c_str(), ui_auto)) {
+            fail("append");
+            return;
+        }
+        if (!menu_handles.AppendMenu(hUiLangMenu, MF_SEPARATOR, 0, nullptr)) {
+            fail("append");
+            return;
+        }
+        TrayCommand ui_search;
+        ui_search.kind = TrayCommand::Kind::OpenPicker;
+        ui_search.picker = ui_lang_req;
+        if (!append_typed_fixed(hUiLangMenu, MF_STRING, ID_TRAY_UILANG_SEARCH,
+                           I18n::Get(StringId::MenuSearchLangs).c_str(), ui_search)) {
+            fail("append");
+            return;
+        }
     }
     // V10F (UX-1 Option B): the UI-language submenu is a row of the settings
     // container now (row F6), not of the top level. Its build block above is
     // byte-identical - only the parent menu changed, so every P6-U4 pin over
     // the Auto/separator/검색… shape and the endonym title still reads true.
-    ::AppendMenuW(hSettingsMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(hUiLangMenu), uiLangTitle.c_str());
+    if (!menu_handles.AppendPopup(hSettingsMenu, hUiLangMenu, uiLangTitle.c_str())) {
+        fail("append");
+        return;
+    }
 
     // 2c. UI Theme selector submenu (Fluent Craft / Warm Editorial / Refined Monolith)
     const I18nStrings i18n_ = I18n::GetThemeStrings();
-    HMENU hThemeMenu = ::CreatePopupMenu();
+    HMENU hThemeMenu = menu_handles.Create();
+    if (!hThemeMenu) { fail("create"); return; }
     {
         const ui::ThemeId activeThemeId = ui::GetActiveThemeId();
-        ::AppendMenuW(hThemeMenu,
-                      MF_STRING | (activeThemeId == ui::ThemeId::Fluent ? MF_CHECKED : MF_UNCHECKED),
-                      kCmdThemeFluent, i18n_.theme_fluent.c_str());
-        ::AppendMenuW(hThemeMenu,
-                      MF_STRING | (activeThemeId == ui::ThemeId::Editorial ? MF_CHECKED : MF_UNCHECKED),
-                      kCmdThemeEditorial, i18n_.theme_editorial.c_str());
-        ::AppendMenuW(hThemeMenu,
-                      MF_STRING | (activeThemeId == ui::ThemeId::Monolith ? MF_CHECKED : MF_UNCHECKED),
-                      kCmdThemeMonolith, i18n_.theme_monolith.c_str());
+        if (!append_fixed(hThemeMenu,
+                     MF_STRING | (activeThemeId == ui::ThemeId::Fluent ? MF_CHECKED : MF_UNCHECKED),
+                     kCmdThemeFluent, i18n_.theme_fluent.c_str())) {
+            fail("append");
+            return;
+        }
+        if (!append_fixed(hThemeMenu,
+                     MF_STRING | (activeThemeId == ui::ThemeId::Editorial ? MF_CHECKED : MF_UNCHECKED),
+                     kCmdThemeEditorial, i18n_.theme_editorial.c_str())) {
+            fail("append");
+            return;
+        }
+        if (!append_fixed(hThemeMenu,
+                     MF_STRING | (activeThemeId == ui::ThemeId::Monolith ? MF_CHECKED : MF_UNCHECKED),
+                     kCmdThemeMonolith, i18n_.theme_monolith.c_str())) {
+            fail("append");
+            return;
+        }
     }
     // V10F (UX-1 Option B): the theme picker joins the settings container
     // (row F6). The three kCmdTheme* command ids are untouched, so the theme
     // dispatch arm below and main.cpp's apply_theme_change wiring are too.
-    ::AppendMenuW(hSettingsMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(hThemeMenu), i18n_.menu_ui_theme.c_str());
+    if (!menu_handles.AppendPopup(hSettingsMenu, hThemeMenu, i18n_.menu_ui_theme.c_str())) {
+        fail("append");
+        return;
+    }
 
     // 3+4. REQ-025 (Phase A §2.1.A3-25): the language pickers are grouped into
     // TWO contexts so typing-translation and drag-tooltip translations can use
     // different source/target pairs:
-    //   키보드타이핑 (type)  > 출발언어 / 도착언어  — IDs 2100/2200 (UNCHANGED)
-    //   번역툴팁   (drag)   > 출발언어 / 도착언어  — IDs 2400/2500 (NEW)
+    //   키보드타이핑 (type)  > 출발언어 / 도착언어
+    //   번역툴팁   (drag)   > 출발언어 / 도착언어
+    // 261209_0001 U1: every row below receives a fresh typed command id.
     // Submenu entry texts reuse MenuSourceLang/MenuTargetLang per the plan.
     // 261116_0003 P6 (language-menu redesign, plan §5 P6 + D3): the four
     // language menus build from the ACTIVE ENGINE's registry view instead of
@@ -1314,18 +1698,15 @@ void SystemTray::ShowContextMenu() {
     // on the same views: BuildLanguageMenuView wraps that call, so the view
     // locals are the build-time AND dispatch-time payload. Their row POINTERS
     // reference config.cpp's immutable statics; the wrapping vectors are
-    // locals, and the dispatch range-checks and name lookups index the SAME
-    // locals the menu was built from (never re-fetch a different list between
-    // build and dispatch).
+    // locals, and every payload is copied into its typed command at build time.
     //
     // Menu shape per designer §4.1 + plan §4: the "검색…" row (MenuSearchLangs,
-    // >=2601 band) first, a separator, then — only when the active engine does
+    // typed OpenPicker id) first, a separator, then only when the engine does
     // NOT offer the menu's current value — the pinned-absent GHOST row
     // (greyed + checked: the "설정 유지됨" contract — the config value is
     // preserved verbatim and still honored raw by the engine adapter, it is
     // just not offered by this engine), then the engine-view rows with their
-    // UNCHANGED BASE+i IDs (the special rows are prepended in menu order and
-    // never shift the language bands). The ghost predicate is the picker's OWN
+    // unique typed command ids. The ghost predicate is the picker's OWN
     // tested capability check (PickerState::PinnedAbsentLanguage —
     // phase-note-p5 §5: reuse it, never re-implement the capability check),
     // driven by the SAME PickerInit the search row posts to the deferred open,
@@ -1360,8 +1741,10 @@ void SystemTray::ShowContextMenu() {
     // in the dispatch. The request INTENTIONALLY SNAPSHOTS the build-time
     // pair: the menu is modal, so the dispatch path cannot re-derive the
     // values (one request object per menu) — and while the hook thread's
-    // tray_.UpdateStatus CAN change src_code_/drag_src_code_ mid-menu, that
-    // only affects the NEXT build; it never rewrites this in-flight snapshot
+    // tray_.UpdateStatus CAN land mid-menu (261209_0001 U8: it stores a new
+    // PENDING snapshot; the committed members change only at the next GUI
+    // apply), that only affects the NEXT build; it never rewrites this
+    // in-flight snapshot
     // (261116_0003 P6a fix round, PR6-03d — the earlier "nothing can change
     // the pair" claim was too absolute).
     const auto make_picker_request = [&](language_palette::PickerSurface surface,
@@ -1372,240 +1755,83 @@ void SystemTray::ShowContextMenu() {
         req.surface = surface;
         req.role = role;
         req.engine = menu_engine;
-        req.source_code = src;
-        req.target_code = tgt;
+        // 261209_0001 L-02/L-08: PickerInit seeds through the shared
+        // language_palette::PickerSeedFromStored conditional rule - a
+        // registered user language (including code-less user names) keeps its
+        // raw stored spelling, registry tokens keep the normalized seed -
+        // while normalized display checks stay separate.
+        req.source_code = language_palette::PickerSeedFromStored(users, src);
+        req.target_code = language_palette::PickerSeedFromStored(users, tgt);
+        // 261209_0001 U9 (main integration): all four translation-role
+        // requests carry the SAME merged user-language view the menus were
+        // built from (view.user_languages), so the picker offers the user's
+        // custom rows exactly like the menu does. The UI-language request
+        // (ui_lang_req above) deliberately stays EMPTY - user languages are
+        // translation targets and never UI locales.
+        req.user_languages = users;
         return req;
     };
     const language_palette::PickerInit typing_src_req =
         make_picker_request(language_palette::PickerSurface::TrayTyping,
-                            language_palette::PickerRole::Source, normSrc, normTgt);
+                            language_palette::PickerRole::Source, src_code_, tgt_code_);
     const language_palette::PickerInit typing_tgt_req =
         make_picker_request(language_palette::PickerSurface::TrayTyping,
-                            language_palette::PickerRole::Target, normSrc, normTgt);
+                            language_palette::PickerRole::Target, src_code_, tgt_code_);
     const language_palette::PickerInit drag_src_req =
         make_picker_request(language_palette::PickerSurface::TrayTooltip,
-                            language_palette::PickerRole::Source, normDragSrc, normDragTgt);
+                            language_palette::PickerRole::Source, drag_src_code_, drag_tgt_code_);
     const language_palette::PickerInit drag_tgt_req =
         make_picker_request(language_palette::PickerSurface::TrayTooltip,
-                            language_palette::PickerRole::Target, normDragSrc, normDragTgt);
-
-    // 261119_0001 U4 (UI-language-89 phase 2): the UI-language submenu's ONE
-    // picker request, latched here beside the four translation requests and by
-    // the same build-time snapshot discipline (the menu is modal, so the
-    // dispatch path cannot re-derive the value). Its shape is deliberately NOT
-    // make_picker_request's:
-    //   surface  TrayUiLanguage — the picker's mode discriminator: flat
-    //            authored-only UI pool, Tab flip refused, engine chip hidden;
-    //   role     Source — this surface ignores the role (a UI-chrome locale
-    //            has no translation direction); the enum has no "none" value;
-    //   engine   Auto — INERT on this surface (the UI pool is engine-mask
-    //            independent), named explicitly so it can never be mistaken for
-    //            the active translation engine the other four requests carry;
-    //   source   the canonical config-code spelling of the persisted locale:
-    //            LocaleToString(StringToLocale(x)) canonicalizes case and the
-    //            legacy aliases ("zh_cn", "zh_tw", "zh") to "ko"/"zh-CN"/...;
-    //            "auto" lands on StringToLocale's own auto branch. The feed is
-    //            the submenu's autoChecked PREDICATE, not the raw string, so an
-    //            empty persisted value preselects the pool's AUTO row exactly
-    //            like the Auto check mark reads it - StringToLocale("") would
-    //            otherwise fall through to its English fallback and preselect
-    //            EN under a checked Auto row. One predicate, one meaning.
-    //   target   empty — there is no second slot to preselect.
-    language_palette::PickerInit ui_lang_req;
-    ui_lang_req.surface = language_palette::PickerSurface::TrayUiLanguage;
-    ui_lang_req.role = language_palette::PickerRole::Source;
-    ui_lang_req.engine = LanguageEngine::Auto;
-    ui_lang_req.source_code =
-        I18n::LocaleToString(I18n::StringToLocale(autoChecked ? "auto" : ui_language_));
-    ui_lang_req.target_code.clear();
+                            language_palette::PickerRole::Target, drag_src_code_, drag_tgt_code_);
 
     // One builder for all four language submenus (261116_0003 P6): the
     // "검색…" row, a separator, the optional pinned-absent ghost row, then the
     // "내 언어" group (P9b-2, non-empty only where the merge offers user
-    // entries), then the engine-view rows with their UNCHANGED BASE+i IDs.
+    // entries), then the engine-view rows, each with its own typed command id.
     const auto build_language_menu = [&](HMENU menu,
-                                         UINT search_cmd,
-                                         UINT ghost_cmd,
-                                         UINT row_base,
-                                         TrayUserLangSurface surface,
                                          const LanguageMenuView& merged,
                                          const std::string& current,
                                          const std::string& current_raw,
                                          const language_palette::PickerInit& ghost_probe) {
-        const UINT user_base = TrayUserLangCommand(surface, 0);
-        ::AppendMenuW(menu, MF_STRING, search_cmd,
-                      I18n::Get(StringId::MenuSearchLangs).c_str());
-        ::AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-        // 261116_0003 P6a fix round (PR6-01) + r2 (PR6-07) + r3 (PR6-10) +
-        // r4 (PR6-19), composed gate now the SHARED predicate (P6b fix round,
-        // PR6-28): ghost the pinned row only when no engine leg the ROUTER
-        // can pick would serve it. The Google view is what renders under BOTH
-        // "google" and "auto", but the legs differ: the auto router serves
-        // local-capable pairs from the local engine (PlanTranslationRouting /
-        // LocalPairReliable), while an explicit "google" pin latches
-        // active_type_ = Google (engine.cpp:313-315) and never reaches the
-        // plan (engine.cpp:685-691). The shared predicate composes the four
-        // conjuncts hardened across the P6a rounds, each with one job:
-        //   preferred_engine == 0  the Google view; concrete engines (1/2/3)
-        //                          keep the single-view ghost (R2 PR6-07)
-        //   is_auto                the RAW config token, which the collapsed
-        //                          index cannot convey — only a persisted
-        //                          "auto" may route a pair locally at all
-        //   local_host_available   the router's OWN HostCouldServeFor
-        //                          (engine.cpp:288-290), a LIVE binary check
-        //                          rather than the router's latched local leg:
-        //                          under auto with the host leg dead
-        //                          (Zero-Install) the router picks Google
-        //                          (engine.cpp:357-359) and never consults
-        //                          PlanTranslationRouting, so a HyMt2-only pin
-        //                          is honored by NO leg — Google cannot serve
-        //                          it — and the truthful ghost must SHOW
-        //                          (the tray's resolver view carries this
-        //                          token, unlike this lambda's `merged` param,
-        //                          which is the merged language view)
-        //   LocalPairReliable(...) the router's OWN pair predicate, PAIR-WISE
-        //                          (config.cpp:1280-1307 — the TARGET must
-        //                          carry kLangHyMt2 and the source must be
-        //                          AUTO or also carry kLangHyMt2), so it
-        //                          answers exactly what the router answers
-        //                          under auto
-        // The r2 round's pair-blind view-membership probe defect and the r4
-        // Zero-Install window are documented where the predicate lives
-        // (language_search_palette.hpp) — ONE DECISION shared by BOTH this
-        // lambda and the tooltip's two dropdowns, over per-surface INPUTS
-        // (PR6-38): main.cpp wires THIS surface's resolver
-        // (main.cpp:2989-3018) and the tooltip's SetEngineResolver
-        // (main.cpp:3171-3184) from the SAME sources, so is_auto /
-        // local_host_available are the live router view on both surfaces and
-        // the two surfaces now agree on the ghost row. The pre-P6c
-        // interim (tooltip unwired, conservative defaults, truthful ghost
-        // where the tray suppressed) is gone; the safe direction it relied on
-        // was over-information, never wrongful suppression — the P6a defect
-        // class was wrongful SUPPRESSION. ghost_probe carries
-        // the normalized codes (normSrc/normTgt above) and LocalPairReliable
-        // normalizes internally anyway. FALSE (explicit "google", auto with
-        // the host leg not live, or a tray with no resolver, the default) and
-        // concrete engines (1/2/3, pref != 0) keep the truthful single-view
-        // ghost.
         const LanguageInfo* ghost =
             language_palette::PickerState{ghost_probe}.PinnedAbsentLanguage();
-        // 261116_0003 P9b-2 fix R14-01: capture "the registry half found a
-        // ghost" BEFORE the shared gate below decides. The user half (the else
-        // branch) runs only on this PRE-SUPPRESSION null, so a pin whose ghost
-        // the shared gate suppresses (AUTO + live host + a locally reliable
-        // pair, e.g. a Hy-MT2-only code such as BO) renders NOTHING, exactly
-        // like an identical registry pin, instead of the user half
-        // re-rendering the greyed row the one shared suppression decision
-        // just rejected.
         const bool registry_ghost_found = ghost != nullptr;
         if (ghost != nullptr &&
             language_palette::SuppressPinnedAbsentGhost(ghost_probe, pref, is_auto,
                                                         local_host_available)) {
             ghost = nullptr;
         }
+        TrayLanguageGhost typed_ghost;
         if (ghost != nullptr) {
-            const std::wstring ghost_text =
-                ToUtf16(ghost->code) + L" - " + I18n::GetLanguageDisplayName(ghost->code);
-            ::AppendMenuW(menu, MF_STRING | MF_GRAYED | MF_CHECKED, ghost_cmd,
-                          ghost_text.c_str());
+            typed_ghost.kind = TrayLanguageGhost::Kind::Registry;
+            typed_ghost.code = ghost->code;
         } else if (!registry_ghost_found) {
-            // 261116_0003 P9b-2: the USER half of the same ghost contract, in
-            // the SAME row slot and with the SAME command id (so the
-            // documented no-op dispatch arm covers it, and no new id is
-            // spent). Reached only when the registry half found nothing BEFORE
-            // the shared suppression gate decides (fix R14-01): either the pin
-            // is not a registry language at all, or its row is offered here;
-            // a code-carrying pin whose ghost the gate suppressed never
-            // reaches this branch. The helper answers from the merge, not
-            // from a capability rule: a pinned entry the authoritative view
-            // does not offer is exactly as "설정 유지됨" as a registry pin the
-            // engine cannot serve, and it must not disappear silently after
-            // an engine switch. Greyed + checked, exactly like the registry
-            // ghost row above; the label is the user row form (no code
-            // prefix), so it reads as the pinned entry, not as a registry row.
             if (const UserLanguage* user_ghost =
                     PinnedAbsentUserLanguage(merged, users, current_raw)) {
-                const std::wstring ghost_text = ToUtf16(FormatUserLanguageMenuLabel(*user_ghost));
-                ::AppendMenuW(menu, MF_STRING | MF_GRAYED | MF_CHECKED, ghost_cmd,
-                              ghost_text.c_str());
+                typed_ghost.kind = TrayLanguageGhost::Kind::User;
+                typed_ghost.label = ToUtf8(ToUtf16(FormatUserLanguageMenuLabel(*user_ghost)));
             }
         }
-        // 261116_0003 P9b-2 (plan §3 D5 "내 언어 group atop cloud menus"): the
-        // group renders only where the merge offers user entries - never under
-        // the local Hy-MT2 engine (D7), and under Google only for entries whose
-        // code is publisher-declared. Position: BELOW the search row, the
-        // separator and the optional ghost row (all three keep their P6
-        // positions), ABOVE the registry rows. The header is a DISABLED item
-        // (non-selectable, id 0: a header is not a command) using the P9b-1
-        // string; the rows carry the computed user band, one slot per surface.
-        // The check mark comes from the ONE shared pin-to-row resolution
-        // (CurrentUserLanguageRow, fix R14-02), never a per-surface spelling
-        // lookup: it answers over the RENDERED group (so the marked row is
-        // always a row this menu draws) and it closes the planner's
-        // registry-first round trip (a native-only entry persists as the
-        // registry spelling and is found again through its resolved code).
-        // `user_row_checked` threads that answer into the registry rule below,
-        // so the AUTO row cannot double mark a setting the user row already
-        // owns: one setting, exactly one check mark. The count is capped at the
-        // same kMaxUserLanguages the merge caps at, which keeps row ids inside
-        // their surface's slot (the band static_asserts).
-        const UserLanguage* current_user = CurrentUserLanguageRow(merged, current_raw);
-        const bool user_row_checked = current_user != nullptr;
-        if (!merged.user_group.empty()) {
-            ::AppendMenuW(menu, MF_STRING | MF_DISABLED, 0,
-                          I18n::Get(StringId::UserLangsGroup).c_str());
-            const size_t user_count = (std::min)(merged.user_group.size(),
-                                                 static_cast<size_t>(kMaxUserLanguages));
-            for (size_t i = 0; i < user_count; ++i) {
-                const UserLanguage* entry = merged.user_group[i].user;
-                if (entry == nullptr) {
-                    continue;
-                }
-                // 261116_0003 P9b-3 U4a: the probe badge rides the row through
-                // the ONE shared fold (tray.hpp), keyed by this menu build's
-                // resolver view — the same derive-at-open (engine, model) key
-                // the tooltip's dropdowns read, so one verdict renders
-                // identically on all six surfaces. The in-flight seam is the
-                // resolver's per-entry predicate (the stored-name keying
-                // lives inside the seam, main.cpp); an EMPTY seam (no
-                // resolver) means simply not in flight. Display-only: the
-                // check mark above and the registry rule below are untouched.
-                const bool probe_in_flight =
-                    view.user_lang_probe_in_flight &&
-                    view.user_lang_probe_in_flight(*entry);
-                const std::wstring item_text =
-                    ToUtf16(FormatUserLanguageMenuLabel(*entry)) +
-                    UserLanguageMenuBadgeSuffix(*entry, view.user_lang_probe_engine,
-                                                view.user_lang_probe_model, probe_in_flight);
-                const bool is_current = (entry == current_user);
-                ::AppendMenuW(menu, MF_STRING | (is_current ? MF_CHECKED : MF_UNCHECKED),
-                              user_base + static_cast<UINT>(i), item_text.c_str());
-            }
-            ::AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-        }
-        for (size_t i = 0; i < merged.registry.size(); ++i) {
-            std::wstring item_text =
-                ToUtf16(merged.registry[i]->code) + L" - " + I18n::GetLanguageDisplayName(merged.registry[i]->code);
-            // 261116_0003 P9b-2 + fix R14-02: the shared check-mark rule, so a
-            // code-less user pin (which normalizes to AUTO) or an AUTO-spelled
-            // user entry cannot also light the AUTO row while its own "내 언어"
-            // row is checked.
-            const bool is_current = IsRegistryMenuRowCurrent(
-                merged.registry[i]->code, current, current_raw, user_row_checked);
-            ::AppendMenuW(menu, MF_STRING | (is_current ? MF_CHECKED : MF_UNCHECKED),
-                          row_base + static_cast<UINT>(i), item_text.c_str());
-        }
+        TrayMenuPlan plan = BuildTrayLanguageMenuPlan(
+            commands, merged, current, current_raw, ghost_probe, typed_ghost,
+            view.user_lang_probe_engine, view.user_lang_probe_model,
+            view.user_lang_probe_in_flight);
+        return plan.AppendTo(menu);
     };
 
-    HMENU hSrcMenu = ::CreatePopupMenu();
-    build_language_menu(hSrcMenu, ID_TRAY_SEARCH_SRC, ID_TRAY_GHOST_SRC,
-                        ID_TRAY_SRC_BASE, TrayUserLangSurface::TypingSource,
-                        srcMenu, normSrc, src_code_, typing_src_req);
+    HMENU hSrcMenu = menu_handles.Create();
+    if (!hSrcMenu) { fail("create"); return; }
+    if (!build_language_menu(hSrcMenu, srcMenu, normSrc, src_code_, typing_src_req)) {
+        fail("language_typing_source");
+        return;
+    }
 
-    HMENU hTgtMenu = ::CreatePopupMenu();
-    build_language_menu(hTgtMenu, ID_TRAY_SEARCH_TGT, ID_TRAY_GHOST_TGT,
-                        ID_TRAY_TGT_BASE, TrayUserLangSurface::TypingTarget,
-                        tgtMenu, normTgt, tgt_code_, typing_tgt_req);
+    HMENU hTgtMenu = menu_handles.Create();
+    if (!hTgtMenu) { fail("create"); return; }
+    if (!build_language_menu(hTgtMenu, tgtMenu, normTgt, tgt_code_, typing_tgt_req)) {
+        fail("language_typing_target");
+        return;
+    }
 
     // ---- recent-language rows: ONE build serves BOTH pair submenus ------
     // V10F (261122_0002 P3-C1): the MRU (tray.hpp) filtered against the LIVE
@@ -1615,7 +1841,7 @@ void SystemTray::ShowContextMenu() {
     // rows and only their command ids and dispatch callbacks differ - which is
     // exactly the pair the user chose by opening that submenu.
     const std::vector<TrayRecentLanguageRow> recent_rows =
-        BuildRecentLanguageRows(recent_languages_, tgtMenu.registry,
+        BuildRecentLanguageRows(recent_languages, tgtMenu.registry,
                                 kTrayRecentLanguageCapacity);
 
     // ---- F1. keyboard-typing pair (row 2) -------------------------------
@@ -1625,49 +1851,99 @@ void SystemTray::ShowContextMenu() {
     // target role (the SAME deferred open the 도착 언어 submenu's first row
     // posts, so the two affordances cannot disagree about which request they
     // latch).
-    HMENU hTypingGroup = ::CreatePopupMenu();
-    ::AppendMenuW(hTypingGroup, MF_POPUP, reinterpret_cast<UINT_PTR>(hSrcMenu), I18n::Get(StringId::MenuSourceLang).c_str());
-    ::AppendMenuW(hTypingGroup, MF_POPUP, reinterpret_cast<UINT_PTR>(hTgtMenu), I18n::Get(StringId::MenuTargetLang).c_str());
+    HMENU hTypingGroup = menu_handles.Create();
+    if (!hTypingGroup) { fail("create"); return; }
+    if (!menu_handles.AppendPopup(hTypingGroup, hSrcMenu, I18n::Get(StringId::MenuSourceLang).c_str())) {
+        fail("append");
+        return;
+    }
+    if (!menu_handles.AppendPopup(hTypingGroup, hTgtMenu, I18n::Get(StringId::MenuTargetLang).c_str())) {
+        fail("append");
+        return;
+    }
     // W2 (R1-22): the typing pair's Swap row. It USED to sit on the top level;
     // V10F moves it INTO the pair submenu it swaps (the drag pair has had its
     // Swap in its own group since W2). ID, label and the dispatch arm are
     // unchanged, so the AUTO-pivot policy through PlanLanguageSwap still runs
     // exactly as before.
-    ::AppendMenuW(hTypingGroup, MF_STRING, ID_TRAY_SWAP, I18n::Get(StringId::MenuSwapLangs).c_str());
+    if (!append_fixed(hTypingGroup, MF_STRING, ID_TRAY_SWAP, I18n::Get(StringId::MenuSwapLangs).c_str())) {
+        fail("append");
+        return;
+    }
     if (!recent_rows.empty()) {
-        ::AppendMenuW(hTypingGroup, MF_SEPARATOR, 0, nullptr);
+        if (!menu_handles.AppendMenu(hTypingGroup, MF_SEPARATOR, 0, nullptr)) {
+            fail("append");
+            return;
+        }
         // A header is not a command: disabled, id 0 (the "내 언어" header
         // idiom). Rendered only when the block has rows, so an empty MRU costs
         // no orphan header.
-        ::AppendMenuW(hTypingGroup, MF_STRING | MF_DISABLED, 0,
-                      I18n::Get(StringId::RecentLanguagesHeader).c_str());
+        if (!menu_handles.AppendMenu(hTypingGroup, MF_STRING | MF_DISABLED, 0,
+                      I18n::Get(StringId::RecentLanguagesHeader).c_str())) {
+            fail("append");
+            return;
+        }
         for (size_t i = 0; i < recent_rows.size(); ++i) {
             const std::wstring item_text = ToUtf16(recent_rows[i].code) + L" - " +
                                            I18n::GetLanguageDisplayName(recent_rows[i].code);
-            ::AppendMenuW(hTypingGroup, MF_STRING,
-                          TrayRecentLangCommand(TrayRecentPair::Typing, i), item_text.c_str());
+            TrayCommand recent;
+            recent.kind = TrayCommand::Kind::SelectLanguage;
+            recent.context = LanguageContext::Type;
+            recent.role = language_palette::PickerRole::Target;
+            recent.payload = recent_rows[i].payload;
+            recent.recent_code = recent_rows[i].code;
+            if (!append_dynamic(hTypingGroup, MF_STRING, recent, item_text.c_str())) {
+                fail("append");
+                return;
+            }
         }
     }
-    ::AppendMenuW(hTypingGroup, MF_SEPARATOR, 0, nullptr);
-    ::AppendMenuW(hTypingGroup, MF_STRING, ID_TRAY_SEARCH_TGT, I18n::Get(StringId::MenuSearchLangs).c_str());
-    ::AppendMenuW(hMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(hTypingGroup), I18n::Get(StringId::MenuTypingGroup).c_str());
+    if (!menu_handles.AppendMenu(hTypingGroup, MF_SEPARATOR, 0, nullptr)) {
+        fail("append");
+        return;
+    }
+    TrayCommand typing_search;
+    typing_search.kind = TrayCommand::Kind::OpenPicker;
+    typing_search.context = LanguageContext::Type;
+    typing_search.role = language_palette::PickerRole::Target;
+    typing_search.picker = typing_tgt_req;
+    if (!append_dynamic(hTypingGroup, MF_STRING, typing_search,
+                   I18n::Get(StringId::MenuSearchLangs).c_str())) {
+        fail("append");
+        return;
+    }
+    if (!menu_handles.AppendPopup(hMenu, hTypingGroup, I18n::Get(StringId::MenuTypingGroup).c_str())) {
+        fail("append");
+        return;
+    }
 
     // ---- F2. 번역툴팁 pair (row 3) --------------------------------------
     // 261116_0003 P6: same engine-view + 검색…/ghost shape as the type pair
     // above, surface TrayTooltip (the picker's phase-note §3 mapping).
-    HMENU hDragSrcMenu = ::CreatePopupMenu();
-    build_language_menu(hDragSrcMenu, ID_TRAY_SEARCH_DRAG_SRC, ID_TRAY_GHOST_DRAG_SRC,
-                        ID_TRAY_DRAG_SRC_BASE, TrayUserLangSurface::DragSource,
-                        srcMenu, normDragSrc, drag_src_code_, drag_src_req);
+    HMENU hDragSrcMenu = menu_handles.Create();
+    if (!hDragSrcMenu) { fail("create"); return; }
+    if (!build_language_menu(hDragSrcMenu, srcMenu, normDragSrc, drag_src_code_, drag_src_req)) {
+        fail("language_drag_source");
+        return;
+    }
 
-    HMENU hDragTgtMenu = ::CreatePopupMenu();
-    build_language_menu(hDragTgtMenu, ID_TRAY_SEARCH_DRAG_TGT, ID_TRAY_GHOST_DRAG_TGT,
-                        ID_TRAY_DRAG_TGT_BASE, TrayUserLangSurface::DragTarget,
-                        tgtMenu, normDragTgt, drag_tgt_code_, drag_tgt_req);
+    HMENU hDragTgtMenu = menu_handles.Create();
+    if (!hDragTgtMenu) { fail("create"); return; }
+    if (!build_language_menu(hDragTgtMenu, tgtMenu, normDragTgt, drag_tgt_code_, drag_tgt_req)) {
+        fail("language_drag_target");
+        return;
+    }
 
-    HMENU hTooltipGroup = ::CreatePopupMenu();
-    ::AppendMenuW(hTooltipGroup, MF_POPUP, reinterpret_cast<UINT_PTR>(hDragSrcMenu), I18n::Get(StringId::MenuSourceLang).c_str());
-    ::AppendMenuW(hTooltipGroup, MF_POPUP, reinterpret_cast<UINT_PTR>(hDragTgtMenu), I18n::Get(StringId::MenuTargetLang).c_str());
+    HMENU hTooltipGroup = menu_handles.Create();
+    if (!hTooltipGroup) { fail("create"); return; }
+    if (!menu_handles.AppendPopup(hTooltipGroup, hDragSrcMenu, I18n::Get(StringId::MenuSourceLang).c_str())) {
+        fail("append");
+        return;
+    }
+    if (!menu_handles.AppendPopup(hTooltipGroup, hDragTgtMenu, I18n::Get(StringId::MenuTargetLang).c_str())) {
+        fail("append");
+        return;
+    }
     // W2 (R1-22): the drag pair gets its OWN Swap row inside the 번역툴팁 group.
     // PLAIN item, ID in the >=2600 band, label reused from MenuSwapLangs - zero
     // new i18n keys. The dispatch applies the same AUTO-pivot policy as the
@@ -1675,48 +1951,107 @@ void SystemTray::ShowContextMenu() {
     // through ApplyLanguageChange(LanguageContext::Drag, ...) so persistence,
     // the drag-pair check marks, the tooltip label and the pin write all ride
     // the single language authority (INV-2/INV-3).
-    ::AppendMenuW(hTooltipGroup, MF_STRING, ID_TRAY_DRAG_SWAP, I18n::Get(StringId::MenuSwapLangs).c_str());
+    if (!append_fixed(hTooltipGroup, MF_STRING, ID_TRAY_DRAG_SWAP, I18n::Get(StringId::MenuSwapLangs).c_str())) {
+        fail("append");
+        return;
+    }
     if (!recent_rows.empty()) {
-        ::AppendMenuW(hTooltipGroup, MF_SEPARATOR, 0, nullptr);
-        ::AppendMenuW(hTooltipGroup, MF_STRING | MF_DISABLED, 0,
-                      I18n::Get(StringId::RecentLanguagesHeader).c_str());
+        if (!menu_handles.AppendMenu(hTooltipGroup, MF_SEPARATOR, 0, nullptr)) {
+            fail("append");
+            return;
+        }
+        if (!menu_handles.AppendMenu(hTooltipGroup, MF_STRING | MF_DISABLED, 0,
+                      I18n::Get(StringId::RecentLanguagesHeader).c_str())) {
+            fail("append");
+            return;
+        }
         for (size_t i = 0; i < recent_rows.size(); ++i) {
             const std::wstring item_text = ToUtf16(recent_rows[i].code) + L" - " +
                                            I18n::GetLanguageDisplayName(recent_rows[i].code);
-            ::AppendMenuW(hTooltipGroup, MF_STRING,
-                          TrayRecentLangCommand(TrayRecentPair::Drag, i), item_text.c_str());
+            TrayCommand recent;
+            recent.kind = TrayCommand::Kind::SelectLanguage;
+            recent.context = LanguageContext::Drag;
+            recent.role = language_palette::PickerRole::Target;
+            recent.payload = recent_rows[i].payload;
+            recent.recent_code = recent_rows[i].code;
+            if (!append_dynamic(hTooltipGroup, MF_STRING, recent, item_text.c_str())) {
+                fail("append");
+                return;
+            }
         }
     }
-    ::AppendMenuW(hTooltipGroup, MF_SEPARATOR, 0, nullptr);
-    ::AppendMenuW(hTooltipGroup, MF_STRING, ID_TRAY_SEARCH_DRAG_TGT, I18n::Get(StringId::MenuSearchLangs).c_str());
-    ::AppendMenuW(hMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(hTooltipGroup), I18n::Get(StringId::MenuTooltipGroup).c_str());
+    if (!menu_handles.AppendMenu(hTooltipGroup, MF_SEPARATOR, 0, nullptr)) {
+        fail("append");
+        return;
+    }
+    TrayCommand drag_search;
+    drag_search.kind = TrayCommand::Kind::OpenPicker;
+    drag_search.context = LanguageContext::Drag;
+    drag_search.role = language_palette::PickerRole::Target;
+    drag_search.picker = drag_tgt_req;
+    if (!append_dynamic(hTooltipGroup, MF_STRING, drag_search,
+                   I18n::Get(StringId::MenuSearchLangs).c_str())) {
+        fail("append");
+        return;
+    }
+    if (!menu_handles.AppendPopup(hMenu, hTooltipGroup, I18n::Get(StringId::MenuTooltipGroup).c_str())) {
+        fail("append");
+        return;
+    }
 
     // ---- F3. engine (VISUAL position; the submenu itself was built above) --
-    ::AppendMenuW(hMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(hEngineMenu), I18n::Get(StringId::MenuEngine).c_str());
-    ::AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
+    if (!menu_handles.AppendPopup(hMenu, hEngineMenu, I18n::Get(StringId::MenuEngine).c_str())) {
+        fail("append");
+        return;
+    }
+    if (!menu_handles.AppendMenu(hMenu, MF_SEPARATOR, 0, nullptr)) {
+        fail("append");
+        return;
+    }
 
     // ---- F4/F5. the two 1-level quick toggles ---------------------------
     // V10F keeps both at the TOP level (the most-repeated switches after the
     // pair itself) instead of nesting them one level deeper. Ids, check states
     // and dispatch arms are unchanged; the back-translation row stays directly
     // below the auto-send row (the WS3 order pin).
-    ::AppendMenuW(hMenu, MF_STRING | (auto_send_ ? MF_CHECKED : MF_UNCHECKED), ID_TRAY_AUTOSEND, I18n::Get(StringId::MenuAutoSend).c_str());
+    if (!append_fixed(hMenu, MF_STRING | (auto_send_ ? MF_CHECKED : MF_UNCHECKED), ID_TRAY_AUTOSEND, I18n::Get(StringId::MenuAutoSend).c_str())) {
+        fail("append");
+        return;
+    }
     // 261108_0002 (WS3): floating back-translation verification card toggle,
     // directly below the auto-send row (its natural neighbour in the toggles
     // group). Checkable row; the card itself is drawn by the UI layer.
-    ::AppendMenuW(hMenu, MF_STRING | (back_translation_enabled_ ? MF_CHECKED : MF_UNCHECKED), ID_TRAY_BACK_TRANSLATE, I18n::Get(StringId::MenuBackTranslation).c_str());
-    ::AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
+    if (!append_fixed(hMenu, MF_STRING | (back_translation_enabled_ ? MF_CHECKED : MF_UNCHECKED), ID_TRAY_BACK_TRANSLATE, I18n::Get(StringId::MenuBackTranslation).c_str())) {
+        fail("append");
+        return;
+    }
+    if (!menu_handles.AppendMenu(hMenu, MF_SEPARATOR, 0, nullptr)) {
+        fail("append");
+        return;
+    }
 
     // ---- F6. settings container (title + remaining legacy rows) ---------
     // The three legacy toggles keep their ids, check states and dispatch arms;
     // only their depth changed. "Windows 시작 시 자동 실행" is read FRESH at
     // menu-build time (I18n::IsStartWithWindowsEnabled) exactly as before, and
     // `startWithWin` stays in scope for the dispatch arm that flips it.
-    ::AppendMenuW(hSettingsMenu, MF_STRING | (sound_enabled_ ? MF_CHECKED : MF_UNCHECKED), ID_TRAY_SOUND, I18n::Get(StringId::MenuSoundFeedback).c_str());
-    ::AppendMenuW(hSettingsMenu, MF_STRING | (badge_visible_ ? MF_CHECKED : MF_UNCHECKED), ID_TRAY_BADGE, I18n::Get(StringId::MenuShowBadge).c_str());
+    if (!append_fixed(hSettingsMenu, MF_STRING | (sound_enabled_ ? MF_CHECKED : MF_UNCHECKED), ID_TRAY_SOUND, I18n::Get(StringId::MenuSoundFeedback).c_str())) {
+        fail("append");
+        return;
+    }
+    if (!append_fixed(hSettingsMenu, MF_STRING | (badge_visible_ ? MF_CHECKED : MF_UNCHECKED), ID_TRAY_BADGE, I18n::Get(StringId::MenuShowBadge).c_str())) {
+        fail("append");
+        return;
+    }
     bool startWithWin = I18n::IsStartWithWindowsEnabled();
-    ::AppendMenuW(hSettingsMenu, MF_STRING | (startWithWin ? MF_CHECKED : MF_UNCHECKED), ID_TRAY_START_WITH_WINDOWS, I18n::Get(StringId::MenuStartWithWindows).c_str());
-    ::AppendMenuW(hSettingsMenu, MF_SEPARATOR, 0, nullptr);
+    if (!append_fixed(hSettingsMenu, MF_STRING | (startWithWin ? MF_CHECKED : MF_UNCHECKED), ID_TRAY_START_WITH_WINDOWS, I18n::Get(StringId::MenuStartWithWindows).c_str())) {
+        fail("append");
+        return;
+    }
+    if (!menu_handles.AppendMenu(hSettingsMenu, MF_SEPARATOR, 0, nullptr)) {
+        fail("append");
+        return;
+    }
     // V10F (UX-1 Option B): the two "내 언어" management rows move from the top
     // level into the settings container - they manage the "내 언어" GROUPS the
     // four language submenus render, so settings is their honest home, and
@@ -1727,20 +2062,41 @@ void SystemTray::ShowContextMenu() {
     // contract). Labels unchanged: the add row reuses the P9b-1 dialog title,
     // the manage row the group's own name, each with the dialog-opening
     // ellipsis.
-    ::AppendMenuW(hSettingsMenu, MF_STRING, ID_TRAY_USER_LANG_ADD,
-                  (I18n::Get(StringId::UserLangAddTitle) + L"\u2026").c_str());
-    ::AppendMenuW(hSettingsMenu, MF_STRING, ID_TRAY_USER_LANG_MANAGE,
-                  (I18n::Get(StringId::UserLangsGroup) + L"\u2026").c_str());
+    if (!append_fixed(hSettingsMenu, MF_STRING, ID_TRAY_USER_LANG_ADD,
+                 (I18n::Get(StringId::UserLangAddTitle) + L"\u2026").c_str())) {
+        fail("append");
+        return;
+    }
+    if (!append_fixed(hSettingsMenu, MF_STRING, ID_TRAY_USER_LANG_MANAGE,
+                 (I18n::Get(StringId::UserLangsGroup) + L"\u2026").c_str())) {
+        fail("append");
+        return;
+    }
     {
         const std::wstring settingsLabel = I18n::Get(StringId::MenuSettings);
-        ::AppendMenuW(hMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(hSettingsMenu), settingsLabel.c_str());
+        if (!menu_handles.AppendPopup(hMenu, hSettingsMenu, settingsLabel.c_str())) {
+            fail("append");
+            return;
+        }
     }
-    ::AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
+    if (!menu_handles.AppendMenu(hMenu, MF_SEPARATOR, 0, nullptr)) {
+        fail("append");
+        return;
+    }
 
     // ---- F7/F8/F9. help, about, exit ------------------------------------
-    ::AppendMenuW(hMenu, MF_STRING, ID_TRAY_CHEATSHEET, I18n::Get(StringId::MenuCheatSheet).c_str());
-    ::AppendMenuW(hMenu, MF_STRING, ID_TRAY_ABOUT, I18n::Get(StringId::MenuAbout).c_str());
-    ::AppendMenuW(hMenu, MF_STRING, ID_TRAY_EXIT, I18n::Get(StringId::MenuExit).c_str());
+    if (!append_fixed(hMenu, MF_STRING, ID_TRAY_CHEATSHEET, I18n::Get(StringId::MenuCheatSheet).c_str())) {
+        fail("append");
+        return;
+    }
+    if (!append_fixed(hMenu, MF_STRING, ID_TRAY_ABOUT, I18n::Get(StringId::MenuAbout).c_str())) {
+        fail("append");
+        return;
+    }
+    if (!append_fixed(hMenu, MF_STRING, ID_TRAY_EXIT, I18n::Get(StringId::MenuExit).c_str())) {
+        fail("append");
+        return;
+    }
 
     POINT pt = {};
     ::GetCursorPos(&pt);
@@ -1753,344 +2109,137 @@ void SystemTray::ShowContextMenu() {
     UINT cmd = ::TrackPopupMenuEx(hMenu, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, hOwner_, nullptr);
     ::PostMessageW(hOwner_, WM_NULL, 0, 0);
 
-    // Dispatch selection
-    if (cmd == ID_TRAY_STATUS && callbacks_.on_toggle_active) {
-        callbacks_.on_toggle_active();
-    } else if (cmd == ID_TRAY_ENGINE_GOOGLE && callbacks_.on_select_engine) {
-        callbacks_.on_select_engine(0);
-    } else if (cmd == ID_TRAY_ENGINE_LOCAL && callbacks_.on_select_engine) {
-        callbacks_.on_select_engine(1);
-    } else if (cmd == ID_TRAY_ENGINE_OPENAI && callbacks_.on_select_engine) {
-        // REQ-045 P4-3: index 2 = OpenAI Compatible.
-        callbacks_.on_select_engine(2);
-    } else if (cmd == ID_TRAY_ENGINE_USER_GGUF && callbacks_.on_select_engine) {
-        // REQ-046 P4-2 (Rev2 §B-3): index 3 = 사용자 선택(.gguf). main.cpp
-        // handles the no-model-registered case by routing into the merged
-        // model manager (REQ-050).
-        callbacks_.on_select_engine(3);
-    } else if (cmd == ID_TRAY_MANAGE_GGUF) {
-        // REQ-048 R2-D + REQ-050: open the merged user-model manager
-        // (add-from-file / add-from-Hugging-Face / rename / delete). The
-        // dialog open is DEFERRED to the controller window's GUI thread —
-        // entering a modal synchronously here, while the TrackPopupMenuEx
-        // modality tear-down may still be in flight, is the exact "minimized
-        // window, no input" root cause REQ-047 D3 fixed for the OpenAI
-        // settings (kMsgOpenOpenAiSettings = WM_APP+0x500). Same house
-        // contract: a pure (0,0) wake-up, no payload crosses PostMessageW;
-        // main.cpp owns the dialog + tray refresh. No coalescing latch is
-        // needed: a second dispatch cannot run while the modal dialog blocks
-        // this GUI thread's message handling.
-        if (::PostMessageW(hOwner_, WM_APP + 0x501, 0, 0) == FALSE) {
-            DIAG_F("UI/Tray/001: PostMessage gguf-manager open failed (GLE %lu)\n",
-                   ::GetLastError());
+    // 261209_0001 U1: exact typed lookup is the only dispatch path.
+    const TrayCommand* selected = ResolveTrayMenuAction(commands, cmd);
+    if (selected == nullptr) {
+        if (cmd != 0) {
+            DIAG_LOG("UI", "tray_command_unknown id=%lu", cmd);
         }
-    } else if (cmd == ID_TRAY_ENGINE_LOAD_SETTINGS && callbacks_.on_open_engine_load_settings) {
-        // REQ-060: open the load-mode settings dialog. The modal open itself
-        // is DEFERRED by main.cpp (the on_open_engine_load_settings callback
-        // posts kMsgOpenEngineLoadSettings to the controller window) — the
-        // same modality contract as the manager row above: entering a modal
-        // synchronously here, while the TrackPopupMenuEx modality tear-down
-        // may still be in flight, is the REQ-047 D3 root cause.
-        callbacks_.on_open_engine_load_settings();
-    } else if (cmd == ID_TRAY_OPENAI_SETTINGS) {
-        // V10F (261122_0002 P3-C1, UX-1 Option B): the engine submenu's OpenAI
-        // settings row. The radio item above (ID_TRAY_ENGINE_OPENAI) is the
-        // instant engine switch; THIS row owns the dialog.
-        //   * on_open_openai_settings set  -> main.cpp wave B owns the seeded
-        //     deferred open (it must snapshot config.openai + the profile
-        //     library next to the post, exactly as its on_select_engine(2)
-        //     branch does today, because the kMsgOpenOpenAiSettings handler
-        //     reads those GUI-thread stores).
-        //   * unset                        -> fall back to on_select_engine(2),
-        //     which IS today's behavior (pick OpenAI -> deferred settings open,
-        //     engine switches only on Save). The row therefore never becomes a
-        //     dead command before wave B lands, and never opens an UNSEEDED
-        //     dialog (a bare PostMessageW(WM_APP+0x500) from here would show
-        //     default-constructed fields: the seed lives in main.cpp).
-        if (callbacks_.on_open_openai_settings) {
-            callbacks_.on_open_openai_settings();
-        } else if (callbacks_.on_select_engine) {
-            callbacks_.on_select_engine(2);
-        }
-    } else if (cmd == ID_TRAY_SETTINGS_HUB) {
-        // V10F (P3-C1): the settings container's first row. Two seams, same
-        // action: SetOpenSettingsHubCallback (the tray-owned slot main.cpp
-        // wires once at startup) wins over the Callbacks aggregate member, the
-        // same precedence SetOnThemeSelectCallback established for the theme
-        // callback. Unset = nothing happens; the container's OTHER rows (every
-        // legacy settings command) keep working regardless, so no feature
-        // depends on the hub existing.
-        if (open_settings_hub_) {
-            open_settings_hub_();
-        } else if (callbacks_.on_open_settings_hub) {
-            callbacks_.on_open_settings_hub();
-        }
-    } else if (cmd >= kTrayRecentLangBase && cmd < kTrayRecentLangBandEnd) {
-        // V10F (P3-C1): one dispatch mapping for BOTH pair slots. The command
-        // decodes back to (pair, row index), the index selects the row from the
-        // SAME `recent_rows` vector the menu was built from (the build-time
-        // payload discipline every language band on this surface follows), and
-        // the payload is that row's name_en - byte-identical to a registry-row
-        // pick, so main.cpp cannot tell a recent pick from a list pick. The
-        // row then re-enters the MRU at the front (a repeat pick must not
-        // accumulate duplicates). Bounds check is defensive: the ids are only
-        // appended for rows that exist, so a stale id writes nothing.
-        const TrayRecentLangCommandRef recent_cmd = DecodeTrayRecentLangCommand(cmd);
-        if (recent_cmd.decoded && recent_cmd.index < recent_rows.size()) {
-            const std::string recent_payload = recent_rows[recent_cmd.index].payload;
-            RememberRecentLanguage(recent_languages_, recent_rows[recent_cmd.index].code);
-            if (recent_cmd.pair == TrayRecentPair::Typing) {
-                if (callbacks_.on_select_target_lang) {
-                    callbacks_.on_select_target_lang(recent_payload);
-                }
-            } else {
-                if (callbacks_.on_select_drag_target_lang) {
-                    callbacks_.on_select_drag_target_lang(recent_payload);
-                }
-            }
-        }
-    } else if (cmd == ID_TRAY_USER_LANG_ADD) {
-        // 261116_0003 P9b-3 U4a: "내 언어 추가…" — open the add-language dialog
-        // (U2's ShowUserLanguageDialogEx). The modal open is DEFERRED to the
-        // controller window's GUI thread (kMsgOpenUserLangAdd = WM_APP + 0x504,
-        // main.cpp) — the IDENTICAL REQ-047 D3 contract as the manager row
-        // above: entering a modal synchronously here, while the
-        // TrackPopupMenuEx modality tear-down may still be in flight, is the
-        // "minimized window, no input" root cause. Pure (0,0) wake-up, no
-        // payload crosses PostMessageW; main.cpp owns the dialog, the
-        // persist-on-kAdded and the tray refresh. No coalescing latch is
-        // needed: a second dispatch cannot run while the modal dialog blocks
-        // this GUI thread's message handling.
-        if (::PostMessageW(hOwner_, WM_APP + 0x504, 0, 0) == FALSE) {
-            DIAG_F("UI/Tray/003: PostMessage user-language add open failed (GLE %lu)\n",
-                   ::GetLastError());
-        }
-    } else if (cmd == ID_TRAY_USER_LANG_MANAGE) {
-        // 261116_0003 P9b-3 U4a: "내 언어…" — open the manager dialog
-        // (U4b's ShowUserLanguageManagerDialogEx with the current engine +
-        // model resolution). The same deferred-open contract as the add row
-        // (kMsgOpenUserLangManager = WM_APP + 0x505, main.cpp).
-        if (::PostMessageW(hOwner_, WM_APP + 0x505, 0, 0) == FALSE) {
-            DIAG_F("UI/Tray/004: PostMessage user-language manager open failed (GLE %lu)\n",
-                   ::GetLastError());
-        }
-    } else if (cmd == ID_TRAY_SWAP && callbacks_.on_swap_languages) {
-        callbacks_.on_swap_languages();
-    } else if (cmd == ID_TRAY_AUTOSEND && callbacks_.on_toggle_auto_send) {
-        callbacks_.on_toggle_auto_send();
-    } else if (cmd == ID_TRAY_BACK_TRANSLATE && callbacks_.on_toggle_back_translate) {
-        // 261108_0002 (WS3): flip AppConfig::back_translation_enabled. main.cpp
-        // owns the persist + the SetBackTranslationEnabled refresh.
-        callbacks_.on_toggle_back_translate();
-    } else if (cmd == ID_TRAY_SOUND && callbacks_.on_toggle_sound) {
-        callbacks_.on_toggle_sound();
-    } else if (cmd == ID_TRAY_BADGE && callbacks_.on_toggle_badge) {
-        callbacks_.on_toggle_badge();
-    } else if (cmd == ID_TRAY_START_WITH_WINDOWS) {
-        I18n::SetStartWithWindows(!startWithWin);
-        if (callbacks_.on_toggle_start_with_windows) {
-            callbacks_.on_toggle_start_with_windows();
-        }
-    } else if (cmd == ID_TRAY_CHEATSHEET && callbacks_.on_show_cheat_sheet) {
-        callbacks_.on_show_cheat_sheet();
-    } else if (cmd == ID_TRAY_ABOUT && callbacks_.on_show_about) {
-        callbacks_.on_show_about();
-    } else if (cmd == ID_TRAY_EXIT && callbacks_.on_exit) {
-        callbacks_.on_exit();
-    } else if (cmd >= ID_TRAY_SRC_BASE && cmd < ID_TRAY_SRC_BASE + srcMenu.registry.size()) {
-        // 261116_0003 P6: the range resolves through the SAME engine view the
-        // menu was built from (srcMenu, captured above — never a re-fetched
-        // list), so the name_en payload stays byte-identical to the row shown.
-        size_t idx = cmd - ID_TRAY_SRC_BASE;
-        if (callbacks_.on_select_source_lang) {
-            callbacks_.on_select_source_lang(srcMenu.registry[idx]->name_en);
-        }
-    } else if (cmd >= ID_TRAY_TGT_BASE && cmd < ID_TRAY_TGT_BASE + tgtMenu.registry.size()) {
-        size_t idx = cmd - ID_TRAY_TGT_BASE;
-        // V10F (P3-C1): a TARGET pick made through this surface is the MRU's
-        // one and only record source, so the two pair submenus' "최근 사용 언어"
-        // block is literally "the last few targets I switched to here".
-        RememberRecentLanguage(recent_languages_, tgtMenu.registry[idx]->code);
-        if (callbacks_.on_select_target_lang) {
-            callbacks_.on_select_target_lang(tgtMenu.registry[idx]->name_en);
-        }
-    } else if (cmd >= ID_TRAY_DRAG_SRC_BASE && cmd < ID_TRAY_DRAG_SRC_BASE + srcMenu.registry.size()) {
-        // REQ-025: drag ("번역툴팁") pair picks route to the drag callbacks.
-        size_t idx = cmd - ID_TRAY_DRAG_SRC_BASE;
-        if (callbacks_.on_select_drag_source_lang) {
-            callbacks_.on_select_drag_source_lang(srcMenu.registry[idx]->name_en);
-        }
-    } else if (cmd >= ID_TRAY_DRAG_TGT_BASE && cmd < ID_TRAY_DRAG_TGT_BASE + tgtMenu.registry.size()) {
-        size_t idx = cmd - ID_TRAY_DRAG_TGT_BASE;
-        // V10F (P3-C1): the drag pair records into the SAME MRU (one list, two
-        // surfaces - see tray.hpp); the row that results applies to the drag
-        // pair's target role because the pair's command id says so.
-        RememberRecentLanguage(recent_languages_, tgtMenu.registry[idx]->code);
-        if (callbacks_.on_select_drag_target_lang) {
-            callbacks_.on_select_drag_target_lang(tgtMenu.registry[idx]->name_en);
-        }
-    } else if (cmd == ID_TRAY_SEARCH_SRC || cmd == ID_TRAY_SEARCH_TGT ||
-               cmd == ID_TRAY_SEARCH_DRAG_SRC || cmd == ID_TRAY_SEARCH_DRAG_TGT) {
-        // 261116_0003 P6 (D3 + REQ-047 D3): the "검색…" row latches a request
-        // for the shared searchable language picker and posts it through the
-        // DEFERRED open — the post lands on the controller window immediately
-        // AFTER TrackPopupMenuEx returned, the same modality contract as the
-        // manager row above (entering the picker's modal loop synchronously
-        // while the menu modality tear-down may still be in flight is the
-        // REQ-047 D3 "minimized window, no input" defect). The request latched
-        // at menu-build time is posted verbatim: (surface, role) name the
-        // callback pair main.cpp's ControllerWndProc handler routes to
-        // (main.cpp:1006-1101), engine is the active engine, and the codes are
-        // the persisted current values exactly as the ghost probe saw them.
-        // That consumer landed in P6c: ControllerWndProc's
-        // kMsgOpenLanguagePalette arm takes this surface's latch slot, shows
-        // the picker, and dispatches the committed pair through
-        // g_apply_language_change with LanguageContext::Type (TrayTyping) or
-        // ::Drag (TrayTooltip). The latch is per-surface (PR6-32), so no other
-        // surface can starve this one; a same-surface second post while one is
-        // pending still coalesces, and a request that arrives while a picker
-        // is already open stays latched for the next delivery instead of
-        // being dropped (PR6-42). main.cpp owns the picker + the existing
-        // language-change callbacks (the picker writes no config itself).
-        const language_palette::PickerInit& req =
-            (cmd == ID_TRAY_SEARCH_SRC) ? typing_src_req
-            : (cmd == ID_TRAY_SEARCH_TGT) ? typing_tgt_req
-            : (cmd == ID_TRAY_SEARCH_DRAG_SRC) ? drag_src_req
-            : drag_tgt_req;
-        // 261116_0003 P6a fix round (PR6-03e) + r2 (PR6-08) + r3 (PR6-13): a
-        // COALESCED request never calls PostMessageW inside the picker module,
-        // so a bare GetLastError() here would log a stale error left by an
-        // unrelated earlier call. Clear it first so the read below sees only
-        // what happened since (the picker separately logs result=coalesced /
-        // result=post_failed gle=... with the fresh value, so a stale GLE is
-        // never duplicated here).
-        // A false return does NOT by itself name the cause: the picker returns
-        // false for THREE cases, (1) controller == nullptr (defensive, GLE
-        // untouched, language_search_palette.cpp:507-510), (2) an open is
-        // already latched (coalesced), (3) a genuinely failed post (GLE set).
-        // Only (3) is decidable from the GLE, hence the cause-neutral label in
-        // the else arm below.
-        ::SetLastError(ERROR_SUCCESS);
-        if (!PostDeferredLanguagePaletteOpen(hOwner_, req)) {
-            const DWORD post_gle = ::GetLastError();
-            if (post_gle != ERROR_SUCCESS) {
-                DIAG_F("UI/Tray/002: deferred language-picker open post failed (GLE %lu)\n",
-                       post_gle);
-            } else {
-                DIAG_F("UI/Tray/002: deferred language-picker open not posted "
-                       "(coalesced or rejected; the picker module logs the specific reason)\n");
-            }
-        }
-    } else if (cmd == ID_TRAY_GHOST_SRC || cmd == ID_TRAY_GHOST_TGT ||
-               cmd == ID_TRAY_GHOST_DRAG_SRC || cmd == ID_TRAY_GHOST_DRAG_TGT) {
-        // 261116_0003 P6: documented NO-OP arm. The ghost rows are appended
-        // MF_GRAYED, so the OS never dispatches them — this arm exists so the
-        // four ghost IDs are not silently unhandled if a future change ever
-        // makes them selectable (designer §4.6 floats "choosing the ghost row
-        // = explicit keep-as-is confirmation"; that decision is NOT made
-        // here). No config write, no callback, no picker open.
-    } else if (cmd >= kTrayUserLangBase && cmd < kTrayUserLangBandEnd) {
-        // 261116_0003 P9b-2: ONE dispatch mapping for all four "내 언어" slots.
-        // The command decodes back to (surface, user index), the index selects
-        // the row from the SAME merged view the menu was built from, and the
-        // payload is the entry's STORED name (UserLanguageStoredName: the
-        // English name when present, else the native name) - the exact form
-        // PlanLanguageSync canonicalizes to and every other surface already
-        // sends. By role, not by row content: a source pick never carries a
-        // target and vice versa, so main.cpp's coordinator sees the identical
-        // request shape it sees from a registry row. The bounds check is
-        // defensive (the ids are only appended for existing rows); a stale or
-        // out-of-range id writes nothing.
-        const TrayUserLangCommandRef user_cmd = DecodeTrayUserLangCommand(cmd);
-        const LanguageMenuView& user_view =
-            (user_cmd.surface == TrayUserLangSurface::TypingSource ||
-             user_cmd.surface == TrayUserLangSurface::DragSource)
-                ? srcMenu
-                : tgtMenu;
-        if (user_cmd.decoded && user_cmd.user_index < user_view.user_group.size() &&
-            user_view.user_group[user_cmd.user_index].user != nullptr) {
-            const std::string name = UserLanguageStoredName(
-                *user_view.user_group[user_cmd.user_index].user);
-            switch (user_cmd.surface) {
-                case TrayUserLangSurface::TypingSource:
-                    if (callbacks_.on_select_source_lang) {
-                        callbacks_.on_select_source_lang(name);
-                    }
-                    break;
-                case TrayUserLangSurface::TypingTarget:
-                    // V10F (P3-C1): a "내 언어" TARGET pick is a target pick like
-                    // any other, so it feeds the same MRU. RememberRecentLanguage
-                    // drops an entry whose code does not resolve to a registry
-                    // language (code-less user names normalize to AUTO), so the
-                    // recent block never renders a row it cannot re-dispatch.
-                    RememberRecentLanguage(recent_languages_, user_view.user_group[user_cmd.user_index].user->code);
-                    if (callbacks_.on_select_target_lang) {
-                        callbacks_.on_select_target_lang(name);
-                    }
-                    break;
-                case TrayUserLangSurface::DragSource:
-                    if (callbacks_.on_select_drag_source_lang) {
-                        callbacks_.on_select_drag_source_lang(name);
-                    }
-                    break;
-                case TrayUserLangSurface::DragTarget:
-                    // V10F (P3-C1): same MRU rule for the drag pair's target.
-                    RememberRecentLanguage(recent_languages_, user_view.user_group[user_cmd.user_index].user->code);
-                    if (callbacks_.on_select_drag_target_lang) {
-                        callbacks_.on_select_drag_target_lang(name);
-                    }
-                    break;
-            }
-        }
-    } else if (cmd == ID_TRAY_UILANG_AUTO && callbacks_.on_select_ui_language) {
-        callbacks_.on_select_ui_language("auto");
-    } else if (cmd == ID_TRAY_UILANG_SEARCH) {
-        // 261119_0001 U4 (UI-language-89 phase 2): the submenu's "검색…" row
-        // mirrors the P6 search-row arm above EXACTLY — the same REQ-047 D3
-        // deferred open (the post lands on the controller window immediately
-        // after TrackPopupMenuEx returned; entering the picker's modal loop
-        // while the menu modality tear-down is in flight is the REQ-047 D3
-        // "minimized window, no input" defect), the same PR6-03e SetLastError
-        // hygiene, the same cause-neutral diagnostic. The request latched at
-        // menu-build time (ui_lang_req) is posted verbatim: no pointer crosses
-        // PostMessageW, and its source code is already the canonical config
-        // spelling.
-        // The consumer is U5 (main.cpp's controller arm takes the
-        // TrayUiLanguage latch slot and commits the pick through the existing
-        // on_select_ui_language path). The arm is wired: its drain polls this
-        // slot third (kMsgOpenLanguagePalette), so a posted request stays
-        // latched only until that drain takes it.
-        ::SetLastError(ERROR_SUCCESS);
-        if (!PostDeferredLanguagePaletteOpen(hOwner_, ui_lang_req)) {
-            const DWORD post_gle = ::GetLastError();
-            if (post_gle != ERROR_SUCCESS) {
-                DIAG_F("UI/Tray/002: deferred language-picker open post failed (GLE %lu)\n",
-                       post_gle);
-            } else {
-                DIAG_F("UI/Tray/002: deferred language-picker open not posted "
-                       "(coalesced or rejected; the picker module logs the specific reason)\n");
-            }
-        }
-    } else if (cmd == ID_TRAY_DRAG_SWAP && callbacks_.on_swap_drag_languages) {
-        // W2 (R1-22): reverse the 번역툴팁 pair. The callback resolves the pair
-        // through the shared PlanLanguageSwap planner and applies it via
-        // ApplyLanguageChange(LanguageContext::Drag, ...), so a drag swap pins
-        // the target exactly like an explicit drag-target pick (F2 contract).
-        callbacks_.on_swap_drag_languages();
-    } else if (cmd == kCmdThemeFluent || cmd == kCmdThemeEditorial || cmd == kCmdThemeMonolith) {
-        const std::string selected_theme =
-            (cmd == kCmdThemeEditorial) ? "editorial"
-            : (cmd == kCmdThemeMonolith) ? "monolith"
-            : "fluent";
-        ui_theme_ = selected_theme;
-        if (on_theme_select_) {
-            on_theme_select_(selected_theme);
-        } else if (callbacks_.on_select_theme) {
-            callbacks_.on_select_theme(selected_theme);
-        }
+        return;
     }
+    const TrayCommand& command = *selected;
+    switch (command.kind) {
+        case TrayCommand::Kind::ToggleActive:
+            if (callbacks_.on_toggle_active) callbacks_.on_toggle_active();
+            break;
+        case TrayCommand::Kind::SelectEngine:
+            if (callbacks_.on_select_engine) callbacks_.on_select_engine(command.engine_index);
+            break;
+        case TrayCommand::Kind::SelectLanguage:
+            if (command.role == language_palette::PickerRole::Target) {
+                // 261209_0001 U8: the MRU lives in the members; record under
+                // the lock (NoteRecentLanguage and RecentLanguagesForTest are
+                // the other readers/writers). The menu build above consumed a
+                // locked copy, so this commit lands on the NEXT build — the
+                // same lazy-rebuild contract the MRU has always had.
+                std::lock_guard<std::mutex> lk(display_mu_);
+                RememberRecentLanguage(recent_languages_, command.recent_code);
+            }
+            if (command.context == LanguageContext::Type) {
+                if (command.role == language_palette::PickerRole::Source) {
+                    if (callbacks_.on_select_source_lang) callbacks_.on_select_source_lang(command.payload);
+                } else if (callbacks_.on_select_target_lang) {
+                    callbacks_.on_select_target_lang(command.payload);
+                }
+            } else if (command.role == language_palette::PickerRole::Source) {
+                if (callbacks_.on_select_drag_source_lang) callbacks_.on_select_drag_source_lang(command.payload);
+            } else if (callbacks_.on_select_drag_target_lang) {
+                callbacks_.on_select_drag_target_lang(command.payload);
+            }
+            break;
+        case TrayCommand::Kind::OpenPicker:
+            ::SetLastError(ERROR_SUCCESS);
+            if (!PostDeferredLanguagePaletteOpen(hOwner_, command.picker)) {
+                const DWORD post_gle = ::GetLastError();
+                if (post_gle != ERROR_SUCCESS) {
+                    DIAG_F("UI/Tray/002: deferred language-picker open post failed (GLE %lu)\n", post_gle);
+                } else {
+                    DIAG_F("UI/Tray/002: deferred language-picker open not posted (coalesced or rejected; the picker module logs the specific reason)\n");
+                }
+            }
+            break;
+        case TrayCommand::Kind::SetUiLanguage:
+            if (callbacks_.on_select_ui_language) callbacks_.on_select_ui_language(command.payload);
+            break;
+        case TrayCommand::Kind::SwapType:
+            if (callbacks_.on_swap_languages) callbacks_.on_swap_languages();
+            break;
+        case TrayCommand::Kind::SwapDrag:
+            if (callbacks_.on_swap_drag_languages) callbacks_.on_swap_drag_languages();
+            break;
+        case TrayCommand::Kind::ToggleAutoSend:
+            if (callbacks_.on_toggle_auto_send) callbacks_.on_toggle_auto_send();
+            break;
+        case TrayCommand::Kind::ToggleBackTranslate:
+            if (callbacks_.on_toggle_back_translate) callbacks_.on_toggle_back_translate();
+            break;
+        case TrayCommand::Kind::ToggleSound:
+            if (callbacks_.on_toggle_sound) callbacks_.on_toggle_sound();
+            break;
+        case TrayCommand::Kind::ToggleBadge:
+            if (callbacks_.on_toggle_badge) callbacks_.on_toggle_badge();
+            break;
+        case TrayCommand::Kind::ToggleStartWithWindows:
+            I18n::SetStartWithWindows(!startWithWin);
+            if (callbacks_.on_toggle_start_with_windows) callbacks_.on_toggle_start_with_windows();
+            break;
+        case TrayCommand::Kind::OpenCheatSheet:
+            if (callbacks_.on_show_cheat_sheet) callbacks_.on_show_cheat_sheet();
+            break;
+        case TrayCommand::Kind::OpenAbout:
+            if (callbacks_.on_show_about) callbacks_.on_show_about();
+            break;
+        case TrayCommand::Kind::Exit:
+            if (callbacks_.on_exit) callbacks_.on_exit();
+            break;
+        case TrayCommand::Kind::OpenGgufManager:
+            if (!::PostMessageW(hOwner_, WM_APP + 0x501, 0, 0)) {
+                DIAG_F("UI/Tray/001: PostMessage gguf-manager open failed (GLE %lu)\n", ::GetLastError());
+            }
+            break;
+        case TrayCommand::Kind::OpenEngineLoadSettings:
+            if (callbacks_.on_open_engine_load_settings) callbacks_.on_open_engine_load_settings();
+            break;
+        case TrayCommand::Kind::OpenOpenAiSettings:
+            if (callbacks_.on_open_openai_settings) callbacks_.on_open_openai_settings();
+            else if (callbacks_.on_select_engine) callbacks_.on_select_engine(2);
+            break;
+        case TrayCommand::Kind::OpenSettingsHub:
+            if (open_settings_hub_) open_settings_hub_();
+            else if (callbacks_.on_open_settings_hub) callbacks_.on_open_settings_hub();
+            break;
+        case TrayCommand::Kind::OpenUserLangAdd:
+            if (!::PostMessageW(hOwner_, WM_APP + 0x504, 0, 0)) {
+                DIAG_F("UI/Tray/003: PostMessage user-language add open failed (GLE %lu)\n", ::GetLastError());
+            }
+            break;
+        case TrayCommand::Kind::OpenUserLangManage:
+            if (!::PostMessageW(hOwner_, WM_APP + 0x505, 0, 0)) {
+                DIAG_F("UI/Tray/004: PostMessage user-language manager open failed (GLE %lu)\n", ::GetLastError());
+            }
+            break;
+        case TrayCommand::Kind::SelectTheme:
+            {
+                // 261209_0001 U8: the committed member write (+ the pending
+                // patch, so an in-flight status snapshot cannot resurrect the
+                // old theme at the next apply) under the lock; the local
+                // snapshot copy above stays immutable for this build.
+                std::lock_guard<std::mutex> lk(display_mu_);
+                this->ui_theme_ = command.payload;
+                if (pending_valid_) {
+                    pending_.ui_theme = ui_theme_;
+                }
+            }
+            if (on_theme_select_) on_theme_select_(command.payload);
+            else if (callbacks_.on_select_theme) callbacks_.on_select_theme(command.payload);
+            break;
+        case TrayCommand::Kind::Noop:
+        case TrayCommand::Kind::None:
+            break;
+    }
+    DIAG_LOG("UI", "tray_command_dispatched kind=%u", static_cast<unsigned>(command.kind));
 
-    ::DestroyMenu(hMenu);
 }
+#pragma warning(pop)
 
 } // namespace emebalachat

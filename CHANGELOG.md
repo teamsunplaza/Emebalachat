@@ -5,6 +5,101 @@ All notable changes to Emebala Chat are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.10.13] - 2026-12-10
+
+Language and input correctness fixes across the tray, the searchable
+language picker, the settings hub, and the paste pipeline, plus engine
+trailing-context, long-repetition, and test-runner fixes. Default request
+bytes, official Hy-MT3 defaults, and the sampling presets are unchanged.
+
+### Fixed
+
+- **Globally unique typed tray commands**: language-menu rows now get typed,
+  per-menu-build command ids instead of numeric band arithmetic that could
+  collide with fixed commands (search, ghost, drag-swap). Dispatch is one
+  typed lookup; unknown ids do nothing and log a shape-only diagnostic.
+- **Language-picker keystrokes no longer leak into translation**: while the
+  searchable picker owns the foreground, <kbd>Enter</kbd>, IME composition,
+  and hotkeys are handled by the picker alone, and each picker session
+  resets pending translation state, so opening the picker mid-capture never
+  translates the picker's own text or fires a hotkey twice.
+- **Explicit Source/Target rows in the settings hub**: each of the typing
+  and drag pairs shows its own Source and Target rows with separate Change
+  actions. A pick commits immediately (no Apply step; Cancel never rolls a
+  pick back), and an open hub refreshes its language rows after each commit
+  and after a UI-language change without overwriting other drafts or moving
+  focus.
+- **Custom user languages in the picker**: registered "My languages" rows
+  join the searchable picker's translation-target list the same way they
+  join the tray and tooltip menus, with their stored native/English names
+  and no fabricated code prefix. They never appear in the UI-language
+  picker.
+- **Target-revision paste ledger**: the paste ledger records the typing
+  target revision with each successful paste, so pressing <kbd>Enter</kbd>
+  on unchanged text after changing the target re-translates to the new
+  target instead of re-sending the previous translation. Source-only edits,
+  same-value re-picks, and theme/UI writes keep the established
+  send-of-output behavior.
+- **Tray display snapshot and GUI ownership**: tray icon, tooltip text, and
+  tray state are applied on the GUI thread from a value snapshot; worker
+  threads no longer call the shell notification API directly, removing a
+  data race and a teardown race.
+- **Trailing orphan context closers**: a keyboard translation whose model
+  output ends in a terminal orphan `</context>` or `</context_translation>`
+  closer no longer leaks that closer into the replaced text. The engine
+  strips only trailing orphan closers under the existing request-context
+  gate; the leading-context parser, request bytes, wire protocol, and
+  generation stop policy are unchanged.
+- **T5 hermetic and bounded test remediation**: the engine-host routing
+  suite no longer freezes the stock runner (its arm phase pins no-spawn,
+  runs under an explicit wall-clock bound, and detects any spawned child),
+  policy-sync interlock gates are time-bounded, and an opt-in
+  `EMEBALA_TEST_WATCHDOG_SEC` watchdog can reap a stalled run. With the
+  variable unset the runner behaves exactly as before.
+- **Long repetitive sources and chunked translations**: repetitive source
+  text is no longer rejected just because the translated result mirrors its
+  repetition. The formatting-line allowance is bounded by the source plus
+  the exact source-chunk count, so chunk allowances compose without allowing
+  unbounded output amplification. Source analysis is cached per request and
+  repetition scans have explicit bounds. Line repetitions that fill a
+  bounded scan window use a 1.5x line-count ratio ceiling only when BOTH
+  sides are window-bound; token repetitions use a 1.5x token-count ratio
+  ceiling when either side is window-bound and only inside a qualifying
+  token suffix. Both are bounded acceptance guards, not a translation-
+  quality claim. A real in-process 24,012-unit input
+  returned 57,047 units in 281 lines in 100.1 seconds, exit 0. This verifies
+  that the input completes, not a translation-quality improvement.
+
+### Engine and verification
+
+- Shared engine stamp is `0.10.13.r22` (`.r21` to `.r22`) because the
+  trailing-context and long-repetition output gates changed; llama.cpp `b12359`, the chat
+  template, the 8192 context length, sampling presets, and `hymt2-official`
+  are unchanged.
+- Current full NONLIVE suite: **21,075 checks, 0 failures, exit 0**
+  (r16, session 261209_0001, 2026-12-10). CTest: **5/5**. Independent
+  acceptance probes: **134/134**. CT14 trailing-orphan-context: **79 checks,
+  0 failures** in NONLIVE mode. The earlier installed-live CT14 run measured
+  **85 checks, 0 failures**, with 6 live-only checks, but covered the older
+  installed worker. Counts are environment-conditional; failures must always
+  be 0.
+- The r17 final installed app, host, and worker hashes match the r16 build.
+  Independent checks against the running installed host and worker passed
+  **7/7, exit 0**, using the installed legacy Hy-MT2 model. The exact
+  24,012-unit REQ-R01 input completed with **4,131 output units, 21 non-empty
+  lines, and 10,293 ms**, followed by a successful normal translation.
+  Context-injected and no-context outputs contained no orphan closers.
+  The post-install stock run with `EMEBALA_261209_LIVE=1` also measured
+  **21,075 checks, 0 failures, exit 0**, but its Hy-MT3-assertion blocks were
+  skipped because no MT3 GGUF is installed; those skipped blocks are not
+  counted as live PASS. The r17 installed MT2 host/worker checks supply the
+  equivalent real-runtime completion evidence.
+- The four installer gates passed again in r17, including the Inno
+  display-text gate on a private desktop, and the final installer compiled
+  successfully. Interactive desktop E2E and final visual/manual QA remain
+  unverified. No translation-quality improvement is claimed; no official or
+  adapted prompt candidate was activated.
+
 ## [0.10.12] - 2026-12-05
 
 Same-version 0.10.12 replacements are documented below. The current public
@@ -878,6 +973,7 @@ Upgrading from any 0.10.x build is fully supported.
 - The model-verification cache is a tamper-cost measure, not a security
   boundary against a same-user attacker.
 
+[0.10.13]: https://github.com/teamsunplaza/Emebalachat/releases/tag/v0.10.13
 [0.10.12]: https://github.com/teamsunplaza/Emebalachat/releases/tag/v0.10.12
 [0.10.11]: https://github.com/teamsunplaza/Emebalachat/releases/tag/v0.10.11
 [0.10.10]: https://github.com/teamsunplaza/Emebalachat/releases/tag/v0.10.10

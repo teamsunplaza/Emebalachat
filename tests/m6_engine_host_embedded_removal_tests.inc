@@ -23,6 +23,136 @@
 // the translation unit, so this file links against them directly.
 // ============================================================================
 
+// 261209_0001 (v0.10.13 T5 hang fix): PROCESSENTRY32W/Process32FirstW for
+// the arm-phase no-spawn marker (child enumeration). Self-contained header;
+// the runner TU already has windows.h.
+#include <tlhelp32.h>
+
+// 261209_0001 (v0.10.13 T5 hang fix) + R-09: enumerate this process's LIVE child
+// processes whose image path ends with `image_tail` (the PID-tagged arm
+// fixture name), terminate them (they are by construction processes THIS
+// TEST spawned - with the client's spawn path pinned off none may exist),
+// and report them. Snapshot and enumeration outcomes are PROPAGATED
+// (261209_0001 R-09/F2-04): failures are NOT the same as "no children", so the
+// caller emits an explicit documented SKIP instead of a vacuous empty PASS.
+// When both checks succeed, the marker asserts `pids.empty()`, so a regression
+// that re-launches the arm exe fails loudly instead of leaking a stray process.
+// Only ERROR_NO_MORE_FILES from Process32First/Next is normal enumeration end.
+struct T5ArmReapResult {
+    bool snapshot_ok = false;
+    DWORD snapshot_error = 0;
+    bool enumeration_ok = false;
+    DWORD enumeration_error = 0;
+    std::vector<DWORD> pids;
+};
+
+using T5Process32Callback = BOOL (WINAPI*)(HANDLE, LPPROCESSENTRY32W);
+
+static T5ArmReapResult T5ArmReapSpawnedChildren(
+    const std::wstring& image_tail,
+    T5Process32Callback process_first = ::Process32FirstW,
+    T5Process32Callback process_next = ::Process32NextW) {
+    auto ascii_lower = [](std::wstring s) {
+        for (wchar_t& c : s) c = (c >= L'A' && c <= L'Z') ? static_cast<wchar_t>(c + 32) : c;
+        return s;
+    };
+    const std::wstring tail = ascii_lower(image_tail);
+    const DWORD self = ::GetCurrentProcessId();
+    T5ArmReapResult result;
+    HANDLE snap = ::CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) {
+        result.snapshot_error = ::GetLastError();
+        return result;
+    }
+    result.snapshot_ok = true;
+    PROCESSENTRY32W pe{};
+    pe.dwSize = sizeof(pe);
+    BOOL ok = process_first(snap, &pe);
+    while (ok) {
+        if (pe.th32ProcessID == self || pe.th32ParentProcessID != self) {
+            ok = process_next(snap, &pe);
+            continue;
+        }
+        const std::wstring img = ascii_lower(pe.szExeFile);
+        if (img.size() < tail.size() ||
+            img.compare(img.size() - tail.size(), tail.size(), tail) != 0) {
+            ok = process_next(snap, &pe);
+            continue;
+        }
+        result.pids.push_back(pe.th32ProcessID);
+        HANDLE h = ::OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, pe.th32ProcessID);
+        if (h) {
+            ::TerminateProcess(h, 9);
+            ::WaitForSingleObject(h, 2000);
+            ::CloseHandle(h);
+        }
+        ok = process_next(snap, &pe);
+    }
+    const DWORD enumeration_error = ::GetLastError();
+    ::CloseHandle(snap);
+    if (enumeration_error != ERROR_NO_MORE_FILES) {
+        result.enumeration_error = enumeration_error;
+        return result;
+    }
+    result.enumeration_ok = true;
+    return result;
+}
+
+static BOOL WINAPI T5ProcessFirstNoMoreFiles(HANDLE, LPPROCESSENTRY32W) {
+    ::SetLastError(ERROR_NO_MORE_FILES);
+    return FALSE;
+}
+
+static BOOL WINAPI T5ProcessFirstAccessDenied(HANDLE, LPPROCESSENTRY32W) {
+    ::SetLastError(ERROR_ACCESS_DENIED);
+    return FALSE;
+}
+
+static BOOL WINAPI T5ProcessNextAccessDenied(HANDLE, LPPROCESSENTRY32W) {
+    ::SetLastError(ERROR_ACCESS_DENIED);
+    return FALSE;
+}
+
+static BOOL WINAPI T5ProcessFirstOtherProcess(HANDLE, LPPROCESSENTRY32W pe) {
+    pe->th32ProcessID = 1;
+    pe->th32ParentProcessID = 2;
+    pe->szExeFile[0] = L'\0';
+    return TRUE;
+}
+
+void TestT5ArmEnumerationFailureShapes() {
+    std::cout << "[RUN] Testing T5 process enumeration failure shapes (261209 F2-04)..."
+              << std::endl;
+    const int failures_before = g_failed_count;
+
+    const T5ArmReapResult ended = T5ArmReapSpawnedChildren(
+        L"eme_t5_arm_host_failure_shape.exe", T5ProcessFirstNoMoreFiles,
+        T5ProcessNextAccessDenied);
+    TEST_CHECK(ended.snapshot_ok && ended.enumeration_ok && ended.pids.empty(),
+               "T5 F2-04: Process32First ERROR_NO_MORE_FILES is a successful empty enumeration");
+
+    const T5ArmReapResult first_failed = T5ArmReapSpawnedChildren(
+        L"eme_t5_arm_host_failure_shape.exe", T5ProcessFirstAccessDenied,
+        T5ProcessNextAccessDenied);
+    TEST_CHECK(first_failed.snapshot_ok && !first_failed.enumeration_ok &&
+                   first_failed.enumeration_error == ERROR_ACCESS_DENIED &&
+                   first_failed.pids.empty(),
+               "T5 F2-04: Process32First failure propagates its distinct non-empty "
+               "error metadata (enumeration_error set, pids empty)");
+
+    const T5ArmReapResult next_failed = T5ArmReapSpawnedChildren(
+        L"eme_t5_arm_host_failure_shape.exe", T5ProcessFirstOtherProcess,
+        T5ProcessNextAccessDenied);
+    TEST_CHECK(next_failed.snapshot_ok && !next_failed.enumeration_ok &&
+                   next_failed.enumeration_error == ERROR_ACCESS_DENIED &&
+                   next_failed.pids.empty(),
+               "T5 F2-04: Process32Next failure propagates even after a valid process row");
+
+    if (g_failed_count == failures_before) {
+        std::cout << "[PASS] T5 process enumeration failure shapes passed." << std::endl;
+    }
+}
+
 // Joins a fake server even when the client never connected (same pattern as
 // TestEngineHostClient's local `finish` lambda; a plain join would deadlock
 // on the pending overlapped ConnectNamedPipe).
@@ -42,7 +172,11 @@ static void T5FinishHost(FakeHost& h, std::thread& t) {
 // §V2-8.6 failure-UX convergence against the engine-host client test seams.
 void TestEngineHostOnlyRouting() {
     std::cout << "[RUN] Testing T5 host-only routing + failure UX (REQ-043 M6 T5)..." << std::endl;
+    // 261209 F3-02: capture the parent failure baseline BEFORE the sub-suite
+    // runs, so a failing F2-04 shape also fails this suite's final banner
+    // (the sub-suite can no longer be masked by the parent PASS).
     const int failures_before = g_failed_count;
+    TestT5ArmEnumerationFailureShapes();
     namespace ehc = emebalachat::engine_host;
     using emebalachat::EngineType;
     using emebalachat::EngineHostConfig;
@@ -60,6 +194,85 @@ void TestEngineHostOnlyRouting() {
     // EngineFailed outcome deterministically (the exact same shape the
     // original network-dependent assertions accepted as their failure arm).
     GoogleTranslate::SetCloudBlockedForTesting(true);
+
+    // 261209_0001 (v0.10.13 T5 hang fix): source-span contract pin — leg 3d
+    // must pin spawn=false exactly like legs 3a-3c. The behavioral no-spawn
+    // marker at the arm leg is the primary evidence; this pin catches a
+    // bare-default revert even on machines where a spawned child could exit
+    // before the enumeration observes it.
+    {
+        const std::filesystem::path self_inc =
+            ResolveRepoFile(L"tests\\m6_engine_host_embedded_removal_tests.inc");
+        if (self_inc.empty()) {
+            std::cout << "[SKIP] m6_engine_host_embedded_removal_tests.inc not resolvable; "
+                         "261209 no-spawn pin skipped." << std::endl;
+        } else {
+            std::ifstream in(self_inc, std::ios::binary);
+            const std::string src((std::istreambuf_iterator<char>(in)),
+                                  std::istreambuf_iterator<char>());
+            // 261209_0001: rfind (not find) — the pin's own search literals
+            // occur lexically BEFORE leg 3d inside this very block; the last
+            // occurrence of the start marker is the real leg-3d comment, and
+            // the first end marker after it is the real T5FinishHost call.
+            const size_t leg3d_pos = src.rfind("// 3d. success clears the streak");
+            const size_t leg3d_end = leg3d_pos == std::string::npos
+                                         ? std::string::npos
+                                         : src.find("T5FinishHost(ok, to);", leg3d_pos);
+            const std::string leg3d_scope =
+                (leg3d_pos != std::string::npos && leg3d_end != std::string::npos)
+                    ? src.substr(leg3d_pos, leg3d_end - leg3d_pos)
+                    : "";
+            TEST_CHECK(!leg3d_scope.empty() &&
+                           leg3d_scope.find("leg3d_cfg.spawn = false") != std::string::npos,
+                       "261209: leg 3d pins spawn=false (no bare EngineHostConfig{} default)");
+            TEST_CHECK(leg3d_scope.find("SetEngineHostConfig(EngineHostConfig{})") ==
+                           std::string::npos,
+                       "261209: leg 3d passes no bare-default EngineHostConfig{} (spawn=true)");
+            // 261209 F3-01: the four caller needles are searched inside
+            // leg3d_scope (extracted above), NOT the whole file. The pin's
+            // own literals occur lexically BEFORE leg 3d, so a src.find would
+            // match the pin itself and could never catch removal of the real
+            // caller branch.
+            TEST_CHECK(leg3d_scope.find("} else if (!t5_arm_reap.enumeration_ok)") !=
+                           std::string::npos &&
+                       leg3d_scope.find(
+                           "[SKIP] T5 no-spawn marker UNVERIFIED: Process32First/Next") !=
+                           std::string::npos &&
+                       leg3d_scope.find("TEST_CHECK(t5_arm_reap.pids.empty()") !=
+                           std::string::npos &&
+                       leg3d_scope.find("leg3d_cfg.spawn = false") != std::string::npos,
+                       "261209 F2-04: caller SKIPs enumeration errors, asserts only complete scans, pins no-spawn");
+            // 261209 F3-01 negative control: prove the caller pin is falsifiable
+            // — deleting the real caller enumeration branch (simulated on a copy
+            // of the extracted scope) must remove the caller needles. If a
+            // future edit re-satisfies the pin from its own literals, this
+            // control fails instead of passing vacuously.
+            std::string caller_deleted = leg3d_scope;
+            const size_t caller_branch_pos =
+                caller_deleted.find("} else if (!t5_arm_reap.enumeration_ok)");
+            if (caller_branch_pos != std::string::npos) {
+                const size_t pids_pos =
+                    caller_deleted.find("TEST_CHECK(t5_arm_reap.pids.empty()",
+                                        caller_branch_pos);
+                const size_t stmt_end =
+                    pids_pos == std::string::npos
+                        ? std::string::npos
+                        : caller_deleted.find(");", pids_pos);
+                if (stmt_end != std::string::npos) {
+                    caller_deleted.erase(caller_branch_pos,
+                                         stmt_end + 2 - caller_branch_pos);
+                }
+            }
+            TEST_CHECK(caller_deleted.find("} else if (!t5_arm_reap.enumeration_ok)") ==
+                           std::string::npos &&
+                       caller_deleted.find(
+                           "[SKIP] T5 no-spawn marker UNVERIFIED: Process32First/Next") ==
+                           std::string::npos &&
+                       caller_deleted.find("TEST_CHECK(t5_arm_reap.pids.empty()") ==
+                           std::string::npos,
+                       "261209 F3-01: negative control - deleting the caller branch removes the caller needles");
+        }
+    }
 
     wchar_t tmp[MAX_PATH] = {};
     GetTempPathW(MAX_PATH, tmp);
@@ -242,35 +455,142 @@ void TestEngineHostOnlyRouting() {
         //     strict-local pre-block returns LocalModelMissing). Then succeed
         //     against a fresh ok host.
         const int n = 23;
-        TranslationManager mgr(EngineType::LocalLlama, "");
-        mgr.SetEngineHostConfig(EngineHostConfig{});  // enabled; spawn=false
-        // No pipe listener: exe exists (fake_exe) so the existence gate passes,
-        // but nothing is listening on this pipe name -> connect retries fail.
-        ehc::SetPathsForTesting(TestPipeName(99).c_str(),
-                                TestTokenPath(99).wstring().c_str(), fake_exe.c_str());
-        TranslationStatus st = TranslationStatus::Ok;
-        std::wstring res = mgr.Translate(L"arm1", "KO", "EN", &st);
-        TEST_CHECK(res.empty() && st == TranslationStatus::CloudConsentBlocked &&
-                   mgr.HostFailureStreak() == 1,
-                   "T5: connect-refused host failure arms the streak without a cloud leg (call 1)");
-        mgr.Translate(L"arm2", "KO", "EN", &st);
-        TEST_CHECK(mgr.HostFailureStreak() == 2,
-                   "T5: connect-refused host failure arms the streak (call 2)");
+        // 261209_0001 (v0.10.13 T5 hang fix): pin spawn=false EXACTLY like
+        // legs 3a-3c. The pre-fix code passed the bare EngineHostConfig{}
+        // default (spawn=true, engine_host_client.hpp) while its own trailing
+        // comment said "spawn=false"; the connect-refused arm then called
+        // SpawnHost() on the arm exe - the only process creation in T5 and
+        // the call sitting in the diagnosed era-A freeze window, where
+        // environment-coupled security software can stall that
+        // CreateProcessW indefinitely at 0 CPU (see debug-t5-report.md).
+        auto* mgr = new TranslationManager(EngineType::LocalLlama, "");
+        EngineHostConfig leg3d_cfg;
+        leg3d_cfg.spawn = false;
+        mgr->SetEngineHostConfig(leg3d_cfg);
 
-        ehc::SetPathsForTesting(TestPipeName(n).c_str(),
-                                TestTokenPath(n).wstring().c_str(), live_host_exe.c_str());
-        WriteTestToken(TestTokenPath(n));
-        FakeHost ok(TestPipeName(n), 0, pin, "", "ok", "t5-ok", false);
-        std::thread to = ok.Start();
-        st = TranslationStatus::Ok;
-        res = mgr.Translate(L"hello", "KO", "EN", &st);
-        TEST_CHECK(!res.empty() && st == TranslationStatus::Ok && res == L"t5-ok",
-                   "T5: live fake host ok result routes through the manager");
-        TEST_CHECK(mgr.HostFailureStreak() == 0,
-                   "T5: host success clears the repair streak");
-        T5FinishHost(ok, to);
-        std::error_code rm_ec;
-        std::filesystem::remove(TestTokenPath(n), rm_ec);
+        // 261209_0001: no-spawn REGRESSION fixture. The arm exe path must
+        // EXIST for the client's existence gate, but the connect-refused arm
+        // must never LAUNCH it. Stage a REAL, valid executable copy (cmd.exe;
+        // the client's spawn path hides it via SW_HIDE/CREATE_NO_WINDOW): if
+        // the bare default (spawn=true) ever returns, SpawnHost starts a LIVE
+        // child (interactive cmd blocks on its hidden console) that the
+        // post-arm enumeration detects -> the marker check below fails loudly
+        // and the stray is terminated. The pre-fix 2-byte "MZ" stub could
+        // never serve as a behavioral marker (CreateProcessW rejects it
+        // instantly on a quiet machine), so the fixture must be spawnable.
+        wchar_t sysdir[MAX_PATH] = {0};
+        ::GetSystemDirectoryW(sysdir, MAX_PATH);
+        const std::wstring arm_host_src = std::wstring(sysdir) + L"\\cmd.exe";
+        const std::wstring arm_tail = L"eme_t5_arm_host_" + pid + L".exe";
+        const std::wstring arm_host_exe = std::wstring(tmp) + arm_tail;
+        const bool arm_fixture =
+            !arm_host_src.empty() && std::filesystem::exists(arm_host_src) &&
+            ::CopyFileW(arm_host_src.c_str(), arm_host_exe.c_str(), FALSE) != FALSE;
+        TEST_CHECK(arm_fixture, "T5: arm no-spawn fixture staged (valid cmd.exe copy)");
+
+        // No pipe listener: the exe exists so the existence gate passes, but
+        // nothing is listening on this pipe name -> connect retries fail.
+        // (Falls back to the stat-only fake_exe if the copy itself failed;
+        // that fixture failure is already recorded above and the routing
+        // assertions below still exercise the same connect-refused path.)
+        ehc::SetPathsForTesting(TestPipeName(99).c_str(),
+                                TestTokenPath(99).wstring().c_str(),
+                                arm_fixture ? arm_host_exe.c_str() : fake_exe.c_str());
+
+        // 261209_0001: the arm phase runs on a worker thread under an explicit
+        // wall-clock bound. The diagnosed hang parked the suite inside this
+        // nominally-bounded path, so the bound converts any recurrence into a
+        // loud failure instead of a silent freeze. On timeout the worker is
+        // DETACHED (joining a blocked thread would re-hang the suite); the
+        // leg's remaining work is then skipped after the explicit failure
+        // (the stalled worker may still hold the manager mutex, so *mgr and
+        // the arm context are deliberately leaked on this already-failed
+        // path - the opt-in runner watchdog reaps the process on CI).
+        struct T5ArmCtx {
+            TranslationStatus st1 = TranslationStatus::Ok;
+            TranslationStatus st2 = TranslationStatus::Ok;
+            std::wstring res1;
+            int streak1 = -1;
+            int streak2 = -1;
+            std::atomic<bool> finished{false};
+        };
+        auto* arm = new T5ArmCtx();
+        std::thread arm_worker([mgr, arm] {
+            TranslationStatus st = TranslationStatus::Ok;
+            arm->res1 = mgr->Translate(L"arm1", "KO", "EN", &st);
+            arm->st1 = st;
+            arm->streak1 = mgr->HostFailureStreak();
+            st = TranslationStatus::Ok;
+            mgr->Translate(L"arm2", "KO", "EN", &st);
+            arm->st2 = st;
+            arm->streak2 = mgr->HostFailureStreak();
+            arm->finished.store(true, std::memory_order_release);
+        });
+        constexpr int kT5ArmDeadlineSec = 30;  // natural arm budget ~8 s
+        const auto arm_deadline =
+            std::chrono::steady_clock::now() + std::chrono::seconds(kT5ArmDeadlineSec);
+        while (!arm->finished.load(std::memory_order_acquire) &&
+               std::chrono::steady_clock::now() < arm_deadline) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        bool arm_stalled = false;
+        if (arm->finished.load(std::memory_order_acquire)) {
+            arm_worker.join();
+            TEST_CHECK(arm->res1.empty() && arm->st1 == TranslationStatus::CloudConsentBlocked &&
+                           arm->streak1 == 1,
+                       "T5: connect-refused host failure arms the streak without a cloud leg (call 1)");
+            TEST_CHECK(arm->streak2 == 2,
+                       "T5: connect-refused host failure arms the streak (call 2)");
+            delete arm;
+        } else {
+            arm_stalled = true;
+            arm_worker.detach();
+            TEST_CHECK(false,
+                       "T5: arm phase exceeded its 30 s bound (environment-coupled stall; "
+                       "see debug-t5-report.md)");
+        }
+
+        // 261209_0001: the no-spawn marker - the arm leg must have launched no
+        // child process (the helper reaps and reports any stray it finds).
+        // R-09/F2-04: snapshot or enumeration failures are propagated, never
+        // read as "no children"; either failure makes the marker UNVERIFIED.
+        const T5ArmReapResult t5_arm_reap = T5ArmReapSpawnedChildren(arm_tail);
+        if (!t5_arm_reap.snapshot_ok) {
+            std::cout << "[SKIP] T5 no-spawn marker UNVERIFIED: CreateToolhelp32Snapshot "
+                         "failed (err="
+                      << t5_arm_reap.snapshot_error
+                      << "); the arm child enumeration did not run (261209_0001 R-09)."
+                      << std::endl;
+        } else if (!t5_arm_reap.enumeration_ok) {
+            std::cout << "[SKIP] T5 no-spawn marker UNVERIFIED: Process32First/Next "
+                         "failed (err="
+                      << t5_arm_reap.enumeration_error
+                      << "); no child-count assertion was made (261209_0001 F2-04)."
+                      << std::endl;
+        } else {
+            TEST_CHECK(t5_arm_reap.pids.empty(),
+                       "T5: no-spawn contract - the connect-refused arm launched no child process");
+        }
+
+        if (!arm_stalled) {
+            ehc::SetPathsForTesting(TestPipeName(n).c_str(),
+                                    TestTokenPath(n).wstring().c_str(), live_host_exe.c_str());
+            WriteTestToken(TestTokenPath(n));
+            FakeHost ok(TestPipeName(n), 0, pin, "", "ok", "t5-ok", false);
+            std::thread to = ok.Start();
+            TranslationStatus st = TranslationStatus::Ok;
+            std::wstring res = mgr->Translate(L"hello", "KO", "EN", &st);
+            TEST_CHECK(!res.empty() && st == TranslationStatus::Ok && res == L"t5-ok",
+                       "T5: live fake host ok result routes through the manager");
+            TEST_CHECK(mgr->HostFailureStreak() == 0,
+                       "T5: host success clears the repair streak");
+            T5FinishHost(ok, to);
+            std::error_code rm_ec;
+            std::filesystem::remove(TestTokenPath(n), rm_ec);
+            delete mgr;
+        }
+        std::error_code arm_rm_ec;
+        std::filesystem::remove(arm_host_exe, arm_rm_ec);
     }
 
     std::error_code ec;

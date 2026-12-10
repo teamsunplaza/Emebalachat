@@ -409,6 +409,8 @@ void TestNativeColorFix() {
     seam.open_ui_language_picker = [] {};
     seam.change_typing_pair = [] {};
     seam.change_drag_pair = [] {};
+    seam.change_typing_target = [] {};
+    seam.change_drag_target = [] {};
     seam.set_badge_visible = [](bool) {};
     seam.apply_extra = [](const emebalachat::settings_hub::HubExtraSettings&) {};
     seam.after_apply = [](const emebalachat::settings_hub::HubApplyResult&) {};

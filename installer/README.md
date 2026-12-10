@@ -86,6 +86,30 @@ This directory contains the Inno Setup script and assets for building the Emebal
 > behavior cannot be exercised on a build machine, so do not ship past a FAIL.
 > Exits non-zero on any violation.
 
+## Current v0.10.13 verification status
+
+The r16 full NONLIVE suite measured **21,075 checks, 0 failures**, CTest
+**5/5**, and independent acceptance probes **134/134** (session 261209_0001,
+2026-12-10). CT14 trailing-orphan-context measured **79 checks, 0 failures**
+in NONLIVE mode. The earlier installed-live CT14 run measured **85 checks,
+0 failures**, including 6 live-only checks, but covered the older installed
+worker. Counts are environment-conditional; failures must always be 0.
+
+The r17 final installed app, host, and worker hashes match the r16 build.
+Independent checks against the running installed host and worker passed
+**7/7, exit 0** with the installed legacy Hy-MT2 model. The exact 24,012-unit
+REQ-R01 input returned **4,131 output units, 21 non-empty lines, and 10,293
+ms**, and the normal follow-up translation succeeded. Context-injected and
+no-context outputs contained no orphan closers. The post-install stock run
+with `EMEBALA_261209_LIVE=1` measured **21,075 checks, 0 failures, exit 0**;
+its Hy-MT3-assertion blocks were skipped because no MT3 GGUF is installed and
+are not counted as live PASS. The r17 installed MT2 checks supply the
+equivalent real host/worker completion evidence.
+
+All four installer gates passed again in r17, including the Inno display-text
+gate on a private desktop, and the final installer compiled successfully.
+Interactive desktop E2E and final visual/manual QA remain unverified.
+
 ## Memo page text MUST go through the RTF-safe `MessageLines()`
 
 **Rule:** Any text passed to `CreateOutputMsgMemoPage` (the About,
@@ -132,7 +156,7 @@ iscc.exe setup.iss
 After a successful compile, the installer will be created at:
 
 ```
-output\Emebalachat_Setup_0.10.12.exe
+output\Emebalachat_Setup_0.10.13.exe
 ```
 
 ## Optional: Custom Icons and Images
@@ -165,7 +189,11 @@ output\Emebalachat_Setup_0.10.12.exe
    `uninsneveruninstall` keeps Inno's own uninstaller away from shared files.
    The Shared Engine wizard page (shown right after About, REQ-048 F1)
    explains the decision. A running host is stopped best-effort (`taskkill`)
-   only on the replace path so its exe is not locked.
+   only on the replace path so its exe is not locked. The bundled engine
+   identity is `ENGINE_BUNDLED_VERSION` = `AppVersion` + `ENGINE_REVISION`
+   (currently `0.10.13.r22`; the revision advances whenever the engine
+   binaries change inside one app version, here for the trailing-context
+   and long-repetition output-gate fixes).
 5. Downloads the AI translation model `Hy-MT3-1.8B-Q8_0.gguf` (file size 1,908,528,448 bytes;
    the wizard UI rounds it to "about 2 GB" and declares `ExtraDiskSpaceRequired`
    = 2.1 GB) from a revision-pinned Hugging Face URL into the **shared common store**

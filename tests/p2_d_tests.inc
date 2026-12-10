@@ -497,8 +497,8 @@ void TestP2DInputAndHookPins() {
                    "P2-D L4-C: the target foreground is captured on the hook thread at dispatch time");
     }
     // P1-U1 zero feature loss: the epoch-guarded K reset inventory is untouched.
-    TEST_CHECK(P2DCountOcc(hook_cpp, "ResetShiftEnterKEpoched(s_instance->shift_enter_k_") == 8,
-               "P2-D: the 8 FUP-07 reset sites are untouched");
+    TEST_CHECK(P2DCountOcc(hook_cpp, "ResetShiftEnterKEpoched(s_instance->shift_enter_k_") == 9,
+               "P2-D: the original 8 FUP-07 reset sites plus the picker-session reset remain wired");
 
     if (g_failed_count == failures_before) {
         std::cout << "[PASS] P2-D win32_input/hook structural pins passed." << std::endl;

@@ -167,12 +167,31 @@ static int AuthoredUiLocaleCount() {
 // the engine_host_bootstrap_client module).
 #include "m6_engine_host_bootstrap_tests.inc"
 
-// L1 portability helper: resolve a repo-relative fixture (e.g. "assets\\logo.svg")
-// by probing exe-directory and CWD-relative locations up to 2 levels up, mirroring
+// L1 portability helper: resolve a repo-relative fixture (e.g. "assets\\logo.svg").
+// 261209_0001 R-06: the real mechanisms, in resolution order - the `__FILE__`
+// source root (this runner's own chat checkout, validated by the chat-unique
+// anchor below) FIRST, then the engine-parent base for nested-engine layouts
+// (EMEBALA_ENGINE_REPO_DIR's parent plus the engine root itself), then the
+// exe-directory and CWD-relative probes up to 2 levels up, mirroring
 // FindLogoPath() in src/ui/asset_loader.cpp. Returns empty when not found.
 // Never hardcode personal absolute paths in tests again.
 static std::filesystem::path ResolveRepoFile(const std::wstring& rel) {
     std::vector<std::filesystem::path> bases;
+    std::error_code source_ec;
+    const std::filesystem::path source_root =
+        std::filesystem::canonical(
+            std::filesystem::path(__FILE__).parent_path().parent_path(), source_ec);
+    // 261209_0001 R-06: anchor the derived root on the CHAT-UNIQUE
+    // config.example.json. A CMakeLists.txt anchor is ambiguous - the engine
+    // root carries one too, so a CWD-relative __FILE__ derivation could select
+    // the engine root as the chat base (nested-engine layouts).
+    if (!source_ec && std::filesystem::exists(source_root / L"config.example.json")) {
+        bases.push_back(source_root);
+    }
+#ifdef EMEBALA_ENGINE_REPO_DIR
+    bases.emplace_back(std::filesystem::path(EMEBALA_ENGINE_REPO_DIR).parent_path());
+    bases.emplace_back(std::filesystem::path(EMEBALA_ENGINE_REPO_DIR));
+#endif
 
     wchar_t exe_path[MAX_PATH] = {0};
     if (::GetModuleFileNameW(nullptr, exe_path, MAX_PATH) > 0) {
@@ -190,15 +209,14 @@ static std::filesystem::path ResolveRepoFile(const std::wstring& rel) {
         bases.push_back(cwd / L".." / L"..");
     }
 
-    // 261111_0001 U7 (v0.10.7 engine split): the engine sources moved to the
-    // shared engine repo. EMEBALA_ENGINE_REPO_DIR (compiled from the CMake
-    // EMEBALA_ENGINE_DIR cache var, normalized to forward slashes) is the
-    // fallback base, so the engine-source pins keep their historical
-    // L"src\\..." paths; chat-side bases above still win for files that
-    // stayed. Tried LAST so the chat repo remains primary for shared names.
-#ifdef EMEBALA_ENGINE_REPO_DIR
-    bases.emplace_back(std::filesystem::path(EMEBALA_ENGINE_REPO_DIR));
-#endif
+    // 261111_0001 U7 (v0.10.7 engine split) + 261209_0001 R-06: the engine
+    // sources moved to the shared engine repo. EMEBALA_ENGINE_REPO_DIR
+    // (compiled from the CMake EMEBALA_ENGINE_DIR cache var, normalized to
+    // forward slashes) supplies the engine-parent base above - the chat root
+    // for a nested-engine layout, the sibling parent otherwise - plus the
+    // engine root itself, so the engine-source pins keep their historical
+    // L"src\\..." paths. The chat source root is pushed FIRST via the `__FILE__`
+    // mechanism named at the top of this helper; no CWD claim is load-bearing.
 
     for (const auto& base : bases) {
         std::error_code fec;
@@ -3042,8 +3060,13 @@ void TestEngineModule() {
 
     // Portable large-fixture resolution (L1): optional EMEBALA_MODEL_PATH env
     // override for models kept outside the repo, else the repo-relative default
-    // matching AppConfig::model_path. Skips cleanly when absent — no personal
-    // absolute paths committed.
+    // matching AppConfig::model_path. The real Translation Manager block also
+    // requires EMEBALA_261209_LIVE=1, the existing explicit live-model opt-in.
+    // Without that flag it skips cleanly — no personal absolute paths committed.
+    char live_flag[8] = {0};
+    const DWORD live_len = ::GetEnvironmentVariableA(
+        "EMEBALA_261209_LIVE", live_flag, static_cast<DWORD>(sizeof(live_flag)) - 1);
+    const bool live_opt_in = live_len > 0 && std::string(live_flag) == "1";
     std::string local_model_path;
     char env_model[4096] = {0};
     DWORD env_len = ::GetEnvironmentVariableA(
@@ -3053,8 +3076,39 @@ void TestEngineModule() {
     } else {
         local_model_path = ResolveRepoFile(L"models\\Hy-MT3-1.8B-Q8_0.gguf").string();
     }
-    if (!local_model_path.empty() && std::filesystem::exists(local_model_path)) {
-        std::cout << "  [LOCAL LLM TEST] Loading Hy-MT3-1.8B-Q8_0.gguf for real offline translation..." << std::endl;
+    if (live_opt_in && !local_model_path.empty() && std::filesystem::exists(local_model_path)) {
+        // F4-01 (261209_0001): main's suite-wide nonexistent-host sentinel makes
+        // the explicit live manager block fail before IPC. Only this block
+        // temporarily restores production deployment paths; its destructor puts
+        // both exact sentinels back on every return/exception path. Every other
+        // suite, and this entire block when the opt-in is absent, stays hermetic.
+        namespace ehc = emebalachat::engine_host;
+        struct ProductionPathsForLiveBlock {
+            ProductionPathsForLiveBlock() = default;
+            ~ProductionPathsForLiveBlock() {
+                ehc::SetPathsForTesting(
+                    nullptr, nullptr, L"\\\\?\\NONEXISTENT_EME_HOST\\engine.exe");
+                ehc::SetCommonModelPathForTesting(
+                    L"\\\\?\\NONEXISTENT_EME_HOST\\model.gguf");
+            }
+        } production_paths;
+        TEST_CHECK(!ehc::IsHostBinaryPresent(),
+                   "F4-01: deterministic absent-host sentinel is active before the live block");
+        ehc::SetPathsForTesting(nullptr, nullptr, nullptr);
+        ehc::SetCommonModelPathForTesting(nullptr);
+        const bool production_host = ehc::IsHostBinaryPresent();
+        std::string production_model;
+        const bool production_model_resolved =
+            ehc::TryGetCommonModelPath(production_model) &&
+            std::filesystem::exists(std::filesystem::u8path(production_model));
+        std::cout << "  [F4-01 LIVE PATHS] production_host=" << production_host
+                  << " production_model=" << production_model_resolved << std::endl;
+        TEST_CHECK(production_host,
+                   "F4-01: live block resolves the production host deployment");
+        TEST_CHECK(production_model_resolved,
+                   "F4-01: live block resolves the production common model deployment");
+        std::cout << "  [LOCAL LLM TEST] Loading Hy-MT3-1.8B-Q8_0.gguf through the installed host..."
+                  << std::endl;
         TranslationManager local_mgr(EngineType::LocalLlama, local_model_path);
         TEST_CHECK(local_mgr.IsLocalModelAvailable(), "Local model exists");
         TEST_CHECK(local_mgr.GetActiveEngineName().find("Hy-MT3") != std::string::npos, "Active engine is Hy-MT3");
@@ -3168,12 +3222,32 @@ void TestEngineModule() {
             }
 #endif // HAVE_LLAMA_CPP
         }
-    } else {
-        std::cout << "  [LOCAL LLM SKIP] Model fixture absent ("
+        // F4-01: restore the exact deterministic sentinels before the next suite,
+        // then prove both probes are absent again. The guard above repeats this
+        // restoration during stack unwinding; this scope makes the normal-path
+        // transition observable in the stock suite output.
+        ehc::SetPathsForTesting(
+            nullptr, nullptr, L"\\\\?\\NONEXISTENT_EME_HOST\\engine.exe");
+        ehc::SetCommonModelPathForTesting(
+            L"\\\\?\\NONEXISTENT_EME_HOST\\model.gguf");
+        std::string restored_model;
+        const bool restored_model_resolved =
+            ehc::TryGetCommonModelPath(restored_model) &&
+            std::filesystem::exists(std::filesystem::u8path(restored_model));
+        TEST_CHECK(!ehc::IsHostBinaryPresent(),
+                   "F4-01: deterministic absent-host sentinel is restored after the live block");
+        TEST_CHECK(!restored_model_resolved,
+                   "F4-01: deterministic absent-model sentinel is restored after the live block");
+    } else if (live_opt_in) {
+        std::cout << "  [LOCAL LLM SKIP] Live opt-in is set but the model fixture is absent ("
                   << (local_model_path.empty()
                           ? "set EMEBALA_MODEL_PATH or add models/Hy-MT3-1.8B-Q8_0.gguf"
                           : local_model_path)
                   << ")" << std::endl;
+    } else {
+        std::cout << "  [LOCAL LLM SKIP] Set EMEBALA_261209_LIVE=1 with EMEBALA_MODEL_PATH "
+                     "(or models/Hy-MT3-1.8B-Q8_0.gguf) to run the live Translation Manager block."
+                  << std::endl;
     }
 
     // H2 explicit-choice exception: a user who deliberately selects engine_type=google
@@ -6516,10 +6590,10 @@ void TestBatch2VersionScrollAbout() {
     // ---- 1. REQ-006: version plumbing exposes exactly PROJECT_VERSION ----
     // v0.10.10 release (261122): pins track the CMake project() bump
     // 0.10.9 -> 0.10.10; v0.10.11 (261128_0001): 0.10.10 -> 0.10.11; v0.10.12
-    // (261203_0001): 0.10.11 -> 0.10.12 (the
-    // single source of truth per REQ-006).
-    TEST_CHECK(kAppVersionW == L"0.10.12", "REQ-006: kAppVersionW is 0.10.12 (CMake definition or fallback)");
-    TEST_CHECK(kAppVersionA == "0.10.12", "REQ-006: ASCII version is 0.10.12");
+    // (261203_0001): 0.10.11 -> 0.10.12; v0.10.13 (261209_0001):
+    // 0.10.12 -> 0.10.13 (the single source of truth per REQ-006).
+    TEST_CHECK(kAppVersionW == L"0.10.13", "REQ-006: kAppVersionW is 0.10.13 (CMake definition or fallback)");
+    TEST_CHECK(kAppVersionA == "0.10.13", "REQ-006: ASCII version is 0.10.13");
     TEST_CHECK(kAppNameW == L"Emebala Chat", "REQ-004: display-name constant is rebranded");
 
     // ---- 2. REQ-002: pure scroll math, all DIP (plan §2.1 edge cases) ----
@@ -19631,6 +19705,32 @@ void TestR107PeerIdentityGate() {
 // translation_common.hpp surface as the WS1-gates suite; one call.
 #include "mt3_final_fix_tests.inc"
 
+// 261209_0001 (v0.10.13 blocker, debug-specialist) the TRAILING ORPHAN CONTEXT
+// CLOSER: the CEO's "…Token Plan!</context>" keyboard-typing leak. The fix is a
+// SIBLING helper (StripTrailingContextClosers) armed only under the existing
+// request-context injection gate and wired after the 063/064/065 cleanup, before
+// the rung1_empty read; the leading-only contract of StripLeakedContextBlocks is
+// deliberately NOT widened (the 261205_0001 F-03 lesson). Same pure
+// translation_common.hpp surface as the WS1/MT3 cluster; one call.
+#include "261209_context_tail_tests.inc"
+
+// 261209_0001 (v0.10.13 long-input blocker): the BOUNDED repetition mirror
+// suite. Pure translation_common.hpp surface; one call. Fails pre-fix on the
+// N=3/N=13/N=261 replicated-paragraph fixture, the period-2 suffix, the
+// repeated-paragraph amplification gate and the bounded token-run guard.
+#include "261209_long_repetition_tests.inc"
+
+// 261209_0001: language-settings integration suites. All entry points run
+// unconditionally in the stock runner.
+#include "hub_language_pair_tests.inc"
+#include "owned_picker_input_guard_tests.inc"
+#include "palette_user_language_tests.inc"
+#include "paste_ledger_target_revision_tests.inc"
+#include "target_revision_tests.inc"
+#include "tooltip_locale_repaint_tests.inc"
+#include "tray_command_identity_tests.inc"
+#include "tray_display_snapshot_tests.inc"
+
 // 261108_0002 (v0.10.6) WS2 — the "appended sentences stay untranslated"
 // bundle: SplitSameLineTargetPrefix, the ScriptMask drift pins against
 // engine_core, TrimLeadingHorizontalSpace + the tail-level bypass
@@ -25370,22 +25470,22 @@ void TestUJQuickWins() {
                            tray_src.find("L\" -> \"") == std::string::npos,
                        "W1: the old un-composed tip / status label expressions are gone");
 
-            // W2: the 번역툴팁 Swap row exists in the >=2600 band, sits inside
-            // the tooltip group, and dispatches to the drag callback.
+            // W2: the drag swap keeps its fixed id, tooltip-group placement,
+            // localized label and typed dispatch. Numeric range decoding retired
+            // with U1; behavioral round-trip is covered by tray-identity below.
             TEST_CHECK(tray_src.find("ID_TRAY_DRAG_SWAP = 2600") != std::string::npos,
-                       "W2: ID_TRAY_DRAG_SWAP lives in the >=2600 band");
-            TEST_CHECK(tray_src.find("static_assert(ID_TRAY_DRAG_SWAP >= 2600") !=
+                       "W2: ID_TRAY_DRAG_SWAP keeps its fixed id");
+            TEST_CHECK(tray_src.find("append_fixed(hTooltipGroup, MF_STRING, ID_TRAY_DRAG_SWAP") !=
                            std::string::npos,
-                       "W2: the band position is enforced at compile time");
-            TEST_CHECK(tray_src.find("hTooltipGroup, MF_STRING, ID_TRAY_DRAG_SWAP") !=
-                           std::string::npos,
-                       "W2: the row is appended inside the 번역툴팁 group");
-            TEST_CHECK(tray_src.find("ID_TRAY_DRAG_SWAP, I18n::Get(StringId::MenuSwapLangs)") !=
+                       "W2: the row is issued inside the 번역툴팁 group");
+            TEST_CHECK(tray_src.find("append_fixed(hTooltipGroup, MF_STRING, ID_TRAY_DRAG_SWAP, I18n::Get(StringId::MenuSwapLangs)") !=
                            std::string::npos,
                        "W2: the row label reuses MenuSwapLangs (zero new i18n keys)");
-            TEST_CHECK(tray_src.find("cmd == ID_TRAY_DRAG_SWAP && callbacks_.on_swap_drag_languages") !=
-                           std::string::npos,
-                       "W2: the row dispatches to on_swap_drag_languages");
+            TEST_CHECK(tray_src.find("case ID_TRAY_DRAG_SWAP: command.kind = TrayCommand::Kind::SwapDrag;") !=
+                           std::string::npos &&
+                           tray_src.find("case TrayCommand::Kind::SwapDrag:") != std::string::npos &&
+                           tray_src.find("callbacks_.on_swap_drag_languages()") != std::string::npos,
+                       "W2: the typed row dispatches to on_swap_drag_languages");
             TEST_CHECK(main_src.find("trayCallbacks.on_swap_drag_languages") != std::string::npos &&
                            main_src.find("emebalachat::LanguageContext::Drag, swap.source") !=
                                std::string::npos,
@@ -25395,36 +25495,29 @@ void TestUJQuickWins() {
                                std::string::npos,
                        "W2: both swap rows share the pure planner (inline policy removed)");
 
-            // ---- 261116_0003 P6a fix round (PR6-02b): the new tray search /
-            // ghost rows are pinned by source — the menu build + dispatch is
-            // GUI-only, so a dropped/renamed ID or a lost call site must fail
-            // here. (The contiguous 2601..2608 band itself is compile-time
-            // asserted in tray.cpp; these pins guard the NAMES + the arms.)
-            TEST_CHECK(tray_src.find("ID_TRAY_SEARCH_SRC = 2601") != std::string::npos &&
-                           tray_src.find("ID_TRAY_SEARCH_TGT = 2602") != std::string::npos &&
-                           tray_src.find("ID_TRAY_SEARCH_DRAG_SRC = 2603") != std::string::npos &&
-                           tray_src.find("ID_TRAY_SEARCH_DRAG_TGT = 2604") != std::string::npos,
-                       "P6a: the four search-row IDs 2601..2604 are defined in tray.cpp");
-            TEST_CHECK(tray_src.find("cmd == ID_TRAY_SEARCH_SRC") != std::string::npos &&
-                           tray_src.find("cmd == ID_TRAY_SEARCH_TGT") != std::string::npos &&
-                           tray_src.find("cmd == ID_TRAY_SEARCH_DRAG_SRC") != std::string::npos &&
-                           tray_src.find("cmd == ID_TRAY_SEARCH_DRAG_TGT") != std::string::npos,
-                       "P6a: all four search IDs dispatch in the search arm");
+            // ---- 261116_0003 P6a / 261209_0001 U1: numeric search/ghost
+            // ids retired. The typed command suite proves every surface gets
+            // an OpenPicker request and every ghost is a grayed+checked Noop.
+            TEST_CHECK(tray_src.find("typing_search.kind = TrayCommand::Kind::OpenPicker;") !=
+                           std::string::npos &&
+                           tray_src.find("drag_search.kind = TrayCommand::Kind::OpenPicker;") !=
+                               std::string::npos &&
+                           tray_src.find("case TrayCommand::Kind::OpenPicker:") !=
+                               std::string::npos &&
+                           tray_src.find("command.picker") != std::string::npos,
+                       "P6a: every search action carries its typed picker request");
             TEST_CHECK(tray_src.find("I18n::Get(StringId::MenuSearchLangs)") != std::string::npos,
                        "P6a: the search row label reads StringId::MenuSearchLangs");
-            TEST_CHECK(tray_src.find("PostDeferredLanguagePaletteOpen(hOwner_, req)") !=
+            TEST_CHECK(tray_src.find("PostDeferredLanguagePaletteOpen(hOwner_, command.picker)") !=
                            std::string::npos,
-                       "P6a: the search arm posts the deferred picker open");
-            TEST_CHECK(tray_src.find("ID_TRAY_GHOST_SRC = 2605") != std::string::npos &&
-                           tray_src.find("ID_TRAY_GHOST_TGT = 2606") != std::string::npos &&
-                           tray_src.find("ID_TRAY_GHOST_DRAG_SRC = 2607") != std::string::npos &&
-                           tray_src.find("ID_TRAY_GHOST_DRAG_TGT = 2608") != std::string::npos,
-                       "P6a: the four ghost-row IDs 2605..2608 are defined in tray.cpp");
-            TEST_CHECK(tray_src.find("cmd == ID_TRAY_GHOST_SRC") != std::string::npos &&
-                           tray_src.find("cmd == ID_TRAY_GHOST_TGT") != std::string::npos &&
-                           tray_src.find("cmd == ID_TRAY_GHOST_DRAG_SRC") != std::string::npos &&
-                           tray_src.find("cmd == ID_TRAY_GHOST_DRAG_TGT") != std::string::npos,
-                       "P6a: all four ghost IDs land in the documented no-op arm");
+                       "P6a: the search action posts the deferred picker open");
+            TEST_CHECK(tray_src.find("ghost_command.kind = TrayCommand::Kind::Noop;") !=
+                           std::string::npos &&
+                           tray_src.find("MF_STRING | MF_GRAYED | MF_CHECKED") !=
+                           std::string::npos &&
+                           tray_src.find("case TrayCommand::Kind::Noop:") !=
+                           std::string::npos,
+                       "P6a: every ghost action is grayed, checked and typed Noop");
 
             // ---- 261116_0003 P6a fix round r2 (PR6-07) + r3 (PR6-10): the
             // pinned-absent ghost is scoped to a persisted engine_type of
@@ -27248,6 +27341,16 @@ int main() {
         int argc = 0;
         LPWSTR* argv = ::CommandLineToArgvW(::GetCommandLineW(), &argc);
         if (argv) {
+            const std::filesystem::path repo =
+                ResolveRepoFile(L"CMakeLists.txt").parent_path();
+            if (!repo.empty()) {
+                std::error_code chdir_ec;
+                std::filesystem::current_path(repo, chdir_ec);
+                if (chdir_ec) {
+                    std::cout << "[WARN] repository CWD unavailable: "
+                              << chdir_ec.message() << std::endl;
+                }
+            }
             bool helper = false;
             if (argc >= 5 &&
                 std::wstring(argv[1]) == m1_09_registry_lock_tests::kHelperSwitch) {
@@ -27260,6 +27363,35 @@ int main() {
             }
             (void)helper;
             ::LocalFree(argv);
+        }
+    }
+
+    // 261209_0001 (v0.10.13 T5 hang fix): OPT-IN outer watchdog. When
+    // EMEBALA_TEST_WATCHDOG_SEC is a positive integer, a detached thread
+    // aborts the whole runner (TerminateProcess, exit 3) after that many
+    // seconds, converting any future environment-coupled suite stall into a
+    // loud, bounded failure instead of a hung gate. Default (env unset): no
+    // thread is created and behavior is byte-identical to the pre-fix
+    // runner. Intended for CI/verification invocations of the stock suite.
+    {
+        std::size_t wd_len = 0;
+        if (_wgetenv_s(&wd_len, nullptr, 0, L"EMEBALA_TEST_WATCHDOG_SEC") == 0 && wd_len > 1) {
+            std::wstring wd_val(wd_len, L'\0');
+            _wgetenv_s(&wd_len, &wd_val[0], wd_len, L"EMEBALA_TEST_WATCHDOG_SEC");
+            while (!wd_val.empty() && wd_val.back() == L'\0') wd_val.pop_back();
+            const long wd_sec = std::wcstol(wd_val.c_str(), nullptr, 10);
+            if (wd_sec > 0) {
+                std::thread([wd_sec] {
+                    std::this_thread::sleep_for(std::chrono::seconds(wd_sec));
+                    std::fprintf(stderr,
+                                 "WATCHDOG: %ld s budget exhausted - aborting the runner "
+                                 "(exit 3)\n",
+                                 wd_sec);
+                    std::fflush(stderr);
+                    ::TerminateProcess(::GetCurrentProcess(), 3);
+                }).detach();
+                std::cout << "[NOTE] runner watchdog armed: " << wd_sec << " s" << std::endl;
+            }
         }
     }
 
@@ -27278,7 +27410,10 @@ int main() {
     // and model-path-migration behavior stay deterministic no matter what a
     // dev machine has installed (this one really has the host binary and the
     // common model under %LOCALAPPDATA%). Individual tests opt into a fake
-    // deployment via SetPathsForTesting/SetCommonModelPathForTesting.
+    // deployment via SetPathsForTesting/SetCommonModelPathForTesting. The sole
+    // live exception is TestEngineModule's EMEBALA_261209_LIVE=1 model block,
+    // which restores production paths only for that block and reinstalls these
+    // exact sentinels immediately afterward (F4-01, 261209_0001).
     emebalachat::engine_host::SetPathsForTesting(
         nullptr, nullptr, L"\\\\?\\NONEXISTENT_EME_HOST\\engine.exe");
     emebalachat::engine_host::SetCommonModelPathForTesting(
@@ -28028,6 +28163,26 @@ int main() {
     // surface, and the F1 pins sit directly on the amplification floors that
     // cluster pins, so a regression in either shows up adjacently).
     TestMt3FinalFix();
+    // 261209_0001 (v0.10.13 blocker): the trailing orphan context closer, i.e.
+    // the CEO's "</context>" keyboard-typing residue. Registered with the same
+    // cluster because it drives the same pure translation_common.hpp surface and
+    // its section 12 re-pins the MT3/WS1 statements the new sibling must not
+    // disturb, so a drift in either shows up adjacently.
+    Test261209ContextTail();
+    // 261209_0001 (v0.10.13 long-input blocker): the bounded repetition mirror
+    // (N=2/3/13/261, period-2, unique-source loop, amplification, CRLF/LF).
+    TestS261209LongRepetitionFix();
+    hub_language_pair_tests::TestControlsAndRoles();
+    hub_language_pair_tests::TestEnginePreviewAndDraftFold();
+    hub_language_pair_tests::TestLanguageRefreshPreservesDrafts();
+    hub_language_pair_tests::TestLocaleRelocalization();
+    TestOwnedPickerInputGuard();
+    TestPaletteUserLanguageRows();
+    target_revision_tests::RegisterTests();
+    paste_ledger_target_revision_tests::RegisterTests();
+    TestTooltipLocaleRepaint();
+    tray_command_identity_tests::RegisterTests();
+    tray_display_snapshot_tests::RegisterTests();
     // 261108_0002 (v0.10.6) WS2: the "appended sentences stay untranslated"
     // bundle — the same-line splitter, the script-mask drift pins, the
     // tail-level bypass composition, and the worker.cpp wiring pins.

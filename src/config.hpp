@@ -1069,6 +1069,13 @@ LanguageSyncPlan PlanLanguageSync(LanguageContext ctx,
                                   std::string_view new_target,
                                   const std::vector<UserLanguage>& user_languages);
 
+// 261209_0001 U5: F2 drag-target pin authority. An explicit target request pins
+// only for a valid Drag plan whose planned target actually changes. Source-only
+// requests, same-value re-picks and Type-context plans leave provenance alone.
+bool ShouldPinDragTarget(bool is_drag, bool plan_valid, bool target_requested,
+                         std::string_view current_target,
+                         std::string_view planned_target);
+
 // R6 Phase 4 (B2, architect plan §4.1 item 1+2) + Task 1 (session 260910_0004) + Condition C (Tencent 100% Official Full SFT template):
 // Formats translation prompt for the built-in Hy-MT family. 261203_0001 U5:
 // MT3 keeps the frozen hymt2-official body/ref and all existing language logic.
@@ -1623,6 +1630,11 @@ struct AppConfig {
         bool drag_target_pinned = false;   // F2 (session 260908_0003)
         std::string type_source_language;  // Phase 3
         std::string type_target_language;  // Phase 3
+        // 261209_0001 U5: process-local target identities. Only an actual target
+        // value change advances its context's revision, so A->B->A differs from
+        // an unchanged A. Copied under the same mutex as the language pair.
+        std::uint64_t type_target_revision = 0;
+        std::uint64_t drag_target_revision = 0;
         std::string ui_language; // R6 Phase 6: selector read-back (test seam)
         std::string ui_theme = "fluent";
         bool auto_send = false;
@@ -1657,6 +1669,8 @@ struct AppConfig {
     // Phase 3 (plan §2.3): locked mutators for the context-separated pairs.
     // Both fields of one context update atomically under mutex_ (same pattern
     // as SetLanguages) so a snapshot never sees a half-applied pair.
+    // 261209_0001 U5: each context owns a nonserialized target revision. It is
+    // copied under mutex_ and advances only when the target value changes.
     void SetDragLanguages(std::string source, std::string target);
     void SetTypeLanguages(std::string source, std::string target);
     // F2 (session 260908_0003): locks the "user explicitly pinned the drag
@@ -1882,6 +1896,11 @@ private:
     // serializes file writes. Non-recursive: the *Locked helpers below assume
     // the lock is ALREADY held and must never be called through public wrappers.
     mutable std::mutex mutex_;
+    // 261209_0001 U5: runtime-only target identities, never read or written by
+    // the JSON paths. Unsigned wrap is intentional: a ledger revision match
+    // then fails closed instead of overflowing into undefined behavior.
+    std::uint64_t type_target_revision_ = 0;
+    std::uint64_t drag_target_revision_ = 0;
     std::string ToJsonStringLocked() const;
     bool SaveToFileLocked(const std::filesystem::path& target_path) const;
     bool HasInvalidSystemPromptsLocked() const;
