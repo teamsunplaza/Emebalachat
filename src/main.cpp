@@ -7959,6 +7959,20 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
     // then drop the path text too so a later pill re-run cannot egress it as
     // text.
     bool explain_image_run = false;
+    // 261229_0003 B U7: the clipboard-image consent flags for the staged gen.
+    // `explain_image_requires_consent` marks a CLIPBOARD-sourced attachment
+    // (file-drop images stay false: that flow is untouched);
+    // `explain_image_consent_confirmed` is set only by the ExplainImageConfirm
+    // click (carried onto the re-submitted job). A staged clipboard picture
+    // never egresses while either check fails.
+    bool explain_image_requires_consent = false;
+    bool explain_image_consent_confirmed = false;
+    // 261229_0003 R1 (fix 6, security P2): the destination the consent card
+    // DISPLAYED - the capture-time canonical origin + resolved explain model.
+    // Recorded under the mirror mutex with the staged attachment; confirm
+    // validates the live config still resolves to this exact pair.
+    std::string explain_image_offer_origin;
+    std::string explain_image_offer_model;
 
     struct ExplainJob {
         uint64_t gen = 0;
@@ -7973,6 +7987,12 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
         // the ordinary text run; a fresh capture detects the image itself).
         std::string image_mime;
         std::string image_base64;
+        // 261229_0003 B U7: the clipboard-image consent pair. `image_requires_consent`
+        // carries the clipboard origin across a re-submit (the consent card's
+        // confirm, or a pill re-run of a pending offer); `image_consent_confirmed`
+        // is true ONLY on the job the ExplainImageConfirm click submitted.
+        bool image_requires_consent = false;
+        bool image_consent_confirmed = false;
         // 261229_0002 R2 (delta-review P3): every resting copy of the carried
         // attachment is scrubbed — the worker slot frees the old payload on
         // move-assign REPLACE without running any destructor, so the scrub
@@ -8004,6 +8024,8 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
                 consent_save_failed = other.consent_save_failed;
                 image_mime = other.image_mime;
                 image_base64 = other.image_base64;
+                image_requires_consent = other.image_requires_consent;
+                image_consent_confirmed = other.image_consent_confirmed;
                 consented_origin = other.consented_origin;
             }
             return *this;
@@ -8020,6 +8042,8 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
                 consent_save_failed = other.consent_save_failed;
                 image_mime = std::move(other.image_mime);
                 image_base64 = std::move(other.image_base64);
+                image_requires_consent = other.image_requires_consent;
+                image_consent_confirmed = other.image_consent_confirmed;
                 consented_origin = std::move(other.consented_origin);
             }
             return *this;
@@ -8074,11 +8098,37 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
         return verdicts.emplace(key, vision).first->second;
     };
 
+    // 261229_0003 B (U7): mirror text for a CLIPBOARD-image explain run (the
+    // capture found a picture on the clipboard, not text). ONE named constant
+    // referencing the localized StringId (ExplainImageMirrorLabel: "(이미지)" /
+    // "(image)"); quoted by the cards and the cache identity exactly like a
+    // dropped file PATH is today (ShouldExplain accepts both locales: they
+    // carry letters).
+    const std::wstring kExplainClipboardImageMirrorText =
+        emebalachat::I18n::Get(emebalachat::StringId::ExplainImageMirrorLabel);
+
     auto run_explain = [&](const ExplainJob& job) {
         emebalachat::ReadingJobScope explain_scope(reading_jobs.explain_running,
                                                    reading_jobs.explain_cancel);
         std::wstring text = job.text;
         std::wstring dropped_file; // 261229 W6: a CF_HDROP capture (file drag)
+        // 261229_0003 B (U6): the normalized CLIPBOARD image (PNG bytes) for
+        // THIS run — filled only by the capture scope below when the text and
+        // file legs both see nothing (a drag-over-picture Ctrl+C puts a bitmap
+        // on the clipboard with empty text). Staging only: it never egresses
+        // on its own, and the scrub below zeroizes it on every exit path of
+        // this worker scope (SEC-04 discipline: bytes live only as long as the
+        // run does).
+        std::string clipboard_image_png;
+        emebalachat::ScopedSecretScrub clipboard_image_scrub{clipboard_image_png};
+        std::uint32_t clipboard_image_w = 0;
+        std::uint32_t clipboard_image_h = 0;
+        // 261229_0003 B U7: the clipboard leg's two outcome flags. A CLIPBOARD
+        // picture always asks first (requires_consent); a gate verdict of
+        // kNotVisionCapable routes to the vision-requirement card, never the
+        // "nothing to explain" notice.
+        bool clipboard_image_requires_consent = false;
+        bool clipboard_image_needs_vision = false;
         if (job.capture) {
             if (!hook.IsActive()) {
                 return;
@@ -8158,6 +8208,29 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
             // on the clipboard (the restore below would put the user's prior
             // content back). Empty for the ordinary text capture.
             dropped_file = emebalachat::GetClipboardDroppedFile();
+            // 261229_0003 B (U6): the clipboard IMAGE leg. A drag-over-picture
+            // Ctrl+C puts CF_PNG/CF_DIBV5/CF_DIB/CF_BITMAP on the clipboard
+            // with EMPTY text, so the W6 text + file legs above see nothing;
+            // normalize the picture NOW, while our confirmed copy is still
+            // live (the restore below puts the user's prior content back).
+            // Read-only, fail-soft empty, in-memory only (no temp files).
+            if (text.empty() && dropped_file.empty()) {
+                emebalachat::ClipboardImagePng img = emebalachat::ReadClipboardImagePng();
+                if (!img.png.empty()) {
+                    // The reader's product is COPIED into the run-scoped
+                    // staging buffer (scrubbed by clipboard_image_scrub), and
+                    // the reader's own copy is zeroized right here — every
+                    // copy of the payload scrubs.
+                    clipboard_image_png.assign(img.png.begin(), img.png.end());
+                    clipboard_image_w = img.width;
+                    clipboard_image_h = img.height;
+                    DIAG_F("MAIN/Explain/005: clipboard image candidate normalized "
+                           "w=%u h=%u bytes=%zu\n",
+                           clipboard_image_w, clipboard_image_h,
+                           clipboard_image_png.size());
+                    SecureZeroMemory(img.png.data(), img.png.size());
+                }
+            }
             // SEC-04 2: the selection is in memory now, so the user's clipboard
             // is restored IMMEDIATELY - before any network I/O.
             clipboard_restore.RestoreNow();
@@ -8322,7 +8395,65 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
                     }
                 }
             }
+            // 261229_0003 B (U6): the CLIPBOARD-image leg — reached only when
+            // no file candidate attached above. The picture was normalized
+            // during the capture scope (clipboard_image_png); here it crosses
+            // the EXISTING channel: the SAME gate (its extension->MIME map
+            // yields image/png for the synthetic .png shape, its 15 MiB cap
+            // applies to the normalized bytes, its rejection order is intact),
+            // the SAME Base64EncodeBytes, the SAME scrub discipline, and the
+            // mirror text. The vision verdict resolves through the SAME
+            // deferred resolve_vision() as the file leg (no network without
+            // consent). Staging only — the planner's consent gates below
+            // still stop egress without consent; this leg never weakens that
+            // ordering, and every failure keeps the existing notices.
+            if (!is_image_run && !clipboard_image_png.empty() && text.empty()) {
+                // The gate reads shape from a path extension; a clipboard
+                // image has no file, so the honest shape is a .png name (the
+                // bytes ARE PNG by construction).
+                constexpr wchar_t kExplainClipboardImagePath[] = L"clipboard.png";
+                // 261229_0003 B U7: an EMPTY explain model can never be
+                // vision-capable — the gate's kNotVisionCapable verdict routes
+                // it to the vision-requirement card (never "nothing to
+                // explain"). A non-empty model keeps the deferred resolve_vision.
+                const bool vision = !openai.model.empty() && resolve_vision();
+                const emebalachat::ExplainImageGateVerdict clipboard_verdict =
+                    emebalachat::GateExplainImageAttachment(
+                        kExplainClipboardImagePath, clipboard_image_png.size(), true,
+                        vision);
+                if (clipboard_verdict == emebalachat::ExplainImageGateVerdict::kExplain) {
+                    // Pure candidate verdict — the seam the later consent
+                    // unit intercepts BEFORE any egress (it re-derives the
+                    // same facts without touching clipboard or WIC).
+                    const emebalachat::ExplainImageCandidateVerdict verdict =
+                        emebalachat::ClassifyExplainImageCandidate(
+                            true, clipboard_image_png.size(), clipboard_image_w,
+                            clipboard_image_h);
+                    if (verdict == emebalachat::ExplainImageCandidateVerdict::kAttach) {
+                        image_mime = "image/png";
+                        image_base64 = emebalachat::Base64EncodeBytes(
+                            clipboard_image_png.data(), clipboard_image_png.size());
+                        if (!image_base64.empty()) {
+                            is_image_run = true;
+                            text = kExplainClipboardImageMirrorText; // "(이미지)"
+                            // 261229_0003 B U7: a CLIPBOARD-sourced picture
+                            // always asks for consent before any egress.
+                            clipboard_image_requires_consent = true;
+                        }
+                    }
+                } else if (clipboard_verdict ==
+                           emebalachat::ExplainImageGateVerdict::kNotVisionCapable) {
+                    // 261229_0003 B U7: an image payload reached the gate but
+                    // the vision probe resolved non-capable — the dedicated
+                    // vision-requirement card, never "nothing to explain".
+                    clipboard_image_needs_vision = true;
+                }
+            }
         }
+        // 261229_0003 B: BOTH image legs (W6 file drop, U6 clipboard picture)
+        // stage through this ONE locked mirror block — the consent unit's
+        // interception point BEFORE any egress. The planner gates below own
+        // egress; nothing here sends anything.
         {
             std::lock_guard<std::mutex> lk(explain_text_mu);
             explain_text = text;
@@ -8340,6 +8471,61 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
             // a dropped file PATH so cancel/dismiss can drop it too (a later
             // pill re-run must not egress the path as text).
             explain_image_run = is_image_run;
+            // 261229_0003 B U7: the clipboard-image consent pair rides the
+            // mirror with the same gen, so a mode-pill re-run of an unconfirmed
+            // offer re-offers (never auto-sends) and a confirmed run keeps its
+            // confirmation for its own gen.
+            explain_image_requires_consent =
+                job.image_requires_consent || clipboard_image_requires_consent;
+            explain_image_consent_confirmed = job.image_consent_confirmed;
+            // 261229_0003 R1 (fix 6): bind the offered destination (the SAME
+            // snapshot that feeds the card's provider/model labels) to the
+            // staged attachment, so confirm can reject a config change made
+            // between the offer and the click.
+            explain_image_offer_origin = pinned_origin;
+            explain_image_offer_model = explain_model;
+        }
+        // 261229_0003 B U7 (consent interception): a CLIPBOARD-sourced picture
+        // is staged but NEVER egresses on capture. The popover offers the
+        // image consent variant FIRST (destination host + explain model +
+        // privacy line, [ExplainImageConfirm] / [취소]); confirm re-submits
+        // with image_consent_confirmed and the EXISTING run (planner gates
+        // included) proceeds; cancel dismisses and on_dismissed drops the
+        // staged attachment. File-drop images (W6) keep their untouched flow.
+        if (is_image_run && !job.image_consent_confirmed &&
+            (clipboard_image_requires_consent || job.image_requires_consent)) {
+            DIAG_F("MAIN/Explain/006: clipboard image staged; offering consent "
+                   "gen=%llu host_empty=%d model_empty=%d\n",
+                   static_cast<unsigned long long>(job.gen),
+                   pinned_origin.empty() ? 1 : 0, explain_model.empty() ? 1 : 0);
+            emebalachat::ExplainShowPayload p;
+            p.gen = job.gen;
+            p.state = emebalachat::ExplainPopoverState::ImageConsent;
+            p.source_text = kExplainClipboardImageMirrorText; // "(이미지)" / "(image)"
+            p.provider_label = emebalachat::ToUtf16(
+                pinned_origin.empty() ? openai.model : pinned_origin);
+            p.engine_label = emebalachat::ToUtf16(explain_model);
+            p.consented_origin = emebalachat::ToUtf16(pinned_origin);
+            p.initial_body =
+                emebalachat::I18n::Get(emebalachat::StringId::ExplainImageOfferPrivacy);
+            explain_popover.PostShow(std::move(p));
+            return;
+        }
+        // 261229_0003 B U7 (failure taxonomy): an image payload reached the gate
+        // but the explain model is empty or not vision-capable — the dedicated
+        // vision-requirement card with the jump-to-settings action, NEVER the
+        // "nothing to explain" notice (which is for text only).
+        if (clipboard_image_needs_vision) {
+            DIAG_F("MAIN/Explain/007: clipboard image needs a vision model; "
+                   "showing the vision-required card gen=%llu\n",
+                   static_cast<unsigned long long>(job.gen));
+            emebalachat::ExplainShowPayload p;
+            p.gen = job.gen;
+            p.state = emebalachat::ExplainPopoverState::VisionRequired;
+            p.initial_body =
+                emebalachat::I18n::Get(emebalachat::StringId::ExplainNeedsVisionModel);
+            explain_popover.PostShow(std::move(p));
+            return;
         }
         if (!is_image_run && !emebalachat::ShouldExplain(text)) {
             emebalachat::ExplainShowPayload p;
@@ -8457,11 +8643,16 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
         // still makes zero network calls; a non-vision verdict shows the
         // existing "nothing to explain" card.
         if (is_image_run && !resolve_vision()) {
+            // 261229_0003 B U7 (failure taxonomy): the image payload reached
+            // the gate but the vision probe resolved non-capable (or the model
+            // is empty) — the vision-requirement card with its jump action,
+            // never the "nothing to explain" notice.
             emebalachat::ExplainShowPayload p;
             p.gen = job.gen;
-            p.state = emebalachat::ExplainPopoverState::Error;
+            p.state = emebalachat::ExplainPopoverState::VisionRequired;
             p.source_text = quote;
-            p.initial_body = emebalachat::I18n::Get(emebalachat::StringId::ExplainNothingToExplain);
+            p.initial_body =
+                emebalachat::I18n::Get(emebalachat::StringId::ExplainNeedsVisionModel);
             explain_popover.PostShow(std::move(p));
             return;
         }
@@ -8561,7 +8752,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
                                    std::wstring consented_origin = std::wstring(),
                                    bool consent_save_failed = false,
                                    std::string image_mime = std::string(),
-                                   std::string image_base64 = std::string()) {
+                                   std::string image_base64 = std::string(),
+                                   bool image_requires_consent = false,
+                                   bool image_consent_confirmed = false) {
         if (text.empty()) return;
         const uint64_t gen = ++explain_gen_counter;
         if (emebalachat::ReadingJobRunning(reading_jobs.explain_running)) {
@@ -8582,6 +8775,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
         // carries the attachment forward (both empty = the text run).
         job.image_mime = std::move(image_mime);
         job.image_base64 = std::move(image_base64);
+        // 261229_0003 B U7: the clipboard-image consent pair rides the job.
+        job.image_requires_consent = image_requires_consent;
+        job.image_consent_confirmed = image_consent_confirmed;
         explain_worker.Submit(job);
     };
 
@@ -8966,6 +9162,14 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
             explain_text_gen = 0;
         }
         explain_image_run = false;
+        // 261229_0003 B U7: a dismissed/cancelled consent offer drops its
+        // consent flags too (the staged image is gone).
+        explain_image_requires_consent = false;
+        explain_image_consent_confirmed = false;
+        // 261229_0003 R1 (fix 6): the offered-destination binding dies with
+        // the staged attachment.
+        explain_image_offer_origin.clear();
+        explain_image_offer_model.clear();
     };
 
     // ---- 261226_0001 Wave 2 Unit E: Explain popover callbacks (GUI thread) ---
@@ -8975,6 +9179,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
                              emebalachat::ExplainPromptDetail detail) {
             std::wstring text;
             std::string image_mime, image_base64;
+            std::string offered_origin, offered_model;
+            bool requires_consent = false;
+            bool consent_confirmed = false;
             {
                 std::lock_guard<std::mutex> lk(explain_text_mu);
                 if (explain_text_gen == gen) text = explain_text;
@@ -8983,10 +9190,40 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
                 if (explain_image_gen == gen) {
                     image_mime = explain_image_mime;
                     image_base64 = explain_image_base64;
+                    // 261229_0003 B U7: a pending clipboard-image consent offer
+                    // re-offers (never auto-sends); a confirmed run keeps its
+                    // confirmation for its own gen.
+                    requires_consent = explain_image_requires_consent;
+                    consent_confirmed = explain_image_consent_confirmed;
+                    offered_origin = explain_image_offer_origin;
+                    offered_model = explain_image_offer_model;
+                }
+            }
+            // 261229_0003 R2 (re-review F-01, security P2): a pill re-run of an
+            // already-confirmed image gen must re-validate the destination the
+            // consent card named — a same-origin model switch between confirm
+            // and the pill click would otherwise egress the confirmed image to
+            // a model the user never saw.
+            if (consent_confirmed && !image_base64.empty()) {
+                emebalachat::OpenAiConfig live_openai = config.GetOpenAiConfig();
+                live_openai.explain_openai_model = config.GetExplainOpenAiModel();
+                const std::string live_origin =
+                    emebalachat::CanonicalOpenAiOrigin(live_openai.base_url);
+                const std::string live_model(emebalachat::ResolveExplainModel(live_openai));
+                if (!emebalachat::ExplainImageOfferStillMatches(
+                        offered_origin, offered_model, live_origin, live_model)) {
+                    DIAG_F("MAIN/Explain/009: confirmed clipboard-image destination "
+                           "changed since consent; re-run dropped, zero egress\n");
+                    if (image_base64.capacity() != 0) {
+                        SecureZeroMemory(image_base64.data(), image_base64.capacity());
+                    }
+                    DropExplainImageMirror();
+                    return;
                 }
             }
             submit_explain_text(std::move(text), mode, detail, false, std::wstring(),
-                                false, std::move(image_mime), std::move(image_base64));
+                                false, std::move(image_mime), std::move(image_base64),
+                                requires_consent, consent_confirmed);
         };
         cbs.on_cancel = [&](uint64_t) {
             reading_jobs.explain_cancel.store(true, std::memory_order_release);
@@ -9053,6 +9290,8 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
             }
             std::wstring text;
             std::string image_mime, image_base64;
+            bool requires_consent = false;
+            bool consent_confirmed = false;
             {
                 std::lock_guard<std::mutex> lk(explain_text_mu);
                 if (explain_text_gen == gen) text = explain_text;
@@ -9061,6 +9300,8 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
                 if (explain_image_gen == gen) {
                     image_mime = explain_image_mime;
                     image_base64 = explain_image_base64;
+                    requires_consent = explain_image_requires_consent;
+                    consent_confirmed = explain_image_consent_confirmed;
                 }
             }
             // 261229: the grant action starts the pending explanation now in
@@ -9069,7 +9310,59 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
                                 emebalachat::ExplainPromptMode::Plain,
                                 emebalachat::ExplainPromptDetail::Standard, true,
                                 std::move(consented_origin), consent_save_failed,
-                                std::move(image_mime), std::move(image_base64));
+                                std::move(image_mime), std::move(image_base64),
+                                requires_consent, consent_confirmed);
+        };
+        cbs.on_confirm_image = [&](uint64_t gen, emebalachat::ExplainPromptMode mode,
+                                   emebalachat::ExplainPromptDetail detail) {
+            // 261229_0003 B U7: the clipboard-image consent card's confirm.
+            // The staged attachment is read from the mirror for `gen` and
+            // re-submitted with the confirmation flag; the existing planner
+            // gates (origin-bound consent, secret pre-flight, vision probe)
+            // remain the outer boundary.
+            std::wstring text;
+            std::string image_mime, image_base64;
+            std::string offered_origin, offered_model;
+            {
+                std::lock_guard<std::mutex> lk(explain_text_mu);
+                if (explain_text_gen == gen) text = explain_text;
+                if (explain_image_gen == gen) {
+                    image_mime = explain_image_mime;
+                    image_base64 = explain_image_base64;
+                    offered_origin = explain_image_offer_origin;
+                    offered_model = explain_image_offer_model;
+                }
+            }
+            // 261229_0003 R1 (fix 6, security P2): the card named host + model
+            // from the capture-time snapshot; the click re-reads the live
+            // config. When the live resolution no longer matches the offered
+            // pair (a profile/model switch while the card was open), DROP the
+            // attachment through the existing zeroize path and send NOTHING -
+            // zero egress, no card.
+            emebalachat::OpenAiConfig live_openai = config.GetOpenAiConfig();
+            live_openai.explain_openai_model = config.GetExplainOpenAiModel();
+            const std::string live_origin =
+                emebalachat::CanonicalOpenAiOrigin(live_openai.base_url);
+            const std::string live_model(emebalachat::ResolveExplainModel(live_openai));
+            if (!emebalachat::ExplainImageOfferStillMatches(
+                    offered_origin, offered_model, live_origin, live_model)) {
+                DIAG_F("MAIN/Explain/008: clipboard-image offer destination changed "
+                       "since the card was shown (origin_match=%d model_match=%d); "
+                       "attachment dropped, zero egress\n",
+                       offered_origin == live_origin ? 1 : 0,
+                       offered_model == live_model ? 1 : 0);
+                // Zeroize the LOCAL copy (the mirror copy is scrubbed by the
+                // drop below) before leaving with nothing sent.
+                if (image_base64.capacity() != 0) {
+                    SecureZeroMemory(image_base64.data(), image_base64.capacity());
+                }
+                DropExplainImageMirror();
+                return;
+            }
+            submit_explain_text(std::move(text), mode, detail, false, std::wstring(),
+                                false, std::move(image_mime), std::move(image_base64),
+                                /*requires_consent=*/true,
+                                /*consent_confirmed=*/true);
         };
         cbs.on_dismissed = [&]() {
             DropExplainImageMirror(); // 261229_0002 R1 (security #3)

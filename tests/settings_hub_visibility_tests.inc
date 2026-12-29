@@ -118,6 +118,32 @@ int HubVisCountNotColor(const HubVisDib& dib, const RECT& r, DWORD color) {
     return bad;
 }
 
+// 261229_0003 B U2: the tab-0 parent capture owns the theme swatch chips.
+// Every other pixel in the active host band must remain the page canvas.
+int HubVisCountNotColorOutside(const HubVisDib& dib, const RECT& r, DWORD color,
+                               const RECT* allowed, int allowed_count) {
+    int bad = 0;
+    for (int y = r.top; y < r.bottom; ++y) {
+        if (y < 0 || y >= dib.h) continue;
+        for (int x = r.left; x < r.right; ++x) {
+            if (x < 0 || x >= dib.w) continue;
+            bool skip = false;
+            for (int i = 0; i < allowed_count; ++i) {
+                if (x >= allowed[i].left && x < allowed[i].right &&
+                    y >= allowed[i].top && y < allowed[i].bottom) {
+                    skip = true;
+                    break;
+                }
+            }
+            if (skip) continue;
+            const DWORD c = dib.px[static_cast<size_t>(y) * dib.w + x] &
+                            0x00FFFFFF;
+            if (c != (color & 0x00FFFFFF)) ++bad;
+        }
+    }
+    return bad;
+}
+
 // Pure-white (#FFFFFF) pixels inside `r` - the S2 ghost-line signature.
 int HubVisCountWhite(const HubVisDib& dib, const RECT& r) {
     int white = 0;
@@ -914,11 +940,11 @@ void TestSettingsHubVisibility() {
                            "is pure surface_canvas on every tab but Advanced "
                            "(zero ghost)");
             }
-            // 261229 One Surface: on tabs 1..4 nothing decorates the page
-            // band, so the parent-paint capture (WM_PRINT face fill +
-            // decorations) must be PURE page canvas across the whole active
-            // host band - the never-regress "one surface, zero strips" pin.
-            if (tab >= 1 && tab <= 4) {
+            // 261229_0003 B U2: tab 0 now joins the same one-surface band
+            // contract. Its only parent-painted decorations inside the host
+            // band are the three theme swatch chips, so every pixel outside
+            // those chip rects must be the page canvas.
+            if (tab >= 0 && tab <= 4) {
                 RECT host_band{};
                 for (std::size_t p = 0; p < sh::kHubPageHostCount; ++p) {
                     const HWND host = ::GetDlgItem(dlg, sh::kHubPageHostIds[p]);
@@ -928,11 +954,39 @@ void TestSettingsHubVisibility() {
                         break;
                     }
                 }
-                TEST_CHECK(host_band.right > host_band.left &&
-                               HubVisCountNotColor(dib, host_band, face) == 0,
-                           "261229 One Surface: the parent-paint capture of the "
-                           "active page band is pure surface_canvas on tabs 1..4 "
-                           "(one surface, zero strips)");
+                RECT allowed_chips[3] = {};
+                for (int i = 0; i < 3; ++i) {
+                    allowed_chips[i] = chips[i];
+                    ::InflateRect(&allowed_chips[i], 4, 4);
+                }
+                const int band_bad = tab == 0
+                    ? HubVisCountNotColorOutside(dib, host_band, face,
+                                                 allowed_chips, 3)
+                    : HubVisCountNotColor(dib, host_band, face);
+                if (tab == 0 && band_bad != 0) {
+                    int shown = 0;
+                    for (int y = host_band.top; y < host_band.bottom && shown < 8; ++y) {
+                        for (int x = host_band.left; x < host_band.right && shown < 8; ++x) {
+                            bool allowed = false;
+                            for (const RECT& a : allowed_chips) {
+                                if (x >= a.left && x < a.right && y >= a.top && y < a.bottom) {
+                                    allowed = true;
+                                    break;
+                                }
+                            }
+                            const DWORD c = dib.px[static_cast<size_t>(y) * dib.w + x] & 0x00FFFFFF;
+                            if (!allowed && c != (face & 0x00FFFFFF)) {
+                                std::cout << "[B U2] tab0 bad pixel " << x << "," << y
+                                          << " color=#" << std::hex << c << std::dec << std::endl;
+                                ++shown;
+                            }
+                        }
+                    }
+                }
+                TEST_CHECK(host_band.right > host_band.left && band_bad == 0,
+                           "261229_0003 B U2 / 261229 One Surface: the parent-paint "
+                           "capture of the active page band is pure surface_canvas "
+                           "outside the tab-0 swatch chips (tabs 0..4, one surface, zero strips)");
             }
             TEST_CHECK(HubVisCountWhite(dib, band) == 0,
                        "261129 u2 T1 #2 (S2): zero #FFFFFF pixels in the "

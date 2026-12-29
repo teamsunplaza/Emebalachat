@@ -33,7 +33,8 @@ void TestSamplingI18n() {
 
     // ---- (a) enum count + tail adjacency + P5 sentinel --------------------
     volatile int enum_count = static_cast<int>(StringId::EnumCount);
-    TEST_CHECK(enum_count == 471,
+    // 261229_0003 R1 (fix 3): PromptEmptyNotice at the enum tail: 481 -> 482.
+    TEST_CHECK(enum_count == 482,
                "sampling-i18n: StringId::EnumCount is 364 (275 + the 3 "
                "261129_0200 Proposal B unit-4 S5/S7 ids + the 2 261203_0001 MT3 "
                "upgrade-consent ids + the 1 261204 SP1-09 host-unsupported id + the 1 261205_0002 heart-links id + the 27 261205_0002 prompt-editor-v2 ids + the 1 261205_0002 S6 model-identity id + the 20 261206_0001 Wave 1C ids)");
@@ -94,8 +95,8 @@ void TestSamplingI18n() {
                    static_cast<int>(StringId::AuthResetSentExpiry) + 1 == static_cast<int>(StringId::TelemetryConsentTitle) &&
                    static_cast<int>(StringId::TelemetryPreviewTitle) == static_cast<int>(StringId::TelemetryConsentTitle) + 16 &&
                    static_cast<int>(StringId::TelemetryPreviewTitle) + 1 == static_cast<int>(StringId::SupporterNoticeTitle) &&
-                   static_cast<int>(StringId::SupporterNoticeBody) + 1 == static_cast<int>(StringId::OpenAiSectionConnection) && static_cast<int>(StringId::OpenAiSectionConnection) + 1 == static_cast<int>(StringId::OpenAiSectionTranslateModel) && static_cast<int>(StringId::OpenAiSectionTranslateModel) + 1 == static_cast<int>(StringId::OpenAiSectionExplainModel) && static_cast<int>(StringId::OpenAiSectionExplainModel) + 1 == static_cast<int>(StringId::OpenAiExplainModelLabel) && static_cast<int>(StringId::OpenAiExplainModelLabel) + 1 == static_cast<int>(StringId::OpenAiExplainModelSameAsTranslate) && static_cast<int>(StringId::OpenAiExplainModelSameAsTranslate) + 1 == static_cast<int>(StringId::OpenAiExplainModelHint) && static_cast<int>(StringId::OpenAiExplainModelHint) + 1 == static_cast<int>(StringId::OpenAiSectionParameters) && static_cast<int>(StringId::OpenAiSectionParameters) + 27 == enum_count &&
-                   enum_count - 259 == no_match,
+                   static_cast<int>(StringId::SupporterNoticeBody) + 1 == static_cast<int>(StringId::OpenAiSectionConnection) && static_cast<int>(StringId::OpenAiSectionConnection) + 1 == static_cast<int>(StringId::OpenAiSectionTranslateModel) && static_cast<int>(StringId::OpenAiSectionTranslateModel) + 1 == static_cast<int>(StringId::OpenAiSectionExplainModel) && static_cast<int>(StringId::OpenAiSectionExplainModel) + 1 == static_cast<int>(StringId::OpenAiExplainModelLabel) && static_cast<int>(StringId::OpenAiExplainModelLabel) + 1 == static_cast<int>(StringId::OpenAiExplainModelSameAsTranslate) && static_cast<int>(StringId::OpenAiExplainModelSameAsTranslate) + 1 == static_cast<int>(StringId::OpenAiExplainModelHint) && static_cast<int>(StringId::OpenAiExplainModelHint) + 1 == static_cast<int>(StringId::OpenAiSectionParameters) && static_cast<int>(StringId::OpenAiSectionParameters) + 38 == enum_count &&
+                   enum_count - 270 == no_match,
                "sampling-i18n: the 18 ids close the enum tail after "
                "ModelLoadFailedBody (the fix-r1 hotkey section-header id follows "
                "them, then the 4 fix-r1-remaining ids, then the 261128_0001 "
@@ -104,7 +105,7 @@ void TestSamplingI18n() {
                "SP1-09 host-unsupported id, then the 1 261205_0002 support id, then the 27 261205_0002 prompt-editor-v2 "
                "ids, the 1 261205_0002 S6 model-identity id, the 20 261206_0001 Wave 1C ids, and the 2 FIX-1 F1 supporter-notice ids close the tail) "
                "and the P5 sentinel reads "
-               "EnumCount - 259 == LanguageSearchNoMatch");
+               "EnumCount - 270 == LanguageSearchNoMatch");
 
     // ---- the inventory: enum id / struct field / en / ko -------------------
     static const StringId kIds[] = {
@@ -585,6 +586,21 @@ void TestSamplingI18n() {
             "    L\"Free account · Sync\",\n"
             "    L\"Allow OpenAI fallback\",\n"
             "    L\"Explain selection\",\n"
+            "    // 261229_0003 B U8: the prompt provenance line, edit-as-custom, the clear\n"
+            "    // Inherit label, the image-explain set, the vision line + action and the\n"
+            "    // drag image mode (positional, ahead of the AUTO chip so it stays this\n"
+            "    // table's LAST initializer).\n"
+            "    L\"Currently sent text · source: {scope} ({mode})\",\n"
+            "    L\"Edit as Custom\",\n"
+            "    L\"Inherit (default)\",\n"
+            "    L\"Explain this image?\",\n"
+            "    L\"The image is sent only on confirm and is never logged.\",\n"
+            "    L\"Explain image\",\n"
+            "    L\"(image)\",\n"
+            "    L\"Image explanations need a vision-capable model\",\n"
+            "    L\"Open explain model settings\",\n"
+            "    L\"Image explain\",\n"
+            "    L\"No system prompt is sent\",\n"
             "    L\"Auto - local for supported languages, cloud for the rest\",\n"
             "};";
         TEST_CHECK(src.find(en_tail) != std::string::npos,

@@ -277,7 +277,7 @@ void TestSettingsHubThemeSafety() {
         hc::HubChromePalette p;
         p.surface_card = 0x22252B;
         p.surface_canvas = 0x1C1D21;
-        p.surface_elevated = 0x292D36;
+        p.surface_elevated = 0x202127;
         p.surface_hover = 0x333843;
         p.surface_pressed = 0x17191D;
         p.text_primary = 0xF3F5F8;

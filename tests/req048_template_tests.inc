@@ -147,18 +147,22 @@ const ItemExpectation kExpected[] = {
     {105, kComboCls,  true,  L"",   130, 122, kOpenAiEditW, 64}, // editable combo
     {112, kStaticCls, false, L"",   8,   136, 114, 9},  // IDC_REASONING_LABEL
     {113, kComboCls,  true,  L"",   130, 135, kOpenAiEditW, 64}, // IDC_REASONING_COMBO
-    {118, kStaticCls, false, L"",   8,   150, kOpenAiLabelW, 9},  // IDC_TEMP_LABEL
+    // 261229_0003 B U5 (row-rhythm polish): every label sits 1 DLU below its
+    // field top (the translate leg's rule; the explain leg was 2 DLU) and the
+    // temperature value edits share their mode combo's top (both were 1 DLU
+    // above it).
+    {118, kStaticCls, false, L"",   8,   149, kOpenAiLabelW, 9},  // IDC_TEMP_LABEL
     {119, kComboCls,  true,  L"",   130, 148, 160, 64}, // IDC_TEMP_MODE
-    {120, kEditCls,   true,  L"",   296, 147, 60, 12},  // IDC_TEMP_VALUE
+    {120, kEditCls,   true,  L"",   296, 148, 60, 12},  // IDC_TEMP_VALUE
     {121, kStaticCls, false, L"",   8,   164, kOpenAiFullW, 9},  // IDC_TEMP_WARN
     {124, kStaticCls, false, L"",   8,   176, kOpenAiFullW, 9}, // F8 설명 모델 header
     {125, kStaticCls, false, L"",   8,   187, 114, 9}, // F8 explain row label
     {126, kComboCls,  true,  L"",   130, 186, kOpenAiEditW, 64}, // F8 explain combo
-    {132, kStaticCls, false, L"",   8,   200, 114, 9}, // W8 explain reasoning label
+    {132, kStaticCls, false, L"",   8,   199, 114, 9}, // W8 explain reasoning label
     {133, kComboCls,  true,  L"",   130, 198, kOpenAiEditW, 64}, // W8 explain combo
-    {134, kStaticCls, false, L"",   8,   212, kOpenAiLabelW, 9},  // W8 explain temp label
+    {134, kStaticCls, false, L"",   8,   211, kOpenAiLabelW, 9},  // W8 explain temp label
     {135, kComboCls,  true,  L"",   130, 210, 160, 64}, // W8 explain temp mode
-    {136, kEditCls,   true,  L"",   296, 209, 60, 12},  // W8 explain temp value
+    {136, kEditCls,   true,  L"",   296, 210, 60, 12},  // W8 explain temp value
     {137, kStaticCls, false, L"",   8,   226, kOpenAiFullW, 9},  // W8 explain temp warn
     // 261229_0002 R1 (code-review F-01): the hint card moved 230 -> 238 so it
     // no longer overlaps the warn pill (bottom 235); 3-DLU gap, the translate
@@ -964,6 +968,21 @@ void TestReq048OpenAiTemplateSerialization() {
                                "    L\"Free account · Sync\",\n"
                                "    L\"Allow OpenAI fallback\",\n"
                                "    L\"Explain selection\",\n"
+                               "    // 261229_0003 B U8: the prompt provenance line, edit-as-custom, the clear\n"
+                               "    // Inherit label, the image-explain set, the vision line + action and the\n"
+                               "    // drag image mode (positional, ahead of the AUTO chip so it stays this\n"
+                               "    // table's LAST initializer).\n"
+                               "    L\"Currently sent text · source: {scope} ({mode})\",\n"
+                               "    L\"Edit as Custom\",\n"
+                               "    L\"Inherit (default)\",\n"
+                               "    L\"Explain this image?\",\n"
+                               "    L\"The image is sent only on confirm and is never logged.\",\n"
+                               "    L\"Explain image\",\n"
+                               "    L\"(image)\",\n"
+                               "    L\"Image explanations need a vision-capable model\",\n"
+                               "    L\"Open explain model settings\",\n"
+                               "    L\"Image explain\",\n"
+                               "    L\"No system prompt is sent\",\n"
                                "    L\"Auto - local for supported languages, cloud for the "
                                "rest\",\n"
                                "};") != std::string::npos;

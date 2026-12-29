@@ -294,6 +294,11 @@ float FooterMinWidth(ExplainFooterAction action, float label) {
             return 17.0f + label + 4.0f;
         case ExplainFooterAction::Configure:
         case ExplainFooterAction::UseOnce:
+        case ExplainFooterAction::ConfigureExplainModel:
+            return label + 24.0f;
+        case ExplainFooterAction::ImageConfirm:
+            // 261229_0003 B U7: the image-consent confirm is the accent CTA
+            // (same 24 DIP label budget as the other padded actions).
             return label + 24.0f;
     }
     return 0.0f;
@@ -319,6 +324,8 @@ float FooterNaturalWidth(ExplainFooterAction action, float label) {
             break;
         case ExplainFooterAction::Configure:
         case ExplainFooterAction::UseOnce:
+        case ExplainFooterAction::ConfigureExplainModel:
+        case ExplainFooterAction::ImageConfirm:
             break;
     }
     return natural;
@@ -333,6 +340,8 @@ float FooterLabelFor(ExplainFooterAction action, const ExplainFooterLabelWidthsD
         case ExplainFooterAction::Cancel: return lw.cancel;
         case ExplainFooterAction::Configure: return lw.configure;
         case ExplainFooterAction::UseOnce: return lw.use_once;
+        case ExplainFooterAction::ImageConfirm: return lw.image_confirm;
+        case ExplainFooterAction::ConfigureExplainModel: return lw.configure_explain_model;
     }
     return 0.0f;
 }
@@ -389,6 +398,22 @@ ExplainFooterPlan PlanExplainPopoverFooter(float width_dip, float footer_top_dip
             right_actions[0] = ExplainFooterAction::UseOnce;
             right_actions[1] = ExplainFooterAction::ViewTranslation;
             right_count = 2;
+            break;
+        case ExplainPopoverState::ImageConsent:
+            // 261229_0003 B U7: [취소] default/dismiss + the accent confirm.
+            // No ViewTranslation for an image run (nothing to translate). The
+            // status cluster carries the image-explain secondary label/icon.
+            has_left = true;
+            left_action = ExplainFooterAction::Cancel;
+            right_actions[0] = ExplainFooterAction::ImageConfirm;
+            right_count = 1;
+            plan.show_status = true;
+            break;
+        case ExplainPopoverState::VisionRequired:
+            // 261229_0003 B U7: one jump action to the OpenAI settings, labeled
+            // ExplainNeedsVisionAction.
+            right_actions[0] = ExplainFooterAction::ConfigureExplainModel;
+            right_count = 1;
             break;
         case ExplainPopoverState::Error:
         default:
@@ -451,7 +476,9 @@ ExplainFooterPlan PlanExplainPopoverFooter(float width_dip, float footer_top_dip
             x -= right_w[i];
             tmp[i].action = right_actions[i];
             tmp[i].rect_dip = ExplainRectDip{x, y0, x + right_w[i], y1};
-            tmp[i].primary = right_actions[i] == ExplainFooterAction::ViewTranslation;
+            // 261229_0003 B U7: the image-consent confirm is the accent CTA too.
+            tmp[i].primary = right_actions[i] == ExplainFooterAction::ViewTranslation ||
+                             right_actions[i] == ExplainFooterAction::ImageConfirm;
             tmp[i].icon = right_actions[i] == ExplainFooterAction::ViewTranslation;
             x -= gap;
         }
@@ -463,17 +490,33 @@ ExplainFooterPlan PlanExplainPopoverFooter(float width_dip, float footer_top_dip
     if (plan.show_status) {
         const float right_edge = width_dip - pad;
         const float left_edge = has_left ? (pad + left_w) : pad;
-        float text_w = (lw.status > 0.0f) ? lw.status : 0.0f;
+        // 261229_0003 B U7: the image-consent card's status cluster shows the
+        // secondary image-explain label beside a still Explain icon (drawn in
+        // the spinner slot); every other state keeps the loading text.
+        const bool image_cluster = state == ExplainPopoverState::ImageConsent;
+        const float status_label_w =
+            (image_cluster && lw.image_explain > 0.0f) ? lw.image_explain : lw.status;
+        // The image cluster's icon is 16 DIP wide + 6 DIP gap before the label.
+        const float cluster_prefix = image_cluster ? (16.0f + 6.0f) : (14.0f + 8.0f);
+        float text_w = (status_label_w > 0.0f) ? status_label_w : 0.0f;
         // Keep clear of the left button (Cancel) by at least min_center DIP.
-        float max_text = right_edge - left_edge - min_center - (14.0f + 8.0f);
+        float max_text = right_edge - left_edge - min_center - cluster_prefix;
         if (max_text < 0.0f) max_text = 0.0f;
         if (text_w > max_text) text_w = max_text;
         const float text_left = right_edge - text_w;
         plan.status_rect_dip = ExplainRectDip{text_left, y0, right_edge, y1};
-        const float spinner_top = y0 + (kExplainPopoverFooterButtonHeightDip - 14.0f) * 0.5f;
-        const float spinner_left = text_left - 8.0f - 14.0f;
-        plan.spinner_rect_dip = ExplainRectDip{spinner_left, spinner_top,
-                                               spinner_left + 14.0f, spinner_top + 14.0f};
+        if (image_cluster) {
+            const float icon_top = y0 + (kExplainPopoverFooterButtonHeightDip - 16.0f) * 0.5f;
+            const float icon_left = text_left - 6.0f - 16.0f;
+            plan.spinner_rect_dip = ExplainRectDip{icon_left, icon_top, icon_left + 16.0f,
+                                                   icon_top + 16.0f};
+        } else {
+            const float spinner_top =
+                y0 + (kExplainPopoverFooterButtonHeightDip - 14.0f) * 0.5f;
+            const float spinner_left = text_left - 8.0f - 14.0f;
+            plan.spinner_rect_dip = ExplainRectDip{spinner_left, spinner_top,
+                                                   spinner_left + 14.0f, spinner_top + 14.0f};
+        }
     }
     return plan;
 }
@@ -1076,6 +1119,15 @@ std::wstring ExplainPopoverWindow::UseOnceLabel() const {
     return label;
 }
 
+// 261229_0003 B U7: the consent card names what it is offering ("이 이미지를
+// 설명할까요?"); every other state keeps the explain title.
+std::wstring ExplainPopoverWindow::TitleLabel() const {
+    if (state_ == ExplainPopoverState::ImageConsent) {
+        return I18n::Get(StringId::ExplainImageOfferTitle);
+    }
+    return I18n::Get(StringId::ExplainTitle);
+}
+
 std::wstring ExplainPopoverWindow::ActionLabel(ExplainFooterAction action) const {
     switch (action) {
         case ExplainFooterAction::Copy:
@@ -1092,6 +1144,12 @@ std::wstring ExplainPopoverWindow::ActionLabel(ExplainFooterAction action) const
             return I18n::Get(StringId::ExplainConfigureOpenAi);
         case ExplainFooterAction::UseOnce:
             return UseOnceLabel();
+        case ExplainFooterAction::ImageConfirm:
+            // 261229_0003 B U7: the image-consent confirm label.
+            return I18n::Get(StringId::ExplainImageConfirm);
+        case ExplainFooterAction::ConfigureExplainModel:
+            // 261229_0003 B U7: the vision-required jump action label.
+            return I18n::Get(StringId::ExplainNeedsVisionAction);
     }
     return std::wstring();
 }
@@ -1112,6 +1170,13 @@ void ExplainPopoverWindow::RefreshLabelWidths() {
     label_widths_.configure = m(ActionLabel(ExplainFooterAction::Configure), 9.0f, 400);
     label_widths_.use_once = m(ActionLabel(ExplainFooterAction::UseOnce), 9.0f, 400);
     label_widths_.status = m(I18n::Get(StringId::ExplainLoading), 9.0f, 400);
+    // 261229_0003 B U7: the image-consent confirm label width.
+    label_widths_.image_confirm =
+        m(ActionLabel(ExplainFooterAction::ImageConfirm), 9.0f, 600);
+    label_widths_.image_explain =
+        m(I18n::Get(StringId::DragModeImageExplain), 9.0f, 400);
+    label_widths_.configure_explain_model =
+        m(ActionLabel(ExplainFooterAction::ConfigureExplainModel), 9.0f, 400);
 }
 
 int ExplainPopoverWindow::MeasureQuoteLineCount(float text_width_dip) const {
@@ -1284,7 +1349,7 @@ void ExplainPopoverWindow::ReplanLayout() {
     ui_rtl_ = IsRtlLocale(I18n::GetCurrentLocale());
     RefreshLabelWidths();
 
-    const std::wstring title = I18n::Get(StringId::ExplainTitle);
+    const std::wstring title = TitleLabel();
     const float title_w = MeasureExplainLabelWidthDip(dwrite_factory_, title, 11.0f, 600);
     const float chip_label_w = MeasureExplainLabelWidthDip(dwrite_factory_, engine_label_, 8.5f, 600);
     const float pin_label_w = MeasureExplainLabelWidthDip(dwrite_factory_, PinLabel(), 9.0f, 400);
@@ -1805,6 +1870,8 @@ ExplainPopoverWindow::HitTarget ExplainPopoverWindow::TargetForAction(ExplainFoo
         case ExplainFooterAction::Cancel: return HitTarget::Cancel;
         case ExplainFooterAction::Configure: return HitTarget::Configure;
         case ExplainFooterAction::UseOnce: return HitTarget::UseOnce;
+        case ExplainFooterAction::ImageConfirm: return HitTarget::ImageConfirm;
+        case ExplainFooterAction::ConfigureExplainModel: return HitTarget::Configure;
     }
     return HitTarget::None;
 }
@@ -1903,7 +1970,7 @@ void ExplainPopoverWindow::RenderCard(ID2D1RenderTarget* rt) {
         if (title_fmt_) {
             SetFormatDirection(title_fmt_, rtl, DWRITE_TEXT_ALIGNMENT_LEADING);
             brush_->SetColor(c_text);
-            const std::wstring title = I18n::Get(StringId::ExplainTitle);
+            const std::wstring title = TitleLabel();
             rt->DrawText(title.c_str(), static_cast<UINT32>(title.size()), title_fmt_,
                          rect(header_plan_.title_rect_dip), brush_, D2D1_DRAW_TEXT_OPTIONS_CLIP);
         }
@@ -2343,6 +2410,27 @@ void ExplainPopoverWindow::RenderCard(ID2D1RenderTarget* rt) {
     if (footer_plan_.show_status) {
         const D2D1_RECT_F sp = rect(footer_plan_.spinner_rect_dip);
         const D2D1_RECT_F st = rect(footer_plan_.status_rect_dip);
+        if (state_ == ExplainPopoverState::ImageConsent) {
+            // 261229_0003 B U7: the image-consent card's secondary label +
+            // icon affordance — a still Explain icon in the planner's icon
+            // slot + "이미지 설명" (DragModeImageExplain), never the spinner.
+            const D2D1_RECT_F ic = sp.right > sp.left
+                ? sp
+                : (rtl ? D2D1::RectF(st.right - 16.0f, st.top + 5.0f, st.right, st.bottom - 5.0f)
+                       : D2D1::RectF(st.left, st.top + 5.0f, st.left + 16.0f, st.bottom - 5.0f));
+            brush_->SetColor(c_text_dim);
+            DrawVectorIcon(rt, brush_, ui::icons::IconKind::Explain, ic, 1.5f);
+            if (status_fmt_) {
+                SetFormatDirection(status_fmt_, rtl, DWRITE_TEXT_ALIGNMENT_LEADING);
+                brush_->SetColor(c_text_dim);
+                const std::wstring label = I18n::Get(StringId::DragModeImageExplain);
+                const D2D1_RECT_F tr = rtl
+                    ? D2D1::RectF(st.left, st.top, ic.left - 6.0f, st.bottom)
+                    : D2D1::RectF(ic.right + 6.0f, st.top, st.right, st.bottom);
+                rt->DrawText(label.c_str(), static_cast<UINT32>(label.size()),
+                             status_fmt_, tr, brush_, D2D1_DRAW_TEXT_OPTIONS_CLIP);
+            }
+        } else {
         if (status_fmt_) {
             SetFormatDirection(status_fmt_, rtl, DWRITE_TEXT_ALIGNMENT_LEADING);
             brush_->SetColor(c_text_dim);
@@ -2363,6 +2451,7 @@ void ExplainPopoverWindow::RenderCard(ID2D1RenderTarget* rt) {
             }
             brush_->SetColor(hc ? SysColorF(COLOR_WINDOWTEXT, 1.0f) : c_accent);
             DrawSpinnerGlyph(rt, brush_, sp, angle, 1.8f, round_stroke_);
+        }
         }
     }
 }
@@ -2401,6 +2490,15 @@ bool ExplainPopoverWindow::IsTargetShown(HitTarget target) const {
             return target == HitTarget::Pin || target == HitTarget::Close ||
                    target == HitTarget::Body || target == HitTarget::Cancel ||
                    target == HitTarget::UseOnce || target == HitTarget::ViewTranslation;
+        case ExplainPopoverState::ImageConsent:
+            // 261229_0003 B U7: [취소] (default dismiss) + the confirm CTA.
+            return target == HitTarget::Pin || target == HitTarget::Close ||
+                   target == HitTarget::Body || target == HitTarget::Cancel ||
+                   target == HitTarget::ImageConfirm;
+        case ExplainPopoverState::VisionRequired:
+            // 261229_0003 B U7: the jump-to-settings action only.
+            return target == HitTarget::Pin || target == HitTarget::Close ||
+                   target == HitTarget::Body || target == HitTarget::Configure;
         case ExplainPopoverState::Error:
             return target == HitTarget::Pin || target == HitTarget::Close ||
                    target == HitTarget::Body;
@@ -2530,8 +2628,12 @@ void ExplainPopoverWindow::ActivateTarget(HitTarget target) {
             return;
         }
         case HitTarget::Cancel:
-            if (state_ == ExplainPopoverState::SecretWarning) {
+            if (state_ == ExplainPopoverState::SecretWarning ||
+                state_ == ExplainPopoverState::ImageConsent) {
                 // SEC-04: the warning card's default action is Cancel.
+                // 261229_0003 B U7: the image-consent card's default is
+                // cancel too — dismiss drops the staged attachment (the
+                // on_dismissed callback runs DropExplainImageMirror in main).
                 DoDismiss();
             } else if (callbacks_.on_cancel) {
                 callbacks_.on_cancel(gen);
@@ -2572,6 +2674,13 @@ void ExplainPopoverWindow::ActivateTarget(HitTarget target) {
                 // 261226_0001 remediation (item 4): the one-shot consent
                 // honors the user's CURRENT mode/detail selection.
                 callbacks_.on_use_openai_once(gen, mode_, detail_, consented_origin_);
+            }
+            return;
+        case HitTarget::ImageConfirm:
+            // 261229_0003 B U7: confirm proceeds with the existing explain run
+            // using the staged clipboard image (owner reads the mirror for gen).
+            if (callbacks_.on_confirm_image) {
+                callbacks_.on_confirm_image(gen, mode_, detail_);
             }
             return;
         default:
@@ -2893,6 +3002,23 @@ void ExplainPopoverWindow::ApplyShow(const ExplainShowPayload& payload) {
         body += L"\n\n";
         body += I18n::Get(StringId::ExplainPrivacyCloudNotice);
         SetBodyRichText(body);
+    } else if (state_ == ExplainPopoverState::ImageConsent) {
+        // 261229_0003 B U7: the image consent offer names the destination host
+        // and the explain model, followed by the privacy line. The image is
+        // attached only on confirm (never on capture).
+        std::wstring body;
+        if (!provider_label_.empty()) body = provider_label_;
+        if (!engine_label_.empty()) {
+            if (!body.empty()) body += L" \u00B7 ";
+            body += engine_label_;
+        }
+        if (!body.empty()) body += L"\n\n";
+        body += I18n::Get(StringId::ExplainImageOfferPrivacy);
+        SetBodyRichText(body);
+    } else if (state_ == ExplainPopoverState::VisionRequired) {
+        // 261229_0003 B U7: the vision-requirement notice; the footer action
+        // opens the OpenAI settings (on_configure_openai).
+        SetBodyRichText(I18n::Get(StringId::ExplainNeedsVisionModel));
     } else if (state_ == ExplainPopoverState::Error) {
         SetBodyRichText(payload.initial_body);
     } else {

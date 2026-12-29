@@ -1289,6 +1289,39 @@ enum class StringId {
     HubExplainFallbackCaption, // "OpenAI 폴백 허용" / "Allow OpenAI fallback"
     HubExplainHotkeyCaption,   // "선택한 텍스트 설명" / "Explain selection"
 
+    // 261229_0003 B U8 (Option B UX wave, design consult §B/§D): the 10 ids
+    // the follow-up prompt-provenance, mode-readout, image-explain and drag
+    // mode units render. Appended at the enum tail immediately before
+    // EnumCount so every landed StringId keeps its numeric value and
+    // EnumCount absorbs +10 (471 -> 481; the P5 sentinel moves from
+    // EnumCount - 259 to EnumCount - 269). The STRUCT slots are trailing
+    // defaults in src/i18n.cpp ahead of language_search_auto_chip (the AUTO
+    // chip stays the struct-tail closer); Korean and English are authored,
+    // the other 87 designated tables take the English trailing defaults.
+    // PromptProvenanceLine carries two runtime tokens, {scope} and {mode}
+    // (the named-token idiom {s}/{n}/{d}/{id} already uses).
+    PromptProvenanceLine,      // "현재 전송 텍스트 · 출처: {scope} ({mode})"
+    PromptEditAsCustom,        // "Custom으로 편집" / "Edit as Custom"
+    SystemPromptModeInheritClear, // "상속(기본)" / "Inherit (default)" (the old Apply label stays)
+    ExplainImageOfferTitle,    // "이 이미지를 설명할까요?" / "Explain this image?"
+    ExplainImageOfferPrivacy,  // confirm-only send + never logged
+    ExplainImageConfirm,       // "이미지 설명" / "Explain image"
+    ExplainImageMirrorLabel,   // "(이미지)" / "(image)"
+    ExplainNeedsVisionModel,   // "이미지 설명에는 vision 모델이 필요합니다"
+    ExplainNeedsVisionAction,  // "설명 모델 설정 열기" / "Open explain model settings"
+    DragModeImageExplain,      // "이미지 설명" / "Image explain"
+
+    // 261229_0003 R1 (Option B review fix 3): the explicit empty-state line
+    // for an editor whose payload carries NO system prompt (Explain Empty,
+    // translation Empty). Appended at the ENUM TAIL immediately before
+    // EnumCount so every landed StringId keeps its numeric value and
+    // EnumCount absorbs +1 (481 -> 482; the P5 sentinel moves from
+    // EnumCount - 269 to EnumCount - 270). The STRUCT slot is a trailing
+    // default in src/i18n.cpp ahead of language_search_auto_chip (the AUTO
+    // chip stays the struct-tail closer); Korean and English are authored,
+    // the other 87 designated tables take the English trailing defaults.
+    PromptEmptyNotice,         // "전송되는 시스템 프롬프트가 없습니다" / "No system prompt is sent"
+
     // R6 Phase 5: sentinel for the table-completeness unit test
     // (every StringId below it must return a non-empty value in all locales
     // exposed by GetSupportedUiLocales() - 89 since UI-language-89 phase 3,

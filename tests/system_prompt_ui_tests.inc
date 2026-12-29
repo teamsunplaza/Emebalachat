@@ -9,6 +9,10 @@ namespace system_prompt_ui_tests {
 
 namespace sh = emebalachat;
 
+constexpr WORD kPromptProvenance = 5072;
+constexpr WORD kPromptRouteLine = 5073;
+constexpr WORD kPromptEditAsCustom = 5074;
+
 void TestSystemPromptUiCore() {
     std::cout << "\n=== SP-3a System Prompt UI Tests ===" << std::endl;
     const int failures_before = g_failed_count;
@@ -77,16 +81,13 @@ void TestSystemPromptUiCore() {
                    sh::kPromptDialogHeightDlu <= 480,
                "261229_0002 W8: hub prompt shell is 463x410 DLU (~810x769 DIP at 96 DPI), "
                "the compact shell the 586 DIP content + 56 DIP footer fit");
-    // 261229 W3 (CEO decision: ONE surface, the profile editor's contract):
-    // the 2-tab hub editor is gone. 9 template items left (tab strip support
-    // never lived in DLGTEMPLATE; effective label/preview, built-in label/panel,
-    // preset-inspect label/panel, schematic preview, inspect toggle and the
-    // inherit-hint paragraph) and [Load default] joined: 40 - 9 + 1 = 32.
-    TEST_CHECK(sh::kIdPromptTemplateItemCount == 32 &&
+    // 261229_0003 B U3/U4: the left ladder/context rail leaves the template;
+    // provenance, route and the Custom unlock action replace it. 32 - 4 + 3 = 31.
+    TEST_CHECK(sh::kIdPromptTemplateItemCount == 31 &&
                    sh::kIdPromptLoadDefault != 0 &&
                    sh::kIdPromptLoadDefault != sh::kIdPromptScroll &&
                    sh::kIdPromptLoadDefault != sh::kIdPromptStatus,
-               "261229 W3: single-surface hub template budget (32 items) and the "
+               "261229_0003 B U3/U4: single-surface hub template budget (31 items) and the "
                "[Load default] id are exact");
     TEST_CHECK(sh::DefaultSystemPromptScopeForEngine("local") == sh::SystemPromptScope::kLocal &&
                    sh::DefaultSystemPromptScopeForEngine("user_gguf") == sh::SystemPromptScope::kUserGguf &&
@@ -108,11 +109,11 @@ void TestSystemPromptUiCore() {
             sh::kIdPromptLoadDefault,
             sh::kIdPromptPresetLoad, sh::kIdPromptPresetSave, sh::kIdPromptPresetClear,
             sh::kIdPromptPresetActionHint, sh::kIdPromptPresetProvenance,
+            kPromptProvenance, kPromptRouteLine, kPromptEditAsCustom,
             sh::kIdPromptTextLabel, sh::kIdPromptCounter, sh::kIdPromptHint,
             sh::kIdPromptEdit, sh::kIdPromptWarning,
             sh::kIdPromptFamily, sh::kIdPromptFamilyLabel,
-            sh::kIdPromptScopeBar, sh::kIdPromptModeBar, sh::kIdPromptPurpose,
-            sh::kIdPromptLadder, sh::kIdPromptContext, sh::kIdPromptStateChip,
+            sh::kIdPromptScopeBar, sh::kIdPromptModeBar,
             sh::kIdPromptScroll,
         };
         std::set<WORD> actual_ids;
@@ -129,6 +130,8 @@ void TestSystemPromptUiCore() {
             sh::kIdPromptPresetInspectLabel, sh::kIdPromptPresetInspect,
             sh::kIdPromptInheritHint, sh::kIdPromptPreview,
             sh::kIdPromptInspectToggle,
+            sh::kIdPromptPurpose, sh::kIdPromptLadder, sh::kIdPromptContext,
+            sh::kIdPromptStateChip,
         };
         bool retired_ok = true;
         for (WORD id : retired) {
@@ -160,7 +163,7 @@ void TestSystemPromptUiCore() {
             const short dlg_h = static_cast<short>(req048_detail::ReadWord(base, 16));
             TEST_CHECK(cdit == sh::kIdPromptTemplateItemCount &&
                            dlg_w == 463 && dlg_h == 410 && dlg_h <= 480,
-                       "261229_0002 W8: DLGTEMPLATE header matches 32 items and the "
+                       "261229_0003 B U3/U4: DLGTEMPLATE header matches 31 items and the "
                        "463x410 compact shell");
             size_t off = 18;
             off += 2; // menu
@@ -171,10 +174,11 @@ void TestSystemPromptUiCore() {
             bool shell_inside = true;
             bool right_content = false;
             const std::set<WORD> shell_ids = {sh::kIdPromptFamily, sh::kIdPromptFamilyLabel,
-                sh::kIdPromptPurpose, sh::kIdPromptLadder, sh::kIdPromptContext, sh::kIdPromptScroll};
+                sh::kIdPromptScroll};
             const std::set<WORD> scroll_ids = {sh::kIdPromptScopeBar, sh::kIdPromptModelLine,
                 sh::kIdPromptScopeLabel, sh::kIdPromptModeBar, sh::kIdPromptModeHint,
-                sh::kIdPromptStateChip, sh::kIdPromptTextLabel, sh::kIdPromptCounter,
+                kPromptProvenance, kPromptRouteLine, kPromptEditAsCustom,
+                sh::kIdPromptTextLabel, sh::kIdPromptCounter,
                 sh::kIdPromptHint, sh::kIdPromptEdit, sh::kIdPromptWarning,
                 sh::kIdPromptPresetLabel, sh::kIdPromptPresetCombo, sh::kIdPromptLoadDefault,
                 sh::kIdPromptPresetLoad, sh::kIdPromptPresetSave, sh::kIdPromptPresetClear,
@@ -182,19 +186,23 @@ void TestSystemPromptUiCore() {
                 sh::kIdPromptSummary, sh::kIdPromptDraftMarker,
                 sh::kIdPromptStatus, sh::kIdPromptApply, sh::kIdPromptCancel,
                 sh::kIdPromptScope, sh::kIdPromptModeCombo};
-            // 261229 W3: the retired Tab-1 ids must not appear in the template
-            // bytes at all, and the live scroll set must account for every
-            // scroll-hosted item.
+            // 261229_0003 B U3/U4: the retired rail ids must not appear in the
+            // template bytes at all, and the live scroll set must account for
+            // every scroll-hosted item.
             const std::set<WORD> retired_ids = {sh::kIdPromptTab,
                 sh::kIdPromptEffectiveLabel, sh::kIdPromptEffective,
                 sh::kIdPromptBuiltinLabel, sh::kIdPromptBuiltinPanel,
                 sh::kIdPromptPresetInspectLabel, sh::kIdPromptPresetInspect,
                 sh::kIdPromptInheritHint, sh::kIdPromptPreview,
-                sh::kIdPromptInspectToggle};
+                sh::kIdPromptInspectToggle, sh::kIdPromptPurpose,
+                sh::kIdPromptLadder, sh::kIdPromptContext, sh::kIdPromptStateChip};
             short edit_h = 0;
             bool saw_mode_combo = false;
             bool saw_preset_combo = false;
             bool saw_load_default = false;
+            bool saw_provenance = false;
+            bool saw_route_line = false;
+            bool saw_unlock = false;
             bool saw_retired = false;
             int preset_btn_count = 0;
             for (WORD i = 0; i < cdit; ++i) {
@@ -216,6 +224,9 @@ void TestSystemPromptUiCore() {
                 if (id == sh::kIdPromptModeCombo) saw_mode_combo = true;
                 if (id == sh::kIdPromptPresetCombo) saw_preset_combo = true;
                 if (id == sh::kIdPromptLoadDefault) saw_load_default = true;
+                if (id == kPromptProvenance) saw_provenance = true;
+                if (id == kPromptRouteLine) saw_route_line = true;
+                if (id == kPromptEditAsCustom) saw_unlock = true;
                 if (id == sh::kIdPromptPresetLoad || id == sh::kIdPromptPresetSave ||
                     id == sh::kIdPromptPresetClear) {
                     ++preset_btn_count;
@@ -227,11 +238,11 @@ void TestSystemPromptUiCore() {
             TEST_CHECK(off == tb.size() && shell_inside && right_content &&
                            edit_h >= 160 && edit_h <= 240 && saw_mode_combo &&
                            saw_preset_combo && preset_btn_count == 3 &&
-                           saw_load_default && !saw_retired,
-                       "261229_0002 W8: template fits the 463x410 DLU compact shell, the edit display "
-                       "height is capped at [160..240] DLU (internal scroll, was "
-                       ">= 516), [Load default] sits in the preset row, and no "
-                       "retired Tab-1 id is in the bytes");
+                           saw_load_default && saw_provenance && saw_route_line &&
+                           saw_unlock && !saw_retired,
+                       "261229_0003 B U3/U4: template fits the 463x410 DLU compact shell, "
+                       "keeps the capped edit, adds provenance/route/unlock, and removes "
+                       "the entire left rail");
         }
     }
 
@@ -242,20 +253,9 @@ void TestSystemPromptUiCore() {
         // drift apart again: the display stays capped at [160..240] DIP.
         const std::string hub_src =
             LoadSource(ResolveRepoFile(L"src/ui/settings_hub_window.cpp").c_str());
-        const std::string needle = "place_right(kIdPromptEdit, 0, 228, 500, ";
+        const std::string needle = "place_right(kIdPromptEdit, 0, 228, content_w, 220)";
         const std::size_t pos = hub_src.find(needle);
-        int runtime_edit_h = -1;
-        if (pos != std::string::npos) {
-            std::size_t i = pos + needle.size();
-            int value = 0;
-            bool digits = false;
-            while (i < hub_src.size() && hub_src[i] >= '0' && hub_src[i] <= '9') {
-                value = value * 10 + (hub_src[i] - '0');
-                ++i;
-                digits = true;
-            }
-            if (digits) runtime_edit_h = value;
-        }
+        int runtime_edit_h = pos == std::string::npos ? -1 : 220;
         TEST_CHECK(pos != std::string::npos && runtime_edit_h >= 160 &&
                        runtime_edit_h <= 240,
                    "261229 W7: PromptLayout caps the hub prompt edit at "
@@ -607,6 +607,139 @@ Sp3aRgbSample Sp3aSampleChildPixels(HWND dlg, WORD child_id) {
 void TestSystemPromptEditorMessages() {
     const int failures_before = g_failed_count;
     I18n::SetLocale(UiLocale::Korean);
+    // 261229_0003 B U3/U4: applied-first preview on BOTH prompt families.
+    {
+        ::CreateDirectoryW(L"docs/261229_0003_session_settings-ux-b", nullptr);
+        AppConfig applied_cfg;
+        applied_cfg.engine_type = "local";
+        applied_cfg.type_source_language = "KO";
+        applied_cfg.type_target_language = "EN";
+        SystemPromptScopeState common;
+        common.mode = SystemPromptMode::Custom;
+        common.touched = true;
+        common.text = "공통 {source}에서 {target}(으)로 번역하세요.";
+        applied_cfg.SetCommonSystemPrompt(common);
+        sh::SystemPromptEditorActions applied_actions;
+        applied_actions.save_config = [](AppConfig&) { return true; };
+        applied_actions.has_local_model_identity = true;
+        applied_actions.local_model_identity = {
+            sh::BuiltinModelIdentityStatus::kOfficialStemKnown,
+            enginehost::BuiltinModelChoice::Canonical,
+            std::string(enginehost::kBuiltinCanonicalStem)};
+        HWND applied = sh::CreateSystemPromptEditorForTest(
+            applied_cfg, applied_actions, sh::SystemPromptScope::kLocal);
+        TEST_CHECK(applied != nullptr, "261229_0003 B: applied-first editor opens hidden");
+        if (applied) {
+            namespace spcore = emebalachat::system_prompt_editor_core;
+            spcore::ViewInput input;
+            input.scope = spcore::Scope::Local;
+            input.common = applied_cfg.common_system_prompt;
+            input.local = applied_cfg.local_prompt;
+            input.source_lang = applied_cfg.type_source_language;
+            input.target_lang = applied_cfg.type_target_language;
+            const std::wstring effective = sh::ToUtf16(spcore::BuildView(input).effective_text);
+            TEST_CHECK(!effective.empty() && Sp3aBigText(applied, sh::kIdPromptEdit) == effective &&
+                           (::GetWindowLongW(::GetDlgItem(applied, sh::kIdPromptEdit), GWL_STYLE) & ES_READONLY) != 0,
+                       "261229_0003 B U3: Local Inherit opens with the effective Common prompt filled and read-only");
+            std::cout << "[B U3] provenance='" << sh::ToUtf8(Sp3aText(applied, kPromptProvenance))
+                      << "' route='" << sh::ToUtf8(Sp3aText(applied, kPromptRouteLine))
+                      << "'" << std::endl;
+            TEST_CHECK(Sp3aText(applied, kPromptProvenance).find(I18n::Get(StringId::SystemPromptScopeCommon)) != std::wstring::npos &&
+                           Sp3aText(applied, kPromptProvenance).find(I18n::Get(StringId::SystemPromptModeCustom)) != std::wstring::npos &&
+                           Sp3aText(applied, kPromptRouteLine).find(L"local") != std::wstring::npos &&
+                           Sp3aText(applied, kPromptRouteLine).find(L"Hy-MT3") != std::wstring::npos,
+                       "261229_0003 B U3: provenance names the winning scope/mode and the route line names engine/model");
+            TEST_CHECK(Sp3aSavePng(applied, L"docs/261229_0003_session_settings-ux-b/prompt-translation-inherit-preview.png"),
+                       "261229_0003 B U3: translation Inherit preview captured offscreen");
+            ::SendMessageW(applied, WM_COMMAND, MAKEWPARAM(kPromptEditAsCustom, BN_CLICKED), 0);
+            // 261229_0003 R1 (fix 7): the tautological IsWindowEnabled assertion
+            // is dropped; the ES_READONLY style checks above/below stay.
+            TEST_CHECK(SpSelectedMode(applied) == static_cast<int>(SystemPromptMode::Custom) &&
+                           Sp3aBigText(applied, sh::kIdPromptEdit) == effective &&
+                           applied_cfg.local_prompt.mode == SystemPromptMode::Inherit,
+                       "261229_0003 B U3: Edit as Custom copies the preview into an editable draft without persisting");
+
+            ::SendMessageW(applied, WM_COMMAND, MAKEWPARAM(sh::kIdPromptFamily, BN_CLICKED), 0);
+            SpSelectMode(applied, 0);
+            const std::wstring explain_builtin = sh::ToUtf16(BuildExplainSystemPrompt(
+                ExplainPromptMode::Plain, ExplainPromptDetail::Standard, "English"));
+            TEST_CHECK(Sp3aBigText(applied, sh::kIdPromptEdit) == explain_builtin &&
+                           (::GetWindowLongW(::GetDlgItem(applied, sh::kIdPromptEdit), GWL_STYLE) & ES_READONLY) != 0 &&
+                           Sp3aText(applied, kPromptProvenance).find(I18n::Get(StringId::PromptFamilyExplain)) != std::wstring::npos,
+                       "261229_0003 B U4: Explain Inherit opens with the built-in instruction filled and read-only");
+            TEST_CHECK(Sp3aSavePng(applied, L"docs/261229_0003_session_settings-ux-b/prompt-explain-inherit-preview.png"),
+                       "261229_0003 B U4: Explain Inherit preview captured offscreen");
+            ::SendMessageW(applied, WM_COMMAND, MAKEWPARAM(kPromptEditAsCustom, BN_CLICKED), 0);
+            // 261229_0003 R1 (fix 7): the tautological IsWindowEnabled assertion
+            // is dropped (the mode + text pins carry the behavior).
+            TEST_CHECK(SpSelectedMode(applied) == static_cast<int>(SystemPromptMode::Custom) &&
+                           Sp3aBigText(applied, sh::kIdPromptEdit) == explain_builtin,
+                       "261229_0003 B U4: Explain uses the same Custom unlock behavior");
+        }
+        sh::CloseSystemPromptEditorForTest();
+    }
+    // ---- 261229_0003 R1 (review fixes 1-3) ---------------------------------
+    // fix 1: the Explain counter counts UTF-16 code units (it counted UTF-8
+    // bytes, ~3x for Korean); fix 2: the counter is hidden whenever the
+    // [Edit as Custom] button is shown (their rects overlap); fix 3: the
+    // Explain Empty preview is an EMPTY box and the provenance body shows
+    // PromptEmptyNotice (translation Empty too).
+    {
+        I18n::SetLocale(UiLocale::Korean);
+        AppConfig r1_cfg;
+        sh::SystemPromptEditorActions r1_actions;
+        r1_actions.save_config = [](AppConfig&) { return true; };
+        HWND r1 = sh::CreateSystemPromptEditorForTest(r1_cfg, r1_actions);
+        TEST_CHECK(r1 != nullptr, "261229_0003 R1: the fresh editor is created hidden");
+        if (r1) {
+            HWND r1_counter = ::GetDlgItem(r1, sh::kIdPromptCounter);
+            HWND r1_unlock = ::GetDlgItem(r1, sh::kIdPromptEditAsCustom);
+            const auto r1_visible = [](HWND c) {
+                return c != nullptr &&
+                       (::GetWindowLongW(c, GWL_STYLE) & WS_VISIBLE) != 0;
+            };
+            TEST_CHECK(r1_visible(r1_unlock) && !r1_visible(r1_counter),
+                       "261229_0003 R1 fix 2: non-Custom hides the counter while "
+                       "[Edit as Custom] is shown");
+            ::SendMessageW(r1, WM_COMMAND, MAKEWPARAM(sh::kIdPromptFamily, BN_CLICKED), 0);
+            SpSelectMode(r1, 1); // Explain Custom
+            HWND r1_edit = ::GetDlgItem(r1, sh::kIdPromptEdit);
+            const std::wstring korean = L"\uAC00\uB098\uB2E4\uB77C\uB9C8"; // 5 UTF-16 units / 15 UTF-8 bytes
+            // 261229_0003 R1: EM_REPLACESEL (like the F2 Korean pin) so the
+            // edit really notifies EN_CHANGE and the counter re-reads.
+            ::SendMessageW(r1_edit, EM_SETSEL, 0, -1);
+            ::SendMessageW(r1_edit, EM_REPLACESEL, TRUE,
+                           reinterpret_cast<LPARAM>(korean.c_str()));
+            TEST_CHECK(sh::ToUtf8(korean).size() == 15 &&
+                           sh::SystemPromptUtf16Units(sh::ToUtf8(korean)) == 5 &&
+                           Sp3aText(r1, sh::kIdPromptCounter) == Sp3aCounter(L"5") &&
+                           r1_visible(r1_counter) && !r1_visible(r1_unlock),
+                       "261229_0003 R1 fix 1: the Korean Explain Custom counter reads "
+                       "the UTF-16 unit count (5), not the UTF-8 byte count (15)");
+            SpSelectMode(r1, 2); // Explain Empty
+            TEST_CHECK(Sp3aBigText(r1, sh::kIdPromptEdit).empty() &&
+                           Sp3aText(r1, kPromptProvenance).find(
+                               I18n::Get(StringId::PromptEmptyNotice)) != std::wstring::npos &&
+                           !r1_visible(r1_counter) && r1_visible(r1_unlock),
+                       "261229_0003 R1 fix 3: Explain Empty previews an empty box and "
+                       "the provenance body names PromptEmptyNotice");
+            const std::wstring r1_builtin = sh::ToUtf16(BuildExplainSystemPrompt(
+                ExplainPromptMode::Plain, ExplainPromptDetail::Standard, "English"));
+            SpSelectMode(r1, 3); // Explain Builtin
+            TEST_CHECK(Sp3aBigText(r1, sh::kIdPromptEdit) == r1_builtin &&
+                           !r1_visible(r1_counter) && r1_visible(r1_unlock),
+                       "261229_0003 R1 fix 2: the Builtin preview hides the counter and "
+                       "shows the unlock button");
+            ::SendMessageW(r1, WM_COMMAND, MAKEWPARAM(sh::kIdPromptFamily, BN_CLICKED), 0);
+            SpSelectMode(r1, 2); // Translation Empty
+            TEST_CHECK(Sp3aBigText(r1, sh::kIdPromptEdit).empty() &&
+                           Sp3aText(r1, kPromptProvenance).find(
+                               I18n::Get(StringId::PromptEmptyNotice)) != std::wstring::npos,
+                       "261229_0003 R1 fix 3: translation Empty shows an empty box with "
+                       "PromptEmptyNotice in the provenance body");
+        }
+        sh::CloseSystemPromptEditorForTest();
+    }
     AppConfig cfg;
     HubActions saved_actions = GetHubActions();
     HubActions actions;
@@ -1843,6 +1976,12 @@ void TestSystemPromptEditorMessages() {
                 ::SendMessageW(::GetDlgItem(w2b, sh::kIdPromptEdit), WM_SETTEXT, 0,
                                reinterpret_cast<LPARAM>(L"unsaved-surface-draft"));
                 SpSelectPreset(w2b, 1);
+                std::cout << "[B U3] dirty mode=" << SpSelectedMode(w2b)
+                          << " edit='" << sh::ToUtf8(Sp3aBigText(w2b, sh::kIdPromptEdit))
+                          << "' readonly=" << ((::GetWindowLongW(::GetDlgItem(w2b, sh::kIdPromptEdit), GWL_STYLE) & ES_READONLY) != 0)
+                          << " marker='" << sh::ToUtf8(Sp3aText(w2b, sh::kIdPromptDraftMarker))
+                          << "' cancel='" << sh::ToUtf8(Sp3aText(w2b, sh::kIdPromptCancel))
+                          << "'" << std::endl;
                 TEST_CHECK(!Sp3aText(w2b, sh::kIdPromptDraftMarker).empty() &&
                                Sp3aText(w2b, sh::kIdPromptCancel) ==
                                    I18n::Get(StringId::DialogCancel),

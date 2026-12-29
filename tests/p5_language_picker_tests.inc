@@ -792,15 +792,17 @@ void TestP5LanguagePicker() {
         // the 261226_0001 fix5b +2 About tutorial-rewatch ids move it to
         // EnumCount - 255; the 261227 5B +3 ids move it to EnumCount - 258;
         // the 261229 SystemPromptLoadDefault id (inserted mid-enum after
-        // SystemPromptModeBuiltin) shifts every later id, so the pin reads
-        // EnumCount - 259.
+        // SystemPromptModeBuiltin) shifts every later id, so the pin read
+        // EnumCount - 259; the 261229_0003 B U8 +10 ids (prompt provenance /
+        // the image-explain set / the drag image mode) move it to
+        // EnumCount - 269.
         volatile int theme_tail = static_cast<int>(StringId::ThemeMonolith);
         volatile int first_new = static_cast<int>(StringId::LanguageSearchCue);
         volatile int last_new = static_cast<int>(StringId::LanguageSearchNoMatch);
         volatile int phase2_first = static_cast<int>(StringId::PinTooltipCard);
         volatile int sentinel = static_cast<int>(StringId::EnumCount);
         TEST_CHECK(first_new > theme_tail && last_new > first_new && last_new < sentinel &&
-                       phase2_first == last_new + 1 && sentinel - 259 == last_new,
+                       phase2_first == last_new + 1 && sentinel - 270 == last_new,
                    "P5 (11): the two ids are contiguous; the 8 261122_0002 Phase-2 ids "
                    "and the 7 261122_0002 Phase-3 ids and the 19 261122_0002 Phase-3 "
                    "micro-pass ids and the 1 261123_0001 hint id and the 1 261123_0001 "
@@ -813,7 +815,7 @@ void TestP5LanguagePicker() {
                    "prompt-editor-v2 ids, the 1 261205_0002 S6 model-identity id, "
                    "the 20 261206_0001 Wave 1C ids and the 2 FIX-1 F1 supporter-notice "
                    "ids close the enum tail "
-                   "(EnumCount - 259 == LanguageSearchNoMatch)");
+                   "(EnumCount - 270 == LanguageSearchNoMatch)");
     }
 
     if (g_failed_count == failures_before) {

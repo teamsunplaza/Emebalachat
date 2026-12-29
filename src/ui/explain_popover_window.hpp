@@ -95,6 +95,15 @@ enum class ExplainPopoverState {
     // 261226_0001 (SEC-04 §3): the accidental-secret pre-flight paused the run.
     // Default action is Cancel (dismiss); only an explicit confirm egresses.
     SecretWarning,
+    // 261229_0003 B U7: the clipboard-image consent offer. A captured picture
+    // NEVER egresses on capture: this card names the destination host + explain
+    // model and the privacy line; footer = Cancel (default, drops the staged
+    // image) + ExplainImageConfirm (proceeds with the existing run).
+    ImageConsent,
+    // 261229_0003 B U7: an image payload reached the gate but the explain model
+    // is empty or the vision probe resolved non-capable. Body = the vision
+    // requirement; footer = the jump action that opens the OpenAI settings.
+    VisionRequired,
 };
 
 // ---- pure layout contract (blueprint §2.5 + F3b redesign §1-§2) -----------
@@ -230,6 +239,11 @@ enum class ExplainFooterAction {
     Cancel,
     Configure,
     UseOnce,
+    // 261229_0003 B U7: the image-consent confirm button (ExplainImageConfirm).
+    ImageConfirm,
+    // 261229_0003 B U7: the vision-required jump action (ExplainNeedsVisionAction)
+    // — the SAME OpenAI-settings opener as Configure, with its own label.
+    ConfigureExplainModel,
 };
 
 struct ExplainFooterButtonPlan {
@@ -259,6 +273,9 @@ struct ExplainFooterLabelWidthsDip {
     float configure;
     float use_once;
     float status;
+    float image_confirm; // 261229_0003 B U7: the image-consent confirm label
+    float image_explain; // 261229_0003 B U7: the consent card's secondary label
+    float configure_explain_model; // 261229_0003 B U7: the vision-required action label
 };
 
 ExplainFooterPlan PlanExplainPopoverFooter(float width_dip, float footer_top_dip,
@@ -340,6 +357,11 @@ struct ExplainPopoverCallbacks {
     // reject a confirm whose live endpoint no longer matches what was shown.
     std::function<void(uint64_t gen, ExplainPromptMode mode, ExplainPromptDetail detail,
                        std::wstring consented_origin)> on_use_openai_once;
+    // 261229_0003 B U7: the clipboard-image consent card's confirm. Carries the
+    // current mode/detail selection like on_use_openai_once; the owner reads the
+    // staged attachment mirror for `gen` and re-submits with the consent flag.
+    std::function<void(uint64_t gen, ExplainPromptMode mode,
+                       ExplainPromptDetail detail)> on_confirm_image;
     std::function<void()> on_dismissed;
 };
 
@@ -447,6 +469,7 @@ private:
         Cancel,
         Configure,
         UseOnce,
+        ImageConfirm,
         Count
     };
 
@@ -483,6 +506,8 @@ private:
     void RebuildFocusOrder();
     std::wstring PinLabel() const;
     std::wstring UseOnceLabel() const;
+    // 261229_0003 B U7: the header title (ImageConsent offers the image title).
+    std::wstring TitleLabel() const;
     std::wstring ActionLabel(ExplainFooterAction action) const;
     void ApplyBodyFormatting();
     void SetBodyRichText(const std::wstring& text);

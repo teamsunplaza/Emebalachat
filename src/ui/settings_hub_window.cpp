@@ -10,6 +10,7 @@
                                           // sampling-policy sync (status surfaced in
                                           // kIdSamplingStatus)
 #include "../hook.hpp"          // KeyboardHook::ParseHotkey / HotkeySpecToDisplayString
+#include "../openai_compatible_client.hpp" // 261229_0003 B U4: Explain built-in preview
 #include "../unicode_utils.hpp" // ToUtf8 / ToUtf16
 // 261226_0001 Wave 3 Unit F (T3-Auth): the Tab 4 account section reads the
 // live AccountSnapshot (sign-in state / busy) and the deferred-open band.
@@ -2475,6 +2476,16 @@ HBRUSH HubCustomStaticBrush(HWND dlg, HWND ctl, HDC dc) {
     } else if (HubIsHeaderId(id)) {
         brush = res.canvas_;
         ink = HubGdiColor(t.text_primary);
+    } else if (id == kIdUiLanguageValue || id == kIdTypingPairValue ||
+               id == kIdTypingTargetValue || id == kIdDragPairValue ||
+               id == kIdDragTargetValue || id == kIdTelemetryLastSent) {
+        brush = res.canvas_;
+        ink = HubGdiColor(t.text_primary);
+    } else if (id == kIdWarmupDesc || id == kIdUserLangSummary ||
+               id == kIdAccountReaderNotice || id == kIdTelemetryDescription ||
+               id == kIdSystemPromptStatus) {
+        brush = res.canvas_;
+        ink = HubGdiColor(t.text_dim);
     } else {
         const HubCalloutKind kind = HubCalloutKindFor(dlg, id);
         ui::hubchrome::HubBannerKind banner_kind =
@@ -3230,6 +3241,7 @@ void ApplyHubMeasuredLayout(HWND dlg) {
     m.rail_x = HubDluX(dlg, 92);
     m.hotkey_edit_x = HubDluX(dlg, 132);
     m.line_h = line_h;
+    m.row_pitch = ui::ScaleDipsToPixels(kHubGeneralRowPitchDip, dpi);
     m.edit_h = HubDluY(dlg, 13);
     m.toggle_cx[0] = measure_cx(I18n::Get(StringId::MenuAutoSend));
     m.toggle_cx[1] = measure_cx(I18n::Get(StringId::MenuBackTranslation));
@@ -3298,23 +3310,13 @@ void ApplyHubMeasuredLayout(HWND dlg) {
     HubSetRect(dlg, kIdUiLanguageLabel, g.lang_label);
     HubSetRect(dlg, kIdUiLanguageValue, g.lang_value);
     HubSetRect(dlg, kIdUiLanguageSearch, g.lang_button);
-    // The section headers render in the themed header font (F-05): give them
-    // the header line height even where the flow's rows stay dialog-spaced.
-    {
-        HubRect theme_label = g.theme_label;
-        theme_label.h = header_line_h;
-        HubSetRect(dlg, kIdUiThemeLabel, theme_label);
-    }
+    HubSetRect(dlg, kIdUiThemeLabel, g.theme_label);
     static const WORD kThemeRadioIds[3] = {kIdThemeFluent, kIdThemeEditorial,
                                            kIdThemeMonolith};
     for (int i = 0; i < 3; ++i) {
         HubSetRect(dlg, kThemeRadioIds[i], g.theme_radios[i]);
     }
-    {
-        HubRect hotkey_header = g.hotkey_header;
-        hotkey_header.h = header_line_h;
-        HubSetRect(dlg, kIdHotkeyHeader, hotkey_header);
-    }
+    HubSetRect(dlg, kIdHotkeyHeader, g.hotkey_header);
     // The headers on the other pages keep their template positions; only
     // their HEIGHT follows the header font so the enlarged type never clips.
     for (WORD header_id : {kIdWarmupLabel, kIdActiveEngineLabel,
@@ -4952,6 +4954,7 @@ HubChromePalette AcquireHubChromePalette() {
 void BuildSettingsHubTemplate(TemplateBuilder& tb) {
     using namespace settings_hub;
     const DWORD LBL = WS_CHILD;
+    const DWORD LBL_CENTER = WS_CHILD | SS_CENTERIMAGE;
     const DWORD CHK = WS_CHILD | WS_TABSTOP | BS_AUTOCHECKBOX;
     const DWORD RDO = WS_CHILD | WS_TABSTOP | BS_AUTORADIOBUTTON;
     const DWORD BTN = WS_CHILD | WS_TABSTOP;
@@ -4994,12 +4997,12 @@ void BuildSettingsHubTemplate(TemplateBuilder& tb) {
                caption(kIdStartWithWindows));
     tb.AddItem(CHK, 234, 78, 218, 10, kIdDragToTranslate, BTN_CLS,
                caption(kIdDragToTranslate));
-    tb.AddItem(LBL | GRP, 8, 92, 80, 9, kIdUiLanguageLabel, STATIC_CLS,
+    tb.AddItem(LBL_CENTER | GRP, 8, 92, 80, 9, kIdUiLanguageLabel, STATIC_CLS,
                caption(kIdUiLanguageLabel));
-    tb.AddItem(LBL, 92, 92, 120, 9, kIdUiLanguageValue, STATIC_CLS, L"");
+    tb.AddItem(LBL_CENTER, 92, 92, 120, 9, kIdUiLanguageValue, STATIC_CLS, L"");
     tb.AddItem(BTN, 216, 88, 60, 14, kIdUiLanguageSearch, BTN_CLS,
                caption(kIdUiLanguageSearch));
-    tb.AddItem(LBL, 8, 108, 80, 9, kIdUiThemeLabel, STATIC_CLS,
+    tb.AddItem(LBL_CENTER, 8, 108, 80, 9, kIdUiThemeLabel, STATIC_CLS,
                caption(kIdUiThemeLabel));
     // hub-interaction: the radios narrowed 100 -> 84 DLU; the freed 16-DLU
     // gutter to each cell's right carries the parent-painted swatch chip
@@ -5015,7 +5018,7 @@ void BuildSettingsHubTemplate(TemplateBuilder& tb) {
     // it stays the hotkey EDIT's own focus text (StartHotkeyCapture) and the
     // inline message rows carry the verdicts. The cheat-sheet BUTTON stays
     // here under the rows (D8: it belongs next to the hotkeys).
-    tb.AddItem(LBL | GRP, 8, 124, 444, 9, kIdHotkeyHeader, STATIC_CLS,
+    tb.AddItem(LBL_CENTER | GRP, 8, 124, 444, 9, kIdHotkeyHeader, STATIC_CLS,
                caption(kIdHotkeyHeader));
     tb.AddItem(LBL, 8, 138, 120, 9, kIdHotkeyToggleLabel, STATIC_CLS,
                caption(kIdHotkeyToggleLabel));
@@ -5867,6 +5870,7 @@ struct PromptControlIds {
     WORD preset_label, preset_combo, preset_load, preset_save, preset_clear;
     WORD preset_load_default;
     WORD preset_hint, preset_provenance;
+    WORD provenance, route_line, unlock;
     WORD text_label, counter, hint, edit, warning;
     WORD effective_label, effective, builtin_label, builtin_panel;
     WORD inspect_label, inspect, inherit_hint;
@@ -5885,6 +5889,7 @@ constexpr PromptControlIds kHubPromptControls{
     kIdPromptPresetSave, kIdPromptPresetClear,
     kIdPromptLoadDefault,
     kIdPromptPresetActionHint, kIdPromptPresetProvenance,
+    kIdPromptProvenance, kIdPromptRouteLine, kIdPromptEditAsCustom,
     kIdPromptTextLabel, kIdPromptCounter, kIdPromptHint, kIdPromptEdit,
     kIdPromptWarning,
     0, 0, 0, 0, // effective_label, effective, builtin_label, builtin_panel retired
@@ -5904,6 +5909,7 @@ constexpr PromptControlIds kProfilePromptControls{
     kIdSpPresetSave, kIdSpPresetClear,
     kIdSpLoadDefault,
     0, 0, // preset_hint, preset_provenance: retired on the profile surface
+    0, 0, 0, // provenance/route/unlock: hub-only applied-first controls
     kIdSpTextLabel, kIdSpCounter, kIdSpHint, kIdSpEdit,
     kIdSpWarning,
     0, 0, 0, 0, // effective_label, effective, builtin_label, builtin_panel retired
@@ -6074,55 +6080,9 @@ void PromptPaintFocusRing(HDC dc, const RECT& rc, UINT dpi) {
     ::DeleteObject(pen);
 }
 
-std::wstring PromptModeChipLabel(SystemPromptMode mode) {
-    return PromptModeLabel(mode);
-}
-
-std::wstring PromptModeIcon(SystemPromptMode mode) {
-    switch (mode) {
-    case SystemPromptMode::Custom: return L"✎";
-    case SystemPromptMode::Empty: return L"◌";
-    case SystemPromptMode::Builtin: return L"✦";
-    case SystemPromptMode::Invalid: return L"!";
-    default: return L"↳";
-    }
-}
-
-void PromptPaintChip(HDC dc, int x, int y, SystemPromptMode mode, double scale,
-                     UINT dpi) {
-    const auto& t = ui::GetActiveTheme();
-    COLORREF fill = PromptGdiColor(t.surface_elevated);
-    COLORREF ink = PromptGdiColor(t.text_secondary);
-    COLORREF border = PromptGdiColor(t.border_strong);
-    if (mode == SystemPromptMode::Custom) {
-        fill = PromptGdiColor(t.accent_subtle);
-        ink = PromptGdiColor(t.accent_primary);
-    } else if (mode == SystemPromptMode::Invalid) {
-        fill = RGB(59, 26, 30); ink = RGB(255, 212, 216); border = RGB(224, 86, 74);
-    } else if (mode == SystemPromptMode::Builtin) {
-        ink = RGB(108, 203, 95);
-    } else if (mode == SystemPromptMode::Empty) {
-        fill = PromptGdiColor(t.surface_pressed);
-        ink = PromptGdiColor(t.text_dim);
-    }
-    const std::wstring label = PromptModeIcon(mode) + L" " + PromptModeChipLabel(mode);
-    const int h = static_cast<int>(22 * scale);
-    RECT measure{h / 2, 0, 4096, h};
-    HFONT font = ::CreateFontW(-static_cast<int>(11 * scale), 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
-        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
-        DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
-    HFONT old = static_cast<HFONT>(::SelectObject(dc, font));
-    ::DrawTextW(dc, label.c_str(), -1, &measure, DT_CALCRECT | DT_SINGLELINE);
-    ::SelectObject(dc, old);
-    ::DeleteObject(font);
-    const int w = measure.right - measure.left + static_cast<int>(16 * scale);
-    RECT chip{x, y, x + w, y + h};
-    PromptPaintCard(dc, chip, fill, border, dpi);
-    RECT text{x + static_cast<int>(8 * scale), y, x + w - static_cast<int>(8 * scale), y + h};
-    PromptPaintText(dc, text, label, ink, static_cast<int>(11 * scale), false, true,
-                    DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-}
-
+// 261229_0003 R1 (fix 7): PromptModeChipLabel / PromptModeIcon /
+// PromptPaintChip were only ever called from the deleted retired-id
+// owner-draw arms; the dead helpers are removed with them.
 // 261227 FR-2 P2-1: owner-draw controls have no native paint to delegate to.
 // Keep the whole HC surface on system colors, including selection and focus.
 void PromptHcPaintSurface(HDC dc, const RECT& rc, int fill, int frame) {
@@ -6230,82 +6190,9 @@ void PromptHcPaintItem(HWND dlg, const DRAWITEMSTRUCT& item) {
         }
         return;
     }
-    if (item.CtlID == kIdPromptPurpose) {
-        PromptHcPaintText(dc, rc,
-            I18n::Get(PromptIsExplain(st) ? StringId::PromptFamilyExplain
-                                          : StringId::PromptFamilyTranslation),
-            COLOR_BTNTEXT, DT_LEFT | DT_TOP | DT_SINGLELINE, true);
-        RECT detail = rc;
-        detail.top += ui::ScaleDipsToPixels(28, ui::WindowDpi(item.hwndItem));
-        PromptHcPaintText(dc, detail,
-            I18n::Get(PromptIsExplain(st) ? StringId::PromptPurposeExplain
-                                          : StringId::PromptPurposeTranslation));
-        return;
-    }
-    if (item.CtlID == kIdPromptLadder) {
-        PromptHcPaintText(dc, rc, I18n::Get(StringId::PromptLadderHeading),
-                          COLOR_BTNTEXT, DT_LEFT | DT_TOP | DT_SINGLELINE, true);
-        const UINT dpi = ui::WindowDpi(item.hwndItem);
-        const int top = rc.top + ui::ScaleDipsToPixels(28, dpi);
-        const int row_h = ui::ScaleDipsToPixels(58, dpi);
-        const int gap = ui::ScaleDipsToPixels(4, dpi);
-        const SystemPromptScope scopes[] = {SystemPromptScope::kCommon,
-            SystemPromptScope::kOpenAi, SystemPromptScope::kLocal,
-            SystemPromptScope::kUserGguf, SystemPromptScope::kOpenAi};
-        const StringId line_ids[] = {StringId::PromptScopeCommonLine,
-            StringId::PromptScopeOpenAiLine, StringId::PromptScopeLocalLine,
-            StringId::PromptScopeUserGgufLine, StringId::PromptScopeProfileLine};
-        const StringId name_ids[] = {StringId::PromptScopeCommonShort,
-            StringId::PromptScopeOpenAiShort, StringId::PromptScopeLocalShort,
-            StringId::PromptScopeUserGgufShort, StringId::PromptScopeProfileShort};
-        const int count = PromptIsExplain(st) ? 1 : 5;
-        for (int i = 0; i < count; ++i) {
-            RECT row{rc.left, top + i * (row_h + gap), rc.right,
-                     top + i * (row_h + gap) + row_h};
-            const spcore::View view = PromptCurrentView(st);
-            const bool winner = view.winner == spcore::Winner::Common ? i == 0
-                : view.winner == spcore::Winner::OpenAi ? i == 1
-                : view.winner == spcore::Winner::Local ? i == 2
-                : view.winner == spcore::Winner::UserGguf ? i == 3
-                : view.winner == spcore::Winner::Profile ? i == 4 : false;
-            const bool selected = PromptIsExplain(st) || winner;
-            PromptHcPaintSurface(dc, row,
-                selected ? COLOR_HIGHLIGHT : COLOR_BTNFACE, COLOR_WINDOWFRAME);
-            RECT title = row;
-            title.top += ui::ScaleDipsToPixels(6, dpi);
-            title.bottom = title.top + ui::ScaleDipsToPixels(20, dpi);
-            PromptHcPaintText(dc, title,
-                I18n::Get(PromptIsExplain(st) ? StringId::PromptFamilyExplain
-                                              : name_ids[i]),
-                selected ? COLOR_HIGHLIGHTTEXT : COLOR_BTNTEXT,
-                DT_LEFT | DT_VCENTER | DT_SINGLELINE, true);
-            RECT detail = row;
-            detail.top = title.bottom;
-            detail.bottom = row.bottom - ui::ScaleDipsToPixels(4, dpi);
-            PromptHcPaintText(dc, detail,
-                I18n::Get(PromptIsExplain(st) ? StringId::PromptExplainOneLiner
-                                              : line_ids[i]),
-                selected ? COLOR_HIGHLIGHTTEXT : COLOR_BTNTEXT);
-        }
-        return;
-    }
-    if (item.CtlID == kIdPromptContext) {
-        std::wstring text = I18n::Get(StringId::MenuEngine) + L": " +
-                            ToUtf16(PromptActiveEngineToken(dlg));
-        if (HWND model = ::GetDlgItem(dlg, kIdPromptModelLine)) {
-            const int n = ::GetWindowTextLengthW(model);
-            std::wstring name(static_cast<std::size_t>(n) + 1, L'\0');
-            ::GetWindowTextW(model, name.data(), n + 1);
-            name.resize(static_cast<std::size_t>(n));
-            if (!name.empty()) text += L"\r\n" + name;
-        }
-        PromptHcPaintText(dc, rc, text);
-        return;
-    }
-    if (item.CtlID == kIdPromptStateChip) {
-        PromptHcPaintCell(dc, rc, PromptModeLabel(PromptCurrentState(st).mode), true, false);
-        return;
-    }
+    // 261229_0003 R1: the owner-draw paint arms for the retired ids
+    // (kIdPromptPurpose / kIdPromptLadder / kIdPromptContext /
+    // kIdPromptStateChip) are deleted - no control is created with them.
 }
 
 void PromptDrawItem(HWND dlg, const DRAWITEMSTRUCT& item) {
@@ -6314,7 +6201,8 @@ void PromptDrawItem(HWND dlg, const DRAWITEMSTRUCT& item) {
     HDC dc = item.hDC;
     const RECT rc = item.rcItem;
     const UINT dpi = ui::WindowDpi(item.hwndItem);
-    const double scale = static_cast<double>(dpi) / 96.0;
+    // 261229_0003 R1 (fix 7): the retired-id arm deletion left `scale`
+    // unused (only PromptPaintChip consumed it, now removed).
     auto sx = [&](int v) { return ui::ScaleDipsToPixels(v, dpi); };
     // 261227 3B (P2-09): the owner-draw focus ring. ODS_FOCUS is set only while
     // the control is enabled and keyboard-focused; the HC surface has its own
@@ -6390,106 +6278,9 @@ void PromptDrawItem(HWND dlg, const DRAWITEMSTRUCT& item) {
         }
         return;
     }
-    if (item.CtlID == kIdPromptPurpose) {
-        PromptPaintCard(dc, rc, PromptGdiColor(t.surface_card),
-                        PromptInnerBorder(t.surface_card), dpi);
-        RECT text{rc.left + sx(14), rc.top + sx(12), rc.right - sx(14), rc.bottom - sx(8)};
-        const std::wstring title = I18n::Get(PromptIsExplain(st) ? StringId::PromptFamilyExplain
-                                                                 : StringId::PromptFamilyTranslation);
-        PromptPaintText(dc, text, title, PromptGdiColor(t.text_primary), sx(13), false, true);
-        text.top += sx(26);
-        PromptPaintText(dc, text, I18n::Get(PromptIsExplain(st) ? StringId::PromptPurposeExplain
-                                                                : StringId::PromptPurposeTranslation),
-                        PromptGdiColor(t.text_secondary), sx(12));
-        return;
-    }
-    if (item.CtlID == kIdPromptLadder) {
-        PromptPaintText(dc, rc, I18n::Get(StringId::PromptLadderHeading),
-                        PromptGdiColor(t.text_dim), sx(11), false, true);
-        const spcore::View view = PromptCurrentView(st);
-        const int top = rc.top + sx(28), row_h = sx(58), gap = sx(4);
-        if (PromptIsExplain(st)) {
-            RECT row{rc.left, top, rc.right, top + row_h};
-            PromptPaintCard(dc, row, PromptGdiColor(t.surface_elevated),
-                            PromptInnerBorder(t.surface_elevated), dpi);
-            HBRUSH rail = ::CreateSolidBrush(PromptGdiColor(t.accent_primary));
-            RECT rail_rc{row.left, row.top + sx(4), row.left + sx(2), row.bottom - sx(4)};
-            ::FillRect(dc, &rail_rc, rail); ::DeleteObject(rail);
-            RECT title{row.left + sx(10), row.top + sx(6), row.right - sx(120), row.top + sx(26)};
-            PromptPaintText(dc, title, I18n::Get(StringId::PromptFamilyExplain),
-                            PromptGdiColor(t.text_primary), sx(12), false, true,
-                            DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-            PromptPaintChip(dc, row.right - sx(112), row.top + sx(8), view.mode, scale, dpi);
-            RECT detail{row.left + sx(10), row.top + sx(28), row.right - sx(10), row.bottom - sx(4)};
-            PromptPaintText(dc, detail, I18n::Get(StringId::PromptExplainOneLiner),
-                            PromptGdiColor(t.text_secondary), sx(11), false, false,
-                            DT_LEFT | DT_TOP | DT_WORDBREAK);
-        } else {
-            const SystemPromptScope scopes[] = {SystemPromptScope::kCommon,
-                SystemPromptScope::kOpenAi, SystemPromptScope::kLocal,
-                SystemPromptScope::kUserGguf, SystemPromptScope::kOpenAi};
-            const StringId line_ids[] = {StringId::PromptScopeCommonLine,
-                StringId::PromptScopeOpenAiLine, StringId::PromptScopeLocalLine,
-                StringId::PromptScopeUserGgufLine, StringId::PromptScopeProfileLine};
-            const StringId name_ids[] = {StringId::PromptScopeCommonShort,
-                StringId::PromptScopeOpenAiShort, StringId::PromptScopeLocalShort,
-                StringId::PromptScopeUserGgufShort, StringId::PromptScopeProfileShort};
-            for (int i = 0; i < 5; ++i) {
-                RECT row{rc.left, top + i * (row_h + gap), rc.right,
-                         top + i * (row_h + gap) + row_h};
-                SystemPromptMode mode = SystemPromptMode::Inherit;
-                if (i == 4) {
-                    const auto profile = PromptActiveProfile(*st.config);
-                    mode = profile.prompt.mode;
-                } else {
-                    mode = GetSystemPromptScope(*st.config, scopes[i]).mode;
-                }
-                const bool winner = view.winner == spcore::Winner::Profile ? i == 4
-                    : view.winner == spcore::Winner::Common ? i == 0
-                    : view.winner == spcore::Winner::OpenAi ? i == 1
-                    : view.winner == spcore::Winner::Local ? i == 2
-                    : view.winner == spcore::Winner::UserGguf ? i == 3 : false;
-                PromptPaintCard(dc, row, PromptGdiColor(winner ? t.surface_elevated : t.surface_card),
-                                PromptInnerBorder(winner ? t.surface_elevated : t.surface_card),
-                                dpi);
-                if (winner) {
-                    HBRUSH rail = ::CreateSolidBrush(PromptGdiColor(t.accent_primary));
-                    RECT rail_rc{row.left, row.top + sx(4), row.left + sx(2), row.bottom - sx(4)};
-                    ::FillRect(dc, &rail_rc, rail); ::DeleteObject(rail);
-                }
-                RECT title{row.left + sx(10), row.top + sx(6), row.right - sx(120), row.top + sx(26)};
-                PromptPaintText(dc, title, I18n::Get(name_ids[i]), PromptGdiColor(t.text_primary),
-                                sx(12), false, true, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-                PromptPaintChip(dc, row.right - sx(112), row.top + sx(8), mode, scale, dpi);
-                RECT detail{row.left + sx(10), row.top + sx(28), row.right - sx(10), row.bottom - sx(4)};
-                PromptPaintText(dc, detail, I18n::Get(line_ids[i]), PromptGdiColor(t.text_secondary),
-                                sx(11), false, false, DT_LEFT | DT_TOP | DT_WORDBREAK);
-            }
-        }
-        RECT source{rc.left, rc.bottom - sx(22), rc.right, rc.bottom};
-        PromptPaintText(dc, source, PromptReplaceTokenOnce(I18n::Get(StringId::PromptSourceLine),
-                        L"{s}", PromptWinnerLabel(view)), PromptGdiColor(t.text_dim), sx(11));
-        return;
-    }
-    if (item.CtlID == kIdPromptContext) {
-        PromptPaintCard(dc, rc, PromptGdiColor(t.surface_card),
-                        PromptInnerBorder(t.surface_card), dpi);
-        std::wstring text = I18n::Get(StringId::MenuEngine) + L": " + ToUtf16(PromptActiveEngineToken(dlg));
-        if (HWND model = ::GetDlgItem(dlg, kIdPromptModelLine)) {
-            const int n = ::GetWindowTextLengthW(model);
-            std::wstring name(static_cast<std::size_t>(n) + 1, L'\0');
-            ::GetWindowTextW(model, name.data(), n + 1); name.resize(static_cast<std::size_t>(n));
-            if (!name.empty()) text += L"\r\n" + name;
-        }
-        RECT text_rc{rc.left + sx(12), rc.top + sx(8), rc.right - sx(12), rc.bottom - sx(8)};
-        PromptPaintText(dc, text_rc, text, PromptGdiColor(t.text_secondary), sx(11), false, false,
-                        DT_LEFT | DT_VCENTER | DT_WORDBREAK);
-        return;
-    }
-    if (item.CtlID == kIdPromptStateChip) {
-        PromptPaintChip(dc, rc.left, rc.top, PromptCurrentState(st).mode, scale, dpi);
-        return;
-    }
+    // 261229_0003 R1: the owner-draw paint arms for the retired ids
+    // (kIdPromptPurpose / kIdPromptLadder / kIdPromptContext /
+    // kIdPromptStateChip) are deleted - no control is created with them.
 }
 
 COLORREF PromptGdiColor(UINT32 rgb);
@@ -6557,29 +6348,25 @@ void PromptLayout(HWND dlg) {
     const int content_bottom = footer_top - px(8);
     place_px(kIdPromptFamily, px(14), px(46), px(784), px(36));
     place_px(kIdPromptFamilyLabel, px(14), px(28), px(784), px(14));
-    place_px(kIdPromptPurpose, px(14), px(106), px(264), px(104));
-    const int context_y = content_bottom - px(88);
-    const int ladder_h = (std::max)(0, context_y - px(12) - px(222));
-    place_px(kIdPromptLadder, px(14), px(222), px(264), ladder_h);
-    place_px(kIdPromptContext, px(14), context_y, px(264), px(88));
     const int scroll_h = (std::max)(0, content_bottom - px(106));
-    const RECT viewport{px(294), px(106), px(794), px(106) + scroll_h};
+    const int viewport_w = (std::max)(px(320), static_cast<int>(client.right) - 2 * px(14));
+    const RECT viewport{px(14), px(106), px(14) + viewport_w, px(106) + scroll_h};
     if (scroll) {
         ::SetWindowPos(scroll, HWND_BOTTOM, 0, 0, 0, 0,
                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-        ::SetWindowPos(scroll, nullptr, viewport.left, viewport.top, px(500), scroll_h,
+        ::SetWindowPos(scroll, nullptr, viewport.left, viewport.top, viewport_w, scroll_h,
                        SWP_NOZORDER | SWP_NOACTIVATE);
         ::ShowWindow(scroll, SW_SHOW);
     }
+    const int content_w = (std::max)(320, MulDiv(viewport_w, 96,
+                                                static_cast<int>(dpi)));
     // 261228: clamp before placing children so a resized viewport never paints
     // one frame at the previous scroll offset.
     const bool explain = PromptIsExplain(st);
-    // 261229 W3: ONE page. The 356-DIP Tab-1 truth region is gone. 261229 W7
-    // (user report): the edit must NOT absorb that height - its DISPLAY is
-    // capped at 220 DIP (the native edit keeps ES_AUTOVSCROLL | WS_VSCROLL, so
-    // longer prompts scroll inside the box) and every row below it moves up by
-    // the same 296 DIP, dropping the page content 882 -> 586 DIP so the whole
-    // page fits the viewport with no page scroll and no giant empty box.
+    // 261229_0003 B U3/U4: one full-width page. The former left ladder and
+    // transmission-context rail are gone; provenance/route sit directly above
+    // the edit and the preset bank keeps the reclaimed width. The edit display
+    // stays capped at 220 DIP with internal scrolling.
     const int content_h = px(586);
     const int max_scroll = (std::max)(0, content_h - scroll_h);
     st.scroll_top = (std::max)(0, (std::min)(st.scroll_top, max_scroll));
@@ -6605,20 +6392,29 @@ void PromptLayout(HWND dlg) {
             ::SetWindowRgn(ctrl, ::CreateRectRgn(0, 0, 1, 1), TRUE);
         }
     };
-    place_right(kIdPromptScopeBar, 0, 0, 500, 28, !explain);
-    place_right(kIdPromptModelLine, 0, 32, 500, 28,
+    place_right(kIdPromptScopeBar, 0, 0, content_w, 28, !explain);
+    place_right(kIdPromptModelLine, 0, 32, content_w, 28,
                 explain || st.scope != SystemPromptScope::kCommon);
-    place_right(kIdPromptScopeLabel, 0, 60, 500, 16, false);
-    place_right(kIdPromptModeBar, 0, 82, 500, 32);
-    place_right(kIdPromptModeHint, 0, 118, 500, 36);
-    place_right(kIdPromptStateChip, 388, 166, 112, 22);
-    place_right(kIdPromptTextLabel, 0, 166, 260, 18);
-    place_right(kIdPromptCounter, 250, 166, 130, 18);
-    place_right(kIdPromptHint, 0, 188, 500, 36);
-    // 261229 W7: edit display cap 220 DIP (was 516) + the rows below moved up
-    // by 296 DIP; the fixed footer band and the left rail are untouched.
-    place_right(kIdPromptEdit, 0, 228, 500, 220);
-    place_right(kIdPromptWarning, 0, 456, 500, 36);
+    place_right(kIdPromptScopeLabel, 0, 60, content_w, 16, false);
+    place_right(kIdPromptModeBar, 0, 82, content_w, 32);
+    place_right(kIdPromptModeHint, 0, 118, content_w, 36);
+    place_right(kIdPromptHint, 0, 154, content_w, 24);
+    place_right(kIdPromptTextLabel, 0, 180, 260, 18);
+    // 261229_0003 R1 (fix 2): the kIdPromptCounter rect sits fully inside the
+    // [Edit as Custom] button rect in every non-Custom mode and the button's
+    // HWND_TOP placement hides it. Hide the counter whenever the unlock button
+    // is shown: the two are never on screen together (the preview makes the
+    // count non-critical while the mode is not Custom).
+    const bool unlock_shown =
+        PromptCurrentState(st).mode != SystemPromptMode::Custom;
+    place_right(kIdPromptCounter, content_w - 130, 180, 130, 18, !unlock_shown);
+    place_right(kIdPromptEditAsCustom, content_w - 140, 176, 140, 28,
+                unlock_shown);
+    const int provenance_w = content_w * 45 / 100;
+    place_right(kIdPromptProvenance, 0, 204, provenance_w, 20);
+    place_right(kIdPromptRouteLine, provenance_w, 204, content_w - provenance_w, 20);
+    place_right(kIdPromptEdit, 0, 228, content_w, 220);
+    place_right(kIdPromptWarning, 0, 456, content_w, 36);
     const bool presets = !explain;
     place_right(kIdPromptPresetLabel, 0, 500, 100, 18, false);
     place_right(kIdPromptPresetCombo, 0, 500, 160, 80, presets);
@@ -6626,9 +6422,9 @@ void PromptLayout(HWND dlg) {
     place_right(kIdPromptPresetLoad, 246, 500, 70, 28, presets);
     place_right(kIdPromptPresetSave, 324, 500, 70, 28, presets);
     place_right(kIdPromptPresetClear, 402, 500, 76, 28, presets);
-    place_right(kIdPromptPresetActionHint, 0, 534, 500, 18, presets);
-    place_right(kIdPromptPresetProvenance, 0, 554, 500, 18, presets);
-    place_right(kIdPromptSummary, 0, 1120, 500, 18, false);
+    place_right(kIdPromptPresetActionHint, 0, 534, content_w, 18, presets);
+    place_right(kIdPromptPresetProvenance, 0, 554, content_w, 18, presets);
+    place_right(kIdPromptSummary, 0, 1120, content_w, 18, false);
     place_right(kIdPromptScope, 0, 0, 100, 80, false);
     place_right(kIdPromptModeCombo, 0, 0, 100, 80, false);
     // 261227 P0-04: the fixed footer band - dialog-client coordinates, never
@@ -6684,6 +6480,27 @@ COLORREF PromptGdiColor(UINT32 rgb) {
 ui::chrome::DarkDialogBrushes& PromptDarkBrushes() {
     static ui::chrome::DarkDialogBrushes brushes;
     return brushes;
+}
+
+// 261229_0003 R1 (fix 4): the provenance/route labels paint on surface_canvas,
+// NOT on the dialog's surface_card. DarkDialogBrushes::dlg is built from
+// surface_card (SetColors' first argument), so returning it while setting the
+// text background to canvas left the control fill and the glyph backdrop on
+// two different tones (the striping class). This holder owns a solid brush in
+// the active theme's canvas tone and re-creates it whenever that tone changes;
+// the null fallback keeps the caller on the dialog brush.
+HBRUSH PromptCanvasBrush() {
+    static HBRUSH brush = nullptr;
+    static COLORREF color = 0;
+    const COLORREF want = PromptGdiColor(ui::GetActiveTheme().surface_canvas);
+    if (brush != nullptr && color == want) return brush;
+    if (brush != nullptr) {
+        ::DeleteObject(brush);
+        brush = nullptr;
+    }
+    brush = ::CreateSolidBrush(want);
+    color = want;
+    return brush;
 }
 
 // 261229 W7 (user report: "white box, light text on white"): both multiline
@@ -7082,6 +6899,85 @@ std::wstring PromptProvenanceText(HWND dlg) {
     return I18n::Get(StringId::SystemPromptPresetProvenanceNone);
 }
 
+// 261229_0003 B U3/U4: the line directly above the edit names the source and
+// mode of the text the user is looking at. Custom drafts name their selected
+// scope; inherited/built-in previews name the core's winning scope.
+std::wstring PromptAppliedProvenanceText(HWND dlg) {
+    const PromptDialogState& st = PromptState(dlg);
+    const SystemPromptScopeState state = PromptCurrentState(st);
+    const spcore::View view = PromptCurrentView(st);
+    std::wstring scope = PromptIsExplain(st)
+        ? I18n::Get(StringId::PromptFamilyExplain)
+        : (state.mode == SystemPromptMode::Custom
+               ? SystemPromptScopeLabel(st.scope)
+               : PromptWinnerLabel(view));
+    std::wstring line = I18n::Get(StringId::PromptProvenanceLine);
+    const SystemPromptMode mode = PromptIsExplain(st)
+        ? state.mode
+        : (state.mode == SystemPromptMode::Custom ? SystemPromptMode::Custom
+                                                  : view.mode);
+    line = PromptReplaceTokenOnce(std::move(line), L"{scope}", scope);
+    line = PromptReplaceTokenOnce(std::move(line), L"{mode}", PromptModeLabel(mode));
+    return line;
+}
+
+std::wstring PromptRouteText(HWND dlg) {
+    const PromptDialogState& st = PromptState(dlg);
+    const std::string engine = PromptActiveEngineToken(dlg);
+    std::wstring line = I18n::Get(StringId::MenuEngine) + L": " + ToUtf16(engine);
+    const auto model_for = [&](SystemPromptScope scope) -> std::wstring {
+        if (scope == SystemPromptScope::kOpenAi) {
+            return ToUtf16(st.openai_model_display.empty()
+                ? ResolveOpenAiModelDisplay(*st.config) : st.openai_model_display);
+        }
+        if (scope == SystemPromptScope::kUserGguf) {
+            return st.user_gguf_model_display.empty()
+                ? I18n::Get(StringId::MenuEngineUserGguf)
+                : ToUtf16(st.user_gguf_model_display);
+        }
+        if (st.has_local_model_identity) {
+            return FormatPromptModelLine(st.local_model_identity);
+        }
+        return st.model_display.empty() ? std::wstring() : ToUtf16(st.model_display);
+    };
+    SystemPromptScope route_scope = st.scope;
+    if (PromptIsExplain(st)) {
+        route_scope = engine == "user_gguf" ? SystemPromptScope::kUserGguf
+                                            : SystemPromptScope::kOpenAi;
+    } else if (route_scope == SystemPromptScope::kCommon) {
+        route_scope = engine == "openai" ? SystemPromptScope::kOpenAi
+                   : engine == "user_gguf" ? SystemPromptScope::kUserGguf
+                   : engine == "local" ? SystemPromptScope::kLocal
+                                       : SystemPromptScope::kCommon;
+    }
+    if (route_scope != SystemPromptScope::kCommon) {
+        const std::wstring model = model_for(route_scope);
+        if (!model.empty()) line += L" \u00b7 " + model;
+    }
+    return line;
+}
+
+std::wstring PromptPreviewText(HWND dlg) {
+    const PromptDialogState& st = PromptState(dlg);
+    const SystemPromptScopeState state = PromptCurrentState(st);
+    if (state.mode == SystemPromptMode::Custom) return ToUtf16(state.text);
+    if (PromptIsExplain(st)) {
+        // 261229_0003 R1 (fix 3): Empty sends NO system prompt on the wire
+        // (the provenance line already says Empty), so the preview box stays
+        // empty instead of showing the built-in English instruction the
+        // request would never carry. PromptRefreshTruth adds the explicit
+        // PromptEmptyNotice line for this empty state.
+        if (state.mode == SystemPromptMode::Empty) return std::wstring();
+        // 261229_0003 B U4: Explain's built-in instruction is produced by the
+        // same wire builder used by ExplainCompletion. The popup's per-run
+        // mode/detail/language can vary; this is the default Plain/Standard/
+        // English instruction the editor previews in Builtin/Inherit mode.
+        return ToUtf16(BuildExplainSystemPrompt(
+            ExplainPromptMode::Plain, ExplainPromptDetail::Standard, "English"));
+    }
+    return ToUtf16(PromptCurrentView(st).effective_text);
+}
+
 // 261229 W3: the [Load default] resolver. It reuses the exact spcore view the
 // removed Tab-1 built-in panel rendered: the scope's built-in system-prompt
 // text. The OpenAI-family scopes (the profile override this dialog edits, and
@@ -7167,6 +7063,21 @@ void PromptRefreshTruth(HWND dlg) {
         : PromptModeHintText(state.mode));
     if (ids.preset_provenance != 0) {
         PromptSetCtrlText(dlg, ids.preset_provenance, PromptProvenanceText(dlg));
+    }
+    if (ids.provenance != 0) {
+        std::wstring provenance = PromptAppliedProvenanceText(dlg);
+        // 261229_0003 R1 (fix 3): an EMPTY effective payload (Explain Empty,
+        // translation Empty) carries no system prompt on the wire, so the
+        // provenance body names that explicitly - an empty edit box must never
+        // read as a missing or built-in prompt.
+        if (PromptPreviewText(dlg).empty()) {
+            provenance += L" \u00b7 " + I18n::Get(StringId::PromptEmptyNotice);
+        }
+        PromptSetCtrlText(dlg, ids.provenance, provenance);
+        PromptSetCtrlText(dlg, ids.route_line, PromptRouteText(dlg));
+        PromptSetCtrlEnabled(dlg, ids.unlock,
+                             state.mode != SystemPromptMode::Custom &&
+                             state.mode != SystemPromptMode::Invalid);
     }
     PromptSyncPresetCombo(dlg);
     const std::size_t sel_slot =
@@ -7270,11 +7181,14 @@ void PromptRefresh(HWND dlg) {
                        static_cast<WPARAM>(static_cast<int>(st.scope)), 0);
         PromptSyncModeComboLabels(dlg);
         PromptSelectMode(dlg, state.mode);
-        PromptSetCtrlText(dlg, ids.edit, ToUtf16(state.text));
+        const std::wstring preview = PromptPreviewText(dlg);
+        PromptSetCtrlText(dlg, ids.edit, preview);
         PromptSetEditLocked(dlg, ids.edit, state.mode != SystemPromptMode::Custom);
+        // 261229_0003 R1 (fix 1): the preview count goes through the same
+        // UTF-16-unit choke point as the Custom counter.
         PromptSetCtrlText(dlg, ids.counter, PromptReplaceTokenOnce(
             I18n::Get(StringId::SystemPromptCounter), L"{n}",
-            std::to_wstring(SystemPromptUtf16Units(state.text))));
+            std::to_wstring(SystemPromptUtf16Units(ToUtf8(preview)))));
         if (PromptIsExplain(st)) {
             PromptSetCtrlText(dlg, kIdPromptModelLine, I18n::Get(StringId::PromptExplainBanner));
             PromptSetCtrlText(dlg, ids.hint, I18n::Get(StringId::PromptExplainCustomHint));
@@ -7324,15 +7238,25 @@ void PromptReadCurrent(HWND dlg) {
         const int mode_sel = static_cast<int>(::SendMessageW(
             ::GetDlgItem(dlg, ids.mode_combo), CB_GETCURSEL, 0, 0));
         SystemPromptMode mode = SystemPromptMode::Builtin;
-        if (mode_sel == 1) mode = SystemPromptMode::Custom;
-        else if (mode_sel == 0) mode = SystemPromptMode::Inherit;
-        const std::string text = ToUtf8(PromptEditText(dlg));
-        st.explain_draft = SystemPromptStateFromUiText(
-            mode == SystemPromptMode::Custom ? text : std::string(), mode);
-        if (mode != SystemPromptMode::Custom) st.explain_draft.mode = SystemPromptMode::Builtin;
+        if (mode_sel >= 0 && mode_sel <= 3) {
+            mode = static_cast<SystemPromptMode>(mode_sel);
+        } else if (st.explain_draft.mode == SystemPromptMode::Invalid ||
+                   st.explain_draft.mode > SystemPromptMode::Invalid) {
+            mode = SystemPromptMode::Invalid;
+        }
+        const std::string text = mode == SystemPromptMode::Custom
+            ? ToUtf8(PromptEditText(dlg)) : std::string();
+        st.explain_draft = SystemPromptStateFromUiText(text, mode);
+        // 261229_0003 R1 (fix 1): count UTF-16 code units - the SAME unit the
+        // apply gate measures (SystemPromptUtf16Units > kSystemPromptUiCharCap),
+        // never the UTF-8 byte length (a Korean prompt read ~3x too high and
+        // showed a stale number next to an apply that accepted it).
+        const std::size_t counter_units = mode == SystemPromptMode::Custom
+            ? SystemPromptUtf16Units(st.explain_draft.text)
+            : SystemPromptUtf16Units(ToUtf8(PromptPreviewText(dlg)));
         PromptSetCtrlText(dlg, ids.counter, PromptReplaceTokenOnce(
             I18n::Get(StringId::SystemPromptCounter), L"{n}",
-            std::to_wstring(SystemPromptUtf16Units(st.explain_draft.text))));
+            std::to_wstring(counter_units)));
         PromptSetEditLocked(dlg, ids.edit, mode != SystemPromptMode::Custom);
         PromptRefreshTruth(dlg);
         return;
@@ -7360,6 +7284,18 @@ void PromptReadCurrent(HWND dlg) {
     PromptSetEditLocked(dlg, ids.edit, mode != SystemPromptMode::Custom);
     PromptRefreshTruth(dlg);
     if (st.profile) PromptRefreshStatus(dlg);
+}
+
+void PromptEditAsCustom(HWND dlg) {
+    PromptDialogState& st = PromptState(dlg);
+    if (st.profile) return;
+    PromptReadCurrent(dlg);
+    const std::wstring preview = PromptEditText(dlg);
+    PromptCurrentState(st) = SystemPromptStateFromUiText(
+        ToUtf8(preview), SystemPromptMode::Custom);
+    st.applied_clean = false;
+    PromptRefresh(dlg);
+    PromptFocusControl(dlg, PromptIds(st).edit);
 }
 
 void PromptApply(HWND dlg) {
@@ -8312,15 +8248,18 @@ INT_PTR CALLBACK SystemPromptDialogProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp
                 dlg, st.profile ? kIdSpPresetCombo : kIdPromptPresetCombo));
             const WORD hub_buttons[] = {kIdPromptLoadDefault, kIdPromptPresetLoad,
                                         kIdPromptPresetSave, kIdPromptPresetClear,
-                                        kIdPromptApply, kIdPromptCancel};
+                                        kIdPromptEditAsCustom, kIdPromptApply,
+                                        kIdPromptCancel};
             const WORD profile_buttons[] = {kIdSpLoadDefault, kIdSpPresetLoad,
                                             kIdSpPresetSave, kIdSpPresetClear,
                                             kIdSpOk, kIdSpCancel};
             const WORD* buttons = st.profile ? profile_buttons : hub_buttons;
-            for (int i = 0; i < 6; ++i) {
+            const int button_count = st.profile ? 6 : 7;
+            for (int i = 0; i < button_count; ++i) {
                 pdc::SubclassPushButton(
                     ::GetDlgItem(dlg, buttons[i]),
-                    i == 4 ? pdc::PushKind::Primary : pdc::PushKind::Normal);
+                    i == (st.profile ? 4 : 5) ? pdc::PushKind::Primary
+                                             : pdc::PushKind::Normal);
             }
         }
         // 261229 W7: at creation, for BOTH surfaces and BOTH accessibility
@@ -8457,6 +8396,7 @@ INT_PTR CALLBACK SystemPromptDialogProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp
             if (sel >= 0 && sel < static_cast<int>(kSystemPromptPresetSlots)) {
                 st.selected_preset_slot = sel;
             }
+            if (!st.profile) PromptReadCurrent(dlg);
             PromptRefreshTruth(dlg);
             return TRUE;
         }
@@ -8465,6 +8405,10 @@ INT_PTR CALLBACK SystemPromptDialogProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp
             return TRUE;
         }
         if (code == BN_CLICKED) {
+            if (id == ids.unlock) {
+                PromptEditAsCustom(dlg);
+                return TRUE;
+            }
             const int slot = PromptSelectedPresetSlot(st);
             if (ids.preset_load_default != 0 && id == ids.preset_load_default) {
                 // 261229 W3: [Load default] fills the edit with this scope's
@@ -8527,6 +8471,28 @@ INT_PTR CALLBACK SystemPromptDialogProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp
         if ((msg == WM_CTLCOLOREDIT || msg == WM_CTLCOLORSTATIC) && lp != 0) {
             const WORD ctl_id = static_cast<WORD>(
                 ::GetDlgCtrlID(reinterpret_cast<HWND>(lp)));
+            if (ctl_id == kIdPromptRouteLine || ctl_id == kIdPromptProvenance) {
+                const ui::chrome::DarkDialogBrushes& brushes = PromptDarkBrushes();
+                HDC dc = reinterpret_cast<HDC>(wp);
+                if (dc != nullptr) {
+                    const ui::ThemeTokens& t = ui::GetActiveTheme();
+                    ::SetTextColor(dc, PromptGdiColor(ctl_id == kIdPromptRouteLine
+                        ? t.text_dim : t.text_secondary));
+                    ::SetBkColor(dc, PromptGdiColor(t.surface_canvas));
+                }
+                // 261229_0003 R1 (fix 4): answer with the SAME canvas brush the
+                // SetBkColor above names (brushes.dlg is surface_card and
+                // re-created the control-fill / glyph-backdrop striping).
+                // 261229_0003 R2 (re-review F-02): the brush-creation failure
+                // fallback must name the CARD tone as the glyph backdrop too —
+                // fill != SetBkColor on any path revives the striping pair.
+                HBRUSH canvas = PromptCanvasBrush();
+                if (canvas == nullptr && dc != nullptr) {
+                    ::SetBkColor(dc, PromptGdiColor(ui::GetActiveTheme().surface_card));
+                    return reinterpret_cast<INT_PTR>(brushes.dlg);
+                }
+                return reinterpret_cast<INT_PTR>(canvas != nullptr ? canvas : brushes.dlg);
+            }
             if (ctl_id == kIdPromptEdit || ctl_id == kIdSpEdit) {
                 const ui::chrome::DarkDialogBrushes& brushes = PromptDarkBrushes();
                 if (brushes.edit != nullptr) {
@@ -8723,7 +8689,6 @@ void BuildSystemPromptEditorTemplate(TemplateBuilder& tb) {
     const DWORD CMB = WS_CHILD | WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL;
     const DWORD EDT = WS_CHILD | WS_TABSTOP | WS_BORDER |
                       ES_MULTILINE | ES_WANTRETURN | ES_AUTOVSCROLL | WS_VSCROLL;
-    const DWORD PAINT = WS_CHILD | kPromptOwnerDraw;
     const WORD STATIC_CLS = 0x0082;
     const WORD BTN_CLS = 0x0080;
     const WORD EDIT_CLS = 0x0081;
@@ -8737,10 +8702,7 @@ void BuildSystemPromptEditorTemplate(TemplateBuilder& tb) {
     // in PromptLayout).
     tb.AddItem(SEG, 8, 34, 448, 27, kIdPromptFamily, BTN_CLS, L"");
     tb.AddItem(LBL, 8, 21, 448, 10, kIdPromptFamilyLabel, STATIC_CLS, L"");
-    tb.AddItem(PAINT, 8, 56, 150, 55, kIdPromptPurpose, BTN_CLS, L"");
-    tb.AddItem(PAINT, 8, 118, 150, 204, kIdPromptLadder, BTN_CLS, L"");
-    tb.AddItem(PAINT, 8, 329, 150, 47, kIdPromptContext, BTN_CLS, L"");
-    tb.AddItem(LBL | WS_VSCROLL | WS_CLIPCHILDREN | WS_CLIPSIBLINGS, 168, 57, 285, 319,
+    tb.AddItem(LBL | WS_VSCROLL | WS_CLIPCHILDREN | WS_CLIPSIBLINGS, 8, 56, 448, 340,
                kIdPromptScroll, STATIC_CLS, L"");
 
     tb.AddItem(SEG, 0, 0, 500, 28, kIdPromptScopeBar, BTN_CLS, L"");
@@ -8749,7 +8711,11 @@ void BuildSystemPromptEditorTemplate(TemplateBuilder& tb) {
                I18n::Get(StringId::SystemPromptModeLabel));
     tb.AddItem(SEG, 0, 82, 500, 32, kIdPromptModeBar, BTN_CLS, L"");
     tb.AddItem(LBL, 0, 118, 500, 36, kIdPromptModeHint, STATIC_CLS, L"");
-    tb.AddItem(PAINT, 388, 0, 112, 22, kIdPromptStateChip, BTN_CLS, L"");
+    tb.AddItem(LBL, 0, 204, 330, 20, kIdPromptProvenance, STATIC_CLS, L"");
+    tb.AddItem(LBL | SS_RIGHT | SS_ENDELLIPSIS, 330, 204, 170, 20,
+               kIdPromptRouteLine, STATIC_CLS, L"");
+    tb.AddItem(BTN, 360, 176, 140, 28, kIdPromptEditAsCustom, BTN_CLS,
+               I18n::Get(StringId::PromptEditAsCustom));
     tb.AddItem(LBL, 0, 166, 260, 18, kIdPromptTextLabel, STATIC_CLS,
                I18n::Get(StringId::SystemPromptTextLabel));
     tb.AddItem(LBL | SS_RIGHT, 250, 166, 130, 18, kIdPromptCounter, STATIC_CLS, L"");

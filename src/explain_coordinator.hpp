@@ -201,6 +201,18 @@ ExplainOneShotPlan PlanExplainOneShot(const ExplainRequestPolicy& policy,
 bool ShouldProbeExplainVision(bool cloud_consent, bool has_openai_model,
                               bool user_confirmed_once);
 
+// 261229_0003 R1 (fix 6, security P2): the clipboard-image consent card NAMES
+// the destination (canonical origin) and the explain model from the
+// capture-time snapshot. Confirming re-reads the live config, so a profile or
+// model change between the offer and the click must drop the staged
+// attachment with ZERO egress instead of sending the picture to a model the
+// user never saw. Pure: true ONLY when the offered pair is complete and both
+// values still equal the live resolution (an empty offer fails closed).
+bool ExplainImageOfferStillMatches(std::string_view offered_origin,
+                                   std::string_view offered_model,
+                                   std::string_view live_origin,
+                                   std::string_view live_model);
+
 // ---- the in-memory LRU-20 cache (§2.4) -------------------------------------
 
 // Cache key (261226_0001 remediation, code seat 2 P1 + security seats 1+3):

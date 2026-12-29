@@ -6,7 +6,8 @@
 //   (1) i18n — EnumCount 471 (465 + the 2 new ids + the 3 261227 5B ids + the
 //       1 261229 SystemPromptLoadDefault id), the
 //       KO/EN literals, the English-carry for all 87 other tables, and the
-//       re-derived P5 sentinel (EnumCount - 259 == LanguageSearchNoMatch);
+//       re-derived P5 sentinel (EnumCount - 270 == LanguageSearchNoMatch; the
+//       261229_0003 R1 PromptEmptyNotice id moved it from - 269);
 //   (2) source — the About row (render / hover / click / hint tooltip), the
 //       main.cpp registration + gate wiring, the modal latch, and the
 //       i18n.cpp tail order (the new struct slot ahead of the AUTO chip);
@@ -27,16 +28,20 @@ void TestFix5bTutorialRewatchRow() {
     volatile int fallback_id = static_cast<int>(StringId::HubExplainFallbackCaption);
     volatile int hotkey_caption_id = static_cast<int>(StringId::HubExplainHotkeyCaption);
     volatile int no_match = static_cast<int>(StringId::LanguageSearchNoMatch);
-    TEST_CHECK(enum_count == 471,
+    // 261229_0003 R1 (fix 3): PromptEmptyNotice at the enum tail: 481 -> 482.
+    TEST_CHECK(enum_count == 482,
                "fix5b i18n: EnumCount is 471 (465 + the 2 About row ids + the 3 261227 5B "
                "ids + the 1 261229 SystemPromptLoadDefault id)");
     TEST_CHECK(row_id + 1 == hint_id && hint_id + 1 == sync_id &&
                    sync_id + 1 == fallback_id && fallback_id + 1 == hotkey_caption_id &&
-                   hotkey_caption_id + 1 == enum_count,
+                   hotkey_caption_id + 1 == static_cast<int>(StringId::PromptProvenanceLine) &&
+                   static_cast<int>(StringId::DragModeImageExplain) + 1 ==
+                       static_cast<int>(StringId::PromptEmptyNotice) &&
+                   static_cast<int>(StringId::PromptEmptyNotice) + 1 == enum_count,
                "fix5b i18n: AboutTutorialRow + 1 == AboutTutorialRowHint, then the 3 "
-               "261227 5B ids close the enum tail before EnumCount");
-    TEST_CHECK(enum_count - 259 == no_match,
-               "fix5b i18n: the P5 sentinel re-derives to EnumCount - 259");
+               "261227 5B ids close into the 261229_0003 B U8 block at the tail");
+    TEST_CHECK(enum_count - 270 == no_match,
+               "fix5b i18n: the P5 sentinel re-derives to EnumCount - 270");
 
     const UiLocale initial_locale = I18n::GetCurrentLocale();
     I18n::SetLocale(UiLocale::Korean);

@@ -1030,7 +1030,8 @@ void TestOpenAiProfileI18nStrings() {
     // after 261123_0001 appended the 1 user-model load-failure hint id;
     // 250 -> 251 after 261124_0001 appended the 2 model-load-failed ids --
     volatile int enum_count = static_cast<int>(StringId::EnumCount);
-    TEST_CHECK(enum_count == 471,
+    // 261229_0003 R1 (fix 3): PromptEmptyNotice at the enum tail: 481 -> 482.
+    TEST_CHECK(enum_count == 482,
                "B-U2: StringId::EnumCount is 364 (207 + the six OpenAI profile ids + the 8 261122_0002 Phase-2 translation-card editor ids + the 7 261122_0002 Phase-3 settings-window redesign ids + the 19 261122_0002 Phase-3 micro-pass ids + the 1 261123_0001 user-model load-failure hint id + the 1 261123_0001 Unit-C local-context checkbox id + the 2 261124_0001 model-load-failed ids + the 18 261128_0001 sampling-i18n ids + the 1 261128_0001 fix-r1 hotkey section-header id + the 4 261128_0001 fix-r1-remaining ids + the 1 261128_0001 final-completion save-failure id + the 1 261204 SP1-09 host-unsupported id + the 1 261205_0002 heart-links id + the 27 261205_0002 prompt-editor-v2 ids + the 1 261205_0002 S6 model-identity id + the 20 261206_0001 Wave 1C ids)");
 
     // ---- (b) insertion order ----------------------------------------------
@@ -1065,10 +1066,10 @@ void TestOpenAiProfileI18nStrings() {
                    profile_confirm == profile_template + 1 &&
                    profile_limit == profile_confirm + 1 &&
                    progress_after == profile_limit + 1 &&
-                   p5_sentinel == enum_count - 259,
+                   p5_sentinel == enum_count - 270,
                "B-U2: the six profile ids are contiguous right after "
                "BackTransSectionOriginal and right before the 261121_0002 "
-               "progress/cancel run, so the P5 sentinel witness (EnumCount - 259) "
+               "progress/cancel run, so the P5 sentinel witness (EnumCount - 270) "
                "and every relative adjacency pin still hold");
 
     // ---- (c) the designed English and Korean values, verbatim --------------
@@ -3783,9 +3784,13 @@ void TestOpenAiProfileSystemPromptSp3b() {
                            "SP-3b (D): the strip sits above the action row and fits "
                            "the shell (no clipping)");
             }
+            // 261229_0003 B U5: the strip is a MODE CHIP — the bare "적용"
+            // (SystemPromptModeInherit) label was retired here for the clear
+            // "상속(기본)" string; the editor's own mode list keeps the old label.
             TEST_CHECK(Sp3bCtrlText(dlg, eb::kOpenAiPromptStripModeId) ==
-                           I18n::Get(StringId::SystemPromptModeInherit),
-                       "SP-3b (D): init shows Inherit for the pre-SP-1 identity match");
+                           I18n::Get(StringId::SystemPromptModeInheritClear),
+                       "SP-3b (D)/261229_0003 B U5: init shows Inherit (default) for "
+                       "the pre-SP-1 identity match");
             TEST_CHECK(Sp3bCtrlText(dlg, eb::kOpenAiPromptStripBtnId) ==
                            I18n::Get(StringId::SystemPromptEditorAction),
                        "SP-3b (D): the strip button carries the localized editor action");
@@ -4084,7 +4089,7 @@ void TestOpenAiProfileSystemPromptSp3b() {
             TEST_CHECK(Sp3bCtrlText(dlg, eb::kOpenAiPromptStripModeId) ==
                                I18n::Get(StringId::SystemPromptInvalidShort) &&
                            Sp3bCtrlText(dlg, eb::kOpenAiPromptStripModeId) !=
-                               I18n::Get(StringId::SystemPromptModeInherit),
+                               I18n::Get(StringId::SystemPromptModeInheritClear),
                        "SP round3 F3 (G1): the strip names an Invalid seed instead of Inherit");
             HWND combo = ::GetDlgItem(dlg, 115); // IDC_PROFILE_COMBO
             ::SendMessageW(combo, CB_SETCURSEL, 0, 0);
@@ -5071,7 +5076,7 @@ void Test261205FixR1Profile() {
         TEST_CHECK(dlg != nullptr, "R1-14: the settings dialog opens for the fold proof");
         if (dlg != nullptr) {
             TEST_CHECK(Sp3bCtrlText(dlg, eb::kOpenAiPromptStripModeId) ==
-                           I18n::Get(StringId::SystemPromptModeInherit),
+                           I18n::Get(StringId::SystemPromptModeInheritClear),
                        "R1-14: the strip starts on the seeded mode");
             HWND strip_btn = ::GetDlgItem(dlg, eb::kOpenAiPromptStripBtnId);
             ::SendMessageW(dlg, WM_COMMAND,

@@ -199,12 +199,15 @@ void TestThemeContrastSurfaceLadder() {
         TEST_CHECK(t.surface_canvas_alpha > 0.5f && t.surface_canvas_alpha <= 1.0f,
                    "contrast: canvas alpha is in the range the blend assumes");
 
-        // The surface ladder must rise monotonically (press < canvas < card <
-        // elevated < hover). v3 §2.2 retuned every rung per theme; a
-        // copy-paste that inverted two rungs would still pass the AA cells
+        // The surface ladder must rise monotonically (press < canvas <
+        // elevated < card < hover). v3 §2.2 retuned every rung per theme; the
+        // 261229_0003 B U1 field-face clamp moved surface_elevated to the
+        // inset step directly above the page (it used to sit above the card),
+        // so the field face reads as a subtle well instead of a light stripe.
+        // A copy-paste that inverted two rungs would still pass the AA cells
         // above, so it is pinned here directly.
-        const UINT32 ladder[5] = {t.surface_pressed, t.surface_canvas, t.surface_card,
-                                  t.surface_elevated, t.surface_hover};
+        const UINT32 ladder[5] = {t.surface_pressed, t.surface_canvas, t.surface_elevated,
+                                  t.surface_card, t.surface_hover};
         bool ladder_rises = true;
         for (int i = 1; i < 5; ++i) {
             if (!(RelativeLuminance(ladder[i - 1]) < RelativeLuminance(ladder[i]))) {
@@ -213,7 +216,17 @@ void TestThemeContrastSurfaceLadder() {
         }
         TEST_CHECK(ladder_rises,
                    (std::string(tc.name) +
-                    ": pressed < canvas < card < elevated < hover (surface ladder rises)")
+                    ": pressed < canvas < elevated < card < hover (surface ladder rises)")
+                       .c_str());
+
+        // 261229_0003 B U1: the field face stays within 8% relative luminance
+        // of the page. This is the anti-stripe tooth: a field token that
+        // drifts back to a light band fails here before the eye sees it.
+        const double field_step = ContrastRatio(t.surface_canvas, t.surface_elevated);
+        TEST_CHECK(field_step > 1.0 && field_step <= 1.08,
+                   (std::string(tc.name) +
+                    ": surface_elevated is a subtle inset over canvas (<= 1.08, actual " +
+                    std::to_string(field_step).substr(0, 5) + ")")
                        .c_str());
 
         const UINT32 texts[3] = {t.text_primary, t.text_secondary, t.text_dim};

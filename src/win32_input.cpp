@@ -12,6 +12,9 @@
 #include <thread>
 #include <unordered_map>
 #include <windows.h>
+#include <objbase.h>  // 261229_0003 B: CreateStreamOnHGlobal (in-memory PNG encode sink)
+#include <wincodec.h> // 261229_0003 B: WIC decode/scale/encode for the clipboard image leg
+#include <wrl/client.h> // 261229_0003 B: Microsoft::WRL::ComPtr (tutorial_window idiom)
 
 namespace emebalachat {
 
@@ -859,6 +862,402 @@ std::wstring GetClipboardDroppedFile(DWORD timeout_ms) {
     }
     path.resize(copied);
     return path;
+}
+
+// ---- 261229_0003 B (U6, vision explain): clipboard-image capture leg -------
+// Internal WIC chain shared by the byte-source and CF_BITMAP entry points.
+// `source` is borrowed (frame / scaler / HBITMAP-derived); every COM object
+// is RAII-released here and NO GDI handle is created on this path (the
+// CF_BITMAP clipboard handle is borrowed read-only and never freed by us).
+namespace {
+
+// 261229_0003 R1 (fix 5): RAII owners for the WIC leg's transient resources so
+// an exception (e.g. bad_alloc while copying the encoded PNG) can never leak a
+// locked HGLOBAL, an unscrubbed staging buffer, or a COM apartment reference.
+struct ScopedCoUninit {
+    HRESULT hr = E_FAIL;
+    explicit ScopedCoUninit(HRESULT co_hr) noexcept : hr(co_hr) {}
+    ScopedCoUninit(const ScopedCoUninit&) = delete;
+    ScopedCoUninit& operator=(const ScopedCoUninit&) = delete;
+    ~ScopedCoUninit() {
+        if (SUCCEEDED(hr)) ::CoUninitialize();
+    }
+};
+
+// Owns a GlobalLock(HGLOBAL) for the duration of the scope: unlocks on every
+// exit, and zeroes `scrub_bytes` of the locked span first (security P3-1) so
+// the in-memory stream's picture bytes never outlive the copy.
+struct ScopedGlobalLockBytes {
+    HGLOBAL h = nullptr;
+    std::uint8_t* p = nullptr;
+    std::size_t scrub_bytes = 0;
+    ScopedGlobalLockBytes() = default;
+    explicit ScopedGlobalLockBytes(HGLOBAL global) noexcept
+        : h(global),
+          p(global != nullptr
+                ? static_cast<std::uint8_t*>(::GlobalLock(global))
+                : nullptr) {}
+    ScopedGlobalLockBytes(const ScopedGlobalLockBytes&) = delete;
+    ScopedGlobalLockBytes& operator=(const ScopedGlobalLockBytes&) = delete;
+    ~ScopedGlobalLockBytes() {
+        if (p == nullptr) return;
+        if (scrub_bytes != 0) SecureZeroMemory(p, scrub_bytes);
+        ::GlobalUnlock(h);
+    }
+    bool valid() const noexcept { return p != nullptr; }
+};
+
+// Scrubs a staging buffer's FULL capacity (not size(), security P3-6) on
+// every exit path - success, break, or an exception unwinding through it.
+struct ScopedScrubBuffer {
+    std::vector<std::uint8_t>& buf;
+    explicit ScopedScrubBuffer(std::vector<std::uint8_t>& b) noexcept : buf(b) {}
+    ScopedScrubBuffer(const ScopedScrubBuffer&) = delete;
+    ScopedScrubBuffer& operator=(const ScopedScrubBuffer&) = delete;
+    ~ScopedScrubBuffer() {
+        if (buf.capacity() != 0) {
+            SecureZeroMemory(buf.data(), buf.capacity());
+        }
+    }
+};
+
+// Decode -> cap -> optional downscale -> 32bppBGRA -> PNG encode into an
+// in-memory IStream (CreateStreamOnHGlobal; no temp files). The re-encode IS
+// the metadata strip: only decoded pixels are written, so every source chunk
+// (tEXt/zTXt/iTXt/eXIf/ICC/...) is dropped by construction. Fail-soft empty.
+ClipboardImagePng EncodeClipboardImageToPng(IWICImagingFactory* factory,
+                                             IWICBitmapSource* source) {
+    using Microsoft::WRL::ComPtr;
+    ClipboardImagePng out;
+    if (factory == nullptr || source == nullptr) {
+        return out;
+    }
+    UINT w = 0;
+    UINT h = 0;
+    if (FAILED(source->GetSize(&w, &h)) || w == 0 || h == 0) {
+        return out;
+    }
+    // 16 MP pixel cap on the DECODED source (the 15 MiB byte cap already ran
+    // before the decode in NormalizeClipboardImageSource).
+    if (ClassifyClipboardImageSourceCap(0, w, h) != ClipboardImageSourceCap::kWithinCaps) {
+        return out;
+    }
+    const ClipboardImageScale target =
+        ScaleClipboardImageToLongEdge(w, h, kClipboardImageMaxLongEdge);
+
+    // Downscale only when the long edge exceeds the cap (never upscale); the
+    // unscaled path borrows `source` directly.
+    ComPtr<IWICBitmapScaler> scaler;
+    IWICBitmapSource* final_source = source;
+    if (target.width != w || target.height != h) {
+        if (FAILED(factory->CreateBitmapScaler(&scaler)) || !scaler ||
+            FAILED(scaler->Initialize(source, target.width, target.height,
+                                      WICBitmapInterpolationModeFant))) {
+            return out;
+        }
+        final_source = scaler.Get();
+    }
+
+    // Same converter idiom as asset_loader's LoadWicBitmap: a fixed 32bppBGRA
+    // output so the PNG frame's negotiated pixel format is exact.
+    ComPtr<IWICFormatConverter> converter;
+    if (FAILED(factory->CreateFormatConverter(&converter)) || !converter ||
+        FAILED(converter->Initialize(final_source, GUID_WICPixelFormat32bppBGRA,
+                                     WICBitmapDitherTypeNone, nullptr, 0.0f,
+                                     WICBitmapPaletteTypeMedianCut))) {
+        return out;
+    }
+
+    ComPtr<IStream> out_stream;
+    if (FAILED(::CreateStreamOnHGlobal(nullptr, TRUE, &out_stream)) || !out_stream) {
+        return out;
+    }
+    ComPtr<IWICBitmapEncoder> encoder;
+    if (FAILED(factory->CreateEncoder(GUID_ContainerFormatPng, nullptr, &encoder)) ||
+        !encoder) {
+        return out;
+    }
+    if (FAILED(encoder->Initialize(out_stream.Get(), WICBitmapEncoderNoCache))) {
+        return out;
+    }
+    ComPtr<IWICBitmapFrameEncode> out_frame;
+    if (FAILED(encoder->CreateNewFrame(&out_frame, nullptr)) || !out_frame ||
+        FAILED(out_frame->Initialize(nullptr)) ||
+        FAILED(out_frame->SetSize(target.width, target.height))) {
+        return out;
+    }
+    WICPixelFormatGUID fmt = GUID_WICPixelFormat32bppBGRA;
+    if (FAILED(out_frame->SetPixelFormat(&fmt)) ||
+        FAILED(out_frame->WriteSource(converter.Get(), nullptr)) ||
+        FAILED(out_frame->Commit()) || FAILED(encoder->Commit())) {
+        return out;
+    }
+
+    // Read the encoded bytes back from the HGLOBAL stream (the logical end
+    // position, not the allocation size — HGLOBAL rounds allocations up).
+    LARGE_INTEGER zero{};
+    ULARGE_INTEGER end{};
+    if (FAILED(out_stream->Seek(zero, STREAM_SEEK_END, &end)) || end.QuadPart == 0 ||
+        end.QuadPart > kClipboardImageMaxSourceBytes) {
+        return out; // output over the 15 MiB cap: fail closed
+    }
+    HGLOBAL hg = nullptr;
+    if (FAILED(::GetHGlobalFromStream(out_stream.Get(), &hg)) || hg == nullptr) {
+        return out;
+    }
+    const SIZE_T alloc = ::GlobalSize(hg);
+    // 261229_0003 R1 (fix 5): the lock/scrub/unlock triple lives in the RAII
+    // guard - a bad_alloc from the assign below can no longer leak the locked
+    // HGLOBAL, and the stream's picture bytes are zeroed before the unlock.
+    ScopedGlobalLockBytes lock(hg);
+    if (!lock.valid()) {
+        return out;
+    }
+    std::size_t n = static_cast<std::size_t>(end.QuadPart);
+    if (n > static_cast<std::size_t>(alloc)) {
+        n = static_cast<std::size_t>(alloc);
+    }
+    lock.scrub_bytes = n;
+    out.png.assign(lock.p, lock.p + n);
+    out.width = target.width;
+    out.height = target.height;
+    return out;
+}
+
+// CF_BITMAP: the clipboard hands over a GDI HBITMAP (not bytes), so it gets
+// its own entry into the shared chain above. Fail-soft empty.
+ClipboardImagePng NormalizeClipboardImageFromHbitmap(HBITMAP hbm) {
+    using Microsoft::WRL::ComPtr;
+    ClipboardImagePng out;
+    if (hbm == nullptr) {
+        return out;
+    }
+    // 261229_0003 R1 (fix 5, security P3-2): a GDI bitmap handle carries no
+    // byte count, and CreateBitmapFromHBITMAP allocates the whole decoded
+    // surface. Read the dimensions through GetObjectW and run the pixel cap
+    // BEFORE the WIC conversion, so a huge CF_BITMAP fails closed without the
+    // memory spike.
+    BITMAP bm{};
+    if (::GetObjectW(hbm, sizeof(bm), &bm) == 0 || bm.bmWidth <= 0 ||
+        bm.bmHeight <= 0) {
+        return out;
+    }
+    if (ClassifyClipboardImageSourceCap(0, static_cast<std::uint32_t>(bm.bmWidth),
+                                        static_cast<std::uint32_t>(bm.bmHeight)) !=
+        ClipboardImageSourceCap::kWithinCaps) {
+        return out;
+    }
+    // 261229_0003 R1 (fix 5): the COM apartment release is RAII now, so an
+    // exception (e.g. bad_alloc inside the encode) can never leak the refcount.
+    const ScopedCoUninit co(::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED));
+    do {
+        ComPtr<IWICImagingFactory> factory;
+        if (FAILED(::CoCreateInstance(CLSID_WICImagingFactory, nullptr,
+                                      CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory))) ||
+            !factory) {
+            break;
+        }
+        ComPtr<IWICBitmap> bmp;
+        // Alpha policy: 32-bit GDI copies frequently carry a zeroed alpha
+        // channel (browsers' CF_BITMAP output), so this path IGNORES alpha
+        // (reads opaque); real transparency arrives through CF_PNG / CF_DIBV5.
+        // The clipboard OWNS hbm — borrowed read-only, never DeleteObject'd
+        // here (WICBitmapAlphaChannelOption has no "none" member in the SDK).
+        if (FAILED(factory->CreateBitmapFromHBITMAP(hbm, nullptr, WICBitmapIgnoreAlpha,
+                                                    &bmp)) ||
+            !bmp) {
+            break;
+        }
+        out = EncodeClipboardImageToPng(factory.Get(), bmp.Get());
+    } while (false);
+    return out;
+}
+
+} // namespace
+
+UINT ClipboardImagePngFormatId() {
+    // The SDK defines no CF_PNG constant; every producer (browsers, snipping
+    // tools) registers the SAME system-wide "PNG" format id, so the id is a
+    // stable per-session value from RegisterClipboardFormatW.
+    static const UINT id = ::RegisterClipboardFormatW(L"PNG");
+    return id;
+}
+
+UINT SelectClipboardImageFormat(UINT png_format, const UINT* available,
+                                std::size_t available_count) {
+    // The read-order table: PNG (highest fidelity, already encoded) >
+    // CF_DIBV5 (V5 header, alpha mask) > CF_DIB (bare header) > CF_BITMAP
+    // (GDI handle, no metadata, unreliable alpha). A 0 png_format (registration
+    // failed) is skipped rather than matching slot 0 by accident.
+    const UINT priority[] = {png_format, CF_DIBV5, CF_DIB, CF_BITMAP};
+    for (const UINT fmt : priority) {
+        if (fmt == 0) {
+            continue;
+        }
+        for (std::size_t i = 0; i < available_count; ++i) {
+            if (available[i] == fmt) {
+                return fmt;
+            }
+        }
+    }
+    return 0;
+}
+
+ClipboardImagePng NormalizeClipboardImageSource(const void* data, std::size_t size,
+                                                UINT format) {
+    using Microsoft::WRL::ComPtr;
+    ClipboardImagePng out;
+    if (data == nullptr || size == 0) {
+        return out;
+    }
+    const bool is_png = (format == ClipboardImagePngFormatId());
+    const bool is_dib = (format == CF_DIB || format == CF_DIBV5);
+    if (!is_png && !is_dib) {
+        return out; // CF_BITMAP and foreign formats refuse (handle, not bytes)
+    }
+    // 15 MiB byte cap BEFORE any decode — bounds both the WIC work and the
+    // DIB staging copy below (the pre-decode call site of the pure classifier).
+    if (ClassifyClipboardImageSourceCap(size, 0, 0) !=
+        ClipboardImageSourceCap::kWithinCaps) {
+        return out;
+    }
+
+    // 261229_0003 R1 (fix 5): both the COM apartment release and the staging
+    // copy's scrub are RAII now - an exception (bad_alloc during the resize
+    // or memcpy) unwinds through both guards: the buffer is zeroed over its
+    // full capacity and the refcount is released.
+    const ScopedCoUninit co(::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED));
+    std::vector<std::uint8_t> bmp_container; // the ONLY staging copy (scrubbed by the guard)
+    const ScopedScrubBuffer bmp_scrub(bmp_container);
+    do {
+        ComPtr<IWICImagingFactory> factory;
+        if (FAILED(::CoCreateInstance(CLSID_WICImagingFactory, nullptr,
+                                      CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory))) ||
+            !factory) {
+            break;
+        }
+        std::uint8_t* decode_bytes = nullptr;
+        UINT decode_size = 0;
+        if (is_png) {
+            // PNG bytes go in as-is; WICDecodeMetadataCacheOnLoad copies them
+            // into WIC's cache during CreateDecoderFromStream, so the caller's
+            // buffer is only needed for that call (no copy, nothing to scrub:
+            // this is the SOURCE, owned by the clipboard or the caller).
+            decode_bytes = const_cast<std::uint8_t*>(static_cast<const std::uint8_t*>(data));
+            decode_size = static_cast<UINT>(size);
+        } else {
+            // CF_DIB / CF_DIBV5 are a bare BITMAPINFOHEADER (+V4/V5 extension)
+            // + bits with NO BITMAPFILEHEADER; WIC's BMP decoder needs the
+            // 14-byte file header, so a container is staged in memory.
+            static_assert(sizeof(BITMAPFILEHEADER) == 14,
+                          "261229_0003 B: the SDK packs BITMAPFILEHEADER to 14 bytes");
+            if (size < sizeof(BITMAPINFOHEADER)) {
+                break;
+            }
+            const auto* dib = static_cast<const BITMAPINFOHEADER*>(data);
+            if (dib->biSize < sizeof(BITMAPINFOHEADER) ||
+                static_cast<std::size_t>(dib->biSize) > size || dib->biWidth == 0 ||
+                dib->biHeight == 0) {
+                break;
+            }
+            // 261229_0003 R1 (fix 5, qwen P2): palette bytes computed in
+            // 64-bit math and bounded BEFORE the bfOffBits geometry check - a
+            // huge biClrUsed (0x40000000) wrapped 32-bit past that check and
+            // produced a bogus palette offset.
+            std::uint64_t palette_bytes = 0;
+            if (dib->biClrUsed != 0) {
+                palette_bytes = static_cast<std::uint64_t>(dib->biClrUsed) * 4ull; // sizeof(RGBQUAD)
+            } else if (dib->biBitCount > 0 && dib->biBitCount <= 8) {
+                palette_bytes = (1ull << dib->biBitCount) * 4ull; // 261229_0003 B: no C4334 widening
+            }
+            if (dib->biCompression == BI_BITFIELDS &&
+                dib->biSize == sizeof(BITMAPINFOHEADER)) {
+                // The three mask DWORDs follow a bare 40-byte header.
+                palette_bytes += 3ull * 4ull;
+            }
+            const std::uint64_t header_and_palette =
+                static_cast<std::uint64_t>(sizeof(BITMAPFILEHEADER)) +
+                static_cast<std::uint64_t>(dib->biSize) + palette_bytes;
+            if (header_and_palette >
+                static_cast<std::uint64_t>(sizeof(BITMAPFILEHEADER)) +
+                    static_cast<std::uint64_t>(size)) {
+                break; // corrupt palette/mask geometry
+            }
+            BITMAPFILEHEADER bfh{};
+            bfh.bfType = 0x4D42; // 'BM'
+            bfh.bfOffBits = static_cast<DWORD>(header_and_palette);
+            bfh.bfSize = static_cast<DWORD>(sizeof(BITMAPFILEHEADER) + size);
+            bmp_container.resize(sizeof(BITMAPFILEHEADER) + size);
+            memcpy(bmp_container.data(), &bfh, sizeof(bfh));
+            memcpy(bmp_container.data() + sizeof(BITMAPFILEHEADER), data, size);
+            decode_bytes = bmp_container.data();
+            decode_size = static_cast<UINT>(bmp_container.size());
+        }
+
+        ComPtr<IWICStream> stream;
+        ComPtr<IWICBitmapDecoder> decoder;
+        ComPtr<IWICBitmapFrameDecode> frame;
+        if (FAILED(factory->CreateStream(&stream)) || !stream ||
+            FAILED(stream->InitializeFromMemory(decode_bytes, decode_size)) ||
+            FAILED(factory->CreateDecoderFromStream(stream.Get(), nullptr,
+                                                    WICDecodeMetadataCacheOnLoad,
+                                                    &decoder)) ||
+            !decoder || FAILED(decoder->GetFrame(0, &frame)) || !frame) {
+            break;
+        }
+        out = EncodeClipboardImageToPng(factory.Get(), frame.Get());
+    } while (false);
+    // Scrub doctrine: the DIB staging copy is OUR copy - the ScopedScrubBuffer
+    // guard zeroizes its FULL capacity on every path (success, break, or an
+    // exception); the early returns above happen before it is even allocated.
+    return out;
+}
+
+ClipboardImagePng ReadClipboardImagePng(DWORD timeout_ms) {
+    ClipboardImagePng out;
+    // Same open contract as GetClipboardText / GetClipboardDroppedFile: the
+    // ScopedClipboard RAII owns the open/close pair on every path.
+    ScopedClipboard clip(nullptr, timeout_ms);
+    if (!clip) {
+        return out;
+    }
+    const UINT png_format = ClipboardImagePngFormatId();
+    UINT available[4];
+    std::size_t available_count = 0;
+    const UINT candidates[] = {png_format, CF_DIBV5, CF_DIB, CF_BITMAP};
+    for (const UINT fmt : candidates) {
+        if (fmt != 0 && ::IsClipboardFormatAvailable(fmt)) {
+            available[available_count++] = fmt;
+        }
+    }
+    const UINT chosen = SelectClipboardImageFormat(png_format, available, available_count);
+    if (chosen == 0) {
+        return out; // no image format on the clipboard: the text path keeps it
+    }
+    if (chosen == CF_BITMAP) {
+        // GDI handle path: borrowed read-only (the clipboard owns it), the
+        // WIC bitmap it produces is COM-owned and released inside.
+        const HBITMAP hbm = static_cast<HBITMAP>(::GetClipboardData(CF_BITMAP));
+        return NormalizeClipboardImageFromHbitmap(hbm);
+    }
+    const HANDLE hdata = ::GetClipboardData(chosen);
+    if (hdata == nullptr) {
+        return out;
+    }
+    const SIZE_T sz = ::GlobalSize(hdata);
+    if (sz == 0) {
+        return out;
+    }
+    // 261229_0003 R1 (fix 5): the borrowed clipboard HGLOBAL is unlocked on
+    // every exit through the guard (a bad_alloc inside the normalizer can no
+    // longer leave it locked). The clipboard's own bytes are the SOURCE, not
+    // our copy, so scrub_bytes stays 0.
+    ScopedGlobalLockBytes locked(hdata);
+    if (!locked.valid()) {
+        return out;
+    }
+    out = NormalizeClipboardImageSource(locked.p, static_cast<std::size_t>(sz), chosen);
+    return out;
 }
 
 // Windows Clipboard Monitor exclusion format IDs (prevents temporary text leaking into Win+V History or Cloud)

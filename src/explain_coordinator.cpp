@@ -606,6 +606,20 @@ ExplainOneShotPlan PlanExplainOneShot(const ExplainRequestPolicy& policy,
     return out;
 }
 
+// 261229_0003 R1 (fix 6): the clipboard-image consent confirm is BOUND to the
+// destination pair the card displayed (see the contract in the header). An
+// incomplete offer fails closed, so a missing capture-time binding can never
+// authorize egress.
+bool ExplainImageOfferStillMatches(std::string_view offered_origin,
+                                   std::string_view offered_model,
+                                   std::string_view live_origin,
+                                   std::string_view live_model) {
+    if (offered_origin.empty() || offered_model.empty()) {
+        return false;
+    }
+    return offered_origin == live_origin && offered_model == live_model;
+}
+
 // ===========================================================================
 // Cache
 // ===========================================================================

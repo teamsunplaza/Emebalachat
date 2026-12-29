@@ -239,7 +239,8 @@ void TestUnitF6TutorialConfigAndWiring() {
 
     // ---- language-free contract: EnumCount reads 470 (F6 added none; fix5b added 2; 261227 5B added 3) ---
     volatile int f6_count = static_cast<int>(StringId::EnumCount);
-    TEST_CHECK(f6_count == 471, "F6 i18n: EnumCount reads 471 (F6 added none; fix5b added 2; 261227 5B added 3)");
+    // 261229_0003 R1 (fix 3): PromptEmptyNotice at the enum tail: 481 -> 482.
+    TEST_CHECK(f6_count == 482, "F6 i18n: EnumCount reads 482 (F6 added none; fix5b added 2; 261227 5B added 3; 261229_0003 R1 added 1)");
 
     std::string tut_src;
     if (ReadRepoSrc(L"src\\ui\\tutorial_window.cpp", tut_src)) {

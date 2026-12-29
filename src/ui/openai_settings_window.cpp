@@ -1002,9 +1002,23 @@ void SetCtrlText(HWND dlg, int id, std::wstring_view text) {
 // 261227 4G: forward declaration for the inline temperature hint.
 void UpdateOpenAiTemperatureHint(HWND dlg, OpenAiDialogState* st);
 
+// 261229_0003 B U5 (the CEO's white-control fix): the Auto/Custom lock is a
+// READ-ONLY state (EM_SETREADONLY), never WS_DISABLED. A disabled EDIT sends
+// WM_CTLCOLORSTATIC, which falls into the shared holder's graytext arm and
+// paints #F0F0F0 (measured live: the Auto default left both temperature value
+// boxes near-white); an ES_READONLY edit keeps WM_CTLCOLOREDIT so the themed
+// field pair answers, and the value stays selectable/copyable. The same S9
+// doctrine the settings hub's sampling lock uses.
+void SetOpenAiTempEditReadOnly(HWND dlg, int id, bool read_only) {
+    if (HWND edit = ::GetDlgItem(dlg, id)) {
+        ::SendMessageW(edit, EM_SETREADONLY, read_only ? TRUE : FALSE, 0);
+        ::InvalidateRect(edit, nullptr, TRUE);
+    }
+}
+
 // 261128_0001 (T14): the temperature row's control state. `form.send`
 // selects the mode combo item (0 = Auto / 1 = Custom), seeds the value edit,
-// enables it only on Custom, and shows the reasoning-model warning only on
+// locks it read-only unless Custom, and shows the reasoning-model warning only on
 // Custom. Used at WM_INITDIALOG, on every mode change, and by the
 // profile-activation refill — one writer, three readers.
 void SyncTemperatureControls(HWND dlg, const OpenAiTemperatureForm& form) {
@@ -1012,9 +1026,7 @@ void SyncTemperatureControls(HWND dlg, const OpenAiTemperatureForm& form) {
         ::SendMessageW(mode, CB_SETCURSEL, form.send ? 1 : 0, 0);
     }
     SetCtrlText(dlg, IDC_TEMP_VALUE, FormatOpenAiTemperatureField(form.value));
-    if (HWND value = ::GetDlgItem(dlg, IDC_TEMP_VALUE)) {
-        ::EnableWindow(value, form.send ? TRUE : FALSE);
-    }
+    SetOpenAiTempEditReadOnly(dlg, IDC_TEMP_VALUE, !form.send);
     if (HWND warn = ::GetDlgItem(dlg, IDC_TEMP_WARN)) {
         SetCtrlText(dlg, IDC_TEMP_WARN,
                     I18n::Get(StringId::OpenAiTemperatureReasoningWarning));
@@ -1445,9 +1457,8 @@ void SyncExplainTemperatureControls(HWND dlg, const OpenAiTemperatureForm& form)
         ::SendMessageW(mode, CB_SETCURSEL, form.send ? 1 : 0, 0);
     }
     SetCtrlText(dlg, IDC_EXPLAIN_TEMP_VALUE, FormatOpenAiTemperatureField(form.value));
-    if (HWND value = ::GetDlgItem(dlg, IDC_EXPLAIN_TEMP_VALUE)) {
-        ::EnableWindow(value, form.send ? TRUE : FALSE);
-    }
+    // 261229_0003 B U5: the read-only lock (same fix as the translate row).
+    SetOpenAiTempEditReadOnly(dlg, IDC_EXPLAIN_TEMP_VALUE, !form.send);
     if (HWND warn = ::GetDlgItem(dlg, IDC_EXPLAIN_TEMP_WARN)) {
         SetCtrlText(dlg, IDC_EXPLAIN_TEMP_WARN,
                     I18n::Get(StringId::OpenAiTemperatureReasoningWarning));
@@ -1854,7 +1865,11 @@ void SyncOpenAiPromptStrip(HWND dlg, const SystemPromptScopeState& form,
             ::SetWindowTextW(mode, I18n::Get(StringId::SystemPromptFoldedEmpty).c_str());
             return;
         }
-        StringId id = StringId::SystemPromptModeInherit;
+        // 261229_0003 B U5: the strip is a MODE CHIP, not a commit button. The
+        // bare Inherit label ("적용") read as a second apply verb beside the real
+        // editor button; the chip now names the state ("상속(기본)"). The old
+        // SystemPromptModeInherit label stays for the editor's own mode list.
+        StringId id = StringId::SystemPromptModeInheritClear;
         switch (form.mode) {
         case SystemPromptMode::Custom: id = StringId::SystemPromptModeCustom; break;
         case SystemPromptMode::Empty: id = StringId::SystemPromptModeEmpty; break;
@@ -1943,6 +1958,7 @@ enum class OpenAiSurfaceRole : DWORD_PTR {
     WarningPill = 3,
     NeutralPill = 4,
     HintCard = 5,
+    ModeChip = 6, // 261229_0003 B U5: the compact prompt-strip mode chip
 };
 
 ui::dialogchrome::StatusPillKind OpenAiPillKindForText(std::wstring_view text,
@@ -2099,11 +2115,69 @@ void OpenAiPaintUrlCard(HWND hwnd, HDC dc, const ui::ThemeTokens& t, UINT dpi) {
                            DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
 }
 
+// 261229_0003 B U5: the prompt-strip MODE READOUT as a compact CHIP. The
+// shared status pill fills the whole control rect, so the 180-DLU strip readout
+// rendered as a wide capsule that read like a second push button (the old
+// "적용" label). The chip hugs its text at the leading edge (leading edge flips
+// under an RTL UI locale), with the surface_elevated field fill and the subtle
+// hairline, text_secondary ink — a status chip, not a control.
+void OpenAiPaintModeChip(HWND hwnd, HDC dc, const ui::ThemeTokens& t, UINT dpi) {
+    RECT rc{};
+    ::GetClientRect(hwnd, &rc);
+    OpenAiSurfacePaintCache& cache = OpenAiSurfacePaintCacheSlot();
+    cache.Acquire(t, dpi);
+    {
+        OpenAiGdiLease gdi;
+        if (HBRUSH plate = gdi.Brush(cache, OpenAiGdiColor(t.surface_canvas))) {
+            ::FillRect(dc, &rc, plate);
+        }
+    }
+    wchar_t text[512] = {};
+    ::GetWindowTextW(hwnd, text, 511);
+    if (text[0] == L'\0') return;
+    HFONT font = reinterpret_cast<HFONT>(::SendMessageW(hwnd, WM_GETFONT, 0, 0));
+    HGDIOBJ old_font = font != nullptr ? ::SelectObject(dc, font) : nullptr;
+    SIZE extent{};
+    ::GetTextExtentPoint32W(dc, text, static_cast<int>(wcslen(text)), &extent);
+    if (old_font != nullptr) ::SelectObject(dc, old_font);
+    const int pad = ui::dialogchrome::ScaleDip(8, dpi);
+    const int client_w = static_cast<int>(rc.right - rc.left);
+    const int chip_w = (std::min)(client_w, static_cast<int>(extent.cx) + 2 * pad);
+    RECT chip = rc;
+    ::InflateRect(&chip, 0, -1);
+    if (ui::dialogchrome::IsUiRtl()) {
+        chip.left = chip.right - chip_w;
+    } else {
+        chip.right = chip.left + chip_w;
+    }
+    const int radius = (chip.bottom - chip.top) / 2;
+    const UINT32 chip_border = ui::BlendOver(t.border_subtle, t.border_subtle_alpha,
+                                             t.surface_canvas);
+    OpenAiGdiLease gdi;
+    HGDIOBJ old_brush = ::SelectObject(
+        dc, gdi.Brush(cache, OpenAiGdiColor(t.surface_elevated)));
+    HGDIOBJ old_pen = ::SelectObject(
+        dc, gdi.Pen(cache, OpenAiGdiColor(chip_border), 1));
+    ::RoundRect(dc, chip.left, chip.top, chip.right, chip.bottom, radius * 2, radius * 2);
+    ::SelectObject(dc, old_pen);
+    ::SelectObject(dc, old_brush);
+    RECT box = chip;
+    box.left += ui::dialogchrome::ScaleDip(4, dpi);
+    box.right -= ui::dialogchrome::ScaleDip(4, dpi);
+    OpenAiPaintSurfaceText(hwnd, dc, box, text, t.text_secondary,
+                           DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX |
+                               (ui::dialogchrome::IsUiRtl() ? DT_RIGHT : DT_LEFT));
+}
+
 void OpenAiPaintSurface(HWND hwnd, HDC dc, OpenAiSurfaceRole role) {
     const ui::ThemeTokens& t = ui::GetActiveTheme();
     const UINT dpi = ui::dialogchrome::DpiOfWindow(hwnd);
     if (role == OpenAiSurfaceRole::UrlCard) {
         OpenAiPaintUrlCard(hwnd, dc, t, dpi);
+        return;
+    }
+    if (role == OpenAiSurfaceRole::ModeChip) {
+        OpenAiPaintModeChip(hwnd, dc, t, dpi);
         return;
     }
     RECT rc{};
@@ -2398,7 +2472,7 @@ void ApplyOpenAiChrome(HWND dlg) {
         {IDC_MASKED_LABEL, OpenAiSurfaceRole::ReadyPill},
         {IDC_TEMP_WARN, OpenAiSurfaceRole::WarningPill},
         {IDC_EXPLAIN_TEMP_WARN, OpenAiSurfaceRole::WarningPill},
-        {IDC_SP_PROMPT_MODE, OpenAiSurfaceRole::NeutralPill},
+        {IDC_SP_PROMPT_MODE, OpenAiSurfaceRole::ModeChip},
         {IDC_EXPLAIN_HINT, OpenAiSurfaceRole::HintCard},
     };
     for (const auto& surface : surfaces) {
@@ -2553,6 +2627,31 @@ INT_PTR CALLBACK OpenAiSettingsProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_CTLCOLORLISTBOX: {
         // 261227 4G: High Contrast keeps the system control colors.
         if (ui::chrome::ShouldUseSystemHighContrastColors()) return FALSE;
+        // 261229_0003 B U5 (the CEO's white-control fix): an EDIT that is
+        // READ-ONLY or DISABLED sends WM_CTLCOLORSTATIC, not WM_CTLCOLOREDIT —
+        // the shared holder then answered the disabled case with the classic
+        // COLOR_BTNFACE (#F0F0F0, measured live on the Auto-mode temperature
+        // value fields) and the read-only case with the dialog-face brush.
+        // Answer the field pair (surface_elevated fill + text_primary ink) by
+        // control class for BOTH messages so every EDIT in this dialog — the
+        // temperature value fields included — keeps the themed field face in
+        // every state (the hub prompt-edit discipline).
+        if ((msg == WM_CTLCOLOREDIT || msg == WM_CTLCOLORSTATIC) && lp != 0) {
+            const HWND ctl = reinterpret_cast<HWND>(lp);
+            wchar_t cls[32] = {};
+            if (::GetClassNameW(ctl, cls, 31) > 0 &&
+                ::lstrcmpiW(cls, L"Edit") == 0) {
+                const ui::chrome::DarkDialogBrushes& brushes = OpenAiDarkBrushes();
+                HDC dc = reinterpret_cast<HDC>(wp);
+                if (dc != nullptr) {
+                    ::SetTextColor(dc, brushes.text);
+                    ::SetBkColor(dc, brushes.edit_bg);
+                }
+                if (brushes.edit != nullptr) {
+                    return reinterpret_cast<INT_PTR>(brushes.edit);
+                }
+            }
+        }
         HBRUSH brush = OpenAiDarkBrushes().HandleCtlColor(msg, reinterpret_cast<HDC>(wp), reinterpret_cast<HWND>(lp));
         if (brush == nullptr) {
             return FALSE;
@@ -3829,10 +3928,12 @@ void BuildOpenAiTemplate(TemplateBuilder& tb) {
     //
     // Section row map (DLU): profile 5 -> Connection header 26 -> URL 36 / key
     // 52 / masked 68 / status+fetch 84 -> Translate model header 112, model 122,
-    // reasoning 136, temperature 150, warning 164 -> Explain model header 176,
-    // row 186, explain reasoning 198, explain temperature 212, warning 226,
+    // reasoning 135, temperature 148, warning 164 -> Explain model header 176,
+    // row 186, explain reasoning 198, explain temperature 210, warning 226,
     // hint 238 -> declaration 258/269/326 -> prompt strip 352 (runtime) ->
-    // action row 372.
+    // action row 372. Labels sit 1 DLU below their field top in both legs and
+    // the temperature value edits share their mode combo's top (261229_0003 B
+    // U5 rhythm polish).
     tb.AddItem(LBL, 8, 6, 114, 9, IDC_PROFILE_LABEL, STATIC_CLS,
                I18n::Get(StringId::OpenAiProfileLabel));
     tb.AddItem(COMBO_LIST, 130, 5, 204, 64, IDC_PROFILE_COMBO, COMBO_CLS, L"");
@@ -3873,10 +3974,12 @@ void BuildOpenAiTemplate(TemplateBuilder& tb) {
     tb.AddItem(LBL, 8, 136, 114, 9, IDC_REASONING_LABEL, STATIC_CLS,
                I18n::Get(StringId::OpenAiReasoningLabel));
     tb.AddItem(COMBO_LIST, 130, 135, 354, 64, IDC_REASONING_COMBO, COMBO_CLS, L"");
-    tb.AddItem(LBL, 8, 150, 114, 9, IDC_TEMP_LABEL, STATIC_CLS,
+    tb.AddItem(LBL, 8, 149, 114, 9, IDC_TEMP_LABEL, STATIC_CLS,
                I18n::Get(StringId::OpenAiSendTemperature));
     tb.AddItem(COMBO_LIST, 130, 148, 160, 64, IDC_TEMP_MODE, COMBO_CLS, L"");
-    tb.AddItem(EDT | ES_AUTOHSCROLL, 296, 147, 60, 12, IDC_TEMP_VALUE, EDIT_CLS, L"");
+    // 261229_0003 B U5 (row-rhythm polish): the temperature value edit aligns to
+    // its mode combo's top (was 1 DLU above it, a visible 2 px step).
+    tb.AddItem(EDT | ES_AUTOHSCROLL, 296, 148, 60, 12, IDC_TEMP_VALUE, EDIT_CLS, L"");
     tb.AddItem(LBL, 8, 164, 476, 9, IDC_TEMP_WARN, STATIC_CLS, L"");
 
     // 3. 설명 모델 (Explain model): the same item source; empty follows the
@@ -3889,14 +3992,16 @@ void BuildOpenAiTemplate(TemplateBuilder& tb) {
     tb.AddItem(LBL, 8, 187, 114, 9, IDC_STATIC_EXPLAIN_MODEL, STATIC_CLS,
                I18n::Get(StringId::OpenAiExplainModelLabel));
     tb.AddItem(COMBO, 130, 186, 354, 64, IDC_EXPLAIN_COMBO, COMBO_CLS, L"");
-    tb.AddItem(LBL, 8, 200, 114, 9, IDC_EXPLAIN_REASONING_LABEL, STATIC_CLS,
+    // 261229_0003 B U5 (row-rhythm polish): every label sits 1 DLU below its
+    // field top, exactly like the translate leg (was 2 DLU here — a 3-4 px step).
+    tb.AddItem(LBL, 8, 199, 114, 9, IDC_EXPLAIN_REASONING_LABEL, STATIC_CLS,
                I18n::Get(StringId::OpenAiReasoningLabel));
     tb.AddItem(COMBO_LIST, 130, 198, 354, 64, IDC_EXPLAIN_REASONING_COMBO,
                COMBO_CLS, L"");
-    tb.AddItem(LBL, 8, 212, 114, 9, IDC_EXPLAIN_TEMP_LABEL, STATIC_CLS,
+    tb.AddItem(LBL, 8, 211, 114, 9, IDC_EXPLAIN_TEMP_LABEL, STATIC_CLS,
                I18n::Get(StringId::OpenAiSendTemperature));
     tb.AddItem(COMBO_LIST, 130, 210, 160, 64, IDC_EXPLAIN_TEMP_MODE, COMBO_CLS, L"");
-    tb.AddItem(EDT | ES_AUTOHSCROLL, 296, 209, 60, 12, IDC_EXPLAIN_TEMP_VALUE,
+    tb.AddItem(EDT | ES_AUTOHSCROLL, 296, 210, 60, 12, IDC_EXPLAIN_TEMP_VALUE,
                EDIT_CLS, L"");
     // 261229_0002 R1 (code-review F-01): the explain warning pill (y=226, h=9,
     // bottom 235) overlapped the hint card (y=230). The warn row stays 5 DLU

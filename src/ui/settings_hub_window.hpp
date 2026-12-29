@@ -74,6 +74,7 @@
 // ---------------------------------------------------------------------------
 
 #include <array>
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -1555,6 +1556,10 @@ constexpr int HubHeaderHeightPx(float point_size, int dpi) {
 // Production applies the rects; the 89-locale sweep feeds the SAME function
 // measured extents and asserts `fits` (plus bottom inside the page) at 96
 // and 144 DPI - planner and gate can never drift apart.
+// 261229_0003 B U2: the General page's single row pitch. 34 DIP at 96 DPI
+// leaves room for one locale-driven wrap inside the existing 460x320 shell.
+inline constexpr int kHubGeneralRowPitchDip = 34;
+
 struct HubGeneralMetrics {
     // Anchors (dialog-client px): the page column geometry.
     int top = 0;
@@ -1566,6 +1571,7 @@ struct HubGeneralMetrics {
     int hotkey_edit_x = 0;
     // Measured text (px at one DPI).
     int line_h = 0;      // one text line (tmHeight + tmExternalLeading)
+    int row_pitch = 0;   // 261229_0003 B U2: one General-row rhythm
     int edit_h = 0;      // the hotkey EDIT row height
     int toggle_cx[7] = {0, 0, 0, 0, 0, 0, 0};
     int lang_label_cx = 0;
@@ -1609,114 +1615,103 @@ constexpr HubGeneralPageLayout HubGeneralPageLayoutFor(
     const HubGeneralMetrics& m) {
     HubGeneralPageLayout out;
     const int row_h = m.line_h > 0 ? m.line_h : 0;
-    const int button_h = row_h + 2 * (m.text_pad > 0 ? m.text_pad : 0);
+    const int button_h = m.row_pitch > 0
+        ? m.row_pitch
+        : (std::max)({row_h + 2 * (m.text_pad > 0 ? m.text_pad : 0),
+                      2 * row_h + 4, m.edit_h + 8});
 
-    // 1) the toggle bands (S8 logical groups).
+    // 261229_0003 B U2: spacing alone separates rows. The old per-group gaps
+    // made the same setting row change pitch from section to section.
     const HubToggleBandLayout toggles = HubToggleBandLayoutFor(
         m.toggle_cx, m.glyph_pad, m.page_left, m.col_x, m.page_right, m.top,
-        button_h, m.row_gap, m.group_gap, 0);
+        button_h, 0, 0, 0);
     for (int i = 0; i < 7; ++i) out.toggle_y[i] = toggles.y[i];
     if (!toggles.fits) out.fits = false;
-    int y = toggles.bottom + (m.section_gap > 0 ? m.section_gap : 0);
+    int y = toggles.bottom;
 
-    // 2) the UI-language row (S8 adjacency), all one vertical center.
+    // 2) the UI-language row, centered in the same pitch as every toggle.
     {
-        const int row_center = y + button_h / 2;
         out.lang_label.x = m.page_left;
         out.lang_label.w =
             (m.lang_label_cx > 0 ? m.lang_label_cx : 0) + m.text_pad;
-        out.lang_label.h = row_h;
-        out.lang_label.y = row_center - row_h / 2;
+        out.lang_label.h = button_h;
+        out.lang_label.y = y;
         const HubLanguageRowLayout lang = HubLanguageRowLayoutFor(
             out.lang_label.x, out.lang_label.w, m.lang_value_cx,
             m.lang_button_cx, m.gap, m.text_pad, m.page_right);
         out.lang_value.x = lang.value_x;
         out.lang_value.w = lang.value_w;
-        out.lang_value.h = row_h;
-        out.lang_value.y = row_center - row_h / 2;
+        out.lang_value.h = button_h;
+        out.lang_value.y = y;
         out.lang_button.x = lang.button_x;
         out.lang_button.w = lang.button_w;
         out.lang_button.h = button_h;
-        out.lang_button.y = row_center - button_h / 2;
+        out.lang_button.y = y;
         if (!lang.fits) out.fits = false;
     }
-    y += button_h + (m.section_gap > 0 ? m.section_gap : 0);
+    y += button_h;
 
-    // 3) the theme label + the wrapping swatch rail (S3).
+    // 3) the theme label + wrapping swatch rail. A verbose locale may wrap
+    // the rail, but each wrapped row keeps the identical pitch.
     out.theme_label.x = m.page_left;
-    // 261129_0200 debug-fix: the header renders in the header font, which
-    // can outgrow the label column beside the theme rail (measured: 2 of 89
-    // locales). Widen into the rail = the radio (higher z) re-clips the
-    // tail; clamp = the STATIC clips it. Instead the header takes the FULL
-    // row and the radio rail drops below it - no clip, no overlap, in every
-    // locale. theme_label_cx arrives header-font-measured from the apply
-    // side (the cpp); the pure gates feed their own measure.
     const int label_need_w =
         (m.theme_label_cx > 0 ? m.theme_label_cx : 0) + m.text_pad;
     const int label_col_w = m.rail_x - m.page_left - m.gap;
     const bool label_wraps_row = label_need_w > label_col_w;
     out.theme_label.w = label_wraps_row ? (m.page_right - m.page_left)
                                         : label_need_w;
-    out.theme_label.h = row_h;
+    out.theme_label.h = button_h;
     out.theme_label.y = y;
     {
         const int rail_y =
-            label_wraps_row ? y + row_h + m.row_gap : y;
+            label_wraps_row ? y + button_h : y;
         const HubThemeRailLayout rail = HubThemeRailLayoutFor(
             m.theme_cx, m.rail_glyph_w, m.chip_w, m.gap,
             m.page_right - m.rail_x, button_h);
         out.rail_rows = rail.rows;
         for (int i = 0; i < 3; ++i) {
-            // 261129_0200 fix-r2 (review R2-4): the applied control stops
-            // short of the reserved chip gutter, so the parent-painted chip
-            // sits OUTSIDE every child rect and no radio self-repaint can
-            // erase it. The planner's cell keeps its full caption measure.
             const HubRect cell{m.rail_x + rail.cells[i].x, rail_y + rail.cells[i].y,
                                rail.cells[i].w, button_h};
             out.theme_radios[i] =
                 HubThemeRailRadioRect(cell, m.chip_w, m.gap);
         }
         if (!rail.fits) out.fits = false;
-        y += (label_wraps_row ? row_h + m.row_gap : 0) +
-             rail.rows * button_h;
+        y += (label_wraps_row ? button_h : 0) + rail.rows * button_h;
     }
-    y += (m.section_gap > 0 ? m.section_gap : 0);
 
-    // 4) the hotkey header + five two-line-verdict rows (S10).
+    // 4) the hotkey header + five rows. Labels, edits and verdicts share the
+    // same row box; the verdict keeps its two-line capacity inside that box.
     out.hotkey_header.x = m.page_left;
     out.hotkey_header.w = m.page_right - m.page_left;
-    out.hotkey_header.h = row_h;
+    out.hotkey_header.h = button_h;
     out.hotkey_header.y = y;
-    y += row_h + (m.gap > 0 ? m.gap : 0);
+    y += button_h;
     {
         const HubHotkeyRowColumns cols = HubHotkeyRowColumnsFor(
             m.hotkey_edit_x, m.hotkey_edit_min_w, m.verdict_cx, m.text_pad,
             m.gap, m.page_right);
         if (!cols.fits) out.fits = false;
-        // 261227 P0-02: the fifth (Explain) row is real layout, not an
-        // out-of-bounds read past the old rows[4].
-        const HubHotkeyBlockLayout block = HubHotkeyBlockLayoutFor(
-            y, m.edit_h, row_h, row_h, m.row_gap, 0, /*row_count=*/5);
+        const int msg_h = 2 * row_h;
         for (int i = 0; i < 5; ++i) {
             out.hotkey_labels[i].x = m.page_left;
-            out.hotkey_labels[i].y = block.rows[i].label_y;
+            out.hotkey_labels[i].y = y + (button_h - row_h) / 2;
             out.hotkey_labels[i].w =
                 (m.hotkey_label_cx[i] > 0 ? m.hotkey_label_cx[i] : 0) +
                 m.text_pad;
             out.hotkey_labels[i].h = row_h;
             out.hotkey_edits[i].x = cols.edit_x;
-            out.hotkey_edits[i].y = block.rows[i].edit_y;
+            out.hotkey_edits[i].y = y;
             out.hotkey_edits[i].w = cols.edit_w;
-            out.hotkey_edits[i].h = m.edit_h;
+            out.hotkey_edits[i].h = button_h;
             out.hotkey_msgs[i].x = cols.msg_x;
-            out.hotkey_msgs[i].y = block.rows[i].msg_y;
+            out.hotkey_msgs[i].y = y + (button_h - msg_h) / 2;
             out.hotkey_msgs[i].w = cols.msg_w;
-            out.hotkey_msgs[i].h = block.rows[i].msg_h;
+            out.hotkey_msgs[i].h = msg_h;
+            y += button_h;
         }
-        y = block.bottom + (m.section_gap > 0 ? m.section_gap : 0);
     }
 
-    // 5) the cheat-sheet button (S6: measured width, no clipped caption).
+    // 5) the cheat-sheet button closes the same rhythm.
     out.cheat_button.x = m.hotkey_edit_x;
     out.cheat_button.y = y;
     out.cheat_button.w = HubFitWidthFor(m.cheat_cx, m.text_pad,
@@ -2041,7 +2036,11 @@ enum : WORD {
     // read-only truth panels left the template. [Load default] fills the
     // CURRENT scope's built-in default prompt into the edit as Custom text.
     kIdPromptLoadDefault = 5071,
-    kIdPromptTemplateItemCount = 32,
+    // 261229_0003 B U3/U4: applied-first provenance and Custom unlock.
+    kIdPromptProvenance = 5072,
+    kIdPromptRouteLine = 5073,
+    kIdPromptEditAsCustom = 5074,
+    kIdPromptTemplateItemCount = 31,
 };
 // 261229_0002 W8: the compact single-surface shell. The 261229 W7 layout pass
 // renders 586 DIP of content above the 56 DIP fixed footer (content bottom =
@@ -2058,13 +2057,10 @@ enum : WORD {
 inline constexpr short kPromptDialogWidthDlu = 463;
 inline constexpr short kPromptDialogHeightDlu = 410;
 
-// 261229 W3: the single-surface hub page. Everything the hub editor binds on
-// its one page, in template order (the footer's status/draft-marker/Apply/
-// Cancel band stays fixed at the client bottom). The retired tab strip and the
-// Tab-1 truth panels (effective preview, built-in reference, preset
-// inspection, inheritance paragraph, schematic preview, inspect toggle) are
-// NOT in this set and the template never creates them; their enum values are
-// kept only so the headless suite can assert their absence.
+// 261229_0003 B U3/U4: the full-width hub page. The former left ladder,
+// purpose and transmission-context rail are retired; provenance, route and
+// the Custom unlock action sit above the edit. The retired tab strip and
+// Tab-1 truth panels remain absent so stale callers cannot resurrect them.
 inline constexpr WORD kPromptPageControlIds[] = {
     kIdPromptScopeLabel, kIdPromptScope, kIdPromptModelLine,
     kIdPromptSummary, kIdPromptDraftMarker,
@@ -2072,10 +2068,10 @@ inline constexpr WORD kPromptPageControlIds[] = {
     kIdPromptPresetLabel, kIdPromptPresetCombo, kIdPromptLoadDefault,
     kIdPromptPresetLoad, kIdPromptPresetSave, kIdPromptPresetClear,
     kIdPromptPresetActionHint, kIdPromptPresetProvenance,
+    kIdPromptProvenance, kIdPromptRouteLine, kIdPromptEditAsCustom,
     kIdPromptTextLabel, kIdPromptCounter, kIdPromptHint,
     kIdPromptEdit, kIdPromptWarning,
     kIdPromptFamily, kIdPromptFamilyLabel, kIdPromptScopeBar, kIdPromptModeBar,
-    kIdPromptPurpose, kIdPromptLadder, kIdPromptContext, kIdPromptStateChip,
     kIdPromptScroll,
 };
 inline constexpr std::size_t kPromptPageControlCount =
@@ -2101,6 +2097,9 @@ constexpr bool PromptChildVisible(WORD id) {
     case kIdPromptPresetClear:
     case kIdPromptPresetActionHint:
     case kIdPromptPresetProvenance:
+    case kIdPromptProvenance:
+    case kIdPromptRouteLine:
+    case kIdPromptEditAsCustom:
     case kIdPromptTextLabel:
     case kIdPromptCounter:
     case kIdPromptHint:
@@ -2110,10 +2109,6 @@ constexpr bool PromptChildVisible(WORD id) {
     case kIdPromptFamilyLabel:
     case kIdPromptScopeBar:
     case kIdPromptModeBar:
-    case kIdPromptPurpose:
-    case kIdPromptLadder:
-    case kIdPromptContext:
-    case kIdPromptStateChip:
     case kIdPromptScroll:
     case kIdPromptStatus:
     case kIdPromptApply:

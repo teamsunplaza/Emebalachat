@@ -47,16 +47,23 @@ struct ThemeTokens {
     const wchar_t* display_en; // L"Fluent Craft", L"Warm Editorial", L"Refined Monolith"
 
     // Surfaces (261129_0200 Proposal B unit 1: v3 palette, theme-diff spec
-    // §2.2. Canvas/card/elevated/hover/pressed stay a strictly rising
-    // luminance ladder in every theme (press < canvas < card < elevated <
-    // hover), so cards stay identifiable without a hairline; the edge is
-    // carried by step + shadow + top specular.)
+    // §2.2; 261229_0003 B U1 retuned surface_elevated). Canvas/card/elevated/
+    // hover/pressed stay a strictly rising luminance ladder in every theme
+    // (press < canvas < ELEVATED < card < hover). The field face is an inset
+    // one small step above the page (<= 8% relative luminance on every theme,
+    // so a bordered edit/combo/push face never paints a light stripe across
+    // the page); the card panel keeps the stronger step above it. The edge is
+    // carried by step + border + shadow + top specular.)
     UINT32 surface_canvas;        // A: 0x1C1D21, B: 0x191614, C: 0x0D0D0E
     // 261229 (CEO design feedback): 1.0f in every theme - content surfaces
     // stay fully opaque so text never sits on a translucent layer over the
     // desktop (or a Mica backdrop) beneath.
     float  surface_canvas_alpha;  // A/B/C: 1.00f
-    UINT32 surface_elevated;      // A: 0x292D36, B: 0x2B2521, C: 0x1F1F22
+    // 261229_0003 B U1: the field face sits within 8% relative luminance of
+    // surface_canvas (a subtle inset, never a stripe). Consumers keep their
+    // border_strong / border_subtle framing; a container that needs the
+    // stronger raised step reads surface_card instead.
+    UINT32 surface_elevated;      // A: 0x202127, B: 0x1D1A17, C: 0x101011
     UINT32 surface_card;          // A: 0x22252B, B: 0x221E1B, C: 0x151517
     UINT32 surface_hover;         // A: 0x333843, B: 0x362E29, C: 0x2A2A2E
     UINT32 surface_pressed;       // A: 0x17191D, B: 0x13110F, C: 0x080809
@@ -206,9 +213,10 @@ inline const ThemeTokens& GetThemeTokens(ThemeId id) noexcept {
         ThemeId::Fluent,
         "fluent",
         L"Fluent Craft",
-        // Surfaces (261129_0200 unit 1, v3 §2.2; 261229 opaque canvas alpha)
+        // Surfaces (261129_0200 unit 1, v3 §2.2; 261229 opaque canvas alpha;
+        // 261229_0003 B U1 field-face clamp)
         0x1C1D21, 1.00f,
-        0x292D36,
+        0x202127,
         0x22252B,
         0x333843,
         0x17191D,
@@ -252,9 +260,10 @@ inline const ThemeTokens& GetThemeTokens(ThemeId id) noexcept {
         ThemeId::Editorial,
         "editorial",
         L"Warm Editorial",
-        // Surfaces (261129_0200 unit 1, v3 §2.2; 261229 opaque canvas alpha)
+        // Surfaces (261129_0200 unit 1, v3 §2.2; 261229 opaque canvas alpha;
+        // 261229_0003 B U1 field-face clamp)
         0x191614, 1.00f,
-        0x2B2521,
+        0x1D1A17,
         0x221E1B,
         0x362E29,
         0x13110F,
@@ -299,9 +308,9 @@ inline const ThemeTokens& GetThemeTokens(ThemeId id) noexcept {
         "monolith",
         L"Refined Monolith",
         // Surfaces (261129_0200 unit 1, v3 §2.2 — the lapis navy is gone;
-        // 261229 opaque canvas alpha)
+        // 261229 opaque canvas alpha; 261229_0003 B U1 field-face clamp)
         0x0D0D0E, 1.00f,
-        0x1F1F22,
+        0x101011,
         0x151517,
         0x2A2A2E,
         0x080809,

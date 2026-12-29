@@ -981,6 +981,31 @@ struct LocalizedStrings {
     const wchar_t* hub_explain_fallback_caption = L"Allow OpenAI fallback";
     const wchar_t* hub_explain_hotkey_caption = L"Explain selection";
 
+    // 261229_0003 B U8 (Option B UX wave, design consult §B/§D): the prompt
+    // provenance line, the edit-as-custom button, the clear Inherit mode
+    // label, the image-explain offer/privacy/confirm set, the vision-model
+    // requirement line and its action, and the drag-mode image label.
+    // Trailing defaults ahead of language_search_auto_chip so the AUTO chip
+    // stays this struct's LAST member (the P9b-3 U5 tail pin); Korean and
+    // English are authored, the other 87 designated tables inherit these
+    // English defaults.
+    const wchar_t* prompt_provenance_line =
+        L"Currently sent text \u00B7 source: {scope} ({mode})";
+    const wchar_t* prompt_edit_as_custom = L"Edit as Custom";
+    const wchar_t* system_prompt_mode_inherit_clear = L"Inherit (default)";
+    const wchar_t* explain_image_offer_title = L"Explain this image?";
+    const wchar_t* explain_image_offer_privacy =
+        L"The image is sent only on confirm and is never logged.";
+    const wchar_t* explain_image_confirm = L"Explain image";
+    const wchar_t* explain_image_mirror_label = L"(image)";
+    const wchar_t* explain_needs_vision_model =
+        L"Image explanations need a vision-capable model";
+    const wchar_t* explain_needs_vision_action = L"Open explain model settings";
+    const wchar_t* drag_mode_image_explain = L"Image explain";
+    // 261229_0003 R1 (fix 3): the empty-state notice for an editor whose
+    // payload sends no system prompt. Trailing default like the block above.
+    const wchar_t* prompt_empty_notice = L"No system prompt is sent";
+
     // 261116_0003 P9b-3 U5 (language-menu redesign, CEO decision 1.b,
     // decisions.md:540): the picker AUTO-view chip's dedicated label. The Auto
     // view's old chip reused MenuEngineLocal ("내장 로컬 엔진"), hiding that
@@ -1676,6 +1701,22 @@ const LocalizedStrings kStringsKorean = {
     .about_free_account_sync = L"무료 계정 · 동기화",
     .hub_explain_fallback_caption = L"OpenAI 폴백 허용",
     .hub_explain_hotkey_caption = L"선택한 텍스트 설명",
+    // 261229_0003 B U8: prompt provenance / edit-as-custom / clear Inherit
+    // label / image explain set / vision-model line / drag image mode (ahead
+    // of the AUTO chip so it stays this table's last initializer).
+    .prompt_provenance_line = L"현재 전송 텍스트 · 출처: {scope} ({mode})",
+    .prompt_edit_as_custom = L"Custom으로 편집",
+    .system_prompt_mode_inherit_clear = L"상속(기본)",
+    .explain_image_offer_title = L"이 이미지를 설명할까요?",
+    .explain_image_offer_privacy = L"이미지는 확인 시에만 전송되며 로그에 남지 않습니다.",
+    .explain_image_confirm = L"이미지 설명",
+    .explain_image_mirror_label = L"(이미지)",
+    .explain_needs_vision_model = L"이미지 설명에는 vision 모델이 필요합니다",
+    .explain_needs_vision_action = L"설명 모델 설정 열기",
+    .drag_mode_image_explain = L"이미지 설명",
+    // 261229_0003 R1 (fix 3): empty-state notice (ahead of the AUTO chip so
+    // it stays this table's last initializer).
+    .prompt_empty_notice = L"전송되는 시스템 프롬프트가 없습니다",
     .language_search_auto_chip = L"자동 - 지원 언어는 로컬, 나머지는 클라우드",
 };
 // 2. Japanese (ja)
@@ -4136,6 +4177,21 @@ const LocalizedStrings kStringsEnglish = {
     L"Free account · Sync",
     L"Allow OpenAI fallback",
     L"Explain selection",
+    // 261229_0003 B U8: the prompt provenance line, edit-as-custom, the clear
+    // Inherit label, the image-explain set, the vision line + action and the
+    // drag image mode (positional, ahead of the AUTO chip so it stays this
+    // table's LAST initializer).
+    L"Currently sent text · source: {scope} ({mode})",
+    L"Edit as Custom",
+    L"Inherit (default)",
+    L"Explain this image?",
+    L"The image is sent only on confirm and is never logged.",
+    L"Explain image",
+    L"(image)",
+    L"Image explanations need a vision-capable model",
+    L"Open explain model settings",
+    L"Image explain",
+    L"No system prompt is sent",
     L"Auto - local for supported languages, cloud for the rest",
 };
 // ---- REQ-037 (P4 Batch B-3, design §2.1.2): 30 new locale tables below.
@@ -31835,6 +31891,24 @@ std::wstring I18n::Get(StringId id) {
         case StringId::AboutFreeAccountSync:      return s.about_free_account_sync;
         case StringId::HubExplainFallbackCaption: return s.hub_explain_fallback_caption;
         case StringId::HubExplainHotkeyCaption:   return s.hub_explain_hotkey_caption;
+
+        // 261229_0003 B U8 (Option B UX wave): the prompt provenance line,
+        // edit-as-custom, the clear Inherit label, the image-explain set, the
+        // vision-model line + action and the drag image mode. Same tail-slot
+        // rule as the block above.
+        case StringId::PromptProvenanceLine:      return s.prompt_provenance_line;
+        case StringId::PromptEditAsCustom:        return s.prompt_edit_as_custom;
+        case StringId::SystemPromptModeInheritClear: return s.system_prompt_mode_inherit_clear;
+        case StringId::ExplainImageOfferTitle:    return s.explain_image_offer_title;
+        case StringId::ExplainImageOfferPrivacy:  return s.explain_image_offer_privacy;
+        case StringId::ExplainImageConfirm:       return s.explain_image_confirm;
+        case StringId::ExplainImageMirrorLabel:   return s.explain_image_mirror_label;
+        case StringId::ExplainNeedsVisionModel:   return s.explain_needs_vision_model;
+        case StringId::ExplainNeedsVisionAction:  return s.explain_needs_vision_action;
+        case StringId::DragModeImageExplain:      return s.drag_mode_image_explain;
+        // 261229_0003 R1 (fix 3): the empty-state notice for a payload that
+        // carries no system prompt. Same tail-slot rule as the block above.
+        case StringId::PromptEmptyNotice:         return s.prompt_empty_notice;
 
         // 261116_0003 P9c-1b (language-menu redesign, plan Phase 3 / P9c): the
         // OpenAI settings declaration checklist's section title + fail-open

@@ -515,15 +515,16 @@ void TestExplainFeatureSuite() {
         volatile int first_new = static_cast<int>(StringId::SettingsExplainOnDrag);
         volatile int last_new = static_cast<int>(StringId::ExplainModeContext);
         volatile int no_match = static_cast<int>(StringId::LanguageSearchNoMatch);
-        TEST_CHECK(enum_count == 471 && last_new == first_new + 23 &&
+        // 261229_0003 R1 (fix 3): PromptEmptyNotice at the enum tail: 481 -> 482.
+        TEST_CHECK(enum_count == 482 && last_new == first_new + 23 &&
                        last_new + 1 == static_cast<int>(StringId::AccountAuthDisabled) &&
                        static_cast<int>(StringId::AuthResetSentExpiry) + 1 == static_cast<int>(StringId::TelemetryConsentTitle) &&
                    static_cast<int>(StringId::TelemetryPreviewTitle) == static_cast<int>(StringId::TelemetryConsentTitle) + 16 &&
                    static_cast<int>(StringId::TelemetryPreviewTitle) + 1 == static_cast<int>(StringId::SupporterNoticeTitle) &&
-                   static_cast<int>(StringId::SupporterNoticeBody) + 1 == static_cast<int>(StringId::OpenAiSectionConnection) && static_cast<int>(StringId::OpenAiSectionConnection) + 1 == static_cast<int>(StringId::OpenAiSectionTranslateModel) && static_cast<int>(StringId::OpenAiSectionTranslateModel) + 1 == static_cast<int>(StringId::OpenAiSectionExplainModel) && static_cast<int>(StringId::OpenAiSectionExplainModel) + 1 == static_cast<int>(StringId::OpenAiExplainModelLabel) && static_cast<int>(StringId::OpenAiExplainModelLabel) + 1 == static_cast<int>(StringId::OpenAiExplainModelSameAsTranslate) && static_cast<int>(StringId::OpenAiExplainModelSameAsTranslate) + 1 == static_cast<int>(StringId::OpenAiExplainModelHint) && static_cast<int>(StringId::OpenAiExplainModelHint) + 1 == static_cast<int>(StringId::OpenAiSectionParameters) && static_cast<int>(StringId::OpenAiSectionParameters) + 27 == enum_count &&
-                       enum_count - 259 == no_match,
+                   static_cast<int>(StringId::SupporterNoticeBody) + 1 == static_cast<int>(StringId::OpenAiSectionConnection) && static_cast<int>(StringId::OpenAiSectionConnection) + 1 == static_cast<int>(StringId::OpenAiSectionTranslateModel) && static_cast<int>(StringId::OpenAiSectionTranslateModel) + 1 == static_cast<int>(StringId::OpenAiSectionExplainModel) && static_cast<int>(StringId::OpenAiSectionExplainModel) + 1 == static_cast<int>(StringId::OpenAiExplainModelLabel) && static_cast<int>(StringId::OpenAiExplainModelLabel) + 1 == static_cast<int>(StringId::OpenAiExplainModelSameAsTranslate) && static_cast<int>(StringId::OpenAiExplainModelSameAsTranslate) + 1 == static_cast<int>(StringId::OpenAiExplainModelHint) && static_cast<int>(StringId::OpenAiExplainModelHint) + 1 == static_cast<int>(StringId::OpenAiSectionParameters) && static_cast<int>(StringId::OpenAiSectionParameters) + 38 == enum_count &&
+                       enum_count - 270 == no_match,
                    "Explain i18n: EnumCount is 444, the 24 ids stay contiguous before the "
-                   "29 Wave 3 account ids, and the P5 sentinel reads EnumCount - 259");
+                   "29 Wave 3 account ids, and the P5 sentinel reads EnumCount - 270");
 
         const UiLocale before = I18n::GetCurrentLocale();
         I18n::SetLocale(UiLocale::English);

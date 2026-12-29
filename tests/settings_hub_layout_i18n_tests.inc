@@ -255,13 +255,14 @@ void TestSettingsHubLayoutI18n() {
         m.rail_x = 161;
         m.hotkey_edit_x = 231;
         m.line_h = 15;
+        m.row_pitch = 34;
         m.edit_h = 24;
         for (int i = 0; i < 7; ++i) m.toggle_cx[i] = 120;
         m.lang_label_cx = 60;
         m.lang_value_cx = 40;
         m.lang_button_cx = 40;
         m.theme_label_cx = 30;
-        m.theme_cx[0] = m.theme_cx[1] = m.theme_cx[2] = 150;
+        m.theme_cx[0] = m.theme_cx[1] = m.theme_cx[2] = 80;
         for (int i = 0; i < 5; ++i) m.hotkey_label_cx[i] = 100;
         m.verdict_cx = 180;
         m.cheat_cx = 90;
@@ -298,6 +299,32 @@ void TestSettingsHubLayoutI18n() {
                        g.cheat_button.y >= g.hotkey_msgs[3].y,
                    "261129 u2 layout: the flow is vertically monotone (no "
                    "overlaps)");
+        // 261229_0003 B U2: one row rhythm across the General page. The
+        // toggle pair shares a row; the next toggle row, language, theme,
+        // hotkey header, every hotkey row and the final action all use the
+        // same pitch and control height.
+        const int row_pitch = g.hotkey_labels[1].y - g.hotkey_labels[0].y;
+        std::cout << "[B U2] pitch=" << row_pitch
+                  << " toggle=" << (g.toggle_y[2] - g.toggle_y[0])
+                  << " lang=" << (g.lang_label.y - g.toggle_y[6])
+                  << " theme=" << (g.theme_label.y - g.lang_label.y)
+                  << " header=" << (g.hotkey_header.y - g.theme_label.y)
+                  << " cheat=" << (g.cheat_button.y - g.hotkey_edits[4].y)
+                  << std::endl;
+        TEST_CHECK(row_pitch > 0 &&
+                       g.toggle_y[2] - g.toggle_y[0] == row_pitch &&
+                       g.lang_label.y - g.toggle_y[6] == row_pitch &&
+                       g.theme_label.y - g.lang_label.y == row_pitch &&
+                       g.hotkey_header.y - g.theme_label.y == row_pitch &&
+                       g.cheat_button.y - g.hotkey_edits[4].y == row_pitch,
+                   "261229_0003 B U2: General rows share one measured pitch");
+        TEST_CHECK(g.lang_button.h == g.cheat_button.h &&
+                       g.theme_radios[0].h == g.cheat_button.h &&
+                       g.hotkey_edits[0].h == g.cheat_button.h &&
+                       g.lang_label.x == m.page_left &&
+                       g.theme_label.x == m.page_left &&
+                       g.hotkey_labels[0].x == m.page_left,
+                   "261229_0003 B U2: General controls share one height and label column");
     }
 
     // ---- 1b. the header-font metric (review R2-8) -------------------------
@@ -440,6 +467,7 @@ void TestSettingsHubLayoutI18n() {
             m.rail_x = MulDiv(anchor96[5], scale, 96);
             m.hotkey_edit_x = MulDiv(anchor96[6], scale, 96);
             m.line_h = line_h;
+            m.row_pitch = ui::ScaleDipsToPixels(sh::kHubGeneralRowPitchDip, dpi);
             m.edit_h = MulDiv(anchor96[8], scale, 96);
             m.glyph_pad = ui::ScaleDipsToPixels(20, dpi);
             m.text_pad = ui::ScaleDipsToPixels(4, dpi);

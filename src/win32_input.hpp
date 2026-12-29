@@ -277,6 +277,156 @@ std::wstring GetClipboardText(DWORD timeout_ms = 100);
 // behavior. Read-only; never takes clipboard ownership.
 std::wstring GetClipboardDroppedFile(DWORD timeout_ms = 100);
 
+// ---- 261229_0003 B (U6, vision explain): clipboard-image capture leg -------
+// A Ctrl+C over a picture (webpage image drag) puts CF_PNG / CF_DIBV5 /
+// CF_DIB / CF_BITMAP on the clipboard with EMPTY text, so the W6 text + file
+// legs find nothing and the popover says "no text to explain". This block
+// normalizes such a payload to PNG bytes IN MEMORY (WIC, no temp files, ever)
+// so main.cpp's explain trigger can stage it on the EXISTING attach channel.
+// Everything here is fail-soft: any error returns empty and the caller keeps
+// today's notices byte-identical. Staging only — the explain consent planner
+// still owns egress (unchanged ordering in main.cpp).
+
+// Hard caps for a clipboard image candidate (source-side facts):
+//   * bytes   <= 15 MiB — the SAME number as the file leg's
+//              kMaxExplainImageFileBytes (openai_compatible_client.hpp);
+//              tests/261229_b_image_capture_tests.inc pins the equality;
+//   * pixels  <= 16 MP (4096^2) — a larger source is an abuse shape: reject;
+//   * long edge <= 4096 — a larger source is DOWNSCALED inside the WIC chain
+//              (aspect preserved, never upscaled), not rejected.
+inline constexpr std::size_t kClipboardImageMaxSourceBytes = 15u * 1024u * 1024u;
+inline constexpr std::uint64_t kClipboardImageMaxPixels = 16ull * 1024ull * 1024ull;
+inline constexpr std::uint32_t kClipboardImageMaxLongEdge = 4096;
+
+// The registered "PNG" clipboard format id (RegisterClipboardFormatW(L"PNG");
+// the SDK defines no CF_PNG constant). Cached per process; never 0 after the
+// first call unless the OS refuses the registration.
+UINT ClipboardImagePngFormatId();
+
+// Pure read-order table (the format-priority contract for the explain image
+// leg): CF_PNG (the registered id, PASSED IN so the unit test can pin the
+// ordering without touching the real clipboard) > CF_DIBV5 > CF_DIB >
+// CF_BITMAP. Returns the first priority format present in `available`, or 0
+// when the clipboard carries no image format at all. No Win32 contact.
+UINT SelectClipboardImageFormat(UINT png_format, const UINT* available,
+                                std::size_t available_count);
+
+// Source-side cap verdict (pure). width/height == 0 means "dimensions not
+// known yet" and only the byte cap is evaluated (the pre-decode call site);
+// the post-decode call passes the real dimensions for the pixel cap.
+enum class ClipboardImageSourceCap : unsigned char {
+    kWithinCaps,
+    kBytesTooLarge,  // > kClipboardImageMaxSourceBytes (15 MiB)
+    kPixelsTooLarge, // > kClipboardImageMaxPixels (16 MP)
+};
+
+constexpr ClipboardImageSourceCap ClassifyClipboardImageSourceCap(
+    std::size_t source_bytes, std::uint32_t width, std::uint32_t height) {
+    if (source_bytes > kClipboardImageMaxSourceBytes) {
+        return ClipboardImageSourceCap::kBytesTooLarge;
+    }
+    if (width != 0 && height != 0 &&
+        static_cast<std::uint64_t>(width) * static_cast<std::uint64_t>(height) >
+            kClipboardImageMaxPixels) {
+        return ClipboardImageSourceCap::kPixelsTooLarge;
+    }
+    return ClipboardImageSourceCap::kWithinCaps;
+}
+
+// Aspect-preserving downscale target for the long-edge cap (pure). NEVER
+// upscales: a source already within `max_edge` returns unchanged. Rounds to
+// nearest (half up) with a minimum of 1 px per side, so an extremely thin
+// source (e.g. 100000x1) still decodes after the scale.
+struct ClipboardImageScale {
+    std::uint32_t width;
+    std::uint32_t height;
+    // C++20 defaulted equality so the unit tests pin the downscale math
+    // field-wise (261229_0003 B).
+    constexpr bool operator==(const ClipboardImageScale&) const = default;
+};
+
+constexpr ClipboardImageScale ScaleClipboardImageToLongEdge(std::uint32_t width,
+                                                            std::uint32_t height,
+                                                            std::uint32_t max_edge) {
+    if (width == 0 || height == 0 || max_edge == 0) {
+        return {width, height};
+    }
+    const std::uint32_t long_edge = width > height ? width : height;
+    if (long_edge <= max_edge) {
+        return {width, height}; // within the cap: byte-identical pass-through
+    }
+    const auto scaled = [max_edge, long_edge](std::uint32_t dim) -> std::uint32_t {
+        const std::uint64_t num =
+            static_cast<std::uint64_t>(dim) * max_edge + long_edge / 2;
+        const std::uint64_t out = num / long_edge;
+        if (out == 0) return 1;
+        if (out > UINT32_MAX) return UINT32_MAX;
+        return static_cast<std::uint32_t>(out);
+    };
+    return {scaled(width), scaled(height)};
+}
+
+// The normalized product: PNG bytes (every source metadata/textual chunk
+// dropped by the WIC re-encode) plus the FINAL dimensions after the downscale.
+struct ClipboardImagePng {
+    std::vector<std::uint8_t> png;
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+    explicit operator bool() const { return !png.empty(); }
+};
+
+// Byte-source normalizer — the unit-test seam AND the reader's shared body:
+// decode CF_PNG / CF_DIBV5 / CF_DIB bytes with WIC -> cap checks (bytes
+// before the decode, pixels after) -> downscale to kClipboardImageMaxLongEdge
+// when needed (aspect preserved, never upscale) -> PNG encode IN MEMORY.
+// The re-encode IS the metadata strip: only decoded pixels are written.
+// Fail-soft: returns empty on every error (bad format id, corrupt bytes,
+// over-cap source, WIC failure). CF_BITMAP is refused here by design — it is
+// a GDI handle, not bytes; ReadClipboardImagePng owns that path. Every
+// staging copy made inside is zeroized before return; no temp files ever.
+ClipboardImagePng NormalizeClipboardImageSource(const void* data, std::size_t size,
+                                                UINT format);
+
+// Full read: opens the clipboard (the ScopedClipboard backoff idiom — the
+// same open contract as GetClipboardText/GetClipboardDroppedFile), picks the
+// highest-priority available image format through SelectClipboardImageFormat,
+// and normalizes it in memory. Read-only (never takes clipboard ownership),
+// fail-soft empty on any failure, no temp files. Call it while the capture's
+// own copy chord output is still live on the clipboard (main.cpp reads
+// BEFORE RestoreNow), inside an active ClipboardTaskScope capture.
+ClipboardImagePng ReadClipboardImagePng(DWORD timeout_ms = 100);
+
+// ---- the consent-unit seam (261229_0003 B) ---------------------------------
+// Pure verdict over a NORMALIZED candidate — the interception point the later
+// consent unit gates BEFORE any egress. The staging fields main.cpp sets on
+// kAttach (image_mime / image_base64 / mirror text) never egress on their
+// own: the explain planner's consent gates still stop the run without
+// consent, exactly as before this leg existed.
+enum class ExplainImageCandidateVerdict : unsigned char {
+    kNoCandidate, // no normalized image -> the text/file path runs byte-identical
+    kAttach,      // within every cap -> stage on the attach channel (staging only)
+    kRejectedCap, // over a hard cap -> keep the existing "nothing to explain" notice
+};
+
+// `present` = the normalizer produced bytes; png_bytes/width/height are the
+// candidate's facts. Post-normalize contract: the WIC chain already
+// downscaled to kClipboardImageMaxLongEdge, so a longer edge here means the
+// normalizer was bypassed and the verdict fails CLOSED (kRejectedCap).
+constexpr ExplainImageCandidateVerdict ClassifyExplainImageCandidate(
+    bool present, std::size_t png_bytes, std::uint32_t width, std::uint32_t height) {
+    if (!present || png_bytes == 0 || width == 0 || height == 0) {
+        return ExplainImageCandidateVerdict::kNoCandidate;
+    }
+    if (ClassifyClipboardImageSourceCap(png_bytes, width, height) !=
+        ClipboardImageSourceCap::kWithinCaps) {
+        return ExplainImageCandidateVerdict::kRejectedCap;
+    }
+    if (width > kClipboardImageMaxLongEdge || height > kClipboardImageMaxLongEdge) {
+        return ExplainImageCandidateVerdict::kRejectedCap;
+    }
+    return ExplainImageCandidateVerdict::kAttach;
+}
+
 // Places Unicode text onto Windows clipboard as CF_UNICODETEXT.
 bool SetClipboardText(std::wstring_view text, DWORD timeout_ms = 100);
 

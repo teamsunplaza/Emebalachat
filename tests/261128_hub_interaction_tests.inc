@@ -270,8 +270,6 @@ void TestHubInteraction() {
                            std::string::npos &&
                        hub_cpp.find("const DWORD SEG = WS_CHILD | WS_TABSTOP | kPromptOwnerDraw;") !=
                            std::string::npos &&
-                       hub_cpp.find("const DWORD PAINT = WS_CHILD | kPromptOwnerDraw;") !=
-                           std::string::npos &&
                        hub_cpp.find("tb.AddItem(SEG, 8, 34, 448, 27, kIdPromptFamily") !=
                            std::string::npos &&
                        hub_cpp.find("tb.AddItem(SEG, 0, 0, 500, 28, kIdPromptScopeBar") !=
