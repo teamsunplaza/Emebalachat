@@ -1,8 +1,8 @@
 #pragma once
 
 // REQ-045 P4-3 (design §3b, item 3b): the OpenAI Compatible engine settings
-// dialog. A plain Win32 modal dialog (no D2D — it is a functional form, not a
-// branded card) opened from the tray engine submenu. Captures:
+// 261227 4G: this native Win32 settings dialog uses the shared Wave-4 chrome
+// kit and opens from the tray engine submenu. Captures:
 //   * Base URL   (https forced; http requires an explicit consent confirmation
 //                that persists http_consent_given)
 //   * API Key    (ES_PASSWORD edit; stored DPAPI-protected, never cleartext;
@@ -179,6 +179,14 @@ OpenAiComboSelection PlanOpenAiComboSelection(
     const std::vector<std::pair<int, std::string>>& items,
     const std::string& target);
 
+// 261226_0001 F8 (v0.10.14 fix unit): the translate/Explain combo item source —
+// the union of the saved model history and the last server fetch. History order
+// first, server order second, first occurrence wins, entries trimmed, empty
+// dropped, at most 256 items. Both combos are editable, so the list is only a
+// convenience: a custom deployment name is still typed freely.
+std::vector<std::string> BuildOpenAiModelComboItems(
+    const std::vector<std::string>& history, const std::vector<std::string>& fetched);
+
 // 261128_0001 (T14 openai-ui-router): the OpenAI temperature control's pure
 // form model + the profile/config bridges. Auto (server default) is
 // send=false (the request omits "temperature" entirely); Custom is send=true
@@ -307,12 +315,30 @@ SystemPromptScopeState SystemPromptFormForActiveBlock(
 inline constexpr WORD kOpenAiPromptStripBtnId = 130;
 inline constexpr WORD kOpenAiPromptStripModeId = 131;
 
-// SP-3b: the per-profile prompt EDITOR's dialog ids (its own template; the
-// pinned OpenAI template ids stay 100..121, the SP-3a editor's stay 5000+).
-// Published so the headless suite drives the real controls by id (the
-// kIdPrompt* posture).
+// 261226_0001 D3 (blueprint §6 Tier-3 defect 4): the opened-list width plan
+// applied to a live combo (the profile picker AND the unified prompt editor's
+// profile-surface preset combo — its single CB_SETDROPPEDWIDTH site stays in
+// this TU). Defined in openai_settings_window.cpp.
+void ApplyOpenAiProfileDroppedWidth(HWND combo,
+                                    const std::vector<std::string>& labels);
+
+// SP-3b: the per-profile prompt EDITOR's dialog ids. Since 261226_0001 D3 the
+// profile prompt surface IS the unified SystemPromptDialogProc
+// (settings_hub_window.cpp) with an injected profile scope; these ids, the
+// geometry constants and the visibility table stay the pinned contract of that
+// surface (the pinned OpenAI template ids stay 100..121, the SP-3a editor's
+// stay 5000+). Published so the headless suite drives the real controls by id.
+//
+// 261229 W3 (CEO decision: ONE window only): the profile editor is a single
+// editing surface. The 2-tab strip (kIdSpTab) and the Tab-1 status panels
+// (effective / built-in / preset-inspect rows and the inherit-hint paragraph)
+// left the template, together with the preset action hint and the provenance
+// line (the Keep set is: summary row, mode selector, text label + counter,
+// placeholder hint, one mode-hint line, edit, warning line, preset selector
+// row, status row, OK/Cancel). The retired ids keep their values so the
+// headless suite can assert their absence; the template never creates them.
 enum : WORD {
-    kIdSpTab = 6099,
+    kIdSpTab = 6099, // 261229 W3 retired: no tab strip (single editing window)
     kIdSpModeLabel = 6100,
     kIdSpModeCombo,
     kIdSpModeHint,
@@ -325,33 +351,36 @@ enum : WORD {
     kIdSpStatus,
     kIdSpOk,
     kIdSpCancel,
-    kIdSpBuiltinLabel,
-    kIdSpBuiltinPanel,
-    kIdSpEffectiveLabel,
-    kIdSpEffectivePanel,
+    kIdSpBuiltinLabel, // 261229 W3 retired: Tab-1 built-in panel label
+    kIdSpBuiltinPanel, // 261229 W3 retired: Tab-1 built-in panel
+    kIdSpEffectiveLabel, // 261229 W3 retired: Tab-1 effective panel label
+    kIdSpEffectivePanel, // 261229 W3 retired: Tab-1 effective panel
     kIdSpDraftMarker,
-    kIdSpInheritHint,
+    kIdSpInheritHint, // 261229 W3 retired: Tab-1 inheritance chain paragraph
     kIdSpPresetLabel,
     kIdSpPresetCombo,
     kIdSpPresetLoad,
     kIdSpPresetSave,
     kIdSpPresetClear,
-    kIdSpPresetActionHint,
-    kIdSpPresetProvenance,
-    kIdSpPresetInspectLabel,
-    kIdSpPresetInspect,
-    kIdSpEditorItemCount = 27,
+    kIdSpPresetActionHint, // 261229 W3 retired: second hint line
+    kIdSpPresetProvenance, // 261229 W3 retired: extra status line
+    kIdSpPresetInspectLabel, // 261229 W3 retired: Tab-1 preset inspect label
+    kIdSpPresetInspect, // 261229 W3 retired: Tab-1 preset inspect panel
+    kIdSpLoadDefault, // 261229 W3: [Load default] fills the built-in prompt (Custom)
+    kIdSpEditorItemCount = 19,
 };
 inline constexpr short kSpEditorWidthDlu = 432;
-inline constexpr short kSpEditorHeightDlu = 375;
+// 261229 W3: the single-surface budget (was 375): the tab strip and the Tab-1
+// rows are gone, the edit grew 132 -> 160 DLU, and the dialog is 35 DLU shorter
+// (the template builder static_asserts the derivation).
+inline constexpr short kSpEditorHeightDlu = 340;
 
-inline constexpr bool SpEditorChildVisibleOnTab(WORD id, int tab) {
+// 261229 W3: the single-surface child-visibility truth. Every live template
+// control is shown (the template carries WS_VISIBLE on all 19 items); the
+// retired tab strip, Tab-1 panels and paragraph ids are never created, so this
+// predicate is false for them.
+inline constexpr bool SpEditorChildVisible(WORD id) {
     switch (id) {
-    case kIdSpTab:
-    case kIdSpStatus:
-    case kIdSpOk:
-    case kIdSpCancel:
-        return true;
     case kIdSpSummary:
     case kIdSpDraftMarker:
     case kIdSpModeLabel:
@@ -359,25 +388,19 @@ inline constexpr bool SpEditorChildVisibleOnTab(WORD id, int tab) {
     case kIdSpModeHint:
     case kIdSpPresetLabel:
     case kIdSpPresetCombo:
+    case kIdSpLoadDefault:
     case kIdSpPresetLoad:
     case kIdSpPresetSave:
     case kIdSpPresetClear:
-    case kIdSpPresetActionHint:
-    case kIdSpPresetProvenance:
     case kIdSpTextLabel:
     case kIdSpCounter:
     case kIdSpHint:
     case kIdSpEdit:
     case kIdSpWarning:
-        return tab == 0;
-    case kIdSpEffectiveLabel:
-    case kIdSpEffectivePanel:
-    case kIdSpBuiltinLabel:
-    case kIdSpBuiltinPanel:
-    case kIdSpPresetInspectLabel:
-    case kIdSpPresetInspect:
-    case kIdSpInheritHint:
-        return tab == 1;
+    case kIdSpStatus:
+    case kIdSpOk:
+    case kIdSpCancel:
+        return true;
     default:
         return false;
     }

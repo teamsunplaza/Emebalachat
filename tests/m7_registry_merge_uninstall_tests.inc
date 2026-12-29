@@ -417,8 +417,13 @@ void TestM7RegistryMergeUninstall() {
         // cross-process transaction, not a stale snapshot's direct write.
         std::string main_src;
         TEST_CHECK(read_src(L"src\\main.cpp", main_src), "pin: main.cpp readable");
+        // 261227 FX-2: P1-03 moved the post-copy write half of the registration
+        // VERBATIM into CompleteUserGgufRegistration (defined ABOVE
+        // RegisterUserGgufModel; drained on the GUI thread from kMsgGgufCopyDone
+        // after the worker reports Completed). The M1-09 (A-4) gated transaction
+        // — and the chain below — now lives in that function.
         const auto main_registration = main_src.find(
-            "void RegisterUserGgufModel(AppConfig& config, TranslationManager& engine)");
+            "void CompleteUserGgufRegistration(AppConfig& config, TranslationManager& engine,");
         const auto main_txn = main_src.find(
             "engine_host_registry::UpdateRegistryTransaction(", main_registration);
         const auto main_fresh_reuse = main_src.find(

@@ -2,17 +2,16 @@
 
 // ---------------------------------------------------------------------------
 // V10F UX-2 (261122_0002 P3-C3, v0.10.10 phased fixes): the SETTINGS HUB.
-// ONE modeless Win32 window with a four-tab strip
-// (SettingsTabGeneral / SettingsTabEngines / SettingsTabLanguages /
-// SettingsTabAdvanced) that consolidates the surfaces the tray used to scatter
-// over three submenus and five modal dialogs:
+// ONE modeless Win32 window with a six-tab strip
+// (General / Languages / Engines / Features & Prompts / Account & Privacy /
+// Advanced) that consolidates the settings surfaces:
 //
 //   General   - the runtime toggles (auto-send, previous-sentence context,
 //               floating back-translation, sound, floating badge,
 //               start-with-Windows, drag-to-translate), the
 //               UI-language row ([검색…] opens the shared picker through an
-//               injected callback), the three UI themes, and the four hotkey
-//               combos.
+//               injected callback), the three UI themes, and the five hotkey
+//               combos (the optional Explain combo is empty/disabled by default).
 //   Engines   - the ACTIVE ENGINE selector (auto / local / google / openai /
 //               user_gguf, the same tokens the tray submenu and engine.cpp
 //               read), the cloud-fallback switch MOVED here from General
@@ -93,12 +92,10 @@
 namespace emebalachat {
 
 // ---------------------------------------------------------------------------
-// Runtime-only values the hub cannot derive from AppConfig. main.cpp owns both
-// live surfaces (the badge visibility flag, nothing else today), so it passes
-// them in at open time; an unwired caller gets the truthful defaults.
+// Route-specific served-model display state the hub cannot derive from a
+// config snapshot. main.cpp resolves it at open time.
 // ---------------------------------------------------------------------------
 struct HubRuntimeState {
-    bool badge_visible = true;
     // R1-05: route-specific served-model lines. OpenAI carries provider/
     // profile identity. The local route reads ONLY the typed identity field
     // below (261207_0001 R3-DS-F01: the write-only raw-display mirror is
@@ -117,26 +114,35 @@ namespace settings_hub {
 
 // ---- SECTION A: the pure plan --------------------------------------------
 
-// The four tabs, in strip order. The caption of tab N is HubTabCaptionId(N);
-// the pinned witness is HubTabCaptionId(0) == SettingsTabGeneral and
+// The SIX tabs, in strip order (261226_0001 T1-IA, blueprint §6.3). The caption
+// of tab N is HubTabCaptionId(N) / HubTabCaptionText(N); the pinned witness is
+// HubTabCaptionId(0) == SettingsTabGeneral and
 // HubTabCaptionId(kHubTabCount - 1) == SettingsTabAdvanced.
 enum class HubTab : int {
     kGeneral = 0,
-    kEngines = 1,
-    kLanguages = 2,
-    kAdvanced = 3,
-    kCount = 4,
+    kLanguages = 1,
+    kEngines = 2,
+    kFeatures = 3,
+    kAccount = 4,
+    kAdvanced = 5,
+    kCount = 6,
 };
 inline constexpr int kHubTabCount = static_cast<int>(HubTab::kCount);
 
 // Pure (constexpr): tab index -> the localized caption id. Out-of-range reads
 // the FIRST tab's caption, so a bad index can never render a blank tab.
 constexpr StringId HubTabCaptionId(int tab) {
-    return tab == static_cast<int>(HubTab::kEngines)     ? StringId::SettingsTabEngines
-           : tab == static_cast<int>(HubTab::kLanguages) ? StringId::SettingsTabLanguages
-           : tab == static_cast<int>(HubTab::kAdvanced)  ? StringId::SettingsTabAdvanced
-                                                         : StringId::SettingsTabGeneral;
+    return tab == static_cast<int>(HubTab::kLanguages) ? StringId::SettingsTabLanguages
+           : tab == static_cast<int>(HubTab::kEngines) ? StringId::SettingsTabEngines
+           : tab == static_cast<int>(HubTab::kFeatures) ? StringId::HubTabFeatures
+           : tab == static_cast<int>(HubTab::kAccount) ? StringId::HubTabAccount
+           : tab == static_cast<int>(HubTab::kAdvanced)
+               ? StringId::SettingsTabAdvanced
+               : StringId::SettingsTabGeneral;
 }
+
+// Pure: tab index -> the caption the strip renders.
+std::wstring HubTabCaptionText(int tab);
 
 // ---- dialog geometry + control ids (template-local; the 4800 band is free:
 // manager 4700s, add-language 4600s, engine-host 4400s, HF-add 4300s, gguf
@@ -274,23 +280,66 @@ enum : WORD {
     kIdPageHostAdvanced,  // 4881
 
     // 261203_0001 SP-3a: appended entry, no landed id or host moves.
-    kIdSystemPromptEditor,
-    kIdSystemPromptStatus,
+    kIdSystemPromptEditor, // 4882
+    kIdSystemPromptStatus, // 4883
     // 261205_0002 (designer heart-links): the footer heart/support button,
     // immediately LEFT of [확인]/IDOK. Chrome like the two footer buttons
     // (always visible, HubControlTab -1, never in kHubPageControlIds).
-    kIdSupportEmebala,
+    kIdSupportEmebala, // 4884
+
+    // 261226_0001 T1-IA (blueprint §6.3 allocation rule): every v0.10.14 hub
+    // control and page host takes 4889+; 4885..4888 (Languages Target rows) and
+    // 4882..4884 stay untouched, and 4889 is reserved for Wave 2's
+    // kIdExplainOnDrag, so the two NEW runtime page backdrop hosts start at
+    // 4890. Like the four 261129_0200 hosts they are created in WM_INITDIALOG,
+    // never in the template, and stay out of kHubPageControlIds.
+    kIdPageHostFeatures = 4890,
+    kIdPageHostAccount = 4891,
+
+    // 261226_0001 Wave 2.5: 4890 is the Features page host, so the first
+    // Explain control is 4889 and its companions continue at 4892.
+    kIdExplainOnDrag = 4889,
+    kIdExplainAllowOpenAiFallback = 4892,
+    kIdExplainPrivacyNotice,
+    kIdHotkeyExplainLabel,
+    kIdHotkeyExplain,
+    kIdHotkeyExplainMsg,
+    kIdExplainSection = 4897,
+
+    // 261226_0001 Wave 3 Unit F (T3-Auth, blueprint §3.4.7): the Tab 4
+    // Account section controls. 4889 stays reserved for Wave 2's
+    // kIdExplainOnDrag, 4890/4891 stay the page hosts, so the account block
+    // starts at 4900 (4892..4899 remain a deliberate gap). The telemetry /
+    // news rows are Wave 4a/4b's reserved space and are NOT built here.
+    kIdAccountSection = 4900,
+    kIdAccountStatus,
+    kIdAccountSignIn,
+    kIdAccountSignOut,
+    kIdAccountReaderNotice,
+
+    // 261226_0001 Wave 4a Unit G (T4a telemetry, blueprint §4.5): the Tab 4
+    // anonymous usage-stats section. Appended at the free band tail after the
+    // account block: section group, the tri-state share / don't-share radios,
+    // description, Preview Exact JSON button, and the last-sent UTC row.
+    kIdTelemetrySection = 4905,
+    kIdTelemetryShare,
+    kIdTelemetryDontShare,
+    kIdTelemetryDescription,
+    kIdTelemetryPreview,
+    kIdTelemetryLastSent,
 };
 
-// DLU geometry. The strip is a header band only (y 6..30): the page controls
-// are DLGTEMPLATE children BELOW it (y >= 36), never children of the tab, so no
-// tab repaint can ever erase a page control. [확인]/[취소] sit at y 288.
-inline constexpr short kHubWidthDlu = 420;
-inline constexpr short kHubHeightDlu = 312;
-// {left, top, right, bottom} in DLU: x 8..412, y 6..30.
-inline constexpr RECT kHubTabStripDlu{8, 6, 412, 30};
-// Current: 76 page controls (28 General + 11 Engines + 14 Languages +
-// 23 Advanced) + [확인] + [취소] + the support button.
+// DLU geometry (261226_0001 T1-IA, blueprint §6.3): the strip is a header band
+// only (y 6..30): the page controls are DLGTEMPLATE children BELOW it (y >= 36),
+// never children of the tab, so no tab repaint can ever erase a page control.
+// [확인]/[취소] sit at y 296 of the 460 x 320 surface.
+inline constexpr short kHubWidthDlu = 460;
+inline constexpr short kHubHeightDlu = 320;
+// {left, top, right, bottom} in DLU: x 8..452, y 6..30.
+inline constexpr RECT kHubTabStripDlu{8, 6, 452, 30};
+// The page content band every page lays its rows into (x 8..452, y 36..292).
+inline constexpr RECT kHubPageBandDlu{8, 36, 452, 292};
+// Current: 94 page controls plus [확인] + [취소] + the support button.
 // 261128_0001 hub-functional: General lost the cloud-fallback row (-1), Engines
 // gained the active-engine pair + the moved switch (+3), Advanced gained the
 // sampling section (+6): 57 -> 65. 261128_0001 hub-interaction: General gained
@@ -300,15 +349,27 @@ inline constexpr RECT kHubTabStripDlu{8, 6, 412, 30};
 // and 261205_0002 added the support button (+1): 74 -> 75 template items.
 // 261209_0001: explicit Source/Target values and buttons for both pairs add
 // four page controls: 72 -> 76 page controls, 75 -> 79 template items.
-inline constexpr WORD kHubItemCount = 79;
+// 261226_0001 T1-IA adds NO control: the six-tab re-layout MOVES the prompts
+// to tab 3, the diagnostics block to tab 4 and keeps every other id, so both
+// counts stay 76 / 79 - the 460 x 320 width buys the moved pages their room.
+// 261226_0001 Wave 3 Unit F adds FIVE Tab 4 account rows (section group +
+// status line + sign-in + sign-out + Reader notice): 76 -> 81 page controls,
+// 79 -> 84 template items (the count pins in p3_c3 / hub-functional /
+// hub-interaction / hub_language_pair move with them).
+// 261226_0001 Wave 2.5 adds four Explain rows (section, two switches, privacy)
+// and three General hotkey controls (label/edit/inline verdict): 81 -> 88 page
+// controls, 84 -> 91 template items.
+// 261226_0001 Wave 4a Unit G adds SIX Tab 4 telemetry rows (section group,
+// share radio, don't-share radio, description, preview button, last-sent row):
+// 88 -> 94 page controls, 91 -> 97 template items.
+inline constexpr WORD kHubItemCount = 97;
 
-// Every page control, in creation order. The ShowPage loop walks THIS table, so
-// a control added to the template but forgotten here stays hidden (and the
-// count pin in tests/p3_c3_tests.inc fails loudly).
+// Every page control (261226_0001 T1-IA: grouped in the SIX-tab strip order).
+// The ShowPage loop walks THIS table, so a control added to the template but
+// forgotten here stays hidden (and the count pin in tests/p3_c3_tests.inc fails
+// loudly).
 inline constexpr WORD kHubPageControlIds[] = {
-    // General (28): cloud fallback moved out to the Engines tab; each hotkey
-    // row gained an inline-message STATIC (4873..4876) and the cheat-sheet
-    // button moved HERE from Advanced (D8: it belongs next to the hotkeys).
+    // Tab 0 General (31): five hotkey rows, each with an inline verdict.
     kIdAutoSend, kIdBackTranslation, kIdLocalContext, kIdSound, kIdBadge,
     kIdStartWithWindows, kIdDragToTranslate,
     kIdUiLanguageLabel, kIdUiLanguageValue, kIdUiLanguageSearch, kIdUiThemeLabel,
@@ -317,59 +378,85 @@ inline constexpr WORD kHubPageControlIds[] = {
     kIdHotkeyLangLabel, kIdHotkeyLang, kIdHotkeyLangMsg,
     kIdHotkeyModeLabel, kIdHotkeyMode, kIdHotkeyModeMsg,
     kIdHotkeySelectionLabel, kIdHotkeySelection, kIdHotkeySelectionMsg,
+    kIdHotkeyExplainLabel, kIdHotkeyExplain, kIdHotkeyExplainMsg,
     kIdCheatSheet,
-    // Engines (11): warmup trio, then the active-engine selector and the
-    // moved cloud-fallback switch, then the four actions + declared summary.
-    kIdWarmupLabel, kIdWarmupCombo, kIdWarmupDesc, kIdActiveEngineLabel,
-    kIdActiveEngineCombo, kIdCloudFallbackEngines, kIdOpenAi, kIdGgufManager,
-    kIdModelDownload, kIdResetDeclared, kIdDeclaredSummary,
-    // Languages (14): each pair now has Source and Target value/button rows.
+    // Tab 1 Languages (14): Source and Target value/button rows for both pairs,
+    // then the user-language CRUD entries.
     kIdTypingPairLabel, kIdTypingPairValue, kIdTypingPairChange,
     kIdTypingTargetValue, kIdTypingTargetChange, kIdDragPairLabel,
     kIdDragPairValue, kIdDragPairChange, kIdDragTargetValue, kIdDragTargetChange,
     kIdUserLangHeader, kIdUserLangSummary, kIdUserLangAdd, kIdUserLangManage,
-    // Advanced (23): diagnostics, the sampling section (header + four preset
-    // radios), the quad + engine-aware status row, then the actions. The
-    // cheat-sheet button LEFT for the General tab (next to the hotkeys); the
-    // reset scope label joined above the danger-zone reset button.
+    // Tab 2 Engines & Models (11): the active-engine selector, the cloud
+    // fallback switch, the load policy and the four engine-management actions.
+    kIdActiveEngineLabel, kIdActiveEngineCombo, kIdCloudFallbackEngines,
+    kIdWarmupLabel, kIdWarmupCombo, kIdWarmupDesc, kIdOpenAi, kIdGgufManager,
+    kIdModelDownload, kIdResetDeclared, kIdDeclaredSummary,
+    // Tab 3 Features & Prompts (6): Explain section, two switches and the
+    // wrapped privacy notice, followed by the existing prompt editor/status.
+    kIdExplainSection, kIdExplainOnDrag, kIdExplainAllowOpenAiFallback,
+    kIdExplainPrivacyNotice, kIdSystemPromptEditor, kIdSystemPromptStatus,
+    // Tab 4 Account & Privacy (8): the two diagnostic-log gates + the content
+    // warning, then the Wave 3 Unit F account section (section group, status
+    // line, sign-in / sign-out entries, Reader helper notice). The telemetry
+    // and news rows remain Wave 4a/4b reserved space.
     kIdDiagLogEnabled, kIdDiagLogContent, kIdDiagContentWarning,
+    kIdAccountSection, kIdAccountStatus, kIdAccountSignIn, kIdAccountSignOut,
+    kIdAccountReaderNotice,
+    // Tab 4 telemetry (6, 261226_0001 Wave 4a Unit G): section group, the two
+    // consent radios, description, preview button, and the last-sent row.
+    kIdTelemetrySection, kIdTelemetryShare, kIdTelemetryDontShare,
+    kIdTelemetryDescription, kIdTelemetryPreview, kIdTelemetryLastSent,
+    // Tab 5 Advanced (18): the sampling section, the maintenance actions and
+    // the danger zone (scope label + reset button, zero overlap by
+    // construction).
     kIdSamplingSection, kIdPresetAccurate, kIdPresetNatural, kIdPresetBalanced,
     kIdPresetCustom, kIdTemperatureLabel, kIdTemperature, kIdTopPLabel, kIdTopP,
     kIdTopKLabel, kIdTopK, kIdRepPenaltyLabel, kIdRepPenalty, kIdSamplingStatus,
     kIdOpenConfigFolder, kIdCheckUpdates, kIdResetScopeLabel, kIdResetDefaults,
-    kIdSystemPromptEditor, kIdSystemPromptStatus,
 };
 inline constexpr std::size_t kHubPageControlCount =
     sizeof(kHubPageControlIds) / sizeof(kHubPageControlIds[0]);
 
-// Pure (constexpr): control id -> owning tab, or -1 for chrome the page switch
-// never touches (the tab strip itself, [확인], [취소]). The General ceiling is
-// kIdLocalContext (4824, the 261123_0001 ctx-pilot id appended at the band
-// tail), NOT kIdHotkeySelection: 4807 is the retired cloud-fallback slot and
-// 4828-4829 stay unassigned. The 261128_0001 Engines additions live in the
-// free 4825..4827 gap, so page 1 has TWO ranges (4825..4827 and the landed
-// 4830..4837); the Advanced range runs through kIdSamplingStatus (4872).
-// hub-interaction: the four hotkey inline-message ids (4873..4876) ride the
-// GENERAL page next to their edits; kIdCheatSheet (4866, the id did NOT move)
-// is special-cased to General because the BUTTON moved there from Advanced;
-// kIdResetScopeLabel (4877, past the Advanced range ceiling) is special-cased
-// to Advanced.
+// Pure (constexpr): control id -> owning tab (0..5), or -1 for chrome the page
+// switch never touches (the tab strip itself, [확인], [취소], the support
+// button). The General ceiling is kIdLocalContext (4824, the 261123_0001
+// ctx-pilot id appended at the band tail), NOT kIdHotkeySelection: 4807 is the
+// retired cloud-fallback slot and 4828-4829 stay unassigned. The 261128_0001
+// Engines additions live in the free 4825..4827 gap, so tab 2 has TWO ranges.
+// hub-interaction: the four hotkey inline-message ids (4873..4876) ride tab 0
+// next to their edits; kIdCheatSheet (4866) is special-cased there. The 261226
+// T1-IA moves are what the last four arms encode: prompts -> tab 3, the diag
+// block (4852..4854) -> tab 4, the sampling quad / maintenance / danger zone
+// (4855..4877) -> tab 5.
 constexpr int HubControlTab(WORD id) {
     return (id >= kIdAutoSend && id <= kIdLocalContext)       ? 0
            : (id >= kIdHotkeyToggleMsg && id <= kIdHotkeySelectionMsg) ? 0
            : id == kIdCheatSheet                                 ? 0
-           : (id >= kIdActiveEngineLabel && id <= kIdCloudFallbackEngines) ? 1
-           : (id >= kIdWarmupLabel && id <= kIdDeclaredSummary)  ? 1
-           : (id >= kIdTypingPairLabel && id <= kIdUserLangManage) ? 2
-           : (id >= kIdTypingTargetValue && id <= kIdDragTargetChange) ? 2
-           : (id >= kIdDiagLogEnabled && id <= kIdSamplingStatus) ? 3
-           : id == kIdResetScopeLabel                            ? 3
-           : (id == kIdSystemPromptEditor || id == kIdSystemPromptStatus) ? 3
+           : (id >= kIdTypingPairLabel && id <= kIdUserLangManage) ? 1
+           : (id >= kIdTypingTargetValue && id <= kIdDragTargetChange) ? 1
+           : (id >= kIdActiveEngineLabel && id <= kIdCloudFallbackEngines) ? 2
+           : (id >= kIdWarmupLabel && id <= kIdDeclaredSummary)  ? 2
+           : (id == kIdExplainSection || id == kIdExplainOnDrag ||
+               id == kIdExplainAllowOpenAiFallback || id == kIdExplainPrivacyNotice ||
+               id == kIdSystemPromptEditor || id == kIdSystemPromptStatus) ? 3
+           : (id >= kIdHotkeyExplainLabel && id <= kIdHotkeyExplainMsg) ? 0
+           : (id >= kIdDiagLogEnabled && id <= kIdDiagContentWarning) ? 4
+           : (id >= kIdAccountSection && id <= kIdAccountReaderNotice) ? 4
+           : (id >= kIdTelemetrySection && id <= kIdTelemetryLastSent) ? 4
+           // kIdTemperatureLabel (4855) .. kIdSamplingStatus (4872) covers the
+           // whole Advanced band INCLUDING kIdOpenConfigFolder (4862),
+           // kIdCheckUpdates (4863), kIdResetDefaults (4865) and
+           // kIdResetScopeLabel (4877 is past it, see the next arm). The three
+           // per-id arms the first T1-IA cut added here were therefore
+           // unreachable; they are dropped rather than left as dead code
+           // (261226_0001 review remediation).
+           : (id >= kIdTemperatureLabel && id <= kIdSamplingStatus) ? 5
+           : id == kIdResetScopeLabel                            ? 5
                                                                  : -1;
 }
 
-// Pure (constexpr): a hotkey EDIT control -> its slot in HubDraft (0 toggle,
-// 1 language cycle, 2 auto-send toggle, 3 selection translate), -1 otherwise.
+// pure (constexpr): a hotkey EDIT control -> its slot in HubDraft (0 toggle,
+// 1 language cycle, 2 auto-send toggle, 3 selection translate, 4 Explain), -1 otherwise.
 // hub-interaction: the slot now also keys the capture session, the inline
 // message row and the last-valid snapshot.
 constexpr int HubHotkeySlot(WORD id) {
@@ -377,6 +464,7 @@ constexpr int HubHotkeySlot(WORD id) {
            : id == kIdHotkeyLang ? 1
            : id == kIdHotkeyMode ? 2
            : id == kIdHotkeySelection ? 3
+           : id == kIdHotkeyExplain   ? 4
                                       : -1;
 }
 
@@ -735,6 +823,8 @@ struct HubDraft {
     bool start_with_windows = false;
     bool drag_to_translate = true;
     bool cloud_fallback = false;
+    bool explain_on_drag = true;
+    bool explain_allow_openai_fallback = false;
     // Display-only: the persisted UI-language token (the picker callback is the
     // only writer, so the hub never persists it itself).
     std::string ui_language = "auto";
@@ -746,8 +836,8 @@ struct HubDraft {
     std::string drag_target_language;
     // Raw persisted theme token; folded through AppConfig::NormalizeUiTheme.
     std::string ui_theme = "fluent";
-    // Four hotkey rows, in HubHotkeySlot order.
-    HubHotkeyField hotkey[4];
+    // Five hotkey rows, in HubHotkeySlot order. Empty Explain means disabled.
+    HubHotkeyField hotkey[5];
     // REQ-060 load policy (combo index).
     int warmup_combo_index = 0;
     // 261128_0001 (v0.10.11): the ACTIVE ENGINE token (raw config.engine_type;
@@ -771,14 +861,21 @@ struct HubDraft {
     bool diag_log_content = false;             // display == runtime content gate
     bool diag_log_enabled_persisted = false;   // config.json's diag_log_enabled
     bool diag_log_content_persisted = false;   // config.json's diag_log_content
+    // 261226_0001 Wave 4a Unit G (T4a telemetry): the tri-state consent radios
+    // ("unset" | "granted" | "declined"). The VISIBLE value seeds from the
+    // RUNTIME gate (same R2-16 / R5-03 fail-closed parity as the diag pair: a
+    // withdrawal never flips back on, an unpersisted grant stays live). The
+    // persisted mirror is config.json's raw telemetry_consent token so the fold
+    // diffs the visible intent against the document.
+    std::string telemetry_consent = "unset";
+    std::string telemetry_consent_persisted = "unset";
     std::string temperature = "0";
     std::string top_p = "0.6";
     std::string top_k = "20";
     std::string repetition_penalty = "1";
 };
 
-// Seeds the draft from the live config (GUI thread: direct reads, the same
-// discipline the tray/menus use) plus the injected runtime state. The two
+// Seeds the draft from the live config through its locked snapshot. The two
 // diagnostic checkboxes are the exception: they seed from the diag:: runtime
 // gates, not from the config fields (R5-03 above), so the dialog can never
 // contradict what the logger is actually recording.
@@ -794,6 +891,9 @@ struct HubExtraSettings {
     std::string hotkey_lang;
     std::string hotkey_mode;
     std::string hotkey_selection_translate;
+    std::string hotkey_explain_selection;
+    bool explain_on_drag = true;
+    bool explain_allow_openai_fallback = false;
     float temperature = 0.0f;
     float top_p = 0.6f;
     int top_k = 20;
@@ -816,6 +916,7 @@ struct HubFieldErrors {
     bool hotkey_lang = false;
     bool hotkey_mode = false;
     bool hotkey_selection = false;
+    bool hotkey_explain = false;
     bool temperature = false;
     bool top_p = false;
     bool top_k = false;
@@ -828,7 +929,7 @@ struct HubFieldErrors {
 
     bool any() const {
         return hotkey_toggle || hotkey_lang || hotkey_mode || hotkey_selection ||
-               temperature || top_p || top_k || repetition_penalty ||
+               hotkey_explain || temperature || top_p || top_k || repetition_penalty ||
                active_engine || sampling_preset;
     }
 };
@@ -847,8 +948,13 @@ struct HubApplyPlan {
     bool local_context = false;
     bool back_translation = false;
     bool sound = true;
+    bool badge_visible = true;
     bool diag_log_enabled = false;
     bool diag_log_content = false;
+    // 261226_0001 Wave 4a Unit G (T4a telemetry): the folded tri-state token
+    // ("unset" | "granted" | "declined"); persisted through the locked
+    // SetTelemetryConsentRecord verb + the runtime gate push.
+    std::string telemetry_consent = "unset";
     bool warmup = false;
     HubExtraSettings extra;
     HubFieldErrors errors;
@@ -866,6 +972,16 @@ struct HubApplyResult {
     bool theme_changed = false;
     bool engine_host_changed = false;
     bool ui_language_changed = false; // reserved: the picker persists itself
+    // 261226_0001 Wave 4a Unit G: the telemetry consent moved in this apply
+    // and/or the user just granted it (after_apply in main.cpp starts the
+    // background ping when telemetry_granted_by_apply is true — the consent
+    // and the last-sent date are ALREADY persisted at this point).
+    bool telemetry_consent_changed = false;
+    bool telemetry_granted_by_apply = false;
+    // 261226_0001 Wave 4a remediation P1-2: the ONE captured UTC date the
+    // hub's rate-cap decision/persisted attempt date used; after_apply passes
+    // the SAME date into the payload build and the sender.
+    std::string telemetry_send_utc_date;
 };
 
 // ---- pure display composition (no Win32; the suite pins the wording) ----
@@ -890,6 +1006,11 @@ std::wstring ComposeDeclaredLanguagesSummary(
 // lowercase codes (PlanUiLocaleChange), so this is display-only.
 std::wstring DescribeUiLanguageValue(std::string_view persisted);
 
+// Pure: the Explain hotkey caption used by the control and the locale/DPI
+// layout gate. 261227 FR-2 P3-2: one authority prevents gate/source drift.
+// 261227 5B (audit §2.3 P2-12): resolves StringId::HubExplainHotkeyCaption.
+std::wstring HubExplainHotkeyCaption();
+
 // ---- the user-language CRUD guard shared with the manager dialog ----------
 
 // The manager's [삭제] guard (and the hub's, if it ever grows one): resolves the
@@ -909,29 +1030,34 @@ UserLanguageRemovalPlan PlanUserLanguageRemoval(
 
 // ---- 261129_0200 (Proposal B unit 2): page hosts + measured layout engine ----
 
-// The four page backdrop hosts, in page order. A SEPARATE table on purpose:
-// kHubPageControlIds stays at exactly 76 entries (the p3_c3 pin), and the
-// ShowPage loop walks both tables so a host can never be orphaned.
+// The SIX page backdrop hosts, in page order (General, Languages, Engines,
+// Features, Account, Advanced). A SEPARATE table on purpose:
+// kHubPageControlIds stays at exactly 94 entries (the p3_c3 pin), and the
+// ShowPage loop walks both tables so a host can never be orphaned. 261226_0001
+// T1-IA appended the two reserved W3/W4 surfaces (4890 features, 4891 account)
+// at their STRIP positions, so index == page still holds.
 inline constexpr WORD kHubPageHostIds[] = {
-    kIdPageHostGeneral, kIdPageHostEngines, kIdPageHostLanguages,
-    kIdPageHostAdvanced,
+    kIdPageHostGeneral,   kIdPageHostLanguages, kIdPageHostEngines,
+    kIdPageHostFeatures,  kIdPageHostAccount,   kIdPageHostAdvanced,
 };
 inline constexpr std::size_t kHubPageHostCount =
     sizeof(kHubPageHostIds) / sizeof(kHubPageHostIds[0]);
 
-// Pure (constexpr): a page-host id -> its page (0..3), or -1 for everything
+// Pure (constexpr): a page-host id -> its page (0..5), or -1 for everything
 // else. Hosts are chrome to HubControlTab (it answers -1) - their page
 // ownership lives here.
 constexpr int HubPageHostIndex(WORD id) {
     return id == kIdPageHostGeneral     ? 0
-           : id == kIdPageHostEngines   ? 1
-           : id == kIdPageHostLanguages ? 2
-           : id == kIdPageHostAdvanced  ? 3
+           : id == kIdPageHostLanguages ? 1
+           : id == kIdPageHostEngines   ? 2
+           : id == kIdPageHostFeatures  ? 3
+           : id == kIdPageHostAccount   ? 4
+           : id == kIdPageHostAdvanced  ? 5
                                         : -1;
 }
 
 // Pure (constexpr): the WS_VISIBLE truth of one DIRECT child of the hub
-// dialog when the strip shows `tab` (ShowPage already clamps tab to 0..3).
+// dialog when the strip shows `tab` (ShowPage already clamps tab to 0..5).
 // Chrome (the tab strip, [확인], [취소], and the 261205_0002 footer
 // heart/support button) is always visible; a page host and a page control
 // are visible exactly while their page shows. Any other id has no business
@@ -1244,7 +1370,9 @@ struct HubHotkeyRowLayout {
     int msg_h = 0;
 };
 struct HubHotkeyBlockLayout {
-    HubHotkeyRowLayout rows[4];
+    // 261227 P0-02: five rows - the General flow lays the Explain row (slot 4)
+    // too; the old rows[4] made that read run past the array into bottom/fits.
+    HubHotkeyRowLayout rows[5];
     int bottom = 0;
     bool fits = true;
 };
@@ -1253,14 +1381,19 @@ constexpr HubHotkeyBlockLayout HubHotkeyBlockLayoutFor(int top_y, int edit_h,
                                                        int label_h,
                                                        int msg_line_h,
                                                        int row_gap,
-                                                       int max_bottom) {
+                                                       int max_bottom,
+                                                       int row_count = 4) {
     HubHotkeyBlockLayout out;
     const int msg_h = 2 * (msg_line_h > 0 ? msg_line_h : 0);
     int row_h = msg_h;
     if (edit_h > row_h) row_h = edit_h;
     if (label_h > row_h) row_h = label_h;
+    // 261227 P0-02: the default stays 4 (the landed S10 pin); the General flow
+    // passes 5. Out-of-range counts clamp into the array instead of reading
+    // past it.
+    const int rows = row_count < 1 ? 1 : (row_count > 5 ? 5 : row_count);
     int y = top_y;
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < rows; ++i) {
         out.rows[i].msg_h = msg_h;
         out.rows[i].label_y = y + (row_h - label_h) / 2;
         out.rows[i].edit_y = y + (row_h - edit_h) / 2;
@@ -1417,7 +1550,8 @@ constexpr int HubHeaderHeightPx(float point_size, int dpi) {
 
 // The General page's whole measured flow in one pure plan: the toggle bands,
 // the UI-language adjacency row, the theme label + wrapping swatch rail, the
-// hotkey header + four two-line-verdict rows, and the cheat-sheet button.
+// hotkey header + five two-line-verdict rows (261227 P0-02: the Explain row
+// included), and the cheat-sheet button.
 // Production applies the rects; the 89-locale sweep feeds the SAME function
 // measured extents and asserts `fits` (plus bottom inside the page) at 96
 // and 144 DPI - planner and gate can never drift apart.
@@ -1439,7 +1573,7 @@ struct HubGeneralMetrics {
     int lang_button_cx = 0;
     int theme_label_cx = 0;
     int theme_cx[3] = {0, 0, 0};
-    int hotkey_label_cx[4] = {0, 0, 0, 0};
+    int hotkey_label_cx[5] = {0, 0, 0, 0, 0};
     int verdict_cx = 0;  // widest inline-verdict string
     int cheat_cx = 0;
     // Paddings (px), usually ScaleDipsToPixels of the DLU paddings.
@@ -1463,9 +1597,9 @@ struct HubGeneralPageLayout {
     HubRect theme_radios[3];
     int rail_rows = 1;
     HubRect hotkey_header;
-    HubRect hotkey_labels[4];
-    HubRect hotkey_edits[4];
-    HubRect hotkey_msgs[4];
+    HubRect hotkey_labels[5];
+    HubRect hotkey_edits[5];
+    HubRect hotkey_msgs[5];
     HubRect cheat_button;
     int bottom = 0;
     bool fits = true;
@@ -1548,7 +1682,7 @@ constexpr HubGeneralPageLayout HubGeneralPageLayoutFor(
     }
     y += (m.section_gap > 0 ? m.section_gap : 0);
 
-    // 4) the hotkey header + the four two-line-verdict rows (S10).
+    // 4) the hotkey header + five two-line-verdict rows (S10).
     out.hotkey_header.x = m.page_left;
     out.hotkey_header.w = m.page_right - m.page_left;
     out.hotkey_header.h = row_h;
@@ -1559,9 +1693,11 @@ constexpr HubGeneralPageLayout HubGeneralPageLayoutFor(
             m.hotkey_edit_x, m.hotkey_edit_min_w, m.verdict_cx, m.text_pad,
             m.gap, m.page_right);
         if (!cols.fits) out.fits = false;
+        // 261227 P0-02: the fifth (Explain) row is real layout, not an
+        // out-of-bounds read past the old rows[4].
         const HubHotkeyBlockLayout block = HubHotkeyBlockLayoutFor(
-            y, m.edit_h, row_h, row_h, m.row_gap, 0);
-        for (int i = 0; i < 4; ++i) {
+            y, m.edit_h, row_h, row_h, m.row_gap, 0, /*row_count=*/5);
+        for (int i = 0; i < 5; ++i) {
             out.hotkey_labels[i].x = m.page_left;
             out.hotkey_labels[i].y = block.rows[i].label_y;
             out.hotkey_labels[i].w =
@@ -1592,6 +1728,36 @@ constexpr HubGeneralPageLayout HubGeneralPageLayoutFor(
     return out;
 }
 
+// ---- 261227 3B (audit §4.4): section cards + Mica Alt opt-in gate ----------
+
+// The painted section-card map is fixed: 16 cards across the six tabs
+// (General 3 / Languages 2 / Engines 3 / Features 2 / Account 3 / Advanced 3).
+// Cards are painted INSIDE HubPageHostSubclass - zero new HWNDs, zero new page
+// controls - so the kHubItemCount / kHubPageControlCount pins are untouched.
+constexpr int HubSectionCardsForTab(int tab) {
+    return tab == 0   ? 3
+           : tab == 1 ? 2
+           : tab == 2 ? 3
+           : tab == 3 ? 2
+           : tab == 4 ? 3
+           : tab == 5 ? 3
+                      : 0;
+}
+inline constexpr int kHubSectionCardCount = 16;
+
+// 261227 3B (audit §4.2): the pure Mica Alt opt-in gate. Mica Alt
+// (DWMSBT_TABBEDWINDOW) is applied to the hub ONLY when the OS build can draw
+// a system backdrop, the desktop is not High Contrast, DWM composition is on,
+// and the user's "Transparency effects" preference is enabled. Every false
+// answer keeps the opaque themed canvas (fail-soft).
+constexpr bool HubMicaAltEligible(bool build_supports_backdrop,
+                                  bool high_contrast,
+                                  bool composition_enabled,
+                                  bool transparency_enabled) {
+    return build_supports_backdrop && !high_contrast && composition_enabled &&
+           transparency_enabled;
+}
+
 } // namespace settings_hub
 
 // ---------------------------------------------------------------------------
@@ -1610,17 +1776,21 @@ struct HubActions {
     std::function<void()> open_cheat_sheet;
     std::function<void()> check_updates;
     std::function<void()> reset_defaults;
+    // 261226_0001 Wave 3 Unit F (T3-Auth): the Tab 4 sign-in entry point.
+    // main.cpp wires it to the WM_APP+0x507 deferred open (the ONE
+    // flag-gated handler for the auth dialog); unset = the button logs
+    // UI/SettingsHub/007 and does nothing.
+    std::function<void()> open_account_auth;
     // Additive (UX-2 wiring contract): the shared UI-language picker, the two
-    // language-pair coordinators, the live badge visibility flip, the
-    // no-locked-verb-field apply (drag / cloud fallback; the hotkey / sampling
-    // fields ride the struct but are applied through the locked config verbs,
-    // V10F-R1 F-02), and the post-save surface re-push.
+    // language-pair coordinators, the no-locked-verb-field apply (drag / cloud
+    // fallback; the hotkey / sampling fields ride the struct but are applied
+    // through the locked config verbs, V10F-R1 F-02), and the post-save surface
+    // re-push. Badge visibility persists through AppConfig::SetBadgeVisible.
     std::function<void()> open_ui_language_picker;
     std::function<void()> change_typing_pair;  // Source
     std::function<void()> change_drag_pair;    // Source
     std::function<void()> change_typing_target;
     std::function<void()> change_drag_target;
-    std::function<void(bool)> set_badge_visible;
     std::function<void(const settings_hub::HubExtraSettings&)> apply_extra;
     std::function<void(const settings_hub::HubApplyResult&)> after_apply;
     // R5-06 (261128_0001 final close): the persist step itself, injectable. The
@@ -1705,18 +1875,6 @@ std::wstring SystemPromptLoadTruncationText(const AppConfig& config,
                                             const SystemPromptEditorDraft& draft);
 // 261205_0002 S4 (G2): the shared effective-prompt view built on
 // system_prompt_editor_core::BuildView — winner scope/profile, mode, rendered
-// effective text (or the no-system marker) and the separate local user
-// instruction, exactly as the core reports them. The active profile identity
-// follows main.cpp ActiveOpenAiProfilePrompt (empty identity never matches).
-// `draft` may be null for a saved-only view (no draft marker).
-std::wstring SystemPromptEffectivePanelText(const AppConfig& config,
-                                            const SystemPromptEditorDraft* draft,
-                                            SystemPromptScope scope);
-// 261205_0002 S4 (G4): the built-in default panel text for one scope — the
-// OpenAI built-in system text, or the no-system notice plus the separate
-// local/user-GGUF user instruction, straight from the core's exact outputs.
-std::wstring SystemPromptBuiltinPanelText(const AppConfig& config,
-                                          SystemPromptScope scope);
 // 261205_0002 S4 (G3): the always-populated Advanced-tab one-liner for the
 // SAVED state, e.g. "System prompts: Profile "X" / local none".
 std::wstring SystemPromptSavedStatusLine(const AppConfig& config);
@@ -1767,6 +1925,33 @@ void OpenSettingsHub(AppConfig& config,
                      const HubRuntimeState& runtime = HubRuntimeState{},
                      HWND parent = nullptr);
 
+// 261226_0001 Wave 3 Unit F: open (or re-focus) the hub ON a specific tab.
+// Used by the About "Free account" retarget (Tab 4, Account & Privacy).
+// `tab` is clamped to [0, kHubTabCount); an already-live hub switches its
+// strip + page instead of stacking a twin (same single-instance rule as
+// OpenSettingsHub).
+void OpenSettingsHubAtTab(AppConfig& config, int tab,
+                          const HubRuntimeState& runtime = HubRuntimeState{},
+                          HWND parent = nullptr);
+
+// 261226_0001 Wave 3 Unit F: re-seed the Tab 4 account section from
+// config.GetSnapshot().account_auth_enabled + the live AccountSnapshot.
+// Called from WM_INITDIALOG and from main.cpp's kMsgAccountStateChanged
+// handler; a dead/absent hub is a no-op.
+void RefreshLiveAccountSection();
+
+// 261226_0001 Wave 4a Unit G (T4a telemetry): re-seed the Tab 4 telemetry
+// section from the runtime consent gate + config (last-sent row + radios).
+// Called from WM_INITDIALOG; a dead/absent hub is a no-op.
+void RefreshLiveTelemetrySection();
+
+// 261227 CONTRACT (W0-F1 consumer): app-exit teardown. Destroys the live hub
+// and both system-prompt editors, clears the injected action set and the
+// single hub's state so no pointer/std::function into wWinMain's dead stack
+// survives. GUI thread, idempotent (a closed/absent surface is a no-op). Call
+// before the controller window is destroyed at shutdown.
+void ShutdownSettingsHub();
+
 void RefreshLiveSettingsHubModelIdentity(const emebalachat::BuiltinModelIdentity& id);
 
 // 261209_0001 review fix L-01: picker-view preview from the live hub resolved
@@ -1812,25 +1997,25 @@ enum : WORD {
     kIdPromptCounter = 5009,
     kIdPromptHint = 5010,
     kIdPromptWarning = 5011,
-    kIdPromptEffective = 5012,
+    kIdPromptEffective = 5012, // 261229 W3 retired: Tab-1 effective preview
     kIdPromptReset = 5013, // retired
     kIdPromptStatus = 5014,
     kIdPromptApply = 5015,
     kIdPromptCancel = 5016,
     kIdPromptModelLine = 5017,
-    kIdPromptBuiltinLabel = 5018,
-    kIdPromptBuiltinPanel = 5019,
-    kIdPromptEffectiveLabel = 5020,
+    kIdPromptBuiltinLabel = 5018, // 261229 W3 retired: Tab-1 built-in panel label
+    kIdPromptBuiltinPanel = 5019, // 261229 W3 retired: Tab-1 built-in panel
+    kIdPromptEffectiveLabel = 5020, // 261229 W3 retired: Tab-1 effective panel label
     kIdPromptDraftMarker = 5021,
-    kIdPromptInheritHint = 5022,
+    kIdPromptInheritHint = 5022, // 261229 W3 retired: Tab-1 inheritance paragraph
     // 5023 retired (former kIdPromptGoogleHint merged into summary & Tab 1).
     kIdPromptPresetLabel = 5024,
     // 5025..5036 retired (former 12 per-slot preset controls replaced by
     // kIdPromptPresetCombo + 3 shared buttons).
-    kIdPromptPresetInspect = 5037,
+    kIdPromptPresetInspect = 5037, // 261229 W3 retired: Tab-1 preset inspection
     kIdPromptPresetProvenance = 5038,
-    // 261206_0001 Wave 2B: 2-tab Hub System Prompt Editor controls.
-    kIdPromptTab = 5040, // runtime SysTabControl32 (never in DLGTEMPLATE)
+    // 261206_0001 Wave 2B: hub prompt editor controls.
+    kIdPromptTab = 5040, // 261229 W3 retired: no tab strip (single surface)
     kIdPromptSummary = 5041,
     kIdPromptModeCombo = 5042,
     kIdPromptModeHint = 5043,
@@ -1839,51 +2024,78 @@ enum : WORD {
     kIdPromptPresetSave = 5046,
     kIdPromptPresetClear = 5047,
     kIdPromptPresetActionHint = 5048,
-    kIdPromptPresetInspectLabel = 5049,
-    kIdPromptTemplateItemCount = 30,
+    kIdPromptPresetInspectLabel = 5049, // 261229 W3 retired: Tab-1 inspect label
+    kIdPromptFamily = 5060,
+    kIdPromptFamilyLabel = 5061,
+    kIdPromptScopeBar = 5062,
+    kIdPromptModeBar = 5063,
+    kIdPromptPurpose = 5064,
+    kIdPromptLadder = 5065,
+    kIdPromptContext = 5066,
+    kIdPromptStateChip = 5067,
+    kIdPromptPreview = 5068, // 261229 W3 retired: Tab-1 schematic preview card
+    kIdPromptInspectToggle = 5069, // 261229 W3 retired: opened the Tab-1 region
+    kIdPromptScroll = 5070,
+    // 261229 W3 (CEO decision: ONE surface, mirroring the profile editor): the
+    // hub editor's second tab ("Active status & defaults") and the three
+    // read-only truth panels left the template. [Load default] fills the
+    // CURRENT scope's built-in default prompt into the edit as Custom text.
+    kIdPromptLoadDefault = 5071,
+    kIdPromptTemplateItemCount = 32,
 };
-inline constexpr short kPromptDialogWidthDlu = 460;
-inline constexpr short kPromptDialogHeightDlu = 390;
-inline constexpr RECT kPromptTabStripDlu{8, 4, 452, 22};
+// 261229_0002 W8: the compact single-surface shell. The 261229 W7 layout pass
+// renders 586 DIP of content above the 56 DIP fixed footer (content bottom =
+// client - 64 DIP), so the pre-W8 610x740 DLU shell carried ~560 px of dead
+// canvas at 96 DPI (the "huge empty window" report). Measured on the hidden
+// test desktop: 1 vertical DLU = 15/8 px, 1 horizontal DLU = 7/4 px, and the
+// unclamped client lands EXACTLY at the mapped template height (844 px for
+// 450 DLU; the old 740-DLU shell only looked smaller because the monitor-fit
+// clamp squeezed it). 463x410 DLU -> an 810x769 DIP client: the scroll
+// viewport shows all 586 DIP with ~13 px of slack and the footer band keeps
+// its fixed contract. PromptLayout reads the client rect at runtime, so
+// nothing else assumes the old size; the monitor-fit clamp in WM_INITDIALOG
+// keeps small screens scrollable.
+inline constexpr short kPromptDialogWidthDlu = 463;
+inline constexpr short kPromptDialogHeightDlu = 410;
 
-inline constexpr int kPromptTabEdit = 0;
-inline constexpr int kPromptTabStatus = 1;
-inline constexpr int kPromptTabCount = 2;
-
-constexpr StringId PromptTabCaptionId(int tab) {
-    return tab == kPromptTabStatus ? StringId::SystemPromptTabStatus
-                                   : StringId::SystemPromptTabEdit;
-}
-
+// 261229 W3: the single-surface hub page. Everything the hub editor binds on
+// its one page, in template order (the footer's status/draft-marker/Apply/
+// Cancel band stays fixed at the client bottom). The retired tab strip and the
+// Tab-1 truth panels (effective preview, built-in reference, preset
+// inspection, inheritance paragraph, schematic preview, inspect toggle) are
+// NOT in this set and the template never creates them; their enum values are
+// kept only so the headless suite can assert their absence.
 inline constexpr WORD kPromptPageControlIds[] = {
     kIdPromptScopeLabel, kIdPromptScope, kIdPromptModelLine,
     kIdPromptSummary, kIdPromptDraftMarker,
-    kIdPromptModeLabel, kIdPromptModeCombo, kIdPromptModeHint,
-    kIdPromptPresetLabel, kIdPromptPresetCombo,
+    kIdPromptModeCombo, kIdPromptModeHint,
+    kIdPromptPresetLabel, kIdPromptPresetCombo, kIdPromptLoadDefault,
     kIdPromptPresetLoad, kIdPromptPresetSave, kIdPromptPresetClear,
     kIdPromptPresetActionHint, kIdPromptPresetProvenance,
     kIdPromptTextLabel, kIdPromptCounter, kIdPromptHint,
     kIdPromptEdit, kIdPromptWarning,
-    kIdPromptEffectiveLabel, kIdPromptEffective,
-    kIdPromptBuiltinLabel, kIdPromptBuiltinPanel,
-    kIdPromptPresetInspectLabel, kIdPromptPresetInspect,
-    kIdPromptInheritHint,
+    kIdPromptFamily, kIdPromptFamilyLabel, kIdPromptScopeBar, kIdPromptModeBar,
+    kIdPromptPurpose, kIdPromptLadder, kIdPromptContext, kIdPromptStateChip,
+    kIdPromptScroll,
 };
 inline constexpr std::size_t kPromptPageControlCount =
     sizeof(kPromptPageControlIds) / sizeof(kPromptPageControlIds[0]);
 
-constexpr int PromptControlTab(WORD id) {
+// 261229 W3: the single-surface visibility truth. Every id the hub page owns
+// is shown (PromptLayout reveals them); the retired two-tab ids answer false
+// for every query, so a stale caller can never resurrect a Tab-1 panel.
+constexpr bool PromptChildVisible(WORD id) {
     switch (id) {
     case kIdPromptScopeLabel:
     case kIdPromptScope:
     case kIdPromptModelLine:
     case kIdPromptSummary:
     case kIdPromptDraftMarker:
-    case kIdPromptModeLabel:
     case kIdPromptModeCombo:
     case kIdPromptModeHint:
     case kIdPromptPresetLabel:
     case kIdPromptPresetCombo:
+    case kIdPromptLoadDefault:
     case kIdPromptPresetLoad:
     case kIdPromptPresetSave:
     case kIdPromptPresetClear:
@@ -1894,25 +2106,22 @@ constexpr int PromptControlTab(WORD id) {
     case kIdPromptHint:
     case kIdPromptEdit:
     case kIdPromptWarning:
-        return kPromptTabEdit;
-    case kIdPromptEffectiveLabel:
-    case kIdPromptEffective:
-    case kIdPromptBuiltinLabel:
-    case kIdPromptBuiltinPanel:
-    case kIdPromptPresetInspectLabel:
-    case kIdPromptPresetInspect:
-    case kIdPromptInheritHint:
-        return kPromptTabStatus;
+    case kIdPromptFamily:
+    case kIdPromptFamilyLabel:
+    case kIdPromptScopeBar:
+    case kIdPromptModeBar:
+    case kIdPromptPurpose:
+    case kIdPromptLadder:
+    case kIdPromptContext:
+    case kIdPromptStateChip:
+    case kIdPromptScroll:
+    case kIdPromptStatus:
+    case kIdPromptApply:
+    case kIdPromptCancel:
+        return true;
     default:
-        return -1;
+        return false;
     }
-}
-
-constexpr bool PromptChildVisibleOnTab(WORD id, int tab) {
-    return (id == kIdPromptTab || id == kIdPromptStatus ||
-            id == kIdPromptApply || id == kIdPromptCancel)
-               ? true
-               : (PromptControlTab(id) >= 0 && PromptControlTab(id) == tab);
 }
 
 void BuildSystemPromptEditorTemplate(TemplateBuilder& tb);
@@ -1929,5 +2138,30 @@ void ShowSystemPromptEditor(
     HWND parent = nullptr, std::string_view model_display = {});
 bool TrySystemPromptEditorIsDialogMessage(MSG& msg);
 void CloseSystemPromptEditorForTest();
+
+// ---- 261226_0001 D3 (blueprint §6 Tier-3 defect 4): ONE system-prompt editor --
+// The unified editor (SystemPromptDialogProc, settings_hub_window.cpp) renders
+// the hub's four AppConfig scopes OR one injected per-profile scope. This
+// request is the profile surface's input; the OpenAI settings window's
+// SP-3b entry points build it from OpenAiProfilePromptContext and keep their
+// exact public signatures. `modeless` selects the hidden CreateDialog path
+// (headless seams) vs the production nested DialogBox loop.
+struct SystemPromptProfileEditorRequest {
+    HWND parent = nullptr;
+    std::wstring title;
+    SystemPromptScopeState seed;
+    SystemPromptScopeState* out_state = nullptr;
+    bool* out_applied = nullptr;
+    bool modeless = true;
+    AppConfig* config = nullptr;
+    std::function<bool(AppConfig&)> save_config;
+    std::function<bool(int)> confirm_overwrite;
+    std::string profile_name;
+    std::function<std::string()> resolve_profile_name;
+    std::function<void(bool)> fold_notice_sink;
+};
+HWND OpenSystemPromptProfileEditor(const SystemPromptProfileEditorRequest& request);
+void CloseSystemPromptProfileEditorForTest();
+void InvokeSystemPromptProfilePresetSlotForTest(HWND dlg, int verb, int slot);
 
 } // namespace emebalachat

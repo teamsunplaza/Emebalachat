@@ -1845,4 +1845,42 @@ bool ShouldTranslate(
     return true;
 }
 
+
+// 261226_0001 Wave 2 Unit E (v0.10.14 blueprint §2.7): the Explain eligibility
+// gate. Pure, no Windows dependency. See the contract in smart_bypass.hpp:
+// same-language prose is the POINT of Explain, so none of ShouldTranslate's
+// already-target / dominance / pivot logic runs here.
+bool ShouldExplain(std::wstring_view text) {
+    size_t start = 0;
+    while (start < text.size() && iswspace(text[start])) start++;
+    size_t end = text.size();
+    while (end > start && iswspace(text[end - 1])) end--;
+    if (start >= end) {
+        return false;
+    }
+    const std::wstring_view trimmed = text.substr(start, end - start);
+
+    // Console SIGINT guard (pure half of IsConsoleCaptureUnsafe): a literal
+    // "^C" (what a terminal echoes) or a raw ETX byte inside the selection.
+    if (trimmed.size() == 2 && trimmed[0] == L'^' &&
+        (trimmed[1] == L'C' || trimmed[1] == L'c')) {
+        return false;
+    }
+    if (trimmed.find(static_cast<wchar_t>(0x03)) != std::wstring_view::npos) {
+        return false;
+    }
+
+    // Standalone URL / web domain: nothing to explain.
+    if (IsUrl(trimmed)) {
+        return false;
+    }
+
+    // Digits, punctuation, emoji and whitespace only: nothing to explain.
+    if (!HasLinguisticContent(trimmed)) {
+        return false;
+    }
+
+    return true;
+}
+
 } // namespace emebalachat

@@ -7,7 +7,7 @@ cmake_minimum_required(VERSION 3.24)
 # promoted to 0.10.5 on 2026-11-04 (session 261104_0001, see CHANGELOG
 # "v0.10.5"); promoted to 0.10.6 on 2026-11-08 (session 261108_0002, see
 # CHANGELOG "v0.10.6").
-project(Emebalachat VERSION 0.10.13 LANGUAGES C CXX RC)
+project(Emebalachat VERSION 0.10.14 LANGUAGES C CXX RC)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -30,6 +30,28 @@ endif()
 # and are honored by the engine subdirectory.
 option(ENABLE_LLAMA_FETCH "Fetch and configure llama.cpp native library (owned by the engine repo)" ON)
 option(EMEBALA_VULKAN "Enable Vulkan GPU backend when Vulkan SDK is present (owned by the engine repo)" ON)
+# 261226_0001 Wave 4a Unit G (T4a telemetry, blueprint §4.2 / D2): the
+# compile-time kill switch for the anonymous usage-stats surface. ON (default)
+# compiles the strict-allowlist payload builder, the isolated HTTPS client and
+# the consent modal; OFF defines EMEBALA_DISABLE_TELEMETRY and EXCLUDES those
+# sources from Emebalachat_core, so a privacy packager or fork can verify zero
+# telemetry code at build time.
+option(EMEBALA_TELEMETRY "Build the optional anonymous usage-stats client and consent surfaces (OFF defines EMEBALA_DISABLE_TELEMETRY and excludes the telemetry sources)" ON)
+set(EMEBALA_CORE_TELEMETRY_SOURCES)
+if (EMEBALA_TELEMETRY)
+    set(EMEBALA_CORE_TELEMETRY_SOURCES
+        # 261226_0001 Wave 4a Unit G (T4a telemetry, blueprint §4.3/§4.4): the
+        # single strict-allowlist payload builder (preview == sender), the
+        # consent state machine + isolated WinHTTP client, and the one-time
+        # neutral consent modal + shared JSON preview dialog.
+        src/telemetry_payload.cpp
+        src/telemetry_client.cpp
+        src/ui/telemetry_consent_dialog.cpp
+    )
+    message(STATUS "Emebala telemetry: ENABLED (EMEBALA_TELEMETRY=ON)")
+else()
+    message(STATUS "Emebala telemetry: DISABLED (EMEBALA_TELEMETRY=OFF -> EMEBALA_DISABLE_TELEMETRY, telemetry sources excluded)")
+endif()
 
 # The shared Emebala engine repository. Emebala Chat, Listener and Reader
 # consume the same engine repo; default is a sibling checkout relative to this
@@ -102,6 +124,15 @@ add_library(Emebalachat_core STATIC
     # header standalone as a syntax/ODR check and adds nothing else.
     src/update_checker.cpp
     src/ui/about_window.cpp
+    # 261226_0001 F6 (v0.10.14): the first-run interactive tutorial — a fully
+    # language-free (zero on-screen text) animated D2D layered window that
+    # teaches select->translate, Explain, F9 pause/resume + back-translation
+    # verify, engine pick and done by motion only. Storyboard:
+    # docs/261226_0001_session_v0.10.14-implementation/prototypes/tutorial/.
+    # The pure timeline/layout contract is header-inline (headless-tested);
+    # this TU owns the layered window, the D2D painter and the offscreen PNG
+    # frame-render seam.
+    src/ui/tutorial_window.cpp
     # 261116_0003 P5 (language-menu redesign, plan §4 "Search" / §5 P5): the
     # shared searchable language picker. The PURE logic is header-inline
     # (language_search_palette.hpp SECTION A — headless-testable, zero Win32);
@@ -146,17 +177,45 @@ add_library(Emebalachat_core STATIC
     # travel to the caller's injected apply_extra callback.
     src/ui/settings_hub_window.cpp
     src/ui/system_prompt_editor_core.cpp
-    # REQ-060 (session 261009_0001): translation-model load-mode settings
-    # dialog (engine_host.warmup) — the openai_settings_window pattern
-    # (TemplateBuilder + CBS_DROPDOWNLIST combo + OK/Cancel).
-    src/ui/engine_host_settings_window.cpp
+    # 261226_0001 T1-IA (blueprint §6.1 defect 1, §6.3 Tier 3): the REQ-060
+    # translation-model load-mode dialog (src/ui/engine_host_settings_window.*)
+    # is RETIRED. Its single control, engine_host.warmup, is the hub's
+    # kIdWarmupCombo on the Engines & Models tab, so the app no longer ships a
+    # second surface over one setting.
     src/ui/asset_loader.cpp
     src/ui/badge.cpp
     src/ui/dpi.cpp
     src/ui/layered_renderer.cpp
+    # 261227_0001 T2-1A (design-animation audit §3.1): the shared GUI-thread
+    # D2D/DWrite/WIC context (GraphicsContext) and the per-render-target
+    # CardBrushCache. Header-inline contract in src/ui/d2d_context.hpp; this TU
+    # owns the factory lifecycle and the zero-allocation brush/geometry cache.
+    src/ui/d2d_context.cpp
     src/ui/tray.cpp
     src/ui/drag_icon.cpp
     src/ui/tooltip.cpp
+    # 261229 W5 (UI simplification): the shared reading-text zoom scale the
+    # translation tooltip's and the Explain popover's -/+ buttons step, and
+    # the config.json persistence of it (tooltip_font_scale). Header-inline
+    # constants in src/ui/text_zoom.hpp; this TU owns the state accessors.
+    src/ui/text_zoom.cpp
+    # 261226_0001 Wave 2 Unit E (v0.10.14 blueprint §2.4/§2.5): the read-only
+    # Explain policy core (pure routing, SEC-04 cap + secret pre-flight, the
+    # LRU-20 ExplainCache, the ExplainCoordinator that owns the ONE ExplainCompletion
+    # call site) and the dedicated ExplainPopoverWindow.
+    src/explain_coordinator.cpp
+    src/ui/explain_popover_window.cpp
+    # 261226_0001 Wave 3 Unit F (T3-Auth, blueprint §3.4): the Emebala
+    # Family ID / Gmail login port — compile-time constants, the hardened
+    # loopback OAuth listener (Winsock2), the WinHTTP auth client with its
+    # injectable transport seam, the DPAPI session store, the account
+    # manager (D4 race protocol) and the four-mode auth dialog. Everything
+    # is runtime-gated behind config.account_auth_enabled (default true).
+    src/google_loopback_oauth.cpp
+    src/auth_client.cpp
+    src/account_store.cpp
+    src/account_manager.cpp
+    src/ui/account_auth_dialog.cpp
     src/mouse_hook.cpp
     src/worker.cpp
     src/hook.cpp
@@ -176,7 +235,17 @@ add_library(Emebalachat_core STATIC
     # BUILD instead of waiting for a test to notice. Defines no symbols - the
     # src/update_checker.cpp / translation_coordinator.cpp precedent.
     src/ui/settings_hub_chrome_selfcheck.cpp
+    # 261226_0001 Wave 4a Unit G (T4a telemetry): EMPTY in EMEBALA_TELEMETRY=OFF
+    # builds (the three sources are defined at the option block above).
+    ${EMEBALA_CORE_TELEMETRY_SOURCES}
 )
+
+if (NOT EMEBALA_TELEMETRY)
+    # 261226_0001 Wave 4a Unit G: the compile-time kill switch. PUBLIC so
+    # main.cpp, the settings hub, config.cpp and run_tests all see it and the
+    # telemetry call sites compile out.
+    target_compile_definitions(Emebalachat_core PUBLIC EMEBALA_DISABLE_TELEMETRY)
+endif()
 
 target_include_directories(Emebalachat_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src
@@ -232,6 +301,10 @@ target_link_libraries(Emebalachat_core PUBLIC
     # openai_compatible_client); crypt32 = DPAPI CryptProtectData key storage.
     bcrypt
     crypt32
+    # 261226_0001 Wave 3 Unit F (blueprint §0.3.2): ws2_32 = Winsock2 for
+    # the loopback OAuth listener (google_loopback_oauth.cpp). The ONLY new
+    # system library of v0.10.14; linked on Emebalachat_core ONLY.
+    ws2_32
     # REQ-050: the gguf-manager Hugging Face add dialog creates a
     # msctls_progress32 progress bar at runtime (InitCommonControlsEx).
     comctl32

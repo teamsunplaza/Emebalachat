@@ -171,10 +171,10 @@ void TestHeartLinksI18nAndWording() {
     I18n::SetLocale(UiLocale::Korean);
 
     // EnumCount tail record: 305 -> 333 after the +27 prompt-editor-v2 ids
-    // and the +1 S6 model-identity id following the support id, and 333 -> 353
+    // and the +1 S6 model-identity id following the support id, and 333 -> 361
     // after the +20 261206_0001 Wave 1C ids.
-    TEST_CHECK(static_cast<int>(StringId::EnumCount) == 353,
-               "heart-links: StringId::EnumCount is 353 after the +1 support id, the +27 prompt-editor-v2 ids, the +1 S6 model-identity id, and the +20 261206_0001 Wave 1C ids");
+    TEST_CHECK(static_cast<int>(StringId::EnumCount) == 471,
+               "heart-links: StringId::EnumCount is 364 after the +1 support id, the +27 prompt-editor-v2 ids, the +1 S6 model-identity id, and the +20 261206_0001 Wave 1C ids");
 
     // Source pins: the exact URL reaches ShellExecuteW in BOTH surfaces, and
     // neither surface grows a network client for this feature. Fix round 1
@@ -389,10 +389,11 @@ void TestHeartLinksAboutSurface() {
         // Never collides with the copyright band.
         TEST_CHECK(r.support.left >= r.copyright.right - 0.6f,
                    "heart-links about: the heart pill never overlaps the copyright");
-        // The reset pill keeps a sane width (the row budget absorbed the
-        // heart; the floor is 76 DIP — the narrowest 2-line-capable pill).
-        TEST_CHECK(r.reset.right - r.reset.left >= 70.0f,
-                   "heart-links about: the reset pill kept its width budget");
+        // 261226_0001 T1-IA (locked D6): the reset pill is RETIRED from this
+        // card - its slot collapses to zero width so the copyright, the heart
+        // and the update pill keep their seats and nothing overlaps the gap.
+        TEST_CHECK(r.reset.right - r.reset.left <= 0.6f,
+                   "261226 t1-ia about: the retired reset slot holds zero width");
         (void)tag;
     };
     gates(ko96, "ko-96");
@@ -419,8 +420,8 @@ void TestHeartLinksAboutSurface() {
     I18n::SetLocale(UiLocale::Korean);
 
     // Keyboard accessibility (no input injection: WM_KEYDOWN is a plain
-    // message). Tab cycles the chrome focus 0 -> 1 -> 2 -> 3 -> 0 and
-    // Shift+Tab reverses; the heart pill (0) is the first stop.
+    // message). 261227 2D/2T: the idle-state Tab cycle reaches every live
+    // control exactly once: heart, account, tutorial, three links, update, close.
     {
         I18n::SetLocale(UiLocale::Korean);
         AboutWindow about;
@@ -429,21 +430,13 @@ void TestHeartLinksAboutSurface() {
             TEST_CHECK(about.ChromeFocusForTest() == -1,
                        "heart-links kb: no chrome focus at show");
             const WPARAM tab = VK_TAB;
-            ::SendMessageW(about.GetHwnd(), WM_KEYDOWN, tab, 0);
-            TEST_CHECK(about.ChromeFocusForTest() == 0,
-                       "heart-links kb: Tab lands on the heart pill first");
-            ::SendMessageW(about.GetHwnd(), WM_KEYDOWN, tab, 0);
-            TEST_CHECK(about.ChromeFocusForTest() == 1,
-                       "heart-links kb: Tab cycles to the update pill");
-            ::SendMessageW(about.GetHwnd(), WM_KEYDOWN, tab, 0);
-            TEST_CHECK(about.ChromeFocusForTest() == 2,
-                       "heart-links kb: Tab cycles to the reset pill");
-            ::SendMessageW(about.GetHwnd(), WM_KEYDOWN, tab, 0);
-            TEST_CHECK(about.ChromeFocusForTest() == 3,
-                       "heart-links kb: Tab cycles to the close button");
-            ::SendMessageW(about.GetHwnd(), WM_KEYDOWN, tab, 0);
-            TEST_CHECK(about.ChromeFocusForTest() == 0,
-                       "heart-links kb: Tab wraps back to the heart pill");
+            const int expected_focus[] = {0, 3, 4, 5, 6, 7, 1, 2, 0};
+            for (int i = 0; i < static_cast<int>(std::size(expected_focus)); ++i) {
+                ::SendMessageW(about.GetHwnd(), WM_KEYDOWN, tab, 0);
+                TEST_CHECK(about.ChromeFocusForTest() == expected_focus[i],
+                           ("261227 2D kb: Tab reaches expected focus index " +
+                            std::to_string(i)).c_str());
+            }
             // (Shift+Tab reverse reads the real OS Shift state via
             // GetKeyState; driving it would need input injection, which the
             // visual gates forbid — the forward cycle proves reachability.)

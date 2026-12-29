@@ -20,7 +20,7 @@
 //     merge-only writer, with shape-only (non-modal) failure diagnostics.
 //   * Hotkey re-apply: a changed hotkey row re-applies in-session through the
 //     EXISTING hook.Reinstall() seam, gated on an actual string difference and
-//     on hook.IsRunning().
+//     on hook.IsDesiredRunning().
 //   * Reset confirmation: the hub's reset action is gated behind the same
 //     MB_YESNO the About window uses, parented to the controller window.
 //
@@ -343,11 +343,11 @@ void TestMainRuntimeWiring() {
                    "hook.Reinstall() seam exactly once (the watchdog's Stop+Start pair)");
         const std::size_t reinstall = main_src.find("hook.Reinstall()");
         const std::size_t changed = main_src.find("const bool hotkeys_changed =");
-        const std::size_t running = main_src.find("if (hotkeys_changed && hook.IsRunning())");
+        const std::size_t running = main_src.find("if (hotkeys_changed && hook.IsDesiredRunning())");
         TEST_CHECK(reinstall != std::string::npos && changed != std::string::npos &&
                        running != std::string::npos && changed < running && running < reinstall,
                    "261128 main-runtime hotkeys: the reinstall is gated on an actual string "
-                   "difference AND hook.IsRunning(), in that order");
+                   "difference AND hook.IsDesiredRunning(), in that order");
         // The gate must compare all four rows.
         const std::size_t apply_extra = main_src.find("/*apply_extra=*/");
         TEST_CHECK(apply_extra != std::string::npos,
@@ -444,13 +444,13 @@ void TestMainRuntimeWiring() {
                        "261128 main-runtime reset: an accepted confirm still runs the ONE shared "
                        "coordinator (no duplicated reset logic)");
             // The coordinator body itself must be untouched: it is still
-            // defined once and still wired to About.
+            // defined once and the hub's danger zone is its one caller (the
+            // About reset pill retired in 261226_0001 T1-IA).
             TEST_CHECK(CountOccurrences(main_src, "auto apply_system_defaults = [&]() {") == 1,
                        "261128 main-runtime reset: apply_system_defaults is still defined exactly "
                        "once (shared by About and the hub)");
-            TEST_CHECK(CountOccurrences(main_src, "about_window.SetResetCallback(apply_system_defaults);") == 1,
-                       "261128 main-runtime reset: About's reset callback still points at the same "
-                       "coordinator");
+            TEST_CHECK(CountOccurrences(main_src, "about_window.SetResetCallback") == 0,
+                       "261226 t1-ia main-runtime reset: the About reset seam is gone");
         }
         // The confirm is parented to the controller window, not the hub (a
         // modal owned by a modeless dialog would stall its message pump).

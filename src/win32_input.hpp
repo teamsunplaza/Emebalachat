@@ -270,6 +270,13 @@ ClipboardPrePasteRebaseline RebaselineClipboardBeforePaste(const ClipboardBackup
 // Retrieves CF_UNICODETEXT from Windows clipboard.
 std::wstring GetClipboardText(DWORD timeout_ms = 100);
 
+// 261229 W6 (vision explain): the SINGLE file path of a CF_HDROP clipboard
+// payload (the Explain capture copy produced a file drop — the user selected
+// or dropped a file). Returns empty when the clipboard holds no drop, more
+// than one file, or a non-file payload, so the caller keeps the text-only
+// behavior. Read-only; never takes clipboard ownership.
+std::wstring GetClipboardDroppedFile(DWORD timeout_ms = 100);
+
 // Places Unicode text onto Windows clipboard as CF_UNICODETEXT.
 bool SetClipboardText(std::wstring_view text, DWORD timeout_ms = 100);
 
@@ -341,6 +348,12 @@ AppCategory ClassifyAppWindow(HWND hwnd);
 // IME-composing Enter passes through untouched and CopySelectedText aborts
 // BEFORE any selection primitive / synthetic Ctrl+C (a console reads those
 // chords as SIGINT).
+// 261227 P1-05: every window owned by THIS process is excluded too (the
+// translation editor, user-language dialogs, OpenAI/GGUF settings) - an Enter
+// typed there must not be swallowed into the in-place pipeline.
+// 261227 FR-1 (R1 P1): the ONE carve-out is the first-run "Try it here"
+// sandbox card (class Emebalachat_TryItSandbox), whose only translation path
+// IS this hook; it keeps flowing through normal classification.
 bool IsEnterTranslateExcludedApp(HWND hwnd);
 
 // Pure basename matchers over the classifier tables, exposed for the headless

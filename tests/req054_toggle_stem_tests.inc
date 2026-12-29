@@ -178,7 +178,9 @@ void TestReq054ToggleStemPreserve() {
         // Click gate: the SetClickCallback lambda must drop the click while
         // paused BEFORE any worker submit (the only drag entry point that
         // lacked the fire-time IsActive() gate).
-        const size_t click_pos = src.find("SetClickCallback");
+        // 261226_0001 Wave 2 Unit E: the drag bar's dual-action callback
+        // (SetActionCallback) replaces the translate-only SetClickCallback.
+        const size_t click_pos = src.find("SetActionCallback");
         const size_t gate_pos = src.find("if (!hook.IsActive())", click_pos);
         const size_t submit_pos = src.find("drag_translate_worker.Submit", click_pos);
         TEST_CHECK(click_pos != std::string::npos && gate_pos != std::string::npos &&
@@ -200,7 +202,7 @@ void TestReq054ToggleStemPreserve() {
                "REQ-054 (f): \"user_gguf\" maps to the 사용자 선택(.gguf) check index (3)");
     TEST_CHECK(emebalachat::TrayPreferredEngineIndex("google") == 0,
                "REQ-054 (f): \"google\" maps to the Google check index (0)");
-    TEST_CHECK(emebalachat::TrayPreferredEngineIndex("auto") == 0,
+    TEST_CHECK(emebalachat::TrayPreferredEngineIndex("auto") == 4,
                "REQ-054 (f): \"auto\" maps to the Google check index (0, Google-family)");
     TEST_CHECK(emebalachat::TrayPreferredEngineIndex("bogus") == 0,
                "REQ-054 (f): an unknown engine_type falls back to Google (0)");

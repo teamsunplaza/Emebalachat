@@ -225,7 +225,13 @@ inline bool ApplyDarkExplorerTheme(HWND hwnd) {
 // The uxtheme module handle, loaded once and held for process lifetime on
 // purpose: the private state the ordinals write must outlive the call.
 inline HMODULE UxThemeModule() {
-    static HMODULE uxtheme = ::LoadLibraryW(L"uxtheme.dll");
+    // 261227 P2-01 (CWE-427): uxtheme.dll is not a KnownDLL, so a bare
+    // LoadLibraryW honours the standard search order and a planted copy could
+    // win. System32-only search matches dpi.cpp's shcore loads; the ordinal
+    // 135/136 GetProcAddress logic and the 18362 gate are unchanged, and a
+    // failed load still degrades fail-soft through the existing null checks.
+    static HMODULE uxtheme =
+        ::LoadLibraryExW(L"uxtheme.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
     return uxtheme;
 }
 

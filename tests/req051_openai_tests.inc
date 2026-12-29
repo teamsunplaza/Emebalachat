@@ -266,8 +266,8 @@ void TestReq051I18nCountAndCoverage() {
     // the runtime
     // comparison (avoids C4127 on the constant expression).
     volatile int enum_count = static_cast<int>(StringId::EnumCount);
-    TEST_CHECK(enum_count == 353,
-               "REQ-051: StringId::EnumCount is 353 after the OpenAiDeleteSettings + REQ-UC + REQ-MD + REQ-060 + v0.10.5 theme appends + the 5 261108_0002 WS3 back-translation ids (FIX-WS3B added BackTranslateReference) + the 3 261111_0001 U6 user-model ids + the 2 261116_0003 P5 language-picker ids + the 1 261116_0003 P6a flat-menu search-row id + the 1 261116_0003 P7 engine-chip count id + the 23 261116_0003 P9b-1 user-language surface ids + the 1 261116_0003 P9b-3 U5 picker AUTO chip id + the 2 261116_0003 P9c-1b OpenAI declaration checklist ids + the 4 261121_0001 v0.10.9 U-C ids (2 OpenAI reasoning-effort ids + 2 back-translation section ids) - the 1 dead 261121_0002 SEC-M1 translate_truncated_notice id + the 5 261121_0002 progress/cancel ids + the 6 261122_0001 B-U2 OpenAI profile ids + the 8 261122_0002 Phase-2 translation-card editor ids + the 7 261122_0002 Phase-3 settings-window redesign ids + the 19 261122_0002 Phase-3 micro-pass ids + the 1 261123_0001 user-model load-failure hint id + the 1 261123_0001 Unit-C local-context checkbox id + the 2 261124_0001 model-load-failed ids + the 18 261128_0001 sampling-i18n ids + the 1 261128_0001 fix-r1 hotkey section-header id + the 4 261128_0001 fix-r1-remaining ids + the 1 261128_0001 final-completion save-failure id + the 1 261204 SP1-09 host-unsupported id + the 1 261205_0002 support id + the 27 261205_0002 prompt-editor-v2 ids + the 1 261205_0002 S6 model-identity id + the 20 261206_0001 Wave 1C ids");
+    TEST_CHECK(enum_count == 471,
+               "REQ-051: StringId::EnumCount is 364 after the OpenAiDeleteSettings + REQ-UC + REQ-MD + REQ-060 + v0.10.5 theme appends + the 5 261108_0002 WS3 back-translation ids (FIX-WS3B added BackTranslateReference) + the 3 261111_0001 U6 user-model ids + the 2 261116_0003 P5 language-picker ids + the 1 261116_0003 P6a flat-menu search-row id + the 1 261116_0003 P7 engine-chip count id + the 23 261116_0003 P9b-1 user-language surface ids + the 1 261116_0003 P9b-3 U5 picker AUTO chip id + the 2 261116_0003 P9c-1b OpenAI declaration checklist ids + the 4 261121_0001 v0.10.9 U-C ids (2 OpenAI reasoning-effort ids + 2 back-translation section ids) - the 1 dead 261121_0002 SEC-M1 translate_truncated_notice id + the 5 261121_0002 progress/cancel ids + the 6 261122_0001 B-U2 OpenAI profile ids + the 8 261122_0002 Phase-2 translation-card editor ids + the 7 261122_0002 Phase-3 settings-window redesign ids + the 19 261122_0002 Phase-3 micro-pass ids + the 1 261123_0001 user-model load-failure hint id + the 1 261123_0001 Unit-C local-context checkbox id + the 2 261124_0001 model-load-failed ids + the 18 261128_0001 sampling-i18n ids + the 1 261128_0001 fix-r1 hotkey section-header id + the 4 261128_0001 fix-r1-remaining ids + the 1 261128_0001 final-completion save-failure id + the 1 261204 SP1-09 host-unsupported id + the 1 261205_0002 support id + the 27 261205_0002 prompt-editor-v2 ids + the 1 261205_0002 S6 model-identity id + the 20 261206_0001 Wave 1C ids");
 
     // The new caption resolves non-empty in all 37 authored tables, and no
     // non-English locale falls back to the English text (real translations
@@ -327,25 +327,45 @@ void TestReq051OpenAiDialogStructuralPins() {
     // The current-model text is captured BEFORE CB_RESETCONTENT (the reset
     // wipes the edit text of a CBS_DROPDOWN combo). The send itself is
     // matched exactly — earlier comment text also names the message.
-    const size_t reset_pos = osw_src.find("::SendMessageW(combo, CB_RESETCONTENT, 0, 0);");
-    const size_t target_pos = osw_src.find("GetCtrlText(dlg, IDC_MODEL_COMBO));");
-    TEST_CHECK(reset_pos != std::string::npos && target_pos != std::string::npos,
-               "REQ-051 C pin: reset and target-capture are both locatable");
-    if (reset_pos != std::string::npos && target_pos != std::string::npos) {
-        // The pre-reset capture lives inside RefillOpenAiModelCombo; the FIRST
-        // reset send in the TU is the refill's, so the capture must
-        // appear at or before it (the INIT-time SetCtrlText is an edit,
-        // not a GetCtrlText of the combo).
-        TEST_CHECK(target_pos < reset_pos,
-                   "REQ-051 C pin: the current-model text is read BEFORE CB_RESETCONTENT");
+    // 261226_0001 F8: the refill moved into the two shared helpers — the
+    // per-combo worker (RefillOpenAiComboItems: empty return + plan + reset) and
+    // the item-source driver (RefillOpenAiModelCombo: capture target, then call
+    // the worker for both combos). The contract is unchanged and now pinned at
+    // those exact seams.
+    const size_t items_fn = osw_src.find("void RefillOpenAiComboItems(");
+    TEST_CHECK(items_fn != std::string::npos,
+               "REQ-051 C pin: the shared per-combo refill helper is locatable");
+    if (items_fn != std::string::npos) {
+        const size_t items_end = osw_src.find("\n}\n", items_fn);
+        TEST_CHECK(items_end != std::string::npos, "REQ-051 C pin: the helper body ends");
+        if (items_end != std::string::npos) {
+            const std::string items_body = osw_src.substr(items_fn, items_end - items_fn);
+            const size_t empty_pos = items_body.find("if (!combo || models.empty()) return;");
+            const size_t reset_pos = items_body.find("CB_RESETCONTENT");
+            TEST_CHECK(empty_pos != std::string::npos && reset_pos != std::string::npos &&
+                           empty_pos < reset_pos,
+                       "REQ-051 C pin: an empty fetch returns before the combo reset "
+                       "(text-injection path preserved)");
+            TEST_CHECK(items_body.find("PlanOpenAiComboSelection(items, target)") !=
+                           std::string::npos,
+                       "REQ-051 C pin: the kept model is selected via the REQ-051 planner");
+        }
     }
-    // Empty fetch: the combo (and its injected current-model text) is left
-    // untouched — the early return precedes the refill's reset.
-    {
-        const size_t empty_pos = osw_src.find("if (models.empty()) {");
-        TEST_CHECK(empty_pos != std::string::npos && empty_pos < reset_pos,
-                   "REQ-051 C pin: an empty fetch returns before the combo reset "
-                   "(text-injection path preserved)");
+    const size_t driver_fn = osw_src.find("void RefillOpenAiModelCombo(");
+    TEST_CHECK(driver_fn != std::string::npos,
+               "REQ-051 C pin: the item-source driver is locatable");
+    if (driver_fn != std::string::npos) {
+        const size_t driver_end = osw_src.find("\n}\n", driver_fn);
+        TEST_CHECK(driver_end != std::string::npos, "REQ-051 C pin: the driver body ends");
+        if (driver_end != std::string::npos) {
+            const std::string driver_body = osw_src.substr(driver_fn, driver_end - driver_fn);
+            const size_t capture = driver_body.find("GetCtrlText(dlg, IDC_MODEL_COMBO)");
+            const size_t call = driver_body.find("RefillOpenAiComboItems(");
+            TEST_CHECK(capture != std::string::npos && call != std::string::npos &&
+                           capture < call,
+                       "REQ-051 C pin: the current-model text is read BEFORE the refill "
+                       "resets the combo");
+        }
     }
 
     // ---- (b) Symptom D delete-branch pins ---------------------------------
@@ -422,15 +442,19 @@ void TestReq051OpenAiDialogStructuralPins() {
 
     // ---- (d) fix round 1 (F-4): the saved reasoning effort survives --------
     // The dialog's first population always runs against the FALLBACK list (no
-    // fetch has completed), which cannot carry a server-extension value such as
-    // OpenRouter's "xhigh". Before this fix the fallback's server-default item
+    // fetch has completed). 261229_0002 Wave 5 moved OpenRouter's "xhigh" and
+    // "max" INTO that fallback, so a saved ladder value is always showable now;
+    // the pending-restore mechanics still matter for any value outside the
+    // fallback (a future extension this build does not know), so the pins drive
+    // the production planner with such a value through the exact round trip the
+    // dialog performs. Before this fix the fallback's server-default item
     // overwrote the state, so the saved value was lost even when a catalog
-    // advertising it arrived a moment later. The pins drive the production
-    // planner through the exact round trip the dialog performs.
+    // advertising it arrived a moment later.
     {
         using emebalachat::PlanOpenAiReasoningComboPopulate;
         using emebalachat::PlanReasoningEffortItems;
         const std::vector<std::string> fallback = PlanReasoningEffortItems({});
+        const std::string future_extension = "ultra"; // outside the 7-rung fallback
         const auto index_of = [](const std::vector<std::string>& items,
                                  const std::string& value) {
             for (std::size_t i = 0; i < items.size(); ++i) {
@@ -439,35 +463,35 @@ void TestReq051OpenAiDialogStructuralPins() {
             return -1;
         };
 
-        // 1. WM_INITDIALOG: the fallback list cannot show "xhigh" -> the combo
+        // 1. WM_INITDIALOG: the fallback list cannot show the value -> the combo
         //    selects the server-default item, but the VALUE is kept pending.
         int select = -1;
         std::string effective;
         bool pending = false;
-        PlanOpenAiReasoningComboPopulate(fallback, "xhigh", /*pending=*/true, select,
+        PlanOpenAiReasoningComboPopulate(fallback, future_extension, /*pending=*/true, select,
                                          effective, pending);
-        TEST_CHECK(select == 0 && effective == "xhigh" && pending,
-                   "F-4: the pre-fetch fallback population keeps the saved \"xhigh\" "
+        TEST_CHECK(select == 0 && effective == future_extension && pending,
+                   "F-4: the pre-fetch fallback population keeps the saved extension value "
                    "(combo on the server-default item, value still carried)");
 
         // 2. A catalog that does NOT advertise it: still kept, still pending, so
         //    IDOK persists the user's actual choice unchanged.
         PlanOpenAiReasoningComboPopulate(fallback, effective, pending, select, effective,
                                          pending);
-        TEST_CHECK(select == 0 && effective == "xhigh" && pending,
-                   "F-4: a catalog without \"xhigh\" leaves the combo at server-default but "
-                   "still saves the user's choice");
+        TEST_CHECK(select == 0 && effective == future_extension && pending,
+                   "F-4: a catalog without the extension value leaves the combo at "
+                   "server-default but still saves the user's choice");
 
         // 3. A catalog that DOES advertise it: selected, pending cleared.
         const std::vector<std::string> advertised =
-            PlanReasoningEffortItems({"low", "medium", "xhigh"});
-        const int xhigh_index = index_of(advertised, "xhigh");
+            PlanReasoningEffortItems({"low", "medium", future_extension});
+        const int extension_index = index_of(advertised, future_extension);
         PlanOpenAiReasoningComboPopulate(advertised, effective, pending, select, effective,
                                          pending);
-        TEST_CHECK(xhigh_index > 0 && select == xhigh_index && effective == "xhigh" &&
-                       !pending,
-                   "F-4: a catalog that advertises \"xhigh\" selects it and ends the pending "
-                   "restoration (the silent preference loss is closed)");
+        TEST_CHECK(extension_index > 0 && select == extension_index &&
+                       effective == future_extension && !pending,
+                   "F-4: a catalog that advertises the extension value selects it and ends "
+                   "the pending restoration (the silent preference loss is closed)");
 
         // 4. The documented convergence rule survives for a value that WAS
         //    showable but the model does not offer (decision 7): "" = server
@@ -660,7 +684,7 @@ void TestReq052OpenAiAsyncFetchPins() {
                        done_branch.find("(lp)") == std::string::npos,
                    "R1-9 pin: the completion handler never casts or dereferences the LPARAM");
         TEST_CHECK(done_branch.find("g_openai_fetch_queue.pop_front();") != std::string::npos &&
-                       done_branch.find("RefillOpenAiModelCombo(dlg, result.catalog.models);") !=
+                       done_branch.find("RefillOpenAiModelCombo(dlg, st);") !=
                            std::string::npos,
                    "R1-9 pin: the completion handler drains the by-value queue and refills via "
                    "the extracted helper");

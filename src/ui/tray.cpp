@@ -2,6 +2,7 @@
 #include "ui/tray_command_model.hpp"
 #include "ui/theme.hpp"
 #include "ui/window_chrome.hpp" // 261128_0001: native dark tray menu (ordinal 135/136, gated)
+#include "ui/dpi.hpp" // 261227 2G: ui::WindowDpi for the taskbar-DPI icon sizing
 #include "../diag_logger.hpp"
 #include "asset_loader.hpp"
 #include "../config.hpp"
@@ -16,6 +17,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <commctrl.h> // 261227 2G: SetWindowSubclass owner hook for WM_DPICHANGED
 #include <initializer_list>
 #include <utility>
 #include <vector>
@@ -26,6 +28,10 @@ namespace {
 
 enum TrayMenuId : UINT {
     ID_TRAY_STATUS = 2001,
+    // 261226_0001 T1-IA: the fifth engine row. Auto used to share the Google
+    // row (defect 2); 2009 is the free slot directly above the 2010 band, so
+    // the four landed ids keep their numeric values.
+    ID_TRAY_ENGINE_AUTO = 2009,
     ID_TRAY_ENGINE_GOOGLE = 2010,
     ID_TRAY_ENGINE_LOCAL = 2011,
     ID_TRAY_ENGINE_OPENAI = 2012,
@@ -275,6 +281,9 @@ TrayCommand FixedTrayCommand(UINT id) {
     TrayCommand command;
     switch (id) {
         case ID_TRAY_STATUS: command.kind = TrayCommand::Kind::ToggleActive; break;
+        // 261226_0001 T1-IA: engine_index 4 is the Auto token (appended; the
+        // four landed indexes keep their meaning).
+        case ID_TRAY_ENGINE_AUTO: command.kind = TrayCommand::Kind::SelectEngine; command.engine_index = 4; break;
         case ID_TRAY_ENGINE_GOOGLE: command.kind = TrayCommand::Kind::SelectEngine; command.engine_index = 0; break;
         case ID_TRAY_ENGINE_LOCAL: command.kind = TrayCommand::Kind::SelectEngine; command.engine_index = 1; break;
         case ID_TRAY_ENGINE_OPENAI: command.kind = TrayCommand::Kind::SelectEngine; command.engine_index = 2; break;
@@ -473,6 +482,45 @@ const UserLanguage* PinnedAbsentUserLanguage(const LanguageMenuView& merged,
     return pinned;
 }
 
+// ---- 261227 2G (audit §4.3 item 3): notification-area icon sizing ---------
+namespace {
+
+// SM_CXSMICON at a GIVEN dpi, resolved through GetProcAddress (the dpi.cpp /
+// mouse_hook ISSUE-013 discipline): the export exists since Win10 1607, and
+// an older host degrades to the DPI-unaware GetSystemMetrics instead of
+// failing to load.
+typedef int (WINAPI* TrayMetricsForDpiFn)(int, UINT);
+
+TrayMetricsForDpiFn CachedTrayMetricsForDpiFn() {
+    static TrayMetricsForDpiFn fn = []() -> TrayMetricsForDpiFn {
+        HMODULE user32 = ::GetModuleHandleW(L"user32.dll");
+        return user32 ? reinterpret_cast<TrayMetricsForDpiFn>(
+                            ::GetProcAddress(user32, "GetSystemMetricsForDpi"))
+                      : nullptr;
+    }();
+    return fn;
+}
+
+// The icon is built at exactly the size the shell displays it at the
+// taskbar's DPI (GetSystemMetricsForDpi(SM_CXSMICON, dpi)), not a fixed 32 px
+// the shell then downscales. Floor of 16 guards a degenerate metric read.
+int TraySmallIconSizeForDpi(UINT dpi) {
+    int px = 0;
+    if (TrayMetricsForDpiFn metrics_for_dpi = CachedTrayMetricsForDpiFn()) {
+        px = metrics_for_dpi(SM_CXSMICON, dpi);
+    } else {
+        px = ::GetSystemMetrics(SM_CXSMICON);
+    }
+    return (px >= 16) ? px : 16;
+}
+
+// SetWindowSubclass id for OwnerDpiSubclassProc on hOwner_ (uniqueness is
+// per (window, subclass proc); the controller hosts no other subclass with
+// this proc).
+constexpr UINT_PTR kTrayDpiSubclassId = 1;
+
+} // namespace
+
 SystemTray::SystemTray() = default;
 
 SystemTray::~SystemTray() {
@@ -480,7 +528,11 @@ SystemTray::~SystemTray() {
 }
 
 HICON SystemTray::CreateStatusIcon(bool active) {
-    constexpr int size = 32;
+    // 261227 2G (audit §4.3 item 3): built at the notification area's
+    // SM_CXSMICON for the LIVE taskbar DPI (NotificationAreaDpi), not a fixed
+    // 32 px the shell then downscales. All overlay geometry below stays
+    // authored in a 32 px reference space and scales by dot_scale.
+    const int size = TraySmallIconSizeForDpi(NotificationAreaDpi());
     HDC hScreenDC = ::GetDC(nullptr);
     HDC hMemDC = ::CreateCompatibleDC(hScreenDC);
 
@@ -499,26 +551,37 @@ HICON SystemTray::CreateStatusIcon(bool active) {
     // Clear transparent
     memset(pixels, 0, size * size * sizeof(uint32_t));
 
-    // W6/C3 (session 260910_0007): decode through asset_loader's single WIC
-    // pixel pipeline. The old hand-rolled decoder here grabbed GetFrame(0) of
-    // Emebala_Chat_Appicon.ico - the 16x16 LOWEST frame of the 7-frame DP-1
-    // container (16/24/32/48/64/128/256, verified against the shipped asset) -
-    // and upscaled it 2x to 32x32, so the tray rendered a blurry blown-up icon.
-    // LoadWicIconPixels applies the same largest-frame selection the D2D
-    // LoadWicBitmap path already used, then HighQualityCubic-scales the largest
-    // frame DOWN to the 32x32 premultiplied-BGRA build buffer below. The
-    // state-dot overlay and inactive-dim loops are untouched: they operate on
-    // the 32x32 buffer, whose coordinate space is unchanged (the dot still
-    // addresses the bottom-right corner in 32px space; Shell_NotifyIcon's
-    // SM_CXSMICON downscale semantics are unchanged since the HICON stays
-    // 32x32).
+    // W6/C3 (session 260910_0007) + 261227 2G (audit §2.3 P2-03): decode
+    // through asset_loader's single WIC pixel pipeline (largest-frame
+    // selection, HighQualityCubic scale-down into this build buffer), but
+    // ONCE per (path, size) in the icon cache instead of on every F9 toggle.
+    // FindAppIconPath's up-to-30 filesystem::exists probes (5 candidate names
+    // x 6 base dirs, asset_loader.cpp FindAssetPath) are cached by
+    // path_probed, so a warm toggle runs neither the probes nor the WIC
+    // decode. A cached Failed decode skips straight to the fallback ring
+    // below; both states are retried on the next InvalidateIconCache.
+    if (!icon_cache_.path_probed) {
+        icon_cache_.icon_path = FindAppIconPath();
+        icon_cache_.path_probed = true;
+    }
     bool loaded_icon = false;
-    std::wstring iconPath = FindAppIconPath();
+    const std::wstring& iconPath = icon_cache_.icon_path;
     if (!iconPath.empty()) {
-        std::vector<uint32_t> basePixels;
-        if (SUCCEEDED(LoadWicIconPixels(iconPath, static_cast<UINT>(size), basePixels)) &&
-            basePixels.size() == static_cast<size_t>(size) * size) {
-            memcpy(pixels, basePixels.data(), basePixels.size() * sizeof(uint32_t));
+        if (icon_cache_.decode_state == IconCache::DecodeState::None ||
+            icon_cache_.base_size != static_cast<UINT>(size)) {
+            icon_cache_.base_pixels.clear();
+            const bool ok =
+                SUCCEEDED(LoadWicIconPixels(iconPath, static_cast<UINT>(size),
+                                            icon_cache_.base_pixels)) &&
+                icon_cache_.base_pixels.size() ==
+                    static_cast<size_t>(size) * size;
+            icon_cache_.decode_state = ok ? IconCache::DecodeState::Ok
+                                          : IconCache::DecodeState::Failed;
+            icon_cache_.base_size = static_cast<UINT>(size);
+        }
+        if (icon_cache_.decode_state == IconCache::DecodeState::Ok) {
+            memcpy(pixels, icon_cache_.base_pixels.data(),
+                   icon_cache_.base_pixels.size() * sizeof(uint32_t));
             loaded_icon = true;
         }
     }
@@ -531,6 +594,13 @@ HICON SystemTray::CreateStatusIcon(bool active) {
         const float t = (dist - (edge - half_f)) / feather;
         return 1.0f - (t * t * (3.0f - 2.0f * t));
     };
+
+    // 261227 2G: overlay geometry is authored in 32 px reference space and
+    // scaled to the actual icon size, so the dot keeps its bottom-right
+    // placement and feather profile at every taskbar DPI (the pinned 32 px
+    // coordinates below are the unscaled literals this factor multiplies).
+    const float dot_scale = static_cast<float>(size) / 32.0f;
+    const int dot_begin = static_cast<int>(18.0f * dot_scale + 0.5f);
 
     if (loaded_icon) {
         // If inactive, desaturate / dim icon slightly so paused state is immediately clear
@@ -553,11 +623,12 @@ HICON SystemTray::CreateStatusIcon(bool active) {
 
         // Status badge overlay at bottom-right corner with sub-pixel smoothstep coverage
         // (1.2f feathering ramp at both inner_r and outer_r) and active theme colors.
-        const float dot_cx = 24.5f;
-        const float dot_cy = 24.5f;
-        const float outer_r = 5.5f;
-        const float inner_r = 4.0f;
-        const float feather = 1.2f;
+        // 261227 2G: 32 px reference values x dot_scale (see above).
+        const float dot_cx = 24.5f * dot_scale;
+        const float dot_cy = 24.5f * dot_scale;
+        const float outer_r = 5.5f * dot_scale;
+        const float inner_r = 4.0f * dot_scale;
+        const float feather = 1.2f * dot_scale;
         const uint32_t status_rgb = active ? theme.state_ready : theme.state_off;
         (void)theme.state_busy;
         const uint32_t border_rgb = theme.surface_canvas;
@@ -569,8 +640,8 @@ HICON SystemTray::CreateStatusIcon(bool active) {
         const float bg = static_cast<float>((border_rgb >> 8) & 0xFF);
         const float bb = static_cast<float>(border_rgb & 0xFF);
 
-        for (int y = 18; y < size; ++y) {
-            for (int x = 18; x < size; ++x) {
+        for (int y = dot_begin; y < size; ++y) {
+            for (int x = dot_begin; x < size; ++x) {
                 const float dx = static_cast<float>(x) - dot_cx;
                 const float dy = static_cast<float>(y) - dot_cy;
                 float dist = std::sqrt(static_cast<float>(dx * dx + dy * dy));
@@ -617,9 +688,9 @@ HICON SystemTray::CreateStatusIcon(bool active) {
 
         const float cx = (size - 1) / 2.0f;
         const float cy = (size - 1) / 2.0f;
-        const float outerR = 13.0f;
-        const float innerR = 8.5f;
-        const float feather = 1.2f;
+        const float outerR = 13.0f * dot_scale;
+        const float innerR = 8.5f * dot_scale;
+        const float feather = 1.2f * dot_scale;
 
         for (int y = 0; y < size; ++y) {
             for (int x = 0; x < size; ++x) {
@@ -663,6 +734,100 @@ HICON SystemTray::CreateStatusIcon(bool active) {
     ::DeleteObject(hMaskBmp);
 
     return hIcon;
+}
+
+// ---- 261227 2G (audit §2.3 P2-03 / §4.3 item 3): icon cache + DPI hooks ----
+
+// Taskbar DPI, NOT the primary monitor's: the notification area lives on the
+// Shell_TrayWnd's monitor, so SM_CXSMICON must be read at THAT window's DPI
+// (ui::WindowDpi resolves GetDpiForWindow with monitor-rect fallbacks). No
+// taskbar window (headless test desktop, pre-explorer startup) falls back to
+// the owner window, then 96 - never 0, so the cache key stays well-formed.
+UINT SystemTray::NotificationAreaDpi() const {
+    if (HWND taskbar = ::FindWindowW(L"Shell_TrayWnd", nullptr)) {
+        if (const UINT dpi = ui::WindowDpi(taskbar)) {
+            return dpi;
+        }
+    }
+    if (hOwner_) {
+        if (const UINT dpi = ui::WindowDpi(hOwner_)) {
+            return dpi;
+        }
+    }
+    return ui::kDpiBase;
+}
+
+// Get-or-build of the composed variant for the CURRENT (theme, taskbar DPI)
+// key. A key change drops the whole cache first (probe + decode + pair), so
+// the pair can never be served at a stale size or theme. GUI thread only.
+HICON SystemTray::StatusIconFor(bool active) {
+    const ui::ThemeId theme = ui::GetActiveThemeId();
+    const UINT dpi = NotificationAreaDpi();
+    if (icon_cache_.theme != theme || icon_cache_.dpi != dpi) {
+        InvalidateIconCache();
+        icon_cache_.theme = theme;
+        icon_cache_.dpi = dpi;
+    }
+    HICON& slot = active ? icon_cache_.active_icon : icon_cache_.paused_icon;
+    if (slot == nullptr) {
+        slot = CreateStatusIcon(active);
+        DIAG_LOG("UI", "tray_icon_compose size=%d dpi=%u active=%d",
+                 TraySmallIconSizeForDpi(dpi), static_cast<unsigned>(dpi),
+                 active ? 1 : 0);
+    }
+    return slot;
+}
+
+// Drops all three cache layers. May destroy the handle hCurrentIcon_ aliases;
+// every caller re-assigns hCurrentIcon_ + NIM_MODIFY before any shell use
+// (the pre-2G code destroyed the old icon on the same thread in the same
+// window, so the exposure is unchanged).
+void SystemTray::InvalidateIconCache() {
+    if (icon_cache_.active_icon) {
+        ::DestroyIcon(icon_cache_.active_icon);
+        icon_cache_.active_icon = nullptr;
+    }
+    if (icon_cache_.paused_icon) {
+        ::DestroyIcon(icon_cache_.paused_icon);
+        icon_cache_.paused_icon = nullptr;
+    }
+    icon_cache_ = IconCache{};
+}
+
+// WM_DPICHANGED consumer (owner subclass, GUI thread): when the notification
+// area's DPI moved, the composed pair is at the wrong SM_CXSMICON - drop it
+// and rebuild the current state at the new size. A no-op when the pair is
+// already composed at this DPI, so a spurious message costs one probe.
+void SystemTray::OnNotificationAreaDpiChanged() {
+    if (!nid_.hWnd) {
+        return; // not Created, or already destroyed
+    }
+    const UINT dpi = NotificationAreaDpi();
+    if (icon_cache_.dpi == dpi) {
+        return;
+    }
+    hCurrentIcon_ = StatusIconFor(is_active_); // key mismatch drops the old pair
+    nid_.hIcon = hCurrentIcon_;
+    ::Shell_NotifyIconW(NIM_MODIFY, &nid_);
+    DIAG_LOG("UI", "tray_icon_dpi_change dpi=%u", static_cast<unsigned>(dpi));
+}
+
+// Subclass hook on the owner window: chains EVERY message to the original
+// ControllerWndProc first (SetWindowSubclass semantics via DefSubclassProc),
+// then reacts to WM_DPICHANGED - the controller does not handle the message
+// itself, so the chain reaches DefWindowProc unchanged. Removed in Destroy().
+LRESULT CALLBACK SystemTray::OwnerDpiSubclassProc(HWND hwnd, UINT msg,
+                                                  WPARAM wParam, LPARAM lParam,
+                                                  UINT_PTR /*uIdSubclass*/,
+                                                  DWORD_PTR dwRefData) {
+    if (msg == WM_DPICHANGED) {
+        LRESULT chained = ::DefSubclassProc(hwnd, msg, wParam, lParam);
+        if (auto* self = reinterpret_cast<SystemTray*>(dwRefData)) {
+            self->OnNotificationAreaDpiChanged();
+        }
+        return chained;
+    }
+    return ::DefSubclassProc(hwnd, msg, wParam, lParam);
 }
 
 // ---- W1 (R1-22, session 261029_0001): pure tip / status-row composition ----
@@ -985,7 +1150,19 @@ bool SystemTray::Create(HWND hOwner, HINSTANCE hInstance, const Callbacks& callb
         pending_valid_ = false;
     }
 
-    hCurrentIcon_ = CreateStatusIcon(is_active_);
+    // 261227 2G (audit §4.3 item 3): observe the owner for WM_DPICHANGED so a
+    // DPI change of the notification area's monitor rebuilds the icon at the
+    // new SM_CXSMICON. SetWindowSubclass chains to ControllerWndProc (which
+    // does not handle the message itself) and is removed in Destroy().
+    if (hOwner_ != nullptr &&
+        ::SetWindowSubclass(hOwner_, OwnerDpiSubclassProc, kTrayDpiSubclassId,
+                            reinterpret_cast<DWORD_PTR>(this)) == TRUE) {
+        owner_subclassed_ = true;
+    }
+
+    // 261227 2G (P2-03): composed through the cache - Create seeds the
+    // active variant at the current theme + taskbar DPI.
+    hCurrentIcon_ = StatusIconFor(is_active_);
 
     // 261128_0001 (chrome wiring): process-wide dark app mode for the NATIVE
     // tray menu — uxtheme ordinal 135 SetPreferredAppMode(ForceDark), called
@@ -1104,13 +1281,20 @@ void SystemTray::RefreshTheme() {
             pending_.ui_theme = ui_theme_;
         }
     }
-    if (hCurrentIcon_) {
-        ::DestroyIcon(hCurrentIcon_);
-    }
-    hCurrentIcon_ = CreateStatusIcon(is_active_);
+    // 261227 2G (audit §2.3 P2-03): a theme switch invalidates the WHOLE icon
+    // cache (path probe + WIC decode + composed pair); StatusIconFor rebuilds
+    // the current variant at the new theme and the live taskbar DPI.
+    InvalidateIconCache();
+    hCurrentIcon_ = StatusIconFor(is_active_);
     nid_.hIcon = hCurrentIcon_;
     if (nid_.hWnd) {
         ::Shell_NotifyIconW(NIM_MODIFY, &nid_);
+    }
+}
+
+void SystemTray::ToggleBadgeVisibility() {
+    if (callbacks_.on_toggle_badge) {
+        callbacks_.on_toggle_badge();
     }
 }
 
@@ -1132,9 +1316,15 @@ void SystemTray::Destroy() {
     if (have_shell_icon) {
         ::Shell_NotifyIconW(NIM_DELETE, &nid_to_delete);
     }
-    if (hCurrentIcon_) {
-        ::DestroyIcon(hCurrentIcon_);
-        hCurrentIcon_ = nullptr;
+    // 261227 2G (P2-03): the composed pair is owned by the icon cache;
+    // dropping the cache destroys hCurrentIcon_ with it (no direct
+    // DestroyIcon - that handle is a cache alias, not an owned one).
+    InvalidateIconCache();
+    hCurrentIcon_ = nullptr;
+    // 261227 2G: unhook the WM_DPICHANGED observer installed in Create().
+    if (owner_subclassed_ && hOwner_ != nullptr) {
+        ::RemoveWindowSubclass(hOwner_, OwnerDpiSubclassProc, kTrayDpiSubclassId);
+        owner_subclassed_ = false;
     }
 }
 
@@ -1282,9 +1472,13 @@ void SystemTray::ApplyPendingStatus() {
         }
         snapshot = std::move(pending_);
         pending_valid_ = false;
+        if (active_state_resolver_) {
+            snapshot.active = active_state_resolver_();
+        }
         // The shell tip is recomposed from the SAME committed snapshot (not
         // the drained members), so nid_.szTip and last_tip_ stay in lockstep.
         tip = ComposeTrayTipForSnapshot(snapshot);
+        last_tip_ = tip;
         icon_changed = (is_active_ != snapshot.active);
         is_active_ = snapshot.active;
         active_engine_ = snapshot.active_engine;
@@ -1303,10 +1497,11 @@ void SystemTray::ApplyPendingStatus() {
     }
     // ---- shell side (GUI thread only; nid_/HICON ownership lives here) ----
     if (icon_changed) {
-        if (hCurrentIcon_) {
-            ::DestroyIcon(hCurrentIcon_);
-        }
-        hCurrentIcon_ = CreateStatusIcon(is_active_);
+        // 261227 2G (P2-03): composed variants are cache-owned (key: theme +
+        // taskbar DPI), so a toggle is a cache hit once both states have been
+        // built; a key change drops the stale pair inside the cache instead of
+        // a direct DestroyIcon here.
+        hCurrentIcon_ = StatusIconFor(is_active_);
         nid_.hIcon = hCurrentIcon_;
     }
     // W1 (R1-22): the hover tip answers "which engine / which pair / is
@@ -1332,6 +1527,94 @@ void SystemTray::ApplyPendingStatus() {
 // this scope.
 #pragma warning(push)
 #pragma warning(disable: 4458)
+// 261226_0001 T1-IA: the ONE five-way engine radio builder. The tray's Engine
+// submenu and the badge chip's compact switcher render exactly these rows from
+// this ONE place, so "auto" can never collapse back onto the Google row (the
+// audit's defect 2). Order is the routing order the Hub combo shows; the
+// management actions that used to ride the submenu now live in the Hub, so no
+// row here opens a dialog.
+bool AppendEngineRadioRows(HMENU menu, const SystemTray::EngineMenuView& view,
+                           const std::function<bool(HMENU, UINT, UINT,
+                                                    const wchar_t*)>& append) {
+    const int pref = view.preferred_engine;
+    const std::wstring auto_engine_label = I18n::Get(StringId::TrayEngineAuto);
+    if (!append(menu, MF_STRING | (pref == 4 ? MF_CHECKED : MF_UNCHECKED),
+                ID_TRAY_ENGINE_AUTO, auto_engine_label.c_str())) {
+        return false;
+    }
+    const std::wstring local_engine_label = FormatLocalEngineMenuLabel(
+        I18n::Get(StringId::MenuEngineLocal), view.local_model_identity);
+    if (!append(menu, MF_STRING | (pref == 1 ? MF_CHECKED : MF_UNCHECKED),
+                ID_TRAY_ENGINE_LOCAL, local_engine_label.c_str())) {
+        return false;
+    }
+    if (!append(menu, MF_STRING | (pref == 0 ? MF_CHECKED : MF_UNCHECKED),
+                ID_TRAY_ENGINE_GOOGLE, I18n::Get(StringId::MenuEngineGoogle).c_str())) {
+        return false;
+    }
+    if (!append(menu, MF_STRING | (pref == 2 ? MF_CHECKED : MF_UNCHECKED),
+                ID_TRAY_ENGINE_OPENAI, I18n::Get(StringId::MenuEngineOpenAi).c_str())) {
+        return false;
+    }
+    // REQ-050 (user items 3-1 + 3-2): the checkable 사용자 선택(.gguf) entry is
+    // appended ONLY while a user model is registered - the stem the resolver
+    // just derived (REQ-056) non-empty. While registered, the " - <stem>" suffix
+    // rides the label REGARDLESS of the checked engine.
+    if (!view.user_model_stem.empty()) {
+        std::wstring user_gguf_label = I18n::Get(StringId::MenuEngineUserGguf);
+        user_gguf_label += L" - " + ToUtf16(view.user_model_stem);
+        if (!append(menu, MF_STRING | (pref == 3 ? MF_CHECKED : MF_UNCHECKED),
+                    ID_TRAY_ENGINE_USER_GGUF, user_gguf_label.c_str())) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// 261226_0001 T1-IA (blueprint §6.2 "Badge pill"): the engine chip pops ONLY
+// the compact five-way switcher instead of duplicating the whole context menu -
+// an engine pick is the chip's whole promise, and the full menu is one click
+// away on the pill's right button.
+void SystemTray::ShowEngineSwitcherMenu() {
+    ApplyPendingStatus();
+    const EngineMenuView view = resolver_ ? resolver_() : EngineMenuView{};
+    TrayMenuHandles menu_handles;
+    HMENU hMenu = menu_handles.Create();
+    if (!hMenu) return;
+    TrayCommandTable commands;
+    const auto append = [&](HMENU menu, UINT flags, UINT id,
+                            const wchar_t* text) {
+        const UINT issued = commands.IssueFixed(id, FixedTrayCommand(id));
+        if (issued == 0) {
+            DIAG_LOG("UI", "tray_command_issue_failed preferred_id=%lu", id);
+            return false;
+        }
+        return menu_handles.AppendMenu(menu, flags, issued, text);
+    };
+    if (!AppendEngineRadioRows(hMenu, view, append)) {
+        DIAG_LOG("UI", "tray_engine_switcher_build_failed");
+        return;
+    }
+    POINT pt = {};
+    ::GetCursorPos(&pt);
+    ::SetForegroundWindow(hOwner_);
+    ui::chrome::FlushDarkMenuThemes();
+    const UINT cmd = ::TrackPopupMenuEx(hMenu, TPM_RETURNCMD | TPM_RIGHTBUTTON,
+                                        pt.x, pt.y, hOwner_, nullptr);
+    ::PostMessageW(hOwner_, WM_NULL, 0, 0);
+    const TrayCommand* selected = ResolveTrayMenuAction(commands, cmd);
+    if (selected == nullptr) {
+        if (cmd != 0) {
+            DIAG_LOG("UI", "tray_command_unknown id=%lu", cmd);
+        }
+        return;
+    }
+    if (selected->kind == TrayCommand::Kind::SelectEngine &&
+        callbacks_.on_select_engine) {
+        callbacks_.on_select_engine(selected->engine_index);
+    }
+}
+
 void SystemTray::ShowContextMenu() {
     // A menu never renders a stale row: commit the newest pending status
     // FIRST (the hook/fx wake-up may still be in flight), then copy.
@@ -1349,9 +1632,10 @@ void SystemTray::ShowContextMenu() {
     const std::string drag_src_code_ = snap.drag_src_code;
     const std::string drag_tgt_code_ = snap.drag_tgt_code;
     const bool auto_send_ = snap.auto_send;
-    const bool sound_enabled_ = snap.sound_enabled;
-    const bool badge_visible_ = snap.badge_visible;
     const bool back_translation_enabled_ = snap.back_translation_enabled;
+    // 261226_0001 T1-IA: snap.sound_enabled / snap.badge_visible are still carried
+    // by the snapshot (the hub reads the live flag), but the tray no longer
+    // renders a row for either - both toggles live in Hub > General.
     const std::string ui_language_ = snap.ui_language;
     // (active_engine_ / ui_theme_ are deliberately NOT shadowed: the menu
     // build never reads them — the engine submenu derives at open and the
@@ -1420,33 +1704,6 @@ void SystemTray::ShowContextMenu() {
         return;
     }
 
-    // ---- F6. settings container (created here, filled by the blocks below)
-    // V10F (UX-1 Option B): the six legacy settings commands - the UI-language
-    // submenu, the theme submenu, the three toggles (sound / badge /
-    // autostart) - plus the two "내 언어" dialog rows collapse into ONE
-    // submenu. Every pre-V10F command id survives verbatim (the four ids
-    // pinned by tests included); only their DEPTH changed. The container's
-    // first row is the settings-hub entry main.cpp wave B wires through
-    // SetOpenSettingsHubCallback.
-    //
-    // 261122_0002 Phase-3 i18n micro-pass: the dedicated MenuSettings id
-    // ("환경설정" / "Settings") landed in all 89 tables, so both the container
-    // title and the hub row draw it (the P3-C1 I18N REQUEST is closed).
-    HMENU hSettingsMenu = menu_handles.Create();
-    if (!hSettingsMenu) { fail("create"); return; }
-    {
-        std::wstring hubLabel = I18n::Get(StringId::MenuSettings);
-        hubLabel += L"\u2026";
-        if (!append_fixed(hSettingsMenu, MF_STRING, ID_TRAY_SETTINGS_HUB, hubLabel.c_str())) {
-            fail("append");
-            return;
-        }
-        if (!menu_handles.AppendMenu(hSettingsMenu, MF_SEPARATOR, 0, nullptr)) {
-            fail("append");
-            return;
-        }
-    }
-
     // ---- F3. engine submenu (built here, appended in visual order) ------
     // REQ-056 (derive-at-open): the submenu's config-derived values are
     // resolved NOW, at menu build time, from main.cpp (the single authority)
@@ -1481,92 +1738,10 @@ void SystemTray::ShowContextMenu() {
     const std::string user_model_stem = view.user_model_stem;
     HMENU hEngineMenu = menu_handles.Create();
     if (!hEngineMenu) { fail("create"); return; }
-    // REQ-045 P4-3 + REQ-046 P4-2 (Rev2 §B-3): flat 4-way check (0 = Google,
-    // 1 = Local, 2 = OpenAI, 3 = 사용자 선택(.gguf)). The nested POPUP from
-    // REQ-045 P4-5 is replaced by a CHECKABLE engine entry (the state the
-    // user actually selects) plus a separate always-active file-picker row.
-    if (!append_fixed(hEngineMenu, MF_STRING | (pref == 0 ? MF_CHECKED : MF_UNCHECKED), ID_TRAY_ENGINE_GOOGLE, I18n::Get(StringId::MenuEngineGoogle).c_str())) {
-        fail("append");
-        return;
-    }
-    const std::wstring local_engine_label = FormatLocalEngineMenuLabel(
-        I18n::Get(StringId::MenuEngineLocal), view.local_model_identity);
-    if (!append_fixed(hEngineMenu, MF_STRING | (pref == 1 ? MF_CHECKED : MF_UNCHECKED), ID_TRAY_ENGINE_LOCAL, local_engine_label.c_str())) {
-        fail("append");
-        return;
-    }
-    if (!append_fixed(hEngineMenu, MF_STRING | (pref == 2 ? MF_CHECKED : MF_UNCHECKED), ID_TRAY_ENGINE_OPENAI, I18n::Get(StringId::MenuEngineOpenAi).c_str())) {
-        fail("append");
-        return;
-    }
-
-    // REQ-047 U1 (designer 164500 §1.2 Layer 3, decision #1): visual boundary
-    // between the "built-in engines" group (Google / Built-in Local / OpenAI)
-    // and the "user-provided model" group below. A separator is NOT a menu
-    // item — the 4-way radio contract (REQ-046) and the 2010~2014 ID band
-    // are untouched.
-    if (!menu_handles.AppendMenu(hEngineMenu, MF_SEPARATOR, 0, nullptr)) {
-        fail("append");
-        return;
-    }
-
-    // REQ-050 (user items 3-1 + 3-2): the checkable 사용자 선택(.gguf) entry
-    // is appended ONLY while a user model is registered — the stem the
-    // resolver just derived (REQ-056; main.cpp resolves it from the registry
-    // at this moment) non-empty. Nothing registered -> the submenu shows just
-    // the manager row below. While registered, the " - <stem>" suffix rides
-    // the label REGARDLESS of the checked engine: the old code appended the
-    // suffix only at pref==3, so switching to another engine made the entry
-    // read like nothing was registered. The frozen REQ-046 radio contract is
-    // untouched (same ID, same 4-way check mark, conditional append), and the
-    // localized "(미등록)" placeholder is gone together with the always-append
-    // entry.
-    if (!user_model_stem.empty()) {
-        std::wstring user_gguf_label = I18n::Get(StringId::MenuEngineUserGguf);
-        user_gguf_label += L" - " + ToUtf16(user_model_stem);
-        if (!append_fixed(hEngineMenu,
-                     MF_STRING | (pref == 3 ? MF_CHECKED : MF_UNCHECKED),
-                     ID_TRAY_ENGINE_USER_GGUF, user_gguf_label.c_str())) {
-            fail("append");
-            return;
-        }
-    }
-    // REQ-050: the former two plain rows — "다른 .gguf 모델 등록…"
-    // (ID_TRAY_BROWSE_GGUF) and "모델 관리…" (ID_TRAY_MANAGE_GGUF) — are merged
-    // into ONE manager row. The manager window offers both add methods
-    // ([파일에서 추가…] routes into the exact file-picker registration
-    // pipeline; [Hugging Face에서 추가…] downloads from a resolve URL) above
-    // the registered-model list (rename/delete). PLAIN item (it opens a
-    // dialog; no check geometry), sitting below the separator in the
-    // user-model group. With no model registered this row is the ONLY
-    // user-model entry in the submenu (REQ-050 3-1); main.cpp's INV-B3 guard
-    // keeps the deferred manager open as a defensive path for a config/stem
-    // desync (deferred via WM_APP+0x501 like this row's dispatch below).
-    if (!append_fixed(hEngineMenu, MF_STRING, ID_TRAY_MANAGE_GGUF,
-                 I18n::Get(StringId::MenuManageGgufModels).c_str())) {
-        fail("append");
-        return;
-    }
-    // REQ-060: the load-mode settings row sits BELOW the manager row (the
-    // mockup-tray-menu.png order). PLAIN entry row — no check mark by design
-    // (it opens a dialog; the 4-way radio contract is untouched).
-    if (!append_fixed(hEngineMenu, MF_STRING, ID_TRAY_ENGINE_LOAD_SETTINGS,
-                 I18n::Get(StringId::EngineLoadSettingsMenuRow).c_str())) {
-        fail("append");
-        return;
-    }
-    // V10F (261122_0002 P3-C1, UX-1 Option B): the OpenAI row SPLIT. The radio
-    // item above (ID_TRAY_ENGINE_OPENAI, frozen id + check mark) is now the
-    // INSTANT engine switch; this PLAIN row is the settings dialog, so a user
-    // who already has a profile can switch without a modal and a user who
-    // wants to edit the base URL / key / model still has a one-click path.
-    // Reuses StringId::OpenAiSettingsAction ("OpenAI 호환 엔진 설정…", the
-    // tray/settings entry id the REQ-045 batch landed), so no new string and
-    // no new id band: 2017 sits in the free 2017..2019 window. Unset callback
-    // falls back to on_select_engine(2) in the dispatch below, i.e. exactly
-    // today's behavior, so this row is live before wave B splits the radio.
-    if (!append_fixed(hEngineMenu, MF_STRING, ID_TRAY_OPENAI_SETTINGS,
-                 I18n::Get(StringId::OpenAiSettingsAction).c_str())) {
+    // 261226_0001 T1-IA (blueprint §6.2 F3, locked D6): the engine submenu is a
+    // PURE five-way radio - the shared builder above owns the rows, so the tray
+    // and the badge chip can never disagree about them.
+    if (!AppendEngineRadioRows(hEngineMenu, view, append_fixed)) {
         fail("append");
         return;
     }
@@ -1575,112 +1750,11 @@ void SystemTray::ShowContextMenu() {
     // submenu handle is built here because the language views below read
     // `pref` and the resolver view.
 
-    // 2b. R6 Phase 6 (plan §5.4) + 261119_0001 U4 (UI-language-89 phase 2,
-    // architect-pick.md "Search-row command ID" + "Current-locale signal in
-    // closed menu"): the UI-language submenu is a TWO-ROW launcher now — the
-    // flat endonym band is retired (89 locales can never fit it, and its
-    // would-be 2301..2389 range collided with the theme band 2381..2383):
-    //   [✓] Auto        ID_TRAY_UILANG_AUTO, logic UNCHANGED: the check mark
-    //                   tracks the PERSISTED config value (ui_language_), not
-    //                   the resolved locale, so "auto" stays visibly selected
-    //                   while it follows the OS language;
-    //   ─── separator ───
-    //   검색…           ID_TRAY_UILANG_SEARCH, the SAME label idiom as the four
-    //                   translation "검색…" rows (StringId::MenuSearchLangs, so
-    //                   zero new i18n keys): it opens the shared searchable
-    //                   picker through the REQ-047 D3 deferred open dispatched
-    //                   below. The UI-locale pool, its search, its AUTO row and
-    //                   its ordering all live in the picker.
-    // The submenu TITLE carries the active locale's endonym — "UI 언어 (한국어)"
-    // while a concrete selector locale is active, and the plain title for
-    // auto/empty and for any unknown persisted value (never a row the selector
-    // does not offer). The endonym is DATA (UiLocaleEntry::native_name), so no
-    // new StringId is involved, and the lookup reuses the selector list plus
-    // the exact equality test the retired per-row check marks used.
-    HMENU hUiLangMenu = menu_handles.Create();
-    if (!hUiLangMenu) { fail("create"); return; }
-    const bool autoChecked = (ui_language_ == "auto" || ui_language_.empty());
-    language_palette::PickerInit ui_lang_req;
-    ui_lang_req.surface = language_palette::PickerSurface::TrayUiLanguage;
-    ui_lang_req.role = language_palette::PickerRole::Source;
-    ui_lang_req.engine = LanguageEngine::Auto;
-    ui_lang_req.source_code =
-        I18n::LocaleToString(I18n::StringToLocale(autoChecked ? "auto" : ui_language_));
-    // 261209_0001 U9: ui_lang_req.user_languages is deliberately left EMPTY -
-    // the UI-locale picker never offers the translation user-language rows.
-
-    std::wstring uiLangTitle = I18n::Get(StringId::MenuUiLanguage);
-    for (const UiLocaleEntry& entry : GetSupportedUiLocales()) {
-        if (!autoChecked && ui_language_ == I18n::LocaleToString(entry.locale)) {
-            uiLangTitle += L" (";
-            uiLangTitle += entry.native_name;
-            uiLangTitle += L")";
-            break;
-        }
-    }
-    {
-        TrayCommand ui_auto;
-        ui_auto.kind = TrayCommand::Kind::SetUiLanguage;
-        ui_auto.payload = "auto";
-        if (!append_typed_fixed(hUiLangMenu, MF_STRING | (autoChecked ? MF_CHECKED : MF_UNCHECKED),
-                           ID_TRAY_UILANG_AUTO, I18n::Get(StringId::MenuUiLanguageAuto).c_str(), ui_auto)) {
-            fail("append");
-            return;
-        }
-        if (!menu_handles.AppendMenu(hUiLangMenu, MF_SEPARATOR, 0, nullptr)) {
-            fail("append");
-            return;
-        }
-        TrayCommand ui_search;
-        ui_search.kind = TrayCommand::Kind::OpenPicker;
-        ui_search.picker = ui_lang_req;
-        if (!append_typed_fixed(hUiLangMenu, MF_STRING, ID_TRAY_UILANG_SEARCH,
-                           I18n::Get(StringId::MenuSearchLangs).c_str(), ui_search)) {
-            fail("append");
-            return;
-        }
-    }
-    // V10F (UX-1 Option B): the UI-language submenu is a row of the settings
-    // container now (row F6), not of the top level. Its build block above is
-    // byte-identical - only the parent menu changed, so every P6-U4 pin over
-    // the Auto/separator/검색… shape and the endonym title still reads true.
-    if (!menu_handles.AppendPopup(hSettingsMenu, hUiLangMenu, uiLangTitle.c_str())) {
-        fail("append");
-        return;
-    }
-
-    // 2c. UI Theme selector submenu (Fluent Craft / Warm Editorial / Refined Monolith)
-    const I18nStrings i18n_ = I18n::GetThemeStrings();
-    HMENU hThemeMenu = menu_handles.Create();
-    if (!hThemeMenu) { fail("create"); return; }
-    {
-        const ui::ThemeId activeThemeId = ui::GetActiveThemeId();
-        if (!append_fixed(hThemeMenu,
-                     MF_STRING | (activeThemeId == ui::ThemeId::Fluent ? MF_CHECKED : MF_UNCHECKED),
-                     kCmdThemeFluent, i18n_.theme_fluent.c_str())) {
-            fail("append");
-            return;
-        }
-        if (!append_fixed(hThemeMenu,
-                     MF_STRING | (activeThemeId == ui::ThemeId::Editorial ? MF_CHECKED : MF_UNCHECKED),
-                     kCmdThemeEditorial, i18n_.theme_editorial.c_str())) {
-            fail("append");
-            return;
-        }
-        if (!append_fixed(hThemeMenu,
-                     MF_STRING | (activeThemeId == ui::ThemeId::Monolith ? MF_CHECKED : MF_UNCHECKED),
-                     kCmdThemeMonolith, i18n_.theme_monolith.c_str())) {
-            fail("append");
-            return;
-        }
-    }
-    // V10F (UX-1 Option B): the theme picker joins the settings container
-    // (row F6). The three kCmdTheme* command ids are untouched, so the theme
-    // dispatch arm below and main.cpp's apply_theme_change wiring are too.
-    if (!menu_handles.AppendPopup(hSettingsMenu, hThemeMenu, i18n_.menu_ui_theme.c_str())) {
-        fail("append");
-        return;
-    }
+    // 2b. The UI-language submenu is RETIRED (261226_0001 T1-IA, blueprint
+    // §6.2 Tier 2): the Auto row and the "검색…" launcher live in Hub > General
+    // now, next to the theme radios and the other setup rows. The fixed ids
+    // (ID_TRAY_UILANG_AUTO / _SEARCH) and their paid dispatch arms stay so the
+    // picker and the persisted-token apply keep one implementation.
 
     // 3+4. REQ-025 (Phase A §2.1.A3-25): the language pickers are grouped into
     // TWO contexts so typing-translation and drag-tooltip translations can use
@@ -2030,62 +2104,14 @@ void SystemTray::ShowContextMenu() {
         return;
     }
 
-    // ---- F6. settings container (title + remaining legacy rows) ---------
-    // The three legacy toggles keep their ids, check states and dispatch arms;
-    // only their depth changed. "Windows 시작 시 자동 실행" is read FRESH at
-    // menu-build time (I18n::IsStartWithWindowsEnabled) exactly as before, and
-    // `startWithWin` stays in scope for the dispatch arm that flips it.
-    if (!append_fixed(hSettingsMenu, MF_STRING | (sound_enabled_ ? MF_CHECKED : MF_UNCHECKED), ID_TRAY_SOUND, I18n::Get(StringId::MenuSoundFeedback).c_str())) {
-        fail("append");
-        return;
-    }
-    if (!append_fixed(hSettingsMenu, MF_STRING | (badge_visible_ ? MF_CHECKED : MF_UNCHECKED), ID_TRAY_BADGE, I18n::Get(StringId::MenuShowBadge).c_str())) {
-        fail("append");
-        return;
-    }
-    bool startWithWin = I18n::IsStartWithWindowsEnabled();
-    if (!append_fixed(hSettingsMenu, MF_STRING | (startWithWin ? MF_CHECKED : MF_UNCHECKED), ID_TRAY_START_WITH_WINDOWS, I18n::Get(StringId::MenuStartWithWindows).c_str())) {
-        fail("append");
-        return;
-    }
-    if (!menu_handles.AppendMenu(hSettingsMenu, MF_SEPARATOR, 0, nullptr)) {
-        fail("append");
-        return;
-    }
-    // V10F (UX-1 Option B): the two "내 언어" management rows move from the top
-    // level into the settings container - they manage the "내 언어" GROUPS the
-    // four language submenus render, so settings is their honest home, and
-    // keeping them here (one append each) preserves the documented
-    // "appended exactly once" contract. BOTH still open modal dialogs, so both
-    // remain PLAIN items (no check geometry) and BOTH still DEFER their open to
-    // the controller in the dispatch below (the kMsgOpenGgufManager REQ-047 D3
-    // contract). Labels unchanged: the add row reuses the P9b-1 dialog title,
-    // the manage row the group's own name, each with the dialog-opening
-    // ellipsis.
-    if (!append_fixed(hSettingsMenu, MF_STRING, ID_TRAY_USER_LANG_ADD,
-                 (I18n::Get(StringId::UserLangAddTitle) + L"\u2026").c_str())) {
-        fail("append");
-        return;
-    }
-    if (!append_fixed(hSettingsMenu, MF_STRING, ID_TRAY_USER_LANG_MANAGE,
-                 (I18n::Get(StringId::UserLangsGroup) + L"\u2026").c_str())) {
-        fail("append");
-        return;
-    }
-    {
-        const std::wstring settingsLabel = I18n::Get(StringId::MenuSettings);
-        if (!menu_handles.AppendPopup(hMenu, hSettingsMenu, settingsLabel.c_str())) {
-            fail("append");
-            return;
-        }
-    }
-    if (!menu_handles.AppendMenu(hMenu, MF_SEPARATOR, 0, nullptr)) {
-        fail("append");
-        return;
-    }
-
-    // ---- F7/F8/F9. help, about, exit ------------------------------------
-    if (!append_fixed(hMenu, MF_STRING, ID_TRAY_CHEATSHEET, I18n::Get(StringId::MenuCheatSheet).c_str())) {
+    // ---- F6/F8/F9. settings, about, exit - FLAT --------------------------
+    // 261226_0001 T1-IA (blueprint §6.2): the Settings submenu is GONE. Every
+    // setup surface it held (UI language, theme, sound, badge, autostart, the
+    // "my languages" dialogs and the engine management rows) lives in the
+    // settings hub now, so the tray keeps ONE flat launch row for it. The
+    // CommandTable kinds of the retired rows survive in the enum for the
+    // dispatch contract; no menu build issues them.
+    if (!append_fixed(hMenu, MF_STRING, ID_TRAY_SETTINGS_HUB, I18n::Get(StringId::MenuSettings).c_str())) {
         fail("append");
         return;
     }
@@ -2177,10 +2203,13 @@ void SystemTray::ShowContextMenu() {
             if (callbacks_.on_toggle_sound) callbacks_.on_toggle_sound();
             break;
         case TrayCommand::Kind::ToggleBadge:
-            if (callbacks_.on_toggle_badge) callbacks_.on_toggle_badge();
+            ToggleBadgeVisibility();
             break;
         case TrayCommand::Kind::ToggleStartWithWindows:
-            I18n::SetStartWithWindows(!startWithWin);
+            // 261226_0001 T1-IA: the row lives in the settings hub now, so the
+            // pre-flip value is read HERE instead of at menu-build time (the
+            // captured local is gone with the row).
+            I18n::SetStartWithWindows(!I18n::IsStartWithWindowsEnabled());
             if (callbacks_.on_toggle_start_with_windows) callbacks_.on_toggle_start_with_windows();
             break;
         case TrayCommand::Kind::OpenCheatSheet:

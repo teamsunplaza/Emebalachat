@@ -623,17 +623,18 @@ struct LocalizedStrings {
     const wchar_t* system_prompt_scope_local = L"Local (Hy-MT)";
     const wchar_t* system_prompt_scope_user_gguf = L"User .gguf";
     const wchar_t* system_prompt_mode_label = L"Mode";
-    const wchar_t* system_prompt_mode_inherit = L"Inherit";
+    const wchar_t* system_prompt_mode_inherit = L"Apply";
     const wchar_t* system_prompt_mode_custom = L"Custom";
     const wchar_t* system_prompt_mode_empty = L"Empty (send none)";
     const wchar_t* system_prompt_mode_builtin = L"Built-in default";
+    const wchar_t* system_prompt_load_default = L"Load default";
     const wchar_t* system_prompt_text_label = L"Custom prompt";
     const wchar_t* system_prompt_placeholder_hint =
         L"Use {source} and {target} for the language names.";
     const wchar_t* system_prompt_plaintext_warning =
         L"This text and preset text are stored in plain text in config.json and, once applied, are sent to the selected engine/provider with every request. Do not enter passwords, API keys, or other secrets.";
     const wchar_t* system_prompt_counter = L"{n} / 4000";
-    const wchar_t* system_prompt_reset = L"Reset to inherit";
+    const wchar_t* system_prompt_reset = L"Reset to auto-apply";
     const wchar_t* system_prompt_apply = L"Apply";
     const wchar_t* system_prompt_effective = L"Effective source: {s}";
     const wchar_t* system_prompt_too_long =
@@ -687,7 +688,7 @@ struct LocalizedStrings {
     const wchar_t* system_prompt_mode_builtin_no_system =
         L"Built-in default (no system prompt)";
     const wchar_t* system_prompt_inherit_hint =
-        L"Inherit: this scope uses the next prompt in order - OpenAI: profile -> OpenAI -> common -> built-in / Local & user GGUF: this scope -> common -> none. To repair a broken saved value, pick this mode and press Apply.";
+        L"Apply: leave this field blank to use the prompt order shown here (OpenAI: profile → OpenAI → common → built-in / Local & GGUF: this scope → common → none).";
     const wchar_t* system_prompt_invalid_hint =
         L"The saved system-prompt value in the config file is invalid. Choose a mode to repair it.";
     const wchar_t* system_prompt_invalid_short = L"Config error";
@@ -740,13 +741,13 @@ struct LocalizedStrings {
     const wchar_t* system_prompt_preset_hint =
         L"Save/Clear writes immediately; Load stages a Custom draft until Apply.";
     const wchar_t* system_prompt_mode_hint_inherit =
-        L"Follows the parent scope or built-in default.";
+        L"Apply: uses the next prompt in the scope order.";
     const wchar_t* system_prompt_mode_hint_custom =
-        L"Sends your custom instruction on every request ({source}/{target} language names expand).";
+        L"Sends your custom instruction on every request, with {source}/{target} expanded.";
     const wchar_t* system_prompt_mode_hint_empty =
-        L"Sends no system prompt, overriding any parent scope.";
+        L"Sends no system prompt and overrides parent scopes.";
     const wchar_t* system_prompt_mode_hint_builtin =
-        L"Uses the built-in default for this engine.";
+        L"Uses this engine's built-in default.";
     const wchar_t* system_prompt_mode_hint_invalid =
         L"Saved override is invalid. Choose a valid mode above to repair before saving.";
     const wchar_t* system_prompt_panel_schematic_label =
@@ -758,6 +759,227 @@ struct LocalizedStrings {
     const wchar_t* system_prompt_user_gguf_no_template =
         L"User GGUF follows each model's chat template or raw completion format (no universal Hy-MT default). Models without a system role or in raw completion mode may ignore a custom system prompt even on a current host.";
     const wchar_t* system_prompt_close_btn = L"Close";
+    // 261226_0001 Wave 0.2 Unit C (v0.10.14 P0 flagship polish): Smart-Bypass
+    // pulse micro-reasons, the tooltip provenance chip's local tag, the
+    // Shift+click bilingual-copy hint, the first-run sandbox title/prompt and
+    // the OpenAI HTTP-400 parameter-strip hint. Trailing defaults (NOT part of
+    // EMEBALA_LSTR_FIELDS, so kLocalizedStringsFieldCount stays 156): they sit
+    // AHEAD OF language_search_auto_chip, which stays this table's LAST
+    // initializer per the P9b-3 U5 tail pin. Korean and the English table
+    // override them; the other 87 locale tables take these English defaults.
+    const wchar_t* bypass_pulse_already_target =
+        L"Already in the target language";
+    const wchar_t* bypass_pulse_link_number = L"Link or number skipped";
+    const wchar_t* bypass_pulse_script_mismatch = L"Script mismatch";
+    const wchar_t* tooltip_chip_local = L"Local";
+    const wchar_t* tooltip_bilingual_copy_hint =
+        L"Shift+click: copy original + translation";
+    const wchar_t* sandbox_title = L"Try it here";
+    const wchar_t* sandbox_placeholder = L"Type Korean here and press Enter";
+    const wchar_t* openai_param_stripped_hint =
+        L"Some parameters were excluded for this model";
+    // 261226_0001 Wave 1 follow-up Unit D2: the six-tab hub additions and the
+    // tray Auto engine row. Korean and English override these trailing defaults.
+    const wchar_t* hub_tab_features = L"Features & Prompts";
+    const wchar_t* hub_tab_account = L"Account & Privacy";
+    const wchar_t* tray_engine_auto = L"Auto (local first, cloud fallback)";
+
+    // 261226_0001 Wave 2 Unit E: the 24 Explain StringId trailing defaults
+    // (English). NOT part of EMEBALA_LSTR_FIELDS (kLocalizedStringsFieldCount
+    // stays 156); they sit AHEAD OF language_search_auto_chip, which stays the
+    // struct-tail closer. Korean and the English positional table override
+    // them; the other 87 designated tables take these defaults.
+    const wchar_t* settings_explain_on_drag = L"Show the Explain button on the drag bar";
+    const wchar_t* drag_action_translate = L"Translate";
+    const wchar_t* drag_action_explain = L"Explain";
+    const wchar_t* explain_title = L"Explain";
+    const wchar_t* explain_source_section = L"Selected text";
+    const wchar_t* explain_loading = L"Generating an explanation...";
+    const wchar_t* explain_simpler = L"Simpler";
+    const wchar_t* explain_detailed = L"Detailed";
+    const wchar_t* explain_view_translation = L"View translation";
+    const wchar_t* explain_cancel = L"Cancel";
+    const wchar_t* explain_cancelled = L"Explanation cancelled.";
+    const wchar_t* explain_failed = L"Could not create an explanation.";
+    const wchar_t* explain_not_supported_engine = L"The current engine cannot explain text.";
+    const wchar_t* explain_configure_open_ai = L"OpenAI-compatible settings...";
+    const wchar_t* explain_use_open_ai_once = L"Explain with {p}";
+    const wchar_t* explain_user_gguf_caveat = L"This explanation depends on the host's explain_v1 support.";
+    const wchar_t* explain_input_truncated = L"The input was trimmed to 4,000 characters.";
+    const wchar_t* explain_nothing_to_explain = L"There is nothing to explain.";
+    const wchar_t* explain_privacy_cloud_notice = L"The selected text will be sent to the configured OpenAI-compatible endpoint.";
+    // 261226_0001 FIX-1 F2 (v0.10.14): neutral wording - the SAME prompt now
+    // serves the local/auto fallback card and the OpenAI-engine consent card
+    // (the old "the current engine cannot explain" line asserted engine
+    // incapability on the OpenAI route, which is false there).
+    const wchar_t* explain_cloud_consent_prompt = L"Explain sends the selected text to {p}. Continue?";
+    const wchar_t* explain_secret_warning = L"The selected text may contain a secret, key, or password.";
+    const wchar_t* explain_mode_plain = L"Plain";
+    const wchar_t* explain_mode_summary = L"Summary";
+    const wchar_t* explain_mode_context = L"Context";
+
+    // 261226_0001 Wave 3 Unit F (T3-Auth): the 29 Account & Gmail-login
+    // trailing defaults (English). NOT part of EMEBALA_LSTR_FIELDS
+    // (kLocalizedStringsFieldCount stays 156); they sit AHEAD OF
+    // language_search_auto_chip, which stays the struct-tail closer.
+    // Korean and the English positional table override them; the other 87
+    // designated tables take these English defaults (the SP-3a pattern).
+    // {e}/{n} runtime tokens. AccountAuthDisabled is the flag-OFF card.
+    const wchar_t* account_auth_disabled = L"Account sign-in is not available yet.";
+    const wchar_t* account_signed_in = L"Signed in as {e}";
+    const wchar_t* account_sign_in_btn = L"Sign in / Create account…";
+    const wchar_t* account_sign_out_btn = L"Sign out";
+    const wchar_t* account_reader_notice = L"Edit profile or delete your account in Emebala Reader.";
+    const wchar_t* auth_dialog_title = L"Emebala Account";
+    const wchar_t* auth_mode_sign_in = L"Sign in";
+    const wchar_t* auth_mode_create = L"Create account";
+    const wchar_t* auth_mode_forgot = L"Forgot password?";
+    const wchar_t* auth_waiting_google = L"Waiting for Google…";
+    const wchar_t* auth_email_label = L"Email";
+    const wchar_t* auth_password_label = L"Password";
+    const wchar_t* auth_show_password = L"Show password";
+    const wchar_t* auth_code_counter = L"{n}/256";
+    const wchar_t* auth_age_attest = L"I am 16 or older";
+    const wchar_t* auth_terms_accepted = L"I accept the Terms of Service";
+    const wchar_t* auth_privacy_accepted = L"I accept the Privacy Policy";
+    const wchar_t* auth_password_rule = L"15–256 characters (up to 1024 bytes)";
+    const wchar_t* auth_google_btn = L"Continue with Google";
+    const wchar_t* auth_submit_btn = L"Continue";
+    const wchar_t* auth_check_email = L"If the address is valid, we sent an email. Check your inbox.";
+    const wchar_t* auth_err_credentials = L"Email or password is incorrect.";
+    const wchar_t* auth_err_email_in_use = L"That email is already registered.";
+    const wchar_t* auth_err_rate_limited = L"Too many attempts. Wait a moment and try again.";
+    const wchar_t* auth_err_network = L"Could not reach the account service. Check your connection and try again.";
+    const wchar_t* auth_err_consent_required = L"Your consent is required to create the account. Please try again.";
+    const wchar_t* auth_err_link_required = L"An unverified account already exists for this email. Sign in with email to verify it.";
+    const wchar_t* auth_err_locked = L"This account has been locked.";
+    const wchar_t* auth_err_generic = L"Something went wrong. Please try again.";
+    // 6-seat remediation #9: password-reset success names the 30-minute link
+    // (trailing default; KO/EN authored; same SP-3a pattern as its siblings).
+    const wchar_t* auth_reset_sent_expiry =
+        L"If the address is valid, we sent a reset link. It is valid for 30 minutes.";
+
+    // 261226_0001 Wave 4a Unit G (T4a telemetry, blueprint §4.5 + D1
+    // amendments): the 17 telemetry strings. Trailing defaults like the blocks
+    // above (NOT part of EMEBALA_LSTR_FIELDS): the 88 designated locale tables
+    // take these English defaults, Korean and the English positional table
+    // override them. No bold plea in the body (D1 amendment); the legal line
+    // discloses Cloudflare as processor, the 3-month retention and the
+    // Analytics Engine event timestamp honestly.
+    // 261226_0001 Wave 4a Unit G; remediation P1-8/P1-9/P3-10: neutral
+    // title/body (no small-team or guilt framing; "unless the data schema
+    // changes" clause), processor/cross-border/retention/contact/withdrawal
+    // disclosures on the legal line and the Hub description.
+    const wchar_t* telemetry_consent_title = L"Optional anonymous usage statistics";
+    const wchar_t* telemetry_consent_body =
+        L"This app can optionally send one anonymous usage summary once per UTC day. It is off by default, and nothing is sent unless you enable it.\n"
+        L"\n"
+        L"The summary contains only app version, OS family (Win10/11), engine mode, provider class, official model or GGUF size tier, GPU mode, and UTC date. It never includes translation text or personal information.\n"
+        L"\n"
+        L"Why this data is collected:\n"
+        L"- We prioritize fixes and prompt tuning for the engines and model families people actually use.\n"
+        L"- We improve GPU/CPU acceleration heuristics for real-world hardware.\n"
+        L"\n"
+        L"What is never collected or stored:\n"
+        L"- Typed or translated text, clipboard content, window titles, prompts, or presets\n"
+        L"- API keys, personal .gguf filenames/paths, private server URLs, or custom model names\n"
+        L"- Name, email, Emebala account ID, device ID, or language pairs\n"
+        L"- Your IP address is never logged, hashed, or stored (used transiently by Cloudflare only for HTTPS delivery and rate limiting)\n"
+        L"\n"
+        L"Saying no changes nothing - every feature stays 100% identical and free forever. We will not ask again unless the data schema changes, and you can inspect the exact JSON or change this anytime under Settings -> Account & Privacy.";
+    const wchar_t* telemetry_consent_preview_link = L"Preview exact JSON packet\u2026";
+    const wchar_t* telemetry_consent_source_link = L"Inspect source on GitHub";
+    const wchar_t* telemetry_consent_privacy_link = L"Privacy Policy";
+    const wchar_t* telemetry_consent_accept = L"Share Anonymous Stats";
+    const wchar_t* telemetry_consent_decline = L"Don't Share";
+    const wchar_t* telemetry_consent_legal =
+        L"Processor & transfer: Cloudflare, Inc. (US/global edge) \u00B7 Timing/method: max 1 HTTPS POST per UTC day after opt-in \u00B7 Retention: Workers Analytics Engine records an event timestamp, automatically purged after 3 months (no IP, User-Agent, or identifier stored) \u00B7 Withdraw: choose Don't share anytime under Settings -> Account & Privacy \u00B7 Contact: teamsunplaza@gmail.com";
+    const wchar_t* telemetry_consent_fine_print =
+        L"Sent at most once per UTC day to a separate unauthenticated endpoint - never linked to any Emebala account.";
+    const wchar_t* telemetry_section = L"Anonymous usage stats";
+    const wchar_t* telemetry_share_label =
+        L"Share anonymous usage stats (optional \u00B7 off by default)";
+    const wchar_t* telemetry_dont_share_label = L"Don't share";
+    const wchar_t* telemetry_description =
+        L"Sends only app version, OS family (Win10/11), engine mode, provider class, official model/GGUF size tier, GPU mode, and UTC date once per day; never text, keys, filenames, account IDs, or stored IPs. Processor & cross-border transfer: Cloudflare, Inc. (US/global edge). Retention: Workers Analytics Engine records an event timestamp, automatically purged after 3 months. Contact: teamsunplaza@gmail.com. Withdraw: choose Don't share anytime here; turning it off cancels an in-flight request immediately.";
+    const wchar_t* telemetry_preview_button = L"Preview Exact JSON\u2026";
+    const wchar_t* telemetry_last_sent_never = L"Last sent: Never";
+    const wchar_t* telemetry_last_sent_date = L"Last sent: {d} (UTC)";
+    const wchar_t* telemetry_preview_title = L"Exact JSON to be sent";
+
+    // 261226_0001 FIX-1 F1 (v0.10.14 fix unit): the supporter trial-login
+    // notice card in the auth dialog's Sign In mode - the card title and the
+    // two-line credential body ("ID: {id}" / "PW: {pw}"; the tokens are
+    // substituted at runtime from account_constants.hpp, Reader parity).
+    // Trailing default like the blocks above (NOT part of EMEBALA_LSTR_FIELDS,
+    // so kLocalizedStringsFieldCount stays 156): the 87 other designated
+    // tables take these English defaults, Korean and the English POSITIONAL
+    // table override them.
+    const wchar_t* supporter_notice_title =
+        L"Try every feature without signing up";
+    const wchar_t* supporter_notice_body = L"ID: {id}\nPW: {pw}";
+
+    // 261226_0001 F8 (v0.10.14 fix unit): the unified OpenAI settings window's
+    // section titles and the Explain model's note row. Trailing defaults like
+    // the blocks above (NOT part of EMEBALA_LSTR_FIELDS, so
+    // kLocalizedStringsFieldCount stays 156): the 87 other designated tables
+    // take these English defaults, Korean and the English POSITIONAL table
+    // override them. The hint states the two contracts the row implements: an
+    // empty explain model follows the translate model, and Explain never routes
+    // to Google or the built-in engines.
+    const wchar_t* openai_section_connection = L"Connection";
+    const wchar_t* openai_section_translate_model = L"Translate model";
+    const wchar_t* openai_section_explain_model = L"Explain model";
+    const wchar_t* openai_explain_model_label = L"Explain model";
+    const wchar_t* openai_explain_model_same_as_translate = L"Same as the translate model";
+    const wchar_t* openai_explain_model_hint =
+        L"Leave empty to use the translate model. Explain only runs on this OpenAI endpoint.";
+    const wchar_t* openai_section_parameters = L"Parameters";
+
+    // 261226_0001 F4: two-family prompt editor (English trailing defaults).
+    const wchar_t* prompt_family_translation = L"Translation prompts";
+    const wchar_t* prompt_family_explain = L"Explain prompts";
+    const wchar_t* prompt_purpose_translation =
+        L"Choose the instruction that wins for translation. The preview shows what the active request sends.";
+    const wchar_t* prompt_purpose_explain =
+        L"One instruction for every drag Explain request. It replaces the built-in mode prompt when nonempty.";
+    const wchar_t* prompt_ladder_heading = L"Resolution ladder";
+    const wchar_t* prompt_source_line = L"Sent from: {s}";
+    const wchar_t* prompt_explain_banner = L"Explain feature, single scope · sent with drag Explain";
+    const wchar_t* prompt_explain_one_liner = L"Sends this instruction with every Explain request.";
+    const wchar_t* prompt_explain_builtin_preview = L"Use the built-in mode instruction";
+    const wchar_t* prompt_explain_custom_hint =
+        L"Plain text replaces the built-in instruction entirely. {source} and {target} stay literal.";
+    const wchar_t* prompt_inspect_all = L"Inspect all presets";
+    const wchar_t* prompt_scope_common_short = L"Common";
+    const wchar_t* prompt_scope_openai_short = L"OpenAI";
+    const wchar_t* prompt_scope_local_short = L"Local";
+    const wchar_t* prompt_scope_user_gguf_short = L"User GGUF";
+    const wchar_t* prompt_scope_profile_short = L"Profile";
+    const wchar_t* prompt_scope_common_line = L"Common — the base instruction for every engine";
+    const wchar_t* prompt_scope_openai_line = L"OpenAI — the system prompt for OpenAI requests";
+    const wchar_t* prompt_scope_local_line = L"Local — used for Hy-MT local translation";
+    const wchar_t* prompt_scope_user_gguf_line = L"User GGUF — carried in the model chat template";
+    const wchar_t* prompt_scope_profile_line = L"Profile — takes priority for this OpenAI profile";
+
+    // 261226_0001 fix5b (v0.10.14): the About card's tutorial-rewatch row
+    // (label + hover hint). Trailing defaults ahead of language_search_auto_chip
+    // so the AUTO chip stays this struct's LAST member (the P9b-3 U5 tail
+    // pin); Korean and English are authored, the other 87 designated tables
+    // inherit these English defaults.
+    const wchar_t* about_tutorial_row = L"Replay the interactive tutorial";
+    const wchar_t* about_tutorial_row_hint = L"A 36-second, wordless animated tour";
+
+    // 261227 5B (v0.10.14 Wave 5, audit §2.3 P2-12): the 3 remaining
+    // hardcoded non-StringId labels - the About account-row caption and the
+    // settings hub's Explain hotkey / fallback captions. Trailing defaults
+    // ahead of language_search_auto_chip so the AUTO chip stays this
+    // struct's LAST member (the P9b-3 U5 tail pin); Korean and English are
+    // authored, the other 87 designated tables inherit these English
+    // defaults.
+    const wchar_t* about_free_account_sync = L"Free account · Sync";
+    const wchar_t* hub_explain_fallback_caption = L"Allow OpenAI fallback";
+    const wchar_t* hub_explain_hotkey_caption = L"Explain selection";
 
     // 261116_0003 P9b-3 U5 (language-menu redesign, CEO decision 1.b,
     // decisions.md:540): the picker AUTO-view chip's dedicated label. The Auto
@@ -802,7 +1024,7 @@ static_assert(kLocalizedStringsFieldCount == 156,
 
 // 261108_0002 (FIX-R1, v0.10.6): the REAL field-count invariant. The assert
 // above is generated from the same X-macro that generates the struct, so it can
-// never notice the 119 trailing NON-X-macro members (4 theme + 5 back-translation
+// never notice the 122 trailing NON-X-macro members (4 theme + 5 back-translation
 // + 4 v0.10.9 reasoning/back-trans section strings (261121_0001 U-C) +
 // 6 261122_0001 B-U2 OpenAI profile strings (label/save/delete/name template/
 // delete confirm/limit) +
@@ -845,7 +1067,7 @@ static_assert(kLocalizedStringsFieldCount == 156,
 // actual struct layout against StringId::EnumCount (the Get() switch's case
 // count, i18n.hpp): one member per pointer-sized slot means
 // sizeof / sizeof(const wchar_t*) IS the member count. Every LocalizedStrings
-// member is a const wchar_t* (X-macro fields + the 119 trailing), so the divisor
+// member is a const wchar_t* (X-macro fields + the 122 trailing), so the divisor
 // is exact; adding a member of another type would change the quotient and trip
 // this assert, which is the intended signal to revisit both sides.
 // Fires when: a member is added/removed without a StringId, or a StringId is
@@ -901,8 +1123,8 @@ const LocalizedStrings kStringsKorean = {
     .app_com_failed = L"COM 초기화에 실패했습니다.\n플로팅 배지와 음성 읽기(TTS)는 사용할 수 없지만,\n번역, 단축키, 트레이, 알림음은 계속 동작합니다.",
     .about_tagline = L"복사·붙여넣기는 이제 그만. 모국어로 자연스럽게 입력하면 어떤 Windows 앱에서든 실시간으로 번역문이 타이핑을 대체합니다.",
     .about_feature0 = L"⚡ 드래그 번역 — 어떤 앱에서든 텍스트를 선택하면 플로팅 아이콘이 즉시 번역합니다.",
-    .about_feature1 = L"🔊 뉴럴 TTS — Windows 음성팩 연동 시 37개 전 언어 발음 지원.",
-    .about_feature2 = L"🔒 100% 온디바이스·프라이빗 — 단축키를 누르는 동안만 작동하며 클립보드는 건드리지 않습니다.",
+    .about_feature1 = L"🔊 뉴럴 TTS — Windows 음성팩 연동 시 107개 전 언어 발음 지원.",
+    .about_feature2 = L"🔒 100% 온디바이스·프라이빗 — F9로 번역을 켜고 끄며, 붙여넣기 시 약 120ms 동안만 클립보드를 사용한 뒤 원래 내용으로 되돌립니다.",
     .about_etymology = L"기원전 2000년, 메소포타미아 서기들은 언어로 세계를 잇는 자들을 '에메-발라(Eme-bala)'라 불렀습니다.",
     .about_link_website = L"웹사이트",
     .about_link_contact = L"문의",
@@ -921,18 +1143,23 @@ const LocalizedStrings kStringsKorean = {
     .menu_tooltip_group = L"번역 툴팁",
     .app_name = L"에메발라 챗",
     .tooltip_no_tts_voice = L"이 언어에 설치된 Windows 음성이 없습니다. 🔊를 다시 클릭하면 음성 설정이 열립니다.",
-    .privacy_notice_title = L"개인정보 보호 안내",
-    .privacy_notice_body = L"에메발라 챗의 개인정보 처리 원칙을 알려드립니다.\n"
+    // 261226_0001 FIX-1 F5 (v0.10.14): beginner-friendly rewrite (content
+    // only). The T2/T7 invariants still hold: the body names the built-in
+    // local engine ("내장 로컬 엔진") EXACTLY once in the opt-out bullet, and
+    // the README line is the LAST line (closing the body, trailing '\n').
+    // The 87 non-KO/EN tables keep their existing native text untouched.
+    .privacy_notice_title = L"에메발라 챗 개인정보 안내",
+    .privacy_notice_body = L"에메발라 챗은 무료 오픈소스 앱이고, 소규모 팀이 만들었습니다.\n"
     L"\n"
-    L"• 에메발라 챗은 자체 서버를 운영하지 않습니다.\n"
-    L"• 로컬 모델을 사용하면 번역 내용이 기기를 벗어나지 않습니다.\n"
-    L"• Google 번역 엔진을 선택하거나 자동 전환된 경우, 선택하거나 입력한 텍스트가 에메발라를 거치지 않고 Google로 직접 전송되어 번역에 사용됩니다.\n"
-    L"• 진단 로그는 기본 꺼짐(OFF) 상태이며, 설정에서 켜는 옵트인 기능입니다.\n"
-    L"• 텍스트를 클라우드(Google)로 전송하기 원치 않으시면 트레이 아이콘 메뉴의 “번역 엔진 선택”에서 “내장 로컬 엔진”을 선택하세요. 로컬 모델이 설치되지 않았고 클라우드 전환이 꺼져 있으면 번역은 전송 없이 동작하지 않습니다.\n"
+    L"• 로컬 모델로 번역하면 입력한 내용이 기기를 벗어나지 않습니다.\n"
+    L"• Google 엔진을 직접 고르거나 자동 전환될 때만, 텍스트가 Google로 직접 전송됩니다.\n"
+    L"• 진단 로그는 기본으로 꺼져 있습니다.\n"
+    L"• 선택적인 익명 사용 통계와 무료 계정은 작은 팀이 수정 우선순위를 정하는 데 도움이 됩니다. 둘 다 기본 꺼짐, 내 선택입니다.\n"
+    L"• 클라우드 전송을 피하려면 트레이 아이콘 메뉴의 “번역 엔진 선택”에서 “내장 로컬 엔진”을 고르세요.\n"
     L"\n"
-    L"전체 내용은 README 파일을 참고하세요. 언제든 다시 읽으실 수 있습니다.\n",
+    L"자세한 내용은 README 파일을 참고하세요.\n",
     .cheatsheet_config_path = L"설정 파일: %LOCALAPPDATA%\\Emebalachat\\config.json",
-    .tooltip_untranslated_above = L"위쪽에 번역되지 않은 새 텍스트가 있습니다. 그 줄 끝에 커서를 두고 Enter를 누를면 번역됩니다.",
+    .tooltip_untranslated_above = L"위쪽에 번역되지 않은 새 텍스트가 있습니다. 그 줄 끝에 커서를 두고 Enter를 누르면 번역됩니다.",
     .repair_in_progress = L"로컬 엔진 구성 요소를 복구하는 중…",
     .repair_failed_title = L"로컬 번역을 사용할 수 없습니다",
     .repair_failed_body = L"로컬 번역 엔진 파일이 없어 번역이 일시 중단되었습니다. 에메발라 챗을 재설치하면 로컬 엔진을 복구할 수 있습니다. 또는 클라우드(Google) 번역으로 전환하려면 트레이 메뉴의 \"번역 엔진 선택\"에서 \"Google 번역\"을 선택하세요.",
@@ -1212,15 +1439,16 @@ const LocalizedStrings kStringsKorean = {
     .system_prompt_scope_local = L"로컬 (Hy-MT)",
     .system_prompt_scope_user_gguf = L"사용자 GGUF",
     .system_prompt_mode_label = L"모드",
-    .system_prompt_mode_inherit = L"상속",
+    .system_prompt_mode_inherit = L"적용",
     .system_prompt_mode_custom = L"사용자 지정",
     .system_prompt_mode_empty = L"빈 값 (전송 안 함)",
     .system_prompt_mode_builtin = L"내장 기본값",
+    .system_prompt_load_default = L"기본값 불러오기",
     .system_prompt_text_label = L"사용자 지정 프롬프트",
     .system_prompt_placeholder_hint = L"{source}과 {target}은 번역 시 각각 출발 언어와 도착 언어 이름으로 바뀝니다.",
     .system_prompt_plaintext_warning = L"이 텍스트와 프리셋 텍스트는 config.json에 평문으로 저장되며, 적용한 뒤에는 요청마다 선택한 엔진이나 제공자에게 전송됩니다. 비밀번호, API 키, 기타 비밀 정보를 입력하지 마세요.",
     .system_prompt_counter = L"{n} / 4000",
-    .system_prompt_reset = L"상속으로 초기화",
+    .system_prompt_reset = L"자동 적용으로 초기화",
     .system_prompt_apply = L"적용",
     .system_prompt_effective = L"실제 사용 출처: {s}",
     .system_prompt_too_long = L"프롬프트가 4000자를 넘습니다. 적용하기 전에 줄여 주세요.",
@@ -1243,7 +1471,7 @@ const LocalizedStrings kStringsKorean = {
     .system_prompt_google_not_applicable = L"이 설정은 Google 번역에는 적용되지 않습니다.",
     .system_prompt_mode_builtin_no_system = L"내장 기본값 (시스템 프롬프트 없음)",
     .system_prompt_inherit_hint =
-        L"상속: 이 범위는 설정 없이 다음 순서의 프롬프트를 사용합니다. OpenAI: 프로필 → OpenAI → 공통 → 내장 / 로컬·사용자 GGUF: 해당 범위 → 공통 → 없음. 잘못된 저장값을 복구하려면 이 모드를 선택하고 [적용]을 누르세요.",
+        L"적용: 이 칸을 비워 두면 아래 순서의 프롬프트가 쓰입니다(OpenAI: 프로필 → OpenAI → 공통 → 내장 / 로컬·GGUF: 해당 범위 → 공통 → 없음).",
     .system_prompt_invalid_hint =
         L"설정 파일의 시스템 프롬프트 값이 올바르지 않습니다. 원하는 모드를 선택하면 복구됩니다.",
     .system_prompt_invalid_short = L"설정 오류",
@@ -1278,9 +1506,9 @@ const LocalizedStrings kStringsKorean = {
     .system_prompt_preset_hint =
         L"저장·지우기는 즉시 반영되며, 불러오기는 적용을 눌러야 저장됩니다.",
     .system_prompt_mode_hint_inherit =
-        L"상위 범위 설정 또는 내장 기본값을 따릅니다.",
+        L"적용: 상위 범위 설정 또는 내장 기본값을 사용합니다.",
     .system_prompt_mode_hint_custom =
-        L"직접 입력한 지침을 요청마다 전송합니다({source}/{target} 언어명 치환).",
+        L"입력한 지침을 요청마다 전송합니다({source}/{target} 언어명 치환).",
     .system_prompt_mode_hint_empty =
         L"상위 설정을 덮어쓰고 시스템 프롬프트를 보내지 않습니다.",
     .system_prompt_mode_hint_builtin =
@@ -1296,7 +1524,158 @@ const LocalizedStrings kStringsKorean = {
     .system_prompt_user_gguf_no_template =
         L"사용자 GGUF는 각 모델의 chat template 또는 raw completion 형식을 따릅니다(Hy-MT 기본 템플릿을 보편 적용하지 않음). 모델 템플릿에 system 역할이 없거나 raw completion 형식이면 최신 호스트에서도 사용자 지정 시스템 프롬프트가 무시될 수 있습니다.",
     .system_prompt_close_btn = L"닫기",
+    // 261226_0001 Wave 0.2 Unit C: KO authored copies (trailing slots ahead
+    // of the AUTO chip closer).
+    .bypass_pulse_already_target = L"이미 도착어로 입력됨",
+    .bypass_pulse_link_number = L"링크·숫자 건너뜀",
+    .bypass_pulse_script_mismatch = L"문자 불일치",
+    .tooltip_chip_local = L"로컬",
+    .tooltip_bilingual_copy_hint = L"Shift+클릭: 원문+번역 복사",
+    .sandbox_title = L"여기에서 바로 체험해 보세요",
+    .sandbox_placeholder = L"여기에 한국어를 입력하고 Enter를 눌러보세요",
+    .openai_param_stripped_hint = L"일부 매개변수가 이 모델에서 제외되었습니다",
+    .hub_tab_features = L"기능 및 프롬프트",
+    .hub_tab_account = L"계정 및 개인정보",
+    .tray_engine_auto = L"자동 (로컬 우선, 클라우드 보조)",
+    .settings_explain_on_drag = L"드래그 바에 설명 버튼 표시",
+    .drag_action_translate = L"번역",
+    .drag_action_explain = L"설명",
+    .explain_title = L"설명",
+    .explain_source_section = L"선택한 원문",
+    .explain_loading = L"설명을 생성하는 중…",
+    .explain_simpler = L"더 쉽게",
+    .explain_detailed = L"자세히",
+    .explain_view_translation = L"번역으로 보기",
+    .explain_cancel = L"취소",
+    .explain_cancelled = L"설명이 취소되었습니다.",
+    .explain_failed = L"설명을 만들지 못했습니다.",
+    .explain_not_supported_engine = L"현재 엔진은 설명 기능을 지원하지 않습니다.",
+    .explain_configure_open_ai = L"OpenAI 호환 엔진 설정…",
+    .explain_use_open_ai_once = L"{p}(으)로 설명",
+    .explain_user_gguf_caveat = L"이 설명은 호스트의 explain_v1 기능에 의존합니다.",
+    .explain_input_truncated = L"입력이 4,000자로 잘렸습니다.",
+    .explain_nothing_to_explain = L"설명할 텍스트가 없습니다.",
+    .explain_privacy_cloud_notice = L"설명할 텍스트가 설정된 OpenAI 호환 엔드포인트로 전송됩니다.",
+    .explain_cloud_consent_prompt = L"설명을 실행하려면 선택한 텍스트가 {p}(으)로 전송됩니다. 진행할까요?",
+    .explain_secret_warning = L"선택한 텍스트에 비밀번호나 키 같은 비밀 정보가 포함되어 있을 수 있습니다.",
+    .explain_mode_plain = L"쉬운 설명",
+    .explain_mode_summary = L"핵심 요약",
+    .explain_mode_context = L"문맥·배경",
 
+
+    // 261226_0001 Wave 3 Unit F (T3-Auth): the 29 account/auth strings
+    // (Korean authored; ahead of the AUTO chip closer).
+    .account_auth_disabled = L"이 빌드에서는 아직 계정 로그인을 사용할 수 없습니다.",
+    .account_signed_in = L"{e} 로그인 중",
+    .account_sign_in_btn = L"로그인 / 가입…",
+    .account_sign_out_btn = L"로그아웃",
+    .account_reader_notice = L"프로필 편집과 계정 삭제는 Emebala Reader에서 할 수 있습니다.",
+    .auth_dialog_title = L"Emebala 계정",
+    .auth_mode_sign_in = L"로그인",
+    .auth_mode_create = L"가입",
+    .auth_mode_forgot = L"비밀번호 찾기",
+    .auth_waiting_google = L"Google 응답 대기 중…",
+    .auth_email_label = L"이메일",
+    .auth_password_label = L"비밀번호",
+    .auth_show_password = L"비밀번호 표시",
+    .auth_code_counter = L"{n}/256",
+    .auth_age_attest = L"만 16세 이상입니다",
+    .auth_terms_accepted = L"서비스 약관에 동의합니다",
+    .auth_privacy_accepted = L"개인정보처리방침에 동의합니다",
+    .auth_password_rule = L"15~256자 (최대 1024바이트)",
+    .auth_google_btn = L"Google로 계속",
+    .auth_submit_btn = L"계속",
+    .auth_check_email = L"주소가 등록되어 있으면 이메일을 보냅니다. 받은 편지를 확인하세요.",
+    .auth_err_credentials = L"이메일 또는 비밀번호가 일치하지 않습니다.",
+    .auth_err_email_in_use = L"이미 등록된 이메일입니다.",
+    .auth_err_rate_limited = L"시도가 너무 많습니다. 잠시 후 다시 시도해주세요.",
+    .auth_err_network = L"계정 서비스에 연결할 수 없습니다. 인터넷 연결을 확인하고 다시 시도해주세요.",
+    .auth_err_consent_required = L"계정을 만들려면 동의가 필요합니다. 다시 시도해주세요.",
+    .auth_err_link_required = L"이 이메일에는 아직 인증되지 않은 계정이 있습니다. 이메일로 로그인해 인증하세요.",
+    .auth_err_locked = L"이 계정은 잠겨 있습니다.",
+    .auth_err_generic = L"문제가 발생했습니다. 다시 시도해주세요.",
+    .auth_reset_sent_expiry =
+        L"주소가 등록되어 있으면 재설정 링크를 보냈습니다. 링크는 30분 동안 유효합니다.",
+    // 261226_0001 Wave 4a Unit G (T4a telemetry): Korean authored copies
+    // (ahead of the AUTO chip closer).
+    // 261226_0001 Wave 4a remediation P1-8/P1-9/P3-10: neutral KO copy.
+    .telemetry_consent_title = L"익명 사용 통계 수집(선택)",
+    .telemetry_consent_body =
+        L"이 앱은 선택적으로 익명 사용 통계를 하루 한 번 보낼 수 있습니다. 기본값은 꺼짐이며, 켜지 않으면 아무것도 전송되지 않습니다.\n"
+        L"\n"
+        L"전송 항목은 앱 버전·OS 계열(Win10/11)·엔진 모드·제공자 분류·공식 모델 또는 GGUF 크기 구간·GPU 가속 여부·날짜(UTC)뿐입니다. 번역 내용이나 개인정보는 포함되지 않습니다.\n"
+        L"\n"
+        L"이 통계를 수집하는 목적:\n"
+        L"- 많이 쓰시는 OpenAI/호환 제공자와 로컬 모델의 오류·프롬프트를 먼저 다듬습니다.\n"
+        L"- 실제 그래픽 가속 환경(CUDA/Vulkan/CPU)에 맞춰 메모리 전환 기준을 개선합니다.\n"
+        L"\n"
+        L"절대 저장·수집하지 않는 것:\n"
+        L"- 입력·번역 텍스트, 클립보드, 창 제목, 프롬프트·프리셋\n"
+        L"- API 키, 개인 .gguf 파일 이름·경로, 사설 서버 URL, 커스텀 모델명\n"
+        L"- 이름, 이메일, Emebala 계정 ID, 기기 고유번호, 언어 쌍\n"
+        L"- IP 주소는 HTTPS 전송·방화벽(Cloudflare) 처리에만 일시 사용되며 서버에 저장·기록·해시하지 않습니다\n"
+        L"\n"
+        L"거절하셔도 모든 기능은 100% 똑같이, 평생 무료로 동작합니다. 이 안내창은 데이터 스키마가 바뀌는 경우를 제외하고 다시 뜨지 않으며, 언제든 [설정 → 계정 및 개인정보]에서 바꾸거나 실제 전송될 JSON을 직접 확인할 수 있습니다.",
+    .telemetry_consent_preview_link = L"실제로 전송되는 JSON 미리보기…",
+    .telemetry_consent_source_link = L"소스 코드 확인 (GitHub)",
+    .telemetry_consent_privacy_link = L"개인정보처리방침",
+    .telemetry_consent_accept = L"익명 통계 보내기",
+    .telemetry_consent_decline = L"보내지 않기",
+    .telemetry_consent_legal =
+        L"처리위탁·국외이전: Cloudflare, Inc. (미국/글로벌 엣지) · 전송 시점/방식: 동의 시 하루 최대 1회 HTTPS POST · 보관: Workers Analytics Engine에 전송 시각 이벤트가 기록되며 3개월 내 자동 삭제됩니다(IP·User-Agent·식별자는 저장하지 않음) · 철회: [설정 → 계정 및 개인정보]에서 언제든 '보내지 않기'를 선택 · 문의: teamsunplaza@gmail.com",
+    .telemetry_consent_fine_print =
+        L"계정 로그인과 완전히 분리된 익명 통로로 하루 최대 1회 전송됩니다.",
+    .telemetry_section = L"익명 사용 통계",
+    .telemetry_share_label = L"익명 사용 통계 보내기 (선택 · 기본 꺼짐)",
+    .telemetry_dont_share_label = L"보내지 않기",
+    .telemetry_description =
+        L"전송 항목: 앱 버전·OS 계열(Win10/11)·엔진 모드·제공자 분류·공식 모델 또는 GGUF 크기 구간·GPU 가속 여부·날짜(UTC)만 하루 1회. 번역 내용·API 키·파일명·계정 ID·저장 IP는 없습니다. 처리위탁·국외이전: Cloudflare, Inc.(미국/글로벌 엣지). 보관: Workers Analytics Engine에 전송 시각 이벤트가 기록되며 3개월 후 자동 삭제. 문의: teamsunplaza@gmail.com. 철회: 이 화면에서 언제든 '보내지 않기'를 선택하면 진행 중인 전송도 즉시 취소됩니다.",
+    .telemetry_preview_button = L"전송 데이터 미리보기…",
+    .telemetry_last_sent_never = L"마지막 전송: 없음 (UTC)",
+    .telemetry_last_sent_date = L"마지막 전송: {d} (UTC)",
+    .telemetry_preview_title = L"전송되는 정확한 JSON",
+    .supporter_notice_title = L"가입 없이 모든 기능을 체험하기",
+    .supporter_notice_body = L"ID: {id}\nPW: {pw}",
+    // 261226_0001 F8: the unified OpenAI settings window's section map.
+    .openai_section_connection = L"연결",
+    .openai_section_translate_model = L"번역 모델",
+    .openai_section_explain_model = L"설명 모델",
+    .openai_explain_model_label = L"설명 모델",
+    .openai_explain_model_same_as_translate = L"번역 모델과 동일",
+    .openai_explain_model_hint =
+        L"비우면 번역 모델과 같습니다. 설명은 이 OpenAI 엔드포인트에서만 실행됩니다.",
+    .openai_section_parameters = L"매개변수",
+    .prompt_family_translation = L"번역 프롬프트",
+    .prompt_family_explain = L"설명 프롬프트",
+    .prompt_purpose_translation = L"번역에 적용될 지침과 우선순위를 고릅니다. 미리보기에 실제 요청 내용이 표시됩니다.",
+    .prompt_purpose_explain = L"드래그 설명의 단일 지침입니다. 비어 있지 않으면 내장 모드 지시문 전체를 교체합니다.",
+    .prompt_ladder_heading = L"해석 사다리",
+    .prompt_source_line = L"전송 출처: {s}",
+    .prompt_explain_banner = L"설명 기능 단일 범위 · 드래그 설명에 전송",
+    .prompt_explain_one_liner = L"드래그 설명 요청에 다음 지침을 보냅니다.",
+    .prompt_explain_builtin_preview = L"내장 모드 지시문 사용",
+    .prompt_explain_custom_hint = L"평문은 내장 지시문 전체를 교체합니다. {source}와 {target}는 그대로 전송됩니다.",
+    .prompt_inspect_all = L"전체 프리셋 검사",
+    .prompt_scope_common_short = L"공통",
+    .prompt_scope_openai_short = L"OpenAI",
+    .prompt_scope_local_short = L"로컬",
+    .prompt_scope_user_gguf_short = L"사용자 GGUF",
+    .prompt_scope_profile_short = L"프로필",
+    .prompt_scope_common_line = L"공통 — 모든 엔진의 바탕이 되는 기본 지침",
+    .prompt_scope_openai_line = L"OpenAI — OpenAI 계열 요청의 시스템 프롬프트",
+    .prompt_scope_local_line = L"로컬 — Hy-MT 로컬 번역에 사용",
+    .prompt_scope_user_gguf_line = L"사용자 GGUF — 내 모델의 chat template에 실림",
+    .prompt_scope_profile_line = L"프로필 — 이 OpenAI 프로필에서만 우선",
+    // 261226_0001 fix5b: the About tutorial-rewatch row label + hover hint
+    // (ahead of the AUTO chip so it stays this table's last initializer).
+    .about_tutorial_row = L"인터랙티브 시작 튜토리얼 다시 보기",
+    .about_tutorial_row_hint = L"글자 없이, 애니메이션으로 배우는 36초",
+    // 261227 5B (audit §2.3 P2-12): the About account row + the hub Explain
+    // hotkey / fallback captions (ahead of the AUTO chip so it stays this
+    // table's last initializer).
+    .about_free_account_sync = L"무료 계정 · 동기화",
+    .hub_explain_fallback_caption = L"OpenAI 폴백 허용",
+    .hub_explain_hotkey_caption = L"선택한 텍스트 설명",
     .language_search_auto_chip = L"자동 - 지원 언어는 로컬, 나머지는 클라우드",
 };
 // 2. Japanese (ja)
@@ -1341,8 +1720,8 @@ const LocalizedStrings kStringsJapanese = {
     .app_com_failed = L"COM の初期化に失敗しました。\nフローティングバッジと音声読み上げは利用できませんが、\n翻訳・ショートカット・トレイ・効果音は引き続き動作します。",
     .about_tagline = L"コピー＆ペーストはもう不要。母語で自然に入力すると、あらゆる Windows アプリの中で打鍵がリアルタイムに翻訳へ置きわります。",
     .about_feature0 = L"⚡ ドラッグ翻訳 — 任意のアプリでテキストを選択すると、フローティングアイコンが即座に翻訳。",
-    .about_feature1 = L"🔊 ニューラルTTS — Windows 音声パック導入時、37言語すべての発音に対応。",
-    .about_feature2 = L"🔒 100% ローカル・プライバシー — ショートカットを押している間だけ作動し、クリップボードは使いません。",
+    .about_feature1 = L"🔊 ニューラルTTS — Windows 音声パック導入時、107言語すべての発音に対応。",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"紀元前2000年、メソポタミアの書記たちは「エメ＝バラ」——言語で世界を結ぶ者——と呼びました。",
     .about_link_website = L"ウェブサイト",
     .about_link_contact = L"お問い合わせ",
@@ -1687,8 +2066,8 @@ const LocalizedStrings kStringsChineseSimp = {
     .app_com_failed = L"COM 初始化失败。\n悬浮徽章和语音朗读将不可用，\n但翻译、快捷键、托盘和提示音仍可正常使用。",
     .about_tagline = L"告别复制粘贴。用母语自然输入，译文会在任何 Windows 应用中实时替换你的键入。",
     .about_feature0 = L"⚡ 拖拽翻译 — 在任意应用中选中文本，悬浮图标即刻翻译。",
-    .about_feature1 = L"🔊 神经 TTS — 接入 Windows 语音包后支持全部 37 种语言发音。",
-    .about_feature2 = L"🔒 100% 本地运行且私密 — 仅在按住快捷键时生效，不触碰剪贴板。",
+    .about_feature1 = L"🔊 神经 TTS — 接入 Windows 语音包后支持全部 107 种语言发音。",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"公元前 2000 年，美索不达米亚的书吏称那些以语言连通世界的人为 Eme-bala。",
     .about_link_website = L"官网",
     .about_link_contact = L"联系",
@@ -2033,8 +2412,8 @@ const LocalizedStrings kStringsChineseTrad = {
     .app_com_failed = L"COM 初始化失敗。\n懸浮徽章與語音朗讀將不可用，\n但翻譯、快捷鍵、系統匣與提示音仍可正常使用。",
     .about_tagline = L"告別複製貼上。用母語自然輸入，譯文會在任何 Windows 應用程式中即時取代你的鍵入。",
     .about_feature0 = L"⚡ 拖曳翻譯 — 在任何應用程式中選取文字，懸浮圖示立即翻譯。",
-    .about_feature1 = L"🔊 神經 TTS — 接入 Windows 語音包後支援全部 37 種語言發音。",
-    .about_feature2 = L"🔒 100% 本機執行且私密 — 僅在按住快捷鍵時生效，不觸碰剪貼簿。",
+    .about_feature1 = L"🔊 神經 TTS — 接入 Windows 語音包後支援全部 107 種語言發音。",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"西元前 2000 年，美索不達米亞的書吏稱那些以語言連結世界的人為 Eme-bala。",
     .about_link_website = L"官網",
     .about_link_contact = L"聯絡",
@@ -2379,8 +2758,8 @@ const LocalizedStrings kStringsVietnamese = {
     .app_com_failed = L"Khởi tạo COM thất bại.\nHuy hiệu nổi và đọc văn bản sẽ không khả dụng,\nnhưng dịch, phím tắt, khay hệ thống và âm thanh vẫn hoạt động.",
     .about_tagline = L"Không còn copy-paste. Gõ tự nhiên bằng tiếng mẹ đẻ — bản dịch thay thế ngay câu bạn gõ trong mọi ứng dụng Windows.",
     .about_feature0 = L"⚡ Kéo để dịch — chọn văn bản trong bất kỳ ứng dụng nào, biểu tượng nổi dịch ngay lập tức.",
-    .about_feature1 = L"🔊 TTS thần kinh — phát âm tất cả 37 ngôn ngữ khi có gói giọng nói Windows.",
-    .about_feature2 = L"🔒 100% trên máy & riêng tư — chỉ hoạt động khi giữ phím tắt; không đụng tới clipboard.",
+    .about_feature1 = L"🔊 TTS thần kinh — phát âm tất cả 107 ngôn ngữ khi có gói giọng nói Windows.",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"Năm 2000 TCN, các thư lại Lưỡng Hà gọi 'Eme-bala' — những người dùng ngôn ngữ bắc nhịp nối các thế giới.",
     .about_link_website = L"Website",
     .about_link_contact = L"Liên hệ",
@@ -2722,8 +3101,8 @@ const LocalizedStrings kStringsSpanish = {
     .app_com_failed = L"Error al iniciar COM.\nLa insignia flotante y la voz no estarán disponibles,\npero la traducción, los atajos, la bandeja y los sonidos siguen funcionando.",
     .about_tagline = L"Nunca más copiar y pegar. Escribe con naturalidad en tu idioma: la traducción reemplaza tu texto en tiempo real en cualquier aplicación de Windows.",
     .about_feature0 = L"⚡ Arrastrar y traducir — selecciona texto en cualquier app y el icono flotante lo traduce al instante.",
-    .about_feature1 = L"🔊 TTS neuronal — pronuncia los 37 idiomas con los paquetes de voz de Windows instalados.",
-    .about_feature2 = L"🔒 100% local y privado — solo activo mientras mantienes el atajo; sin tocar el portapapeles.",
+    .about_feature1 = L"🔊 TTS neuronal — pronuncia los 107 idiomas con los paquetes de voz de Windows instalados.",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"En el 2000 a. C., los escribas mesopotámicos llamaban «Eme-bala» a quienes convierten el lenguaje en un puente entre mundos.",
     .about_link_website = L"Sitio web",
     .about_link_contact = L"Contacto",
@@ -3069,8 +3448,8 @@ const LocalizedStrings kStringsEnglish = {
     L"Never copy-paste again. Type naturally in your native tongue \u2014 "
     L"translations replace your keystrokes in real time inside any Windows application.",
     L"\u26A1 Drag-to-Translate \u2014 select text in any app, the floating icon translates instantly.",
-    L"🔊 Neural TTS — speaks all 37 languages via installed Windows voice packs.",
-    L"\U0001F512 100% on-device & private \u2014 active only while the shortcut is held; clipboard untouched.",
+    L"🔊 Neural TTS — speaks all 107 languages via installed Windows voice packs.",
+    L"\U0001F512 100% on-device & private \u2014 F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     L"In 2000 BCE, Mesopotamian scribes called \u201CEme-bala\u201D \u2014 those who turn language to bridge worlds.",
     L"Website",
     L"Contact",
@@ -3091,14 +3470,19 @@ const LocalizedStrings kStringsEnglish = {
     L"No Windows voice installed for this language. Click 🔊 again to open Speech settings.",
     // REQ-206/208 (session 260911_0002 T2): privacy notice popup +
     // config-path line (trailing-initializer append, design §2.4).
-    L"Privacy Notice",
-    L"How Emebala Chat handles your data:\n"
+    // 261226_0001 FIX-1 F5 (v0.10.14): beginner-friendly rewrite (content
+    // only, EN authored; KO authored in its table; the 87 non-KO/EN tables
+    // keep their existing native text). T2/T7 invariants hold: the body names
+    // the built-in local engine ("Built-in Local Engine") EXACTLY once in the
+    // opt-out bullet, and the README line is the LAST line (trailing '\n').
+    L"Emebala Chat privacy notice",
+    L"Emebala Chat is a free, open-source app made by a small team.\n"
     L"\n"
-    L"• Emebala Chat operates no servers of its own.\n"
-    L"• With the local model, translated text never leaves your device.\n"
-    L"• If you choose Google Translate, or the engine switches to cloud automatically, the selected or typed text is sent directly to Google for translation - not through Emebala.\n"
-    L"• Diagnostic logs are OFF by default; enable them in settings (opt-in).\n"
-    L"• If you do not want your text sent to the cloud (Google), open the tray icon menu, choose \"Translation Engine\" and select \"Built-in Local Engine\". With no local model installed and cloud fallback disabled, translation does not run - nothing is sent.\n"
+    L"• With the local model, your text never leaves your device.\n"
+    L"• Text goes straight to Google only when you pick the Google engine or auto-fallback turns on.\n"
+    L"• Diagnostic logs are off by default.\n"
+    L"• Optional anonymous stats and a free account help this small team prioritize fixes. Both are off by default - your choice.\n"
+    L"• To keep text off the cloud: open the tray icon menu, choose \"Translation Engine\" and select \"Built-in Local Engine\".\n"
     L"\n"
     L"You can re-read this anytime in the README file.\n",
     L"Settings file: %LOCALAPPDATA%\\Emebalachat\\config.json",
@@ -3512,15 +3896,16 @@ const LocalizedStrings kStringsEnglish = {
     L"Local (Hy-MT)",
     L"User .gguf",
     L"Mode",
-    L"Inherit",
+    L"Apply",
     L"Custom",
     L"Empty (send none)",
     L"Built-in default",
+    L"Load default",
     L"Custom prompt",
     L"Use {source} and {target} for the language names.",
     L"This text and preset text are stored in plain text in config.json and, once applied, are sent to the selected engine/provider with every request. Do not enter passwords, API keys, or other secrets.",
     L"{n} / 4000",
-    L"Reset to inherit",
+    L"Reset to auto-apply",
     L"Apply",
     L"Effective source: {s}",
     L"The prompt exceeds 4000 characters. Shorten it before applying.",
@@ -3548,7 +3933,7 @@ const LocalizedStrings kStringsEnglish = {
     L"* Unsaved draft - press Apply to save",
     L"This setting does not apply to Google Translate.",
     L"Built-in default (no system prompt)",
-    L"Inherit: this scope uses the next prompt in order - OpenAI: profile -> OpenAI -> common -> built-in / Local & user GGUF: this scope -> common -> none. To repair a broken saved value, pick this mode and press Apply.",
+    L"Apply: leave this field blank to use the prompt order shown here (OpenAI: profile → OpenAI → common → built-in / Local & GGUF: this scope → common → none).",
     L"The saved system-prompt value in the config file is invalid. Choose a mode to repair it.",
     L"Config error",
     L"An empty prompt was saved as 'Empty (send none)'.",
@@ -3586,16 +3971,171 @@ const LocalizedStrings kStringsEnglish = {
     L"Clear",
     L"(Unnamed)",
     L"Save/Clear writes immediately; Load stages a Custom draft until Apply.",
-    L"Follows the parent scope or built-in default.",
-    L"Sends your custom instruction on every request ({source}/{target} language names expand).",
-    L"Sends no system prompt, overriding any parent scope.",
-    L"Uses the built-in default for this engine.",
+    L"Apply: uses the next prompt in the scope order.",
+    L"Sends your custom instruction on every request, with {source}/{target} expanded.",
+    L"Sends no system prompt and overrides parent scopes.",
+    L"Uses this engine's built-in default.",
     L"Saved override is invalid. Choose a valid mode above to repair before saving.",
     L"Built-in schematic, official reference & rules",
     L"[Explanatory schematic - not a stored custom prompt or literal wire text]",
     L"Official Hy-MT3 reference (user-message instruction, not a default system prompt):",
     L"User GGUF follows each model's chat template or raw completion format (no universal Hy-MT default). Models without a system role or in raw completion mode may ignore a custom system prompt even on a current host.",
     L"Close",
+    // 261226_0001 Wave 0.2 Unit C: slots 353..360, before the AUTO chip closer
+    // (positional, same MSVC C7556 rule as every other tail block; the AUTO
+    // chip stays this table's LAST initializer per the P9b-3 U5 tail pin).
+    L"Already in the target language",
+    L"Link or number skipped",
+    L"Script mismatch",
+    L"Local",
+    L"Shift+click: copy original + translation",
+    L"Try it here",
+    L"Type Korean here and press Enter",
+    L"Some parameters were excluded for this model",
+    L"Features & Prompts",
+    L"Account & Privacy",
+    L"Auto (local first, cloud fallback)",
+    // 261226_0001 Wave 2 Unit E: slots 364..387, before the AUTO chip closer
+    // (positional, same MSVC C7556 rule as every other tail block; the AUTO
+    // chip stays this table's LAST initializer per the P9b-3 U5 tail pin).
+    L"Show the Explain button on the drag bar",
+    L"Translate",
+    L"Explain",
+    L"Explain",
+    L"Selected text",
+    L"Generating an explanation...",
+    L"Simpler",
+    L"Detailed",
+    L"View translation",
+    L"Cancel",
+    L"Explanation cancelled.",
+    L"Could not create an explanation.",
+    L"The current engine cannot explain text.",
+    L"OpenAI-compatible settings...",
+    L"Explain with {p}",
+    L"This explanation depends on the host's explain_v1 support.",
+    L"The input was trimmed to 4,000 characters.",
+    L"There is nothing to explain.",
+    L"The selected text will be sent to the configured OpenAI-compatible endpoint.",
+    L"Explain sends the selected text to {p}. Continue?",
+    L"The selected text may contain a secret, key, or password.",
+    L"Plain",
+    L"Summary",
+    L"Context",
+    // 261226_0001 Wave 3 Unit F (T3-Auth): slots 389..417, before the AUTO
+    // chip closer (positional, same MSVC C7556 rule as every other tail
+    // block; the AUTO chip stays this table's LAST initializer).
+    L"Account sign-in is not available yet.",
+    L"Signed in as {e}",
+    L"Sign in / Create account…",
+    L"Sign out",
+    L"Edit profile or delete your account in Emebala Reader.",
+    L"Emebala Account",
+    L"Sign in",
+    L"Create account",
+    L"Forgot password?",
+    L"Waiting for Google…",
+    L"Email",
+    L"Password",
+    L"Show password",
+    L"{n}/256",
+    L"I am 16 or older",
+    L"I accept the Terms of Service",
+    L"I accept the Privacy Policy",
+    L"15–256 characters (up to 1024 bytes)",
+    L"Continue with Google",
+    L"Continue",
+    L"If the address is valid, we sent an email. Check your inbox.",
+    L"Email or password is incorrect.",
+    L"That email is already registered.",
+    L"Too many attempts. Wait a moment and try again.",
+    L"Could not reach the account service. Check your connection and try again.",
+    L"Your consent is required to create the account. Please try again.",
+    L"An unverified account already exists for this email. Sign in with email to verify it.",
+    L"This account has been locked.",
+    L"Something went wrong. Please try again.",
+    L"If the address is valid, we sent a reset link. It is valid for 30 minutes.",
+    // 261226_0001 Wave 4a Unit G (T4a telemetry): slots 418..434, before the
+    // AUTO chip closer (positional, same MSVC C7556 rule as every other tail
+    // block; the AUTO chip stays this table's LAST initializer).
+    L"Optional anonymous usage statistics",
+    L"This app can optionally send one anonymous usage summary once per UTC day. It is off by default, and nothing is sent unless you enable it.\n"
+    L"\n"
+    L"The summary contains only app version, OS family (Win10/11), engine mode, provider class, official model or GGUF size tier, GPU mode, and UTC date. It never includes translation text or personal information.\n"
+    L"\n"
+    L"Why this data is collected:\n"
+    L"- We prioritize fixes and prompt tuning for the engines and model families people actually use.\n"
+    L"- We improve GPU/CPU acceleration heuristics for real-world hardware.\n"
+    L"\n"
+    L"What is never collected or stored:\n"
+    L"- Typed or translated text, clipboard content, window titles, prompts, or presets\n"
+    L"- API keys, personal .gguf filenames/paths, private server URLs, or custom model names\n"
+    L"- Name, email, Emebala account ID, device ID, or language pairs\n"
+    L"- Your IP address is never logged, hashed, or stored (used transiently by Cloudflare only for HTTPS delivery and rate limiting)\n"
+    L"\n"
+    L"Saying no changes nothing - every feature stays 100% identical and free forever. We will not ask again unless the data schema changes, and you can inspect the exact JSON or change this anytime under Settings -> Account & Privacy.",
+    L"Preview exact JSON packet\u2026",
+    L"Inspect source on GitHub",
+    L"Privacy Policy",
+    L"Share Anonymous Stats",
+    L"Don't Share",
+    L"Processor & transfer: Cloudflare, Inc. (US/global edge) \u00B7 Timing/method: max 1 HTTPS POST per UTC day after opt-in \u00B7 Retention: Workers Analytics Engine records an event timestamp, automatically purged after 3 months (no IP, User-Agent, or identifier stored) \u00B7 Withdraw: choose Don't share anytime under Settings -> Account & Privacy \u00B7 Contact: teamsunplaza@gmail.com",
+    L"Sent at most once per UTC day to a separate unauthenticated endpoint - never linked to any Emebala account.",
+    L"Anonymous usage stats",
+    L"Share anonymous usage stats (optional \u00B7 off by default)",
+    L"Don't share",
+    L"Sends only app version, OS family (Win10/11), engine mode, provider class, official model/GGUF size tier, GPU mode, and UTC date once per day; never text, keys, filenames, account IDs, or stored IPs. Processor & cross-border transfer: Cloudflare, Inc. (US/global edge). Retention: Workers Analytics Engine records an event timestamp, automatically purged after 3 months. Contact: teamsunplaza@gmail.com. Withdraw: choose Don't share anytime here; turning it off cancels an in-flight request immediately.",
+    L"Preview Exact JSON\u2026",
+    L"Last sent: Never",
+    L"Last sent: {d} (UTC)",
+    L"Exact JSON to be sent",
+    // 261226_0001 FIX-1 F1 (v0.10.14): slots 435..436, before the AUTO chip
+    // closer (positional, same MSVC C7556 rule as every other tail block; the
+    // AUTO chip stays this table's LAST initializer).
+    L"Try every feature without signing up",
+    L"ID: {id}\nPW: {pw}",
+    // 261226_0001 F8 (v0.10.14): slots 437..443, before the AUTO chip closer
+    // (positional, same MSVC C7556 rule as every other tail block; the AUTO
+    // chip stays this table's LAST initializer).
+    L"Connection",
+    L"Translate model",
+    L"Explain model",
+    L"Explain model",
+    L"Same as the translate model",
+    L"Leave empty to use the translate model. Explain only runs on this OpenAI endpoint.",
+    L"Parameters",
+    L"Translation prompts",
+    L"Explain prompts",
+    L"Choose the instruction that wins for translation. The preview shows what the active request sends.",
+    L"One instruction for every drag Explain request. It replaces the built-in mode prompt when nonempty.",
+    L"Resolution ladder",
+    L"Sent from: {s}",
+    L"Explain feature, single scope · sent with drag Explain",
+    L"Sends this instruction with every Explain request.",
+    L"Use the built-in mode instruction",
+    L"Plain text replaces the built-in instruction entirely. {source} and {target} stay literal.",
+    L"Inspect all presets",
+    L"Common",
+    L"OpenAI",
+    L"Local",
+    L"User GGUF",
+    L"Profile",
+    L"Common — the base instruction for every engine",
+    L"OpenAI — the system prompt for OpenAI requests",
+    L"Local — used for Hy-MT local translation",
+    L"User GGUF — carried in the model chat template",
+    L"Profile — takes priority for this OpenAI profile",
+    // 261226_0001 fix5b: slots for the About tutorial-rewatch row label +
+    // hover hint (positional, ahead of the AUTO chip so it stays this
+    // table's LAST initializer — the P9b-3 U5 tail pin).
+    L"Replay the interactive tutorial",
+    L"A 36-second, wordless animated tour",
+    // 261227 5B: the About account-row caption + the hub Explain hotkey and
+    // fallback captions (positional, ahead of the AUTO chip so it stays this
+    // table's LAST initializer).
+    L"Free account · Sync",
+    L"Allow OpenAI fallback",
+    L"Explain selection",
     L"Auto - local for supported languages, cloud for the rest",
 };
 // ---- REQ-037 (P4 Batch B-3, design §2.1.2): 30 new locale tables below.
@@ -3658,8 +4198,8 @@ const LocalizedStrings kStringsFrench = {
     .app_com_failed = L"L'initialisation COM a échoué.\nLe badge flottant et la synthèse vocale seront indisponibles,\nmais la traduction, les raccourcis, la barre d'état et les sons fonctionnent toujours.",
     .about_tagline = L"Fini le copier-coller. Tapez naturellement dans votre langue maternelle — la traduction remplace votre frappe en temps réel dans n'importe quelle application Windows.",
     .about_feature0 = L"⚡ Glisser-traduire — sélectionnez un texte dans n'importe quelle app, l'icône flottante traduit instantanément.",
-    .about_feature1 = L"🔊 TTS neuronal — prononce les 37 langues via les packs de voix Windows installés.",
-    .about_feature2 = L"🔒 100 % local et privé — actif uniquement pendant que le raccourci est maintenu ; presse-papiers intact.",
+    .about_feature1 = L"🔊 TTS neuronal — prononce les 107 langues via les packs de voix Windows installés.",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"En 2000 av. J.-C., les scribes mésopotamiens appelaient « Eme-bala » ceux qui font de la langue un pont entre les mondes.",
     .about_link_website = L"Site web",
     .about_link_contact = L"Contact",
@@ -4004,8 +4544,8 @@ const LocalizedStrings kStringsGerman = {
     .app_com_failed = L"COM-Initialisierung fehlgeschlagen.\nSchwebendes Badge und Sprachausgabe sind nicht verfügbar,\naber Übersetzung, Tastenkürzel, Tray und Sounds funktionieren weiterhin.",
     .about_tagline = L"Schluss mit Kopieren und Einfügen. Tippen Sie natürlich in Ihrer Muttersprache — die Übersetzung ersetzt Ihre Eingabe in Echtzeit in jeder Windows-Anwendung.",
     .about_feature0 = L"⚡ Ziehen-und-Übersetzen — Text in einer beliebigen App markieren, das schwebende Symbol übersetzt sofort.",
-    .about_feature1 = L"🔊 Neuronales TTS — spricht alle 37 Sprachen über installierte Windows-Sprachpakete.",
-    .about_feature2 = L"🔒 100 % lokal und privat — nur aktiv, während das Tastenkürzel gehalten wird; Zwischenablage unberührt.",
+    .about_feature1 = L"🔊 Neuronales TTS — spricht alle 107 Sprachen über installierte Windows-Sprachpakete.",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"Im Jahr 2000 v. Chr. nannten mesopotamische Schreiber „Eme-bala“ — jene, die Sprache zur Brücke zwischen Welten machen.",
     .about_link_website = L"Webseite",
     .about_link_contact = L"Kontakt",
@@ -4350,8 +4890,8 @@ const LocalizedStrings kStringsRussian = {
     .app_com_failed = L"Сбой инициализации COM.\nПлавающий бейдж и озвучивание текста будут недоступны,\nно перевод, горячие клавиши, трей и звуки продолжат работать.",
     .about_tagline = L"Хватит копировать и вставлять. Печатайте естественно на родном языке — перевод заменяет ваш ввод в реальном времени в любом приложении Windows.",
     .about_feature0 = L"⚡ Перевод перетаскиванием — выделите текст в любом приложении, плавающий значок переведёт мгновенно.",
-    .about_feature1 = L"🔊 Нейронное TTS — озвучивает все 37 языков через установленные голосовые пакеты Windows.",
-    .about_feature2 = L"🔒 100 % на устройстве и приватно — активно, только пока удерживается горячая клавиша; буфер обмена не затрагивается.",
+    .about_feature1 = L"🔊 Нейронное TTS — озвучивает все 107 языков через установленные голосовые пакеты Windows.",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"В 2000 г. до н. э. месопотамские писцы называли «Eme-bala» тех, кто превращает язык в мост между мирами.",
     .about_link_website = L"Сайт",
     .about_link_contact = L"Контакты",
@@ -4696,8 +5236,8 @@ const LocalizedStrings kStringsPortuguese = {
     .app_com_failed = L"Falha na inicialização do COM.\nO selo flutuante e a leitura de voz ficarão indisponíveis,\nmas tradução, atalhos, bandeja e sons continuam funcionando.",
     .about_tagline = L"Chega de copiar e colar. Digite naturalmente no seu idioma nativo — a tradução substitui sua digitação em tempo real em qualquer aplicativo do Windows.",
     .about_feature0 = L"⚡ Arrastar para traduzir — selecione texto em qualquer app e o ícone flutuante traduz na hora.",
-    .about_feature1 = L"🔊 TTS neural — fala todos os 37 idiomas via pacotes de voz do Windows instalados.",
-    .about_feature2 = L"🔒 100% no dispositivo e privado — ativo apenas enquanto o atalho é pressionado; área de transferência intacta.",
+    .about_feature1 = L"🔊 TTS neural — fala todos os 107 idiomas via pacotes de voz do Windows instalados.",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"Em 2000 a.C., escribas mesopotâmicos chamavam de «Eme-bala» aqueles que transformam a linguagem em ponte entre mundos.",
     .about_link_website = L"Site",
     .about_link_contact = L"Contato",
@@ -5042,8 +5582,8 @@ const LocalizedStrings kStringsItalian = {
     .app_com_failed = L"Inizializzazione COM non riuscita.\nIl badge fluttuante e la sintesi vocale non saranno disponibili,\nma traduzione, scorciatoie, tray e suoni continueranno a funzionare.",
     .about_tagline = L"Basta copiare e incollare. Scrivi naturalmente nella tua lingua madre: la traduzione sostituisce la tua digitazione in tempo reale in qualsiasi app Windows.",
     .about_feature0 = L"⚡ Trascina e traduci — seleziona il testo in qualsiasi app, l'icona fluttuante traduce all'istante.",
-    .about_feature1 = L"🔊 TTS neurale — pronuncia tutte le 37 lingue tramite i pacchetti vocali di Windows installati.",
-    .about_feature2 = L"🔒 100% sul dispositivo e privato — attivo solo mentre la scorciatoia è premuta; appunti intatti.",
+    .about_feature1 = L"🔊 TTS neurale — pronuncia tutte le 107 lingue tramite i pacchetti vocali di Windows installati.",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"Nel 2000 a.C., gli scribi mesopotamici chiamavano «Eme-bala» coloro che fanno del linguaggio un ponte tra mondi.",
     .about_link_website = L"Sito web",
     .about_link_contact = L"Contatti",
@@ -5388,8 +5928,8 @@ const LocalizedStrings kStringsDutch = {
     .app_com_failed = L"COM-initialisatie mislukt.\nHet zwevende badge en voorlezen zijn niet beschikbaar,\nmaar vertalen, sneltoetsen, tray en geluiden werken nog steeds.",
     .about_tagline = L"Nooit meer kopiëren en plakken. Typ natuurlijk in je moedertaal — de vertaling vervangt je getynde tekst realtime in elke Windows-app.",
     .about_feature0 = L"⚡ Sleep-om-te-vertalen — selecteer tekst in elke app, het zwevende pictogram vertaalt meteen.",
-    .about_feature1 = L"🔊 Neurale TTS — spreekt alle 37 talen via geïnstalleerde Windows-spraakpakketten.",
-    .about_feature2 = L"🔒 100% lokaal en privé — alleen actief zolang de sneltoets wordt ingehouden; klembord onaangeroerd.",
+    .about_feature1 = L"🔊 Neurale TTS — spreekt alle 107 talen via geïnstalleerde Windows-spraakpakketten.",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"In 2000 v.Chr. noemden Mesopotamische schrijvers «Eme-bala» — hen die taal omzetten in een brug tussen werelden.",
     .about_link_website = L"Website",
     .about_link_contact = L"Contact",
@@ -5734,8 +6274,8 @@ const LocalizedStrings kStringsPolish = {
     .app_com_failed = L"Inicjalizacja COM nie powiodła się.\nPływająca odznaka i czytanie na głos będą niedostępne,\nale tłumaczenie, skróty, zasobnik i dźwięki nadal działają.",
     .about_tagline = L"Koniec z kopiowaniem i wklejaniem. Pis naturalnie w swoim języku ojczystym — tłumaczenie zastępuje Twoje wpisy w czasie rzeczywistym w każdej aplikacji Windows.",
     .about_feature0 = L"⚡ Przeciągnij, aby przetłumaczyć — zaznacz tekst w dowolnej aplikacji, pływająca ikona tłumaczy natychmiast.",
-    .about_feature1 = L"🔊 Neuralne TTS — wymawia wszystkie 37 języków dzięki zainstalowanym pakietom głosowym Windows.",
-    .about_feature2 = L"🔒 100% na urządzeniu i prywatne — aktywne tylko podczas trzymania skrótu; schowek nienaruszony.",
+    .about_feature1 = L"🔊 Neuralne TTS — wymawia wszystkie 107 języków dzięki zainstalowanym pakietom głosowym Windows.",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"W 2000 r. p.n.e. mezopotamscy skrybowie nazywali «Eme-bala» tych, którzy zamieniają język w most między światami.",
     .about_link_website = L"Strona internetowa",
     .about_link_contact = L"Kontakt",
@@ -6080,8 +6620,8 @@ const LocalizedStrings kStringsCzech = {
     .app_com_failed = L"Inicializace COM se nezdařila.\nPlovoucí odznak a převod textu na řeč budou nedostupné,\nale překlad, klávesové zkratky, tray a zvuky stále fungují.",
     .about_tagline = L"Konec kopírování a vkládání. Pište přirozeně ve svém rodném jazyce — překlad nahrazuje váš psaní v reálném čase v libovolné aplikaci Windows.",
     .about_feature0 = L"⚡ Přetáhněte pro překlad — vyberte text v libovolné aplikaci, plovoucí ikna přeloží okamžitě.",
-    .about_feature1 = L"🔊 Neuronové TTS — vyslovuje všech 37 jazyků pomocí nainstalovaných hlasových balíčků Windows.",
-    .about_feature2 = L"🔒 100% na zařízení a soukromé — aktivní pouze při podržení zkratky; schránka nedotčena.",
+    .about_feature1 = L"🔊 Neuronové TTS — vyslovuje všech 107 jazyků pomocí nainstalovaných hlasových balíčků Windows.",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"V roce 2000 př. n. l. mezopotámští písaři nazývaly «Eme-bala» ty, kdo mění jazyk v most mezi světy.",
     .about_link_website = L"Web",
     .about_link_contact = L"Kontakt",
@@ -6426,8 +6966,8 @@ const LocalizedStrings kStringsHungarian = {
     .app_com_failed = L"A COM inicializálása sikertelen.\nA lebegő jelvény és a felolvasás nem lesz elérhető,\nde a fordítás, gyorsbillentyűk, tálca és hangok tovább működnek.",
     .about_tagline = L"Kopírozás és beillesztés többé nem kell. Gépeljen természetesen az anyanyelvén — a fordítás valós időben felváltja a gépelést bármely Windows-alkalmazásban.",
     .about_feature0 = L"⚡ Húzássos fordítás — jelöljön ki szöveget bármely appban, a lebegő ikon azonnal fordít.",
-    .about_feature1 = L"🔊 Neurális TTS — mind a 37 nyelvet kimondja a telepített Windows hangcsomagokkal.",
-    .about_feature2 = L"🔒 100% eszközön és privát — csak a gyorsbillentyű tartása közben aktív; vágólap érintetlen.",
+    .about_feature1 = L"🔊 Neurális TTS — mind a 107 nyelvet kimondja a telepített Windows hangcsomagokkal.",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"Kr. e. 2000-ben a mezopotámiai írnokok „Eme-bala”-nak nevezték azokat, akik a nyelvet a világok hidává alakítják.",
     .about_link_website = L"Weboldal",
     .about_link_contact = L"Kapcsolat",
@@ -6772,8 +7312,8 @@ const LocalizedStrings kStringsRomanian = {
     .app_com_failed = L"Inicializarea COM a eșuat.\nInsigna flotantă și citirea textului vor fi indisponibile,\ndar traducerea, scurtăturile, tava și sunetele continuă să funcționeze.",
     .about_tagline = L"Gata cu copierea și lipirea. Tastați natural în limba maternă — traducerea vă înlocuiește tastarea în timp real în orice aplicație Windows.",
     .about_feature0 = L"⚡ Trage pentru a traduce — selectează text în orice aplicație, iconița flotantă traduce instant.",
-    .about_feature1 = L"🔊 TTS neuronal — pronunță toate cele 37 de limbi prin pachetele de voci Windows instalate.",
-    .about_feature2 = L"🔒 100% pe dispozitiv și privat — activ doar cât timp este ținută scurtătura; clipboard neatins.",
+    .about_feature1 = L"🔊 TTS neuronal — pronunță toate cele 107 de limbi prin pachetele de voci Windows instalate.",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"În anul 2000 î.Hr., scribii mesopotamieni numeau «Eme-bala» pe aceia care prefac limba în punte între lumi.",
     .about_link_website = L"Site web",
     .about_link_contact = L"Contact",
@@ -7118,8 +7658,8 @@ const LocalizedStrings kStringsSwedish = {
     .app_com_failed = L"COM-initieringen misslyckades.\nDen flytande brickan och uppläsning är inte tillgängliga,\nmen översättning, snabbtangenter, aktivitetsfält och ljud fungerar fortfarande.",
     .about_tagline = L"Inget mer kopierande. Skriv naturligt på ditt modersmål — översättningen ersätter din inskrift i realtid i alla Windows-appar.",
     .about_feature0 = L"⚡ Dra-för-att-översätta — markera text i vilken app som helst, den flytande ikonen översätter direkt.",
-    .about_feature1 = L"🔊 Neuronalt TTS — talar alla 37 språk via installerade Windows-röstpaket.",
-    .about_feature2 = L"🔒 100 % på enheten och privat — aktivt endast medan snabbtangenten hås; urklipp orört.",
+    .about_feature1 = L"🔊 Neuronalt TTS — talar alla 107 språk via installerade Windows-röstpaket.",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"År 2000 f.Kr. kallade mesopotamiska skribenter «Eme-bala» — dem som gör språket till en bro mellan världar.",
     .about_link_website = L"Webbplats",
     .about_link_contact = L"Kontakt",
@@ -7464,8 +8004,8 @@ const LocalizedStrings kStringsDanish = {
     .app_com_failed = L"COM-initialisering mislykkedes.\nDen flydende badge og oplæsning er utilgængelige,\nmen oversættelse, genveje, bakke og lyde fungerer stadig.",
     .about_tagline = L"Stop med at kopiere og indsætte. Skriv naturligt på dit modersmål — oversættelsen erstatter din indtastning i realtid i enhver Windows-app.",
     .about_feature0 = L"⚡ Træk-for-at-oversætte — markér tekst i en vilkårlig app, det flydende ikon oversætter med det samme.",
-    .about_feature1 = L"🔊 Neuralt TTS — udtaler alle 37 sprog via installerede Windows-talepakker.",
-    .about_feature2 = L"🔒 100 % på enheden og privat — aktiv kun mens genvejen holdes; udklipsholder urørt.",
+    .about_feature1 = L"🔊 Neuralt TTS — udtaler alle 107 sprog via installerede Windows-talepakker.",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"I år 2000 f.Kr. kaldte mesopotamiske skriver «Eme-bala» — dem der gør sproget til en bro mellem verdener.",
     .about_link_website = L"Hjemmeside",
     .about_link_contact = L"Kontakt",
@@ -7810,8 +8350,8 @@ const LocalizedStrings kStringsFinnish = {
     .app_com_failed = L"COM-käynnistys epäonnistui.\nKelluva merkki ja puheentuotto eivät ole käytettävissä,\nmutta käännös, pikanäppäimet, palkki ja äänet toimivat edelleen.",
     .about_tagline = L"Liitä kopiointi ja liittäminen luonnollisesti aidolla kielelläsi — käännös korvaa kirjoituksesi reaaliajassa missä tahansa Windows-sovelluksessa.",
     .about_feature0 = L"⚡ Vedä kääntääksesi — valitse teksti missä tahansa sovelluksessa, kelluva kuvake kääntää heti.",
-    .about_feature1 = L"🔊 Neuro TTS — puhuu kaikki 37 kieltä asennettujen Windows-äänipakettien avulla.",
-    .about_feature2 = L"🔒 100 % laitteella ja yksityinen — aktiivinen vain pikanäppäintä pidettäessä; leikepöytää ei kosketa.",
+    .about_feature1 = L"🔊 Neuro TTS — puhuu kaikki 107 kieltä asennettujen Windows-äänipakettien avulla.",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"Vuonna 2000 eaa. mesopotamialaiset kirjurit kutsuivat kielen maailmat sillaksi kääntäviä «Eme-bala».",
     .about_link_website = L"Verkkosivusto",
     .about_link_contact = L"Yhteys",
@@ -8156,8 +8696,8 @@ const LocalizedStrings kStringsNorwegian = {
     .app_com_failed = L"COM-initialisering mislyktes.\nDet svevende merket og taleavspilling er utilgjengelige,\nmen oversettelse, snarveier, varleske og lyder fungerer fortsatt.",
     .about_tagline = L"Slutt å kopiere og lime inn. Skriv naturally på morsmålet ditt — oversettelsen erstatter tastene dine i sanntid i enhver Windows-app.",
     .about_feature0 = L"⚡ Dra-for-å-oversette — merk tekst i en vilkårlig app, det svevende ikonet oversetter umiddelbart.",
-    .about_feature1 = L"🔊 Nøyalt TTS — uttaler alle 37 språk via installerte Windows-talepakker.",
-    .about_feature2 = L"🔒 100 % på enheten og privat — aktivt kun mens snarveien holdes; utklippstavla urørt.",
+    .about_feature1 = L"🔊 Nøyalt TTS — uttaler alle 107 språk via installerte Windows-talepakker.",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"I år 2000 f.Kr. kalde mesopotamiske skrivere «Eme-bala» — de som gjør språket til ei bru mellom verdener.",
     .about_link_website = L"Nettside",
     .about_link_contact = L"Kontakt",
@@ -8502,8 +9042,8 @@ const LocalizedStrings kStringsGreek = {
     .app_com_failed = L"Η αρχικοποίηση COM απέτυχε.\nΤο πloating σήμα και η συνθετική ομιλία δεν θα είναι διαθέσιμα,\nαλλά η μετάφραση, οι συντομεύσεις, το εικονίδιο και οι ήχοι συνεχίζουν να λειτουργούν.",
     .about_tagline = L"Σταματήστε το αντιγραφή-επικόλληση. Πληκτρολογήστε φυσικά στη μητρική σας γλώσσα — η μετάφραση αντικαθιστά την πληκτρολόγησή σας σε πραγματικό χρόνο σε οποιαδήποτε εφαρμογή Windows.",
     .about_feature0 = L"⚡ Σύρε-για-μετάφραση — επιλέξτε κείμενο σε οποιαδήποτε εφαρμογή, το σήμα μεταφράζει αμέσως.",
-    .about_feature1 = L"🔊 Νευρωνικό TTS — προφέρει και τις 37 γλώσσες μέσω εγκατεστημένων πακέτων φωνής των Windows.",
-    .about_feature2 = L"🔒 100% στη συσκευή και ιδιωτικό — ενεργό μόνο όσο κρατιέται η συντόμευση· πρόχειρο ανέπαφο.",
+    .about_feature1 = L"🔊 Νευρωνικό TTS — προφέρει και τις 107 γλώσσες μέσω εγκατεστημένων πακέτων φωνής των Windows.",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"Το 2000 π.Χ., οι Μεσοποτάμιοι γραφείς ονόμαζαν «Eme-bala» όσους έκαναν τη γλώσσα γέφυρα μεταξύ κόσμων.",
     .about_link_website = L"Ιστοσελίδα",
     .about_link_contact = L"Επικοινωνία",
@@ -8848,8 +9388,8 @@ const LocalizedStrings kStringsTurkish = {
     .app_com_failed = L"COM başlatma başarısız.\nYüzen rozet ve metinden sese kullanılamayacak,\nancak çeviri, kısayollar, tepsi ve sesler çalışmaya devam ediyor.",
     .about_tagline = L"Kopyala-yapıştırı bırakın. Ana dilinizde doğal yazın — çeviri, herhangi bir Windows uygulamasında yazdıklarınızı gerçek zamanlı değiştirir.",
     .about_feature0 = L"⚡ Sürükle-çevir — herhangi bir uygulamada metni seçin, yüzen simge anında çevirir.",
-    .about_feature1 = L"🔊 Nöral TTS — yüklü Windows ses paketleriyle 37 dilin tamamını seslendirir.",
-    .about_feature2 = L"🔒 %100 cihazda ve özel — yalnızca kısayol basılıyken etkin; panoya dokunulmaz.",
+    .about_feature1 = L"🔊 Nöral TTS — yüklü Windows ses paketleriyle 107 dilin tamamını seslendirir.",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"MÖ 2000'de Mezopotamyalı kâtipler, dili dünyalar arasında köprüye çevirenlere «Eme-bala» derdi.",
     .about_link_website = L"Web sitesi",
     .about_link_contact = L"İletişim",
@@ -9194,8 +9734,8 @@ const LocalizedStrings kStringsUkrainian = {
     .app_com_failed = L"Помилка ініціалізації COM.\nПлаваюча відзнака й озвучення тексту будуть недоступні,\nале переклад, гарячі клавіші, трей і звуки продовжують працювати.",
     .about_tagline = L"Геть копіювання та вставляння. Друкуйте природно рідною мовою — переклад замінює ваш набір у реальному часі в будь-якій програмі Windows.",
     .about_feature0 = L"⚡ Перетягни, щоб перекласти — виділіть текст у будь-якій програмі, плаваюча піктограма перекрить миттєво.",
-    .about_feature1 = L"🔊 Нейронне TTS — озвучує всі 37 мов через установлені голосові пакети Windows.",
-    .about_feature2 = L"🔒 100% на пристрої та приватно — активно лише доки утримується скорочення; буфер обміну не чіпается.",
+    .about_feature1 = L"🔊 Нейронне TTS — озвучує всі 107 мов через установлені голосові пакети Windows.",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"У 2000 р. до н. е. месопотамські писці називали «Eme-bala» тих, хто перетворює мову на міст між світами.",
     .about_link_website = L"Вебсайт",
     .about_link_contact = L"Контакт",
@@ -9540,8 +10080,8 @@ const LocalizedStrings kStringsThai = {
     .app_com_failed = L"ไม่สามารถเริ่มการทำงาน COM ได้\nป้ายลอยและการอ่านออกเสียงจะไม่สามารถใช้งานได้\nแต่การแปล คีย์ลัด ถาดระบบ และเสียงจะยังทำงานตามปกติ",
     .about_tagline = L"เลิกลั่บการคัดลอกวาง พิมพ์ตามธรรมชาติในภาษาแม่ของคุณ แล้วคำแปลจะมาแทนที่สิ่งที่คุณพิมพ์แบบเรียลไทม์ในทุกแอปของ Windows",
     .about_feature0 = L"⚡ ลากเพื่อแปล — เลือกข้อความในแอปใดก็ได้ ไอคอนลอยจะแปลให้ทันที",
-    .about_feature1 = L"🔊 TTS แบบประสาท — ออกเสียงได้ครบทั้ง 37 ภาษาเมื่อติดตั้งชุดเสียงของ Windows",
-    .about_feature2 = L"🔒 ความเป็นส่วนตัว 100% บนอุปกรณ์ — ทำงานเฉพาะตอนกดคีย์ลัดเท่านั้น ไม่แตะคลิปบอร์ด",
+    .about_feature1 = L"🔊 TTS แบบประสาท — ออกเสียงได้ครบทั้ง 107 ภาษาเมื่อติดตั้งชุดเสียงของ Windows",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"ในปี 2000 ปีก่อนคริสตกาล เสมียนเมโสโปเตเมียเรียกผู้ที่เปลี่ยนภาษาให้เป็นสะพานเชื่อมโลกว่า «Eme-bala»",
     .about_link_website = L"เว็บไซต์",
     .about_link_contact = L"ติดต่อ",
@@ -9886,8 +10426,8 @@ const LocalizedStrings kStringsIndonesian = {
     .app_com_failed = L"Inisialisasi COM gagal.\nLambang mengambang dan teks-ke-suara tidak tersedia,\ntapi terjemahan, pintasan, baki, dan suara tetap berfungsi.",
     .about_tagline = L"Lupakan salin-tempel. Ketik secara alami dalam bahasa ibu Anda — terjemahan menggantikan ketikan Anda secara langsung di aplikasi Windows mana pun.",
     .about_feature0 = L"⚡ Seret-untuk-menerjemahkan — pilih teks di aplikasi mana pun, ikon mengambang menerjemahkan seketika.",
-    .about_feature1 = L"🔊 TTS neural — mengucapkan semua 37 bahasa melalui paket suara Windows yang terpasang.",
-    .about_feature2 = L"🔒 100% di perangkat & privat — aktif hanya saat pintasan ditekan; papan klip tak tersentuh.",
+    .about_feature1 = L"🔊 TTS neural — mengucapkan semua 107 bahasa melalui paket suara Windows yang terpasang.",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"Pada 2000 SM, para juru tulis Mesopotamia menyebut «Eme-bala» — mereka yang menjelma bahasa menjadi jembatan antar-dunia.",
     .about_link_website = L"Situs web",
     .about_link_contact = L"Kontak",
@@ -10232,8 +10772,8 @@ const LocalizedStrings kStringsMalay = {
     .app_com_failed = L"Permulaan COM gagal.\nLambang terapung dan teks-ke-suara tidak tersedia,\ntetapi terjemahan, pintasan, dulang dan bunyi masih berfungsi.",
     .about_tagline = L"Berhenti menyalin dan menampal. Taip secara semula jadi dalam bahasa ibunda anda — terjemahan menggantikan taipan anda secara masa nyata dalam mana-mana apl Windows.",
     .about_feature0 = L"⚡ Seret-untuk-terjemah — pilih teks dalam mana-mana apl, ikon terapung serta-merta menterjemah.",
-    .about_feature1 = L"🔊 TTS neural — menyebut kesemua 37 bahasa melalui pakej suara Windows yang dipasang.",
-    .about_feature2 = L"🔒 100% pada peranti & persendirian — aktif hanya semasa pintasan ditekan; papan keratan tidak diusik.",
+    .about_feature1 = L"🔊 TTS neural — menyebut kesemua 107 bahasa melalui pakej suara Windows yang dipasang.",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"Pada 2000 SM, jurutulis Mesopotamia memanggil «Eme-bala» — mereka yang menjadikan bahasa jambatan antara dunia.",
     .about_link_website = L"Laman web",
     .about_link_contact = L"Hubungi",
@@ -10580,8 +11120,8 @@ const LocalizedStrings kStringsFilipino = {
     .app_com_failed = L"Nabigong i-initialize ang COM.\nHindi magagamit ang lumulutang badge at text-to-speech,\nngunit patuloy pa ring gumagana ang pagsasalin, shortcuts, tray at mga tunog.",
     .about_tagline = L"Tigilan na ang kopya-at-idikit. Mag-type nang natural sa iyong katutubong wika — pinapalitan ng salin ang iyong pagta-type sa real time sa kahit aning app ng Windows.",
     .about_feature0 = L"⚡ I-drag para isalin — pumili ng teksto sa kahit aning app, agad isinasalin ng lumulutang icon.",
-    .about_feature1 = L"🔊 Neural TTS — binibigkas ang lahat ng 37 wika sa pamamagitan ng naka-install na Windows voice packs.",
-    .about_feature2 = L"🔒 100% sa device at pribado — aktibo lamang habang hawak ang shortcut; hindi hinahawakan ang clipboard.",
+    .about_feature1 = L"🔊 Neural TTS — binibigkas ang lahat ng 107 wika sa pamamagitan ng naka-install na Windows voice packs.",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"Noong 2000 BCE, tinatawag ng mga maysulat ng Mesopotamia na «Eme-bala» ang mga gumagawa ng wika na tulay sa mga mundo.",
     .about_link_website = L"Website",
     .about_link_contact = L"Kontak",
@@ -10926,8 +11466,8 @@ const LocalizedStrings kStringsHindi = {
     .app_com_failed = L"COM आरंभ विफल।\nफ़्लोटिंग बैज और वाचन अनुपलब्ध रहेंगे,\nपर अनुवाद, शॉर्टकट, ट्रे और ध्वनियाँ काम करती रहेंगी।",
     .about_tagline = L"कापी-पेस्ट की ज़रूरत नहीं। अपनी मातृभाषा में सहज टाइप करें — अनुवाद किसी भी Windows ऐप में आपकी टाइपिंग को रीयल-टाइम में बदल देता है।",
     .about_feature0 = L"⚡ खींचें-और-अनुवाद — किसी भी ऐप में पाठ चुनें, फ़्लोटिंग आइकन तुरंत अनुवाद करता है।",
-    .about_feature1 = L"🔊 न्यूरल TTS — इंस्टॉल Windows वॉइस पैक से सभी 37 भाषाओं का उच्चारण।",
-    .about_feature2 = L"🔒 100% डिवाइस पर और निजी — जब तक शॉर्टकट दबा है तभी सक्रिय; क्लिपबोर्ड को छुए बिना।",
+    .about_feature1 = L"🔊 न्यूरल TTS — इंस्टॉल Windows वॉइस पैक से सभी 107 भाषाओं का उच्चारण।",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"2000 ईसा पूर्व, मेसोपोटामिया के लेखकों ने भाषा को दुनियाओं के बीच पुल बनाने वालों को «Eme-bala» कहा करता था।",
     .about_link_website = L"वेबसाइट",
     .about_link_contact = L"संपर्क",
@@ -11272,8 +11812,8 @@ const LocalizedStrings kStringsBengali = {
     .app_com_failed = L"COM আরম্ভ বিফল।\nফ্লোটিং ব্যাজ ও টেক্সট-টু-স্পিচ পাওয়া যাবে না,\nতবে অনুবাদ, শর্টকাট, ট্রে ও শব্দ কাজ করবে।",
     .about_tagline = L"আর কপি-পেস্ট নয়। মাতৃভাষায় স্বাভাবিকভাবে লিখুন — যেকোনো Windows অ্যাপে আপনার টাইপিং রিয়েল-টাইমে অনুবাদে বদলে যায়।",
     .about_feature0 = L"⚡ ড্র্যাগ-করুন-অনুবাদ — যেকোনো অ্যাপে লেখা নির্বাচন করুন, ফ্লোটিং আইকন সঙ্গে সঙ্গে অনুবাদ করে।",
-    .about_feature1 = L"🔊 নিউরাল TTS — ইনস্টল করা Windows ভয়েস প্যাক দিয়ে সব 37টি ভাষার উচ্চারণ।",
-    .about_feature2 = L"🔒 ১০০% ডিভাইসে ও গোপন — শর্টকাট চেপে রাখা অবধিই সক্রিয়; ক্লিপবোর্ড অক্ষত।",
+    .about_feature1 = L"🔊 নিউরাল TTS — ইনস্টল করা Windows ভয়েস প্যাক দিয়ে সব 107টি ভাষার উচ্চারণ।",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"২০০০ খ্রিস্টপূর্বাব্দে মেসোপটেমীয় লেখকরা ভাষাকে জগতের সেতু বানানো লোকদের «Eme-bala» বলত।",
     .about_link_website = L"ওয়েবসাইট",
     .about_link_contact = L"যোগাযোগ",
@@ -11619,8 +12159,8 @@ const LocalizedStrings kStringsArabic = {
     .app_com_failed = L"فشل تهيئة COM.\nلن تتوافر الشارة العائمة وقراءة النص بصوت مسموع،\nلكن الترجمة والاختصارات والإشعارات والأصوات ستواصل العمل.",
     .about_tagline = L"ودِّع النسخ واللصق. اكتب بلغتك الأم بطبيعتك — تحل الترجمة محل كتابتك في الوقت الفعلي داخل أي تطبيق من تطبيقات Windows.",
     .about_feature0 = L"⚡ ترجم بالسحب — حدّد النص في أي تطبيق، فتُترجمه الأيقونة العائمة فورًا.",
-    .about_feature1 = L"🔊 تحويل نص إلى كلام عصبي — ينطق بجميع اللغات الـ37 عبر حزم الأصوات المثبتة في Windows.",
-    .about_feature2 = L"🔒 يعمل محليًا وبخصوصية 100% — يتفعّل أثناء ضغط الاختصار فحسب، دون المساس بالحافظة.",
+    .about_feature1 = L"🔊 تحويل نص إلى كلام عصبي — ينطق بجميع اللغات الـ107 عبر حزم الأصوات المثبتة في Windows.",
+    .about_feature2 = L"🔒 خصوصية 100% على جهازك — مفتاح F9 يُشغّل الترجمة ويوقفها؛ وتُستخدم الحافظة نحو 120 مللي ثانية فقط عند كل لصق ثم يستعيد محتواها.",
     .about_etymology = L"في عام 2000 قبل الميلاد، أطلق كتّاب بلاد الرافدين اسم «Eme-bala» على من يجعلون من اللغة جسرًا بين العوالم.",
     .about_link_website = L"الموقع الإلكتروني",
     .about_link_contact = L"اتصل بنا",
@@ -11965,8 +12505,8 @@ const LocalizedStrings kStringsPersian = {
     .app_com_failed = L"مقداردهی COM ناموفق بود.\nنشان شناور و متن‌به‌کلام در دسترس نخواهند بود،\nاما ترجمه، میان‌برها، سینی و صداها همچنان کار می‌کنند.",
     .about_tagline = L"کپی-پیست را فراموش کنید. به زبان مادری‌تان طبیعی تایپ کنید — ترجمه در هر برنامهٔ ویندوزی در زمان واقعی جای تایپ شما می‌نشیند.",
     .about_feature0 = L"⚡ بکشید تا ترجمه شود — متنی را در هر برنامه‌ای انتخاب کنید، نماد شناور فوراً ترجمه می‌کند.",
-    .about_feature1 = L"🔊 TTS عصبی — تلفظ هر ۳۷ زبان از طریق بسته‌های صدای نصب‌شده Windows.",
-    .about_feature2 = L"🔒 ۱۰۰٪ روی دستگاه و خصوصی — فقط هنگام فشردن میان‌بر فعال است؛ کلیپ‌بورد دست‌نخورده.",
+    .about_feature1 = L"🔊 TTS عصبی — تلفظ هر ۱۰۷ زبان از طریق بسته‌های صدای نصب‌شده Windows.",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"در سال ۲۰۰۰ پیش از میلاد، کاتبان بین‌النهرین «Eme-bala» می‌خواندند آنان را که زبان را پل میان جهان‌ها می‌کردند.",
     .about_link_website = L"وب‌سایت",
     .about_link_contact = L"تماس",
@@ -12311,8 +12851,8 @@ const LocalizedStrings kStringsUrdu = {
     .app_com_failed = L"COM آغاز ناکام۔\nفلوٹنگ بیج اور متن از آواز دستیاب نہیں ہوں گے،\nلیکن ترجمہ، شارٹ کٹس، ٹرے اور آوازیں چلتی رہیں گی۔",
     .about_tagline = L"کاپی پیسٹ کی ضرورت ختم۔ اپنی مادری زبان میں قدرتی ٹائپ کریں — ترجمہ کسی بھی Windows ایپ میں آپ کی ٹائپنگ کو وقتی طور پر بدل دیتا ہے۔",
     .about_feature0 = L"⚡ کھینچیں اور ترجمہ کریں — کسی بھی ایپ میں متن منتخب کریں، فلوٹنگ آئیکن فوراً ترجمہ کر دیتا ہے۔",
-    .about_feature1 = L"🔊 نیورل TTS — انسٹال شد Windows وائس پیکس کے ذریعے تمام 37 زبانوں کا تلفظ۔",
-    .about_feature2 = L"🔒 100% ڈیوائس پر اور نجی — جب تک شارٹ کٹ دبا رہے تب تک فعال؛ کلپ بورڈ کو ہاتھ نہیں لگاتا۔",
+    .about_feature1 = L"🔊 نیورل TTS — انسٹال شد Windows وائس پیکس کے ذریعے تمام 107 زبانوں کا تلفظ۔",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"2000 ق م، میسوپوٹیمیا کے کاتبوں نے انہیں «Eme-bala» کہا جنہوں نے زبان کو دنیاؤں کے درمیان پل بنایا۔",
     .about_link_website = L"ویب سائٹ",
     .about_link_contact = L"رابطہ",
@@ -12657,8 +13197,8 @@ const LocalizedStrings kStringsHebrew = {
     .app_com_failed = L"אתחול COM נכשל.\nהתג הצף והקראת טקסט לא יהיו זמינים,\nאך תרגום, קיצורי מקשים, מגש וצלילים ימשיכו לפעול.",
     .about_tagline = L"להיפרד מהעתקה והדבקה. הקלדו בטבעיות בשפת האם — התרגום מחליף את ההקלדה בזמן אמת בכל אפליקציית Windows.",
     .about_feature0 = L"⚡ גררו ותרגמו — סמנו טקסט בכל אפליקציה, הסמל הצף מתרגם מיד.",
-    .about_feature1 = L"🔊 TTS עצבי — מדבר את כל 37 השפות באמצעות חבילות קול של Windows מותקנות.",
-    .about_feature2 = L"🔒 100% מקומי ופרטי — פעיל רק בעוד קיצור המקשים מוחזק; לוח גזירים נשאר נקי.",
+    .about_feature1 = L"🔊 TTS עצבי — מדבר את כל 107 השפות באמצעות חבילות קול של Windows מותקנות.",
+    .about_feature2 = L"🔒 פרטיות 100% על המכשיר — מקש F9 מפעיל ומכבה את התרגום; הלוח נוצל כ-120 אלפיות השנייה בלבד בכל הדבקה ואז משוחזר.",
     .about_etymology = L"בשנת 2000 לפנה\"ס כינו סופרי מסופוטמיה «Eme-bala» — אלה שהפכו שפה לגשר בין עולמות.",
     .about_link_website = L"אתר אינטרנט",
     .about_link_contact = L"יצירת קשר",
@@ -13003,8 +13543,8 @@ const LocalizedStrings kStringsKhmer = {
     .app_com_failed = L"ការដំណើរការ COM បានបរាជ័យ។\nផ្លាកអណ្ដែត និងការអានអត្ថបទជាសំឡេងនឹងមិនអាចប្រើបានទេ\nប៉ុន្តែការបកប្រែ គន្លឹះ តំបន់ជូនដំណឹង និងសំឡេង នៅតែដំណើរការ។",
     .about_tagline = L"ឈប់ចម្លងបិទភ្ជាប់។ សរសេរដោយធម្មជាតិជាភាសាកំណើតរបស់អ្នក — ការបកប្រែនឹងជំនួសអក្សរដែលអ្នកបោះ ជានិច្ចកាលនៅក្នុងកម្មវិធី Windows ណាក៏បាន។",
     .about_feature0 = L"⚡ អូសដើម្បីបកប្រែ — ជ្រើសរើសអត្ថបទក្នុងកម្មវិធីណាក៏បាន សញ្ញាអណ្ដែតបកប្រែភ្លាម។",
-    .about_feature1 = L"🔊 TTS បណ្ដាញប្រសាទ — បញ្ចេញសំឡេងគ្រប់ភាសាទាំង 37 តាមរយៈកញ្ចប់សំឡេង Windows ដែលបានដំឡើង។",
-    .about_feature2 = L"🔒 100% នៅលើឧបករណ៍ និងឯកជន — សកម្មតែពេលគន្លឹះកំពុងចុច; ក្ដារតម្កេញមិនត្រូវប៉ះទេ។",
+    .about_feature1 = L"🔊 TTS បណ្ដាញប្រសាទ — បញ្ចេញសំឡេងគ្រប់ភាសាទាំង 107 តាមរយៈកញ្ចប់សំឡេង Windows ដែលបានដំឡើង។",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"នៅឆ្នាំ 2000 មុនគ្រិស្តសករាជ កាតិកាម៉េសូប៉ូតាមីយាបានហៅ «Eme-bala» ចំពោះមនុស្សដែលធ្វើឱ្យភាសាក្លាយជាស្ពានភ្ជាប់ពិភព។",
     .about_link_website = L"គេហទំព័រ",
     .about_link_contact = L"ទំនាក់ទំនង",
@@ -13349,8 +13889,8 @@ const LocalizedStrings kStringsLao = {
     .app_com_failed = L"ການເລີ່ມຕົ້ນ COM ລົ້ມເຫຼວ.\nແຖບປ້າຍລອຍ ແລະ ການອ່ານຂໍ້ຄວາມຈະໃຊ້ບໍ່ໄດ້,\nແຕ່ການແປ, ຄີດທາງລັດ, ຖາດ ແລະ ສຽງຍັງເຮັດວຽກຕາມປົກກະຕິ.",
     .about_tagline = L"ພໍໄດ້ກັບການລອກແຜ່. ພິມຢ່າງທຳມະຊາດເປັນພາສາແມ່ຂອງທ່ານ — ຄຳແປຈະແທນການພິມຂອງທ່ານທັນທີໃນທຸກແອັບ Windows.",
     .about_feature0 = L"⚡ ລາກເພື່ອແປ — ເລືອກຂໍ້ຄວາມໃນແອັບໃດກໍໄດ້ ຮູບສັນຍາລັກລອຍຈະແປທັນທີ.",
-    .about_feature1 = L"🔊 TTS ແບບປະສາດ — ອອກສຽງຄົບທັງ 37 ພາສາຜ່ານຊຸດສຽງ Windows ທີ່ຕິດຕັ້ງ.",
-    .about_feature2 = L"🔒 100% ໃນອຸປະກອນ ແລະ ເປັນສ່ວນຕົວ — ເຮັດວຽກຕອນກົດຄີດທາງລັດເທົ່ານັ້ນ; ບໍ່ແຕະກະດານຂັບ.",
+    .about_feature1 = L"🔊 TTS ແບບປະສາດ — ອອກສຽງຄົບທັງ 107 ພາສາຜ່ານຊຸດສຽງ Windows ທີ່ຕິດຕັ້ງ.",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"ໃນປີ 2000 ກ່ອນຄຣິດສັກກະລາດ, ຜູ້ຂຽນແຫ່ງເມໂຊໂປເຕເມຍເອີ້ນຜູ້ທີ່ປ່ຽນພາສາເປັນຂົວເຊື່ອມໂລກວ່າ «Eme-bala».",
     .about_link_website = L"ເວັບໄຊ",
     .about_link_contact = L"ຕິດຕໍ່",
@@ -13695,8 +14235,8 @@ const LocalizedStrings kStringsBurmese = {
     .app_com_failed = L"COM စတင်ခြင်း မအောင်မြင်ပါ။\nပေါ်လောတံဆိပ်နှင့် စာသားအသံဖတ်ခြင်း မရတော့သော်လည်း၊\nဘာသာပြန်ခြင်း၊ ရှော့တ်ကတ်များ၊ တရေးနှင့် အသံများ ဆက်လက်လည်ပတ်နေမည်။",
     .about_tagline = L"ကူးတိပ် ပွဲတိပ်များကို မလုပ်တော့ပါနဲ့။ သင့်မိခင်ဘာသာဖြင့် သဘာဝကျ ရိုက်နှိပ်ပါ — Windows အက်ပ်များအတွင်း သင့်ရိုက်နှိပ်မှုများကို ဘာသာပြန်က ချက်ချင်း အစားထိုးပေးမည်။",
     .about_feature0 = L"⚡ ဆွဲပြန်ဆို — မည်သည့်အက်ပ်တွင်မဆို စာသားရွေးချယ်လိုက်လျှင် ပေါ်လောသင်္ကေတက ချက်ချင်း ပြန်ဆိုပေးသည်။",
-    .about_feature1 = L"🔊 Neural TTS — တပ်ဆင်ထားသော Windows အသံပက်ကေ့ဂျ်များဖြင့် ဘာသာစကား 37 မျိုးလုံးကို အသံထွက်ဖတ်သည်။",
-    .about_feature2 = L"🔒 100% စက်ပေါ်တွင်သာ၊ လုံခြုံစွာ — ရှော့တ်ကတ် ဖိထားချိန်၌သာ လုပ်ဆောင်; ကလစ်ပွိုဒ်ကို မထိတွေ့ပါ။",
+    .about_feature1 = L"🔊 Neural TTS — တပ်ဆင်ထားသော Windows အသံပက်ကေ့ဂျ်များဖြင့် ဘာသာစကား 107 မျိုးလုံးကို အသံထွက်ဖတ်သည်။",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"ခရစ်တော် မပေါ်မီ နှစ်ပေါင်း ၂၀၀၀ က မက်ဆိုပိုတေးမီးယား စာရေးဆရာများက ဘာသာစကားကို ကမ္ဘာ့တံတားအဖြစ် ပြောင်းလဲသူများကို «Eme-bala» ဟု ခေါ်ကြသည်။",
     .about_link_website = L"ဝက်ဘ်ဆိုက်",
     .about_link_contact = L"ဆက်သွယ်ရန်",
@@ -14043,8 +14583,8 @@ const LocalizedStrings kStringsGujarati = {
     .app_com_failed = L"COM શરૂઆત નિષ્ફળ થઈ.\nફ્લોટિંગ બેજ અને ટેક્સ્ટ-ટુ-સ્પીચ અનુપલબ્ધ રહેશે,\nપરંતુ અનુવાદ, શોર્ટકટ, ટ્રે અને અવાજ ચાલુ રહેશે.",
     .about_tagline = L"હવે કોપી-પેસ્ટની જરૂર નહીં. તમારી માતૃભાષામાં સ્વાભાવિક રીતે લખો, અનુવાદ કોઈપણ Windows એપ્લિકેશનમાં ટાઈપિંગને રિયલ ટાઈમમાં બદલી નાખે છે.",
     .about_feature0 = L"⚡ ડ્રેગ-ટુ-ટ્રાન્સલેટ — કોઈપણ એપમાં ટેક્સ્ટ પસંદ કરો, ફ્લોટિંગ આઈકન તરત અનુવાદ કરે છે.",
-    .about_feature1 = L"🔊 ન્યુરલ TTS — ઇન્સ્ટોલ કરેલા Windows વોઈસ પેક દ્વારા 37 ભાષાઓ બોલે છે.",
-    .about_feature2 = L"🔒 100% ઓન-ડિવાઇસ અને ખાનગી — શોર્ટકટ દબાવેલું હોય ત્યાં સુધી જ ચાલે; ક્લિપબોર્ડને અસર થતી નથી.",
+    .about_feature1 = L"🔊 ન્યુરલ TTS — ઇન્સ્ટોલ કરેલા Windows વોઈસ પેક દ્વારા 107 ભાષાઓ બોલે છે.",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"ઈસવીસન પૂર્વે 2000માં, મેસોપોટામિયાના લેખકો ભાષાને જગતો વચ્ચે સેતુ બનાવનારાઓને «Eme-bala» કહેતા.",
     .about_link_website = L"વેબસાઇટ",
     .about_link_contact = L"સંપર્ક",
@@ -14361,8 +14901,8 @@ const LocalizedStrings kStringsTelugu = {
     .app_com_failed = L"COM ప్రారంభం విఫలమైంది.\nఫ్లోటింగ్ బ్యాడ్జ్ మరియు టెక్స్ట్-టు-స్పీచ్ అందుబాటులో ఉండవు,\nకానీ అనువాదం, హాట్‍కీలు, ట్రే మరియు శబ్దాలు పనిచేస్తాయి.",
     .about_tagline = L"కాపీ-పేస్ట్ ఇక అవసరం లేదు. మీ మాతృభాషలో సహజంగా టైప్ చేయండి, అనువాదం ఏ Windows అప్లికేషన్‌లోనైనా మీ టైపింగ్‌ను రియల్ టైమ్‌లో భర్తీ చేస్తుంది.",
     .about_feature0 = L"⚡ డ్రాగ్-టు-ట్రాన్స్‌లేట్ — ఏ యాప్‌లోనైనా టెక్స్ట్ ఎంచుకుంటే, ఫ్లోటింగ్ ఐకాన్ వెంటనే అనువదిస్తుంది.",
-    .about_feature1 = L"🔊 న్యూరల్ TTS — ఇన్‍స్టాల్ చేసిన Windows వాయిస్ ప్యాక్‌ల ద్వారా 37 భాషలను మాట్లాడుతుంది.",
-    .about_feature2 = L"🔒 100% ఆన్-డివైస్ మరియు ప్రైవేట్ — హాట్‍కీ పట్టుకున్నంత సేపు మాత్రమే పనిచేస్తుంది; క్లిప్‍బోర్డ్ తాకబడదు.",
+    .about_feature1 = L"🔊 న్యూరల్ TTS — ఇన్‍స్టాల్ చేసిన Windows వాయిస్ ప్యాక్‌ల ద్వారా 107 భాషలను మాట్లాడుతుంది.",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"క్రీ.పూ. 2000లో, మెసపొటేమియా వ్రాతపరులు భాషను ప్రపంచాల మధ్య వంతెనగా మార్చేవారిని «Eme-bala» అని పిలిచేవారు.",
     .about_link_website = L"వెబ్‍సైట్",
     .about_link_contact = L"సంప్రదింపు",
@@ -14679,8 +15219,8 @@ const LocalizedStrings kStringsMarathi = {
     .app_com_failed = L"COM सुरुवात अयशस्वी.\nफ्लोटिंग बॅज आणि टेक्स्ट-टु-स्पीच अनुपलब्ध राहील,\nपण भाषांतर, शॉर्टकट, ट्रे आणि आवाज काम करत राहतील.",
     .about_tagline = L"कॉपी-पेस्ट आता बंद करा. आपल्या मातृभाषेत नैसर्गिकरीत्या टाइप करा, कोणत्याही Windows ॲप्लिकेशनमध्ये भाषांतर टाइपिंगला रिअल टाइममध्ये बदलून टाकते.",
     .about_feature0 = L"⚡ ड्रॅग-टु-ट्रान्सलेट — कोणत्याही ॲपमध्ये मजकूर निवडा, फ्लोटिंग आयकॉन लगेच भाषांतर करते.",
-    .about_feature1 = L"🔊 न्युरल TTS — इन्स्टॉल केलेल्या Windows व्हॉइस पॅकद्वारे 37 भाषा बोलते.",
-    .about_feature2 = L"🔒 100% ऑन-डिव्हाइस आणि खाजगी — शॉर्टकट दाबलेल्या असतानाच चालते; क्लिपबोर्डला हात लागत नाही.",
+    .about_feature1 = L"🔊 न्युरल TTS — इन्स्टॉल केलेल्या Windows व्हॉइस पॅकद्वारे 107 भाषा बोलते.",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"इ.स.पू. 2000 मध्ये, मेसोपोटामियाचे लेखक भाषा जगांना जोडणार्‍यांना «Eme-bala» म्हणत.",
     .about_link_website = L"वेबसाइट",
     .about_link_contact = L"संपर्क",
@@ -14997,8 +15537,8 @@ const LocalizedStrings kStringsTamil = {
     .app_com_failed = L"COM தொடக்கம் தோல்வியடைந்தது.\nமிதக்கும் பேட்ஜ் மற்றும் உரை-குரல் கிடைக்காது,\nஆனால் மொழிபெயர்ப்பு, குறுவழிகள், டிரே மற்றும் ஒலிகள் வேலை செய்யும்.",
     .about_tagline = L"நகலெடு-ஒட்டு இனி வேண்டாம். தாய்மொழியில் இயல்பாக தட்டச்சு செய்யுங்கள், எந்த Windows பயன்பாட்டிலும் மொழிபெயர்ப்பு தட்டச்சை உடனடியாக மாற்றும்.",
     .about_feature0 = L"⚡ இழுத்து-மொழிபெயர் — எந்த பயன்பாட்டிலும் உரையை தேர்ந்தால், மிதக்கும் ஐகான் உடனே மொழிபெயர்க்கும்.",
-    .about_feature1 = L"🔊 நரம்பு TTS — நிறுவப்பட்ட Windows குரல் தொகுப்புகள் மூலம் 37 மொழிகளும் பேசும்.",
-    .about_feature2 = L"🔒 100% சாதனத்திலும் தனிப்பட்டது — குறுவழி அழுத்தியிருக்கும்போது மட்டுமே இயங்கும்; கிளிப்போர்ட் பாதிக்காது.",
+    .about_feature1 = L"🔊 நரம்பு TTS — நிறுவப்பட்ட Windows குரல் தொகுப்புகள் மூலம் 107 மொழிகளும் பேசும்.",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"கி.மு. 2000-ல், மெசொபொட்டேமிய எழுத்தர்கள் மொழியை உலகங்களுக்கிடையே பாலமாக்குபவர்களை «Eme-bala» என அழைத்தனர்.",
     .about_link_website = L"இணையதளம்",
     .about_link_contact = L"தொடர்பு",
@@ -15315,8 +15855,8 @@ const LocalizedStrings kStringsTibetan = {
     .app_com_failed = L"COM འགོ་བཙུགས་མ་ཐུབ།\nགནས་སྟུག་ནས་གནས་པའི་མཐེབ་བརྟག་དང་ཡིག་སྒྲ་འདོན་མི་སྤྱོད་པར་འགྱུར།\nའདི་ལས་སྐད་སྒྱུར་དང་མྱུར་ལམ་ཚོགས་ཁང་དང་སྒྲ་ཐམས་ཅད་ལེགས་པར་འཁོར།",
     .about_tagline = L"ད་ནས་ཤོག་ནོར་དང་སྦྲགས་ནོར་གྱི་དགོས་མཁོ་མེད། ཁྱོད་ཀྱི་ཕ་སྐད་ནས་རང་བབ་ངང་འཇུག་པ་དང་། Windows ཉེར་སྤྱོད་ནང་སྐད་སྒྱུར་འཕྲུལ་གྱིས་འཇུག་བྱེད་མཚམས་བཅད་ཀྱིས་མཚམས་བཅད་བརྗེ།",
     .about_feature0 = L"⚡ འདྲུད་སྐད་སྒྱུར། — ཉེར་སྤྱོད་གང་ཡིན་ན་ཡིག་རིགས་བདམས་ན་གནས་སྟུག་གི་མཐེབ་བརྟག་གིས་དངོས་སུ་སྐད་སྒྱུར་བྱེད།",
-    .about_feature1 = L"🔊 སྣར་མའི TTS — Windows སྒྲ་ཚོགས་སྒྲིག་འཇུག་བྱས་ན་སྐད 37 ཆོས་ཐམས་ཅད་སྒྲ་འདོན་བྱེད།",
-    .about_feature2 = L"🔒 100% གཟེངས་ཁྱེར་ནང་དང་སྒེར་གྱི་ — མྱུར་ལམ་བསྣུན་དུས་ཁོ་ནར་འཁོར་ཞིང་། ཤོག་ནོར་ཐོག་མི་འཁུར།",
+    .about_feature1 = L"🔊 སྣར་མའི TTS — Windows སྒྲ་ཚོགས་སྒྲིག་འཇུག་བྱས་ན་སྐད 107 ཆོས་ཐམས་ཅད་སྒྲ་འདོན་བྱེད།",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"སྔོན་གྱི་ལོ 2000 སྟེང་། མེ་སི་ཧྥེ་ཏོང་ཡིག་མཁན་རྣམས་སྐད་ལྡན་གྱི་ཐོག་འཛམ་གླིང་བརྒྱུ་མཁན་རྣམས་ལ «Eme-bala» ཟེར།",
     .about_link_website = L"དྲ་ཚིགས།",
     .about_link_contact = L"འབྲེལ་བ།",
@@ -15633,8 +16173,8 @@ const LocalizedStrings kStringsKazakh = {
     .app_com_failed = L"COM инициализация сәтсіз аяқталды.\nЖүзбе таңба және мәтіннен сөйлеу қолжетімсіз болады,\nбірақ аударма, ыстық пернелер, науа және дыбыстар жұмыс істейді.",
     .about_tagline = L"Енді көшіру-қоюдың қажеті жоқ. Ана тіліңізде табиғи теріңіз, аударма кез келген Windows қолданбасында теруді нақты уақытта ауыстырады.",
     .about_feature0 = L"⚡ Сүйреп-аударма — кез келген қолданбада мәтінді таңдасаңыз, жүзбе таңба дереу аударады.",
-    .about_feature1 = L"🔊 Нейрондық TTS — орнатылған Windows дауыстық пакеттері арқылы 37 тілдің бәрінде сөйлейді.",
-    .about_feature2 = L"🔒 100% құрылғыда және жеке — тек ыстық перне басылғанда жұмыс істейді; алмасу буфері қол тигізбейді.",
+    .about_feature1 = L"🔊 Нейрондық TTS — орнатылған Windows дауыстық пакеттері арқылы 107 тілдің бәрінде сөйлейді.",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"Б.з.б. 2000 жылы, Месопотамия жазбашылары тілді әлемдер арасындағы көпірге айналдырған адамдарды «Eme-bala» деп атаған.",
     .about_link_website = L"Веб-сайт",
     .about_link_contact = L"Байланыс",
@@ -15950,8 +16490,8 @@ const LocalizedStrings kStringsMongolian = {
     .app_com_failed = L"COM эхлүүлэлт амжилтгүй боллоо.\nХөвөх тэмдэг болон текст-аас-ярих боломжгүй болно,\nгэхдээ орчуулга, хурдан товч, тавцан, дуудлага ажиллана.",
     .about_tagline = L"Хуулж-нахих ажил дууслаа. Эх хэлэндээ байгалийн хэлбэрээр бичиж, аль ч Windows програм дотор орчуулга бичилтийг бодит цагт солино.",
     .about_feature0 = L"⚡ Чирж-орчуулах — аль ч програмд текст сонгобол, хөвөх тэмдэг шууд орчуулна.",
-    .about_feature1 = L"🔊 Нейрон TTS — суулгасан Windows дууны багцуудаар 37 хэлийг уншина.",
-    .about_feature2 = L"🔒 100% төхөөрөмж дотор, хувийн — хурдан товч дарсан үед л ажиллана; сануулгын самбар хөндөгдөхгүй.",
+    .about_feature1 = L"🔊 Нейрон TTS — суулгасан Windows дууны багцуудаар 107 хэлийг уншина.",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"МЭӨ 2000 онд, Месопотамийн бичигчид хэлийг ертөнцүүдийн хооронд хүүр болгодог хүмүүсийг «Eme-bala» гэж нэрлэдэг байв.",
     .about_link_website = L"Вэб сайт",
     .about_link_contact = L"Холбоо барих",
@@ -16268,8 +16808,8 @@ const LocalizedStrings kStringsUyghur = {
     .app_com_failed = L"COM قوزغىتىش مەغلۇپ بولدى.\nسۇزۇلغان بەلگە ۋە تېكىست-ئاۋاز ئىشلەتكىلى بولمايدۇ،\nبىراق تەرجىمە، تېز كونۇپكا، تەخسە ۋە ئاۋازلار ئىشلەيدۇ.",
     .about_tagline = L"كۆچۈرۈش-چاپلاش ئاخىرلاشتى. ئانا تىلىڭىزدا تەبىئىي كىرىڭ، ھەر قانداق Windows دېتالىدا تەرجىمە كىرگۈزۈشنى بىۋاسىتە ۋاقىتتا ئالماشتۇرىدۇ.",
     .about_feature0 = L"⚡ سۆرەپ-تەرجىمە — ھەر قانداق دېتالدا تېكىست تاللاڭ، سۇزۇلغان بەلگە دەرھال تەرجىمە قىلىدۇ.",
-    .about_feature1 = L"🔊 نېيىرون TTS — ئورنىتىلغان Windows ئاۋاز بولاقلىرى ئارقىلىق 37 تىلنىڭ ھەممىسىنى ئوقۇيدۇ.",
-    .about_feature2 = L"🔒 100% ئۈسكۈنە ئىچىدە ۋە شەخسىي — تېز كونۇپكا بېسىلغاندا ئىشلەيدۇ؛ چاپلاش تاختا تەگكۈزۈلمەيدۇ.",
+    .about_feature1 = L"🔊 نېيىرون TTS — ئورنىتىلغان Windows ئاۋاز بولاقلىرى ئارقىلىق 107 تىلنىڭ ھەممىسىنى ئوقۇيدۇ.",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"مىلادىدىن بۇرۇن 2000-يىلى، مېسوبوتامىيە كاتىپلىرى تىلنى جاھانلارنىڭ ئارىسىدىكى كۆۋرۈلگە ئايلاندۇرىدىغانلارنى «Eme-bala» دەپ ئاتىغان.",
     .about_link_website = L"تور بېتى",
     .about_link_contact = L"ئالاقىلىشىش",
@@ -16586,8 +17126,8 @@ const LocalizedStrings kStringsCantonese = {
     .app_com_failed = L"COM 初始化失敗。\n浮動徽章同文字轉語音會無法使用，\n但翻譯、快捷鍵、系統匣同音效仍然正常。",
     .about_tagline = L"唔使再 copy-paste。用母語自然打字，任何 Windows 應用程式入面，翻譯會即時取代你打嘅字。",
     .about_feature0 = L"⚡ 拉嚟翻譯 — 喺任何 app 選取文字，浮動圖示會即刻翻譯。",
-    .about_feature1 = L"🔊 神經 TTS — 透過已安裝嘅 Windows 語音包，支援 37 種語言發音。",
-    .about_feature2 = L"🔒 100% 本機同私隱 — 只喺按住快捷鍵時先運作，唔會掂剪貼簿。",
+    .about_feature1 = L"🔊 神經 TTS — 透過已安裝嘅 Windows 語音包，支援 107 種語言發音。",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"公元前 2000 年，美索不達米亞嘅書吏稱將語言連結世界嘅人為 «Eme-bala»。",
     .about_link_website = L"網站",
     .about_link_contact = L"聯絡",
@@ -16904,8 +17444,8 @@ const LocalizedStrings kStringsBosnian = {
     .app_com_failed = L"COM inicijalizacija nije uspjela.\nPlutajuća bedž i tekst-u-govor neće biti dostupni,\nali prevođenje, prečaci, ladica i zvukovi i dalje rade.",
     .about_tagline = L"Zaboravite na kopiranje-ljepljenje. Kucajte prirodno na svom jeziku, a prevod zamjenjuje vaše kucanje u stvarnom vremenu unutar bilo koje Windows aplikacije.",
     .about_feature0 = L"⚡ Prevlačenje-prevod — odaberite tekst u bilo kojoj aplikaciji, plutajuća ikona odmah prevodi.",
-    .about_feature1 = L"🔊 Neuralni TTS — izgovara svih 37 jezika putem instaliranih Windows glasovnih paketa.",
-    .about_feature2 = L"🔒 100% na uređaju i privatno — aktivan samo dok se prečac drži; međuspremnik ostaje netaknut.",
+    .about_feature1 = L"🔊 Neuralni TTS — izgovara svih 107 jezika putem instaliranih Windows glasovnih paketa.",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"2000. godine prije nove ere, mesopotamski pisci su one koji jezik pretvaraju u most između svjetova nazivali «Eme-bala».",
     .about_link_website = L"Web stranica",
     .about_link_contact = L"Kontakt",
@@ -17222,8 +17762,8 @@ const LocalizedStrings kStringsSerbian = {
     .app_com_failed = L"COM иницијализација није успела.\nПлутајућа беџ и текст-у-говор неће бити доступни,\nали превођење, пречице, фиока и звукови и даље раде.",
     .about_tagline = L"Заборавите на копирање-лепљење. Куцајте природно на свом језику, а превод замењује ваше куцање у стварном времену у било којој Windows апликацији.",
     .about_feature0 = L"⚡ Превлачење-превод — одаберите текст у било којој апликацији, плутајућа икона одмах преводи.",
-    .about_feature1 = L"🔊 Нурални TTS — изговара свих 37 језика путем инсталираних Windows гласовних пакета.",
-    .about_feature2 = L"🔒 100% на уређају и приватно — активан само док се пречица држи; клипборд остаје недирнут.",
+    .about_feature1 = L"🔊 Нурални TTS — изговара свих 107 језика путем инсталираних Windows гласовних пакета.",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"2000. године пре нове ере, месопотамски писари су оне који језик претварају у мост између светова називали «Eme-bala».",
     .about_link_website = L"Веб сајт",
     .about_link_contact = L"Контакт",
@@ -17540,8 +18080,8 @@ const LocalizedStrings kStringsCroatian = {
     .app_com_failed = L"COM inicijalizacija nije uspjela.\nPlutajuća bedž i tekst-u-govor neće biti dostupni,\nali prevođenje, prečaci, ladica i zvukovi i dalje rade.",
     .about_tagline = L"Zaboravite na kopiranje-ljepljenje. Kucajte prirodno na svom jeziku, a prijevod zamjenjuje vaše kucanje u stvarnom vremenu unutar bilo koje Windows aplikacije.",
     .about_feature0 = L"⚡ Prevlačenje-prijevod — odaberite tekst u bilo kojoj aplikaciji, plutajuća ikona odmah prevodi.",
-    .about_feature1 = L"🔊 Neuralni TTS — izgovara svih 37 jezika putem instaliranih Windows glasovnih paketa.",
-    .about_feature2 = L"🔒 100% na računalu i privatno — aktivan samo dok se prečac drži; međuspremnik ostaje netaknut.",
+    .about_feature1 = L"🔊 Neuralni TTS — izgovara svih 107 jezika putem instaliranih Windows glasovnih paketa.",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"2000. godine prije nove ere, mezopotamski pisci su one koji jezik pretvaraju u most između svjetova nazivali «Eme-bala».",
     .about_link_website = L"Web stranica",
     .about_link_contact = L"Kontakt",
@@ -17858,8 +18398,8 @@ const LocalizedStrings kStringsSlovenian = {
     .app_com_failed = L"Inicializacija COM ni uspela.\nPlavajoča značka in pretvorba besedila v govor ne bosta na voljo,\nprevajanje, bližnjice, območje in zvoki pa še vedno delujejo.",
     .about_tagline = L"Pozabite na kopiranje-lepljenje. Tipkajte naravno v svojem jeziku, prevod pa v realnem času zamenja vaše tipkanje v kateri koli aplikaciji Windows.",
     .about_feature0 = L"⚡ Prevlačenje-prevod — izberite besedilo v kateri koli aplikaciji, plavajoča ikona takoj prevaja.",
-    .about_feature1 = L"🔊 Nevralni TTS — izgovori vseh 37 jezikov prek nameščenih govornih paketov Windows.",
-    .about_feature2 = L"🔒 100% v napravi in zasebno — aktiven le, dokler je bližnjica pritisnjena; odložišče ostane nedotaknjeno.",
+    .about_feature1 = L"🔊 Nevralni TTS — izgovori vseh 107 jezikov prek nameščenih govornih paketov Windows.",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"Leta 2000 pr. n. št. so mezopotamski pisarji tiste, ki jezik spreminjajo v most med svetovi, imenovali «Eme-bala».",
     .about_link_website = L"Spletna stran",
     .about_link_contact = L"Kontakt",
@@ -18176,8 +18716,8 @@ const LocalizedStrings kStringsSlovak = {
     .app_com_failed = L"Inicializácia COM zlyhala.\nPlávajúci odznak a prevod textu na reč nebudú dostupné,\npreklad, klávesové skratky, oznamovacia oblasť a zvuky však fungujú ďalej.",
     .about_tagline = L"Už žiadne kopírovanie a vkladanie. Píšte prirodzene vo svojom jazyku a preklad v reálnom čase nahradí vaše písanie v ktorejkoľvek aplikácii Windows.",
     .about_feature0 = L"⚡ Preklad potiahnutím: vyberte text v ľubovoľnej aplikácii a plávajúca ikona ho okamžite preloží.",
-    .about_feature1 = L"🔊 Neurálne TTS: vysloví všetkých 37 jazykov pomocou nainštalovaných hlasových balíkov Windows.",
-    .about_feature2 = L"🔒 100 % v zariadení a súkromne: aktívne len počas podržania skratky; schránka zostáva nedotknutá.",
+    .about_feature1 = L"🔊 Neurálne TTS: vysloví všetkých 107 jazykov pomocou nainštalovaných hlasových balíkov Windows.",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"V roku 2000 pred n. l. nazývali mezopotámski pisári tých, ktorí menia jazyk na most medzi svetmi, „Eme-bala“.",
     .about_link_website = L"Webová stránka",
     .about_link_contact = L"Kontakt",
@@ -18494,8 +19034,8 @@ const LocalizedStrings kStringsBulgarian = {
     .app_com_failed = L"Инициализацията на COM е неуспешна.\nПлаващата значка и преобразуването на текст в реч няма да са налични,\nно преводът, клавишните комбинации, областта за уведомления и звуците продължават да работят.",
     .about_tagline = L"Край на копирането и поставянето. Пишете естествено на своя език и преводът замества писането ви в реално време във всяко приложение на Windows.",
     .about_feature0 = L"⚡ Превод с плъзгане: изберете текст във всяко приложение и плаващата икона го превежда веднага.",
-    .about_feature1 = L"🔊 Неврален TTS: произнася всички 37 езика чрез инсталираните гласови пакети на Windows.",
-    .about_feature2 = L"🔒 100% на устройството и поверително: активно само докато клавишната комбинация е задържана; клипбордът остава незасегнат.",
+    .about_feature1 = L"🔊 Неврален TTS: произнася всички 107 езика чрез инсталираните гласови пакети на Windows.",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"През 2000 г. пр. н. е. месопотамските писари наричали онези, които превръщат езика в мост между светове, „Еме-бала“.",
     .about_link_website = L"Уебсайт",
     .about_link_contact = L"Контакт",
@@ -18812,8 +19352,8 @@ const LocalizedStrings kStringsLithuanian = {
     .app_com_failed = L"Nepavyko inicijuoti COM.\nPlaukiojantis ženklelis ir teksto kalbėjimas nebus prieinami,\nbet vertimas, spartieji klavišai, pranešimų sritis ir garsai veiks toliau.",
     .about_tagline = L"Daugiau jokio kopijavimo ir įklijavimo. Rašykite natūraliai savo kalba, o vertimas realiuoju laiku pakeis jūsų rašymą bet kurioje „Windows“ programoje.",
     .about_feature0 = L"⚡ Vertimas tempimu: pažymėkite tekstą bet kurioje programoje, ir plaukiojanti piktograma jį iškart išvers.",
-    .about_feature1 = L"🔊 Neuroninis TTS: ištaria visas 37 kalbas naudodamas įdiegtus „Windows“ balso paketus.",
-    .about_feature2 = L"🔒 100 % įrenginyje ir privatu: veikia tik laikant spartųjį klavišą; iškarpinė lieka nepaliesta.",
+    .about_feature1 = L"🔊 Neuroninis TTS: ištaria visas 107 kalbas naudodamas įdiegtus „Windows“ balso paketus.",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"2000 m. pr. m. e. Mesopotamijos raštininkai tuos, kurie kalbą paverčia tiltu tarp pasaulių, vadino „Eme-bala“.",
     .about_link_website = L"Svetainė",
     .about_link_contact = L"Kontaktai",
@@ -19130,8 +19670,8 @@ const LocalizedStrings kStringsLatvian = {
     .app_com_failed = L"COM inicializācija neizdevās.\nPeldošā nozīmīte un teksta pārvēršana runā nebūs pieejama,\nbet tulkošana, īsinājumtaustiņi, paziņojumu apgabals un skaņas turpinās darboties.",
     .about_tagline = L"Vairs nekāda kopēšana un ielīmēšana. Rakstiet dabiski savā valodā, un tulkojums reāllaikā aizstās jūsu rakstīto jebkurā Windows lietotnē.",
     .about_feature0 = L"⚡ Tulkošana velkot: izvēlieties tekstu jebkurā lietotnē, un peldošā ikona to nekavējoties iztulkos.",
-    .about_feature1 = L"🔊 Neironu TTS: izrunā visas 37 valodas, izmantojot instalētos Windows balss pakotnes.",
-    .about_feature2 = L"🔒 100 % ierīcē un privāti: aktīvs tikai, kamēr tiek turēts īsinājumtaustiņš; starpliktuve paliek neskarta.",
+    .about_feature1 = L"🔊 Neironu TTS: izrunā visas 107 valodas, izmantojot instalētos Windows balss pakotnes.",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"2000. gadā pirms mūsu ēras Mesopotāmijas rakstu mācītāji tos, kas valodu pārvērš par tiltu starp pasaulēm, sauca par „Eme-bala“.",
     .about_link_website = L"Tīmekļa vietne",
     .about_link_contact = L"Kontakti",
@@ -19448,8 +19988,8 @@ const LocalizedStrings kStringsEstonian = {
     .app_com_failed = L"COM-i lähtestamine ebaõnnestus.\nHõljuv märk ja kõnesüntees ei ole saadaval,\nkuid tõlkimine, kiirklahvid, märguandeala ja helid töötavad edasi.",
     .about_tagline = L"Enam pole vaja kopeerida ja kleepida. Kirjutage loomulikult oma keeles ja tõlge asendab teie kirjutatu reaalajas igas Windowsi rakenduses.",
     .about_feature0 = L"⚡ Lohistades tõlkimine: valige tekst mis tahes rakenduses ja hõljuv ikoon tõlgib selle kohe.",
-    .about_feature1 = L"🔊 Närvivõrgul põhinev TTS: hääldab kõiki 37 keelt installitud Windowsi häälpakettide abil.",
-    .about_feature2 = L"🔒 100% seadmes ja privaatne: aktiivne ainult kiirklahvi hoidmise ajal; lõikelaud jääb puutumata.",
+    .about_feature1 = L"🔊 Närvivõrgul põhinev TTS: hääldab kõiki 107 keelt installitud Windowsi häälpakettide abil.",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"Aastal 2000 eKr nimetasid Mesopotaamia kirjutajad neid, kes muudavad keele maailmadevaheliseks sillaks, „Eme-balaks“.",
     .about_link_website = L"Veebisait",
     .about_link_contact = L"Kontakt",
@@ -19766,8 +20306,8 @@ const LocalizedStrings kStringsAfrikaans = {
     .app_com_failed = L"COM-inisialisering het misluk.\nDie swewende kenteken en teks-na-spraak sal nie beskikbaar wees nie,\nmaar vertaling, snelsleutels, kennisgewingstrook en klanke werk steeds.",
     .about_tagline = L"Moenie weer kopieer en plak nie. Tik natuurlik in jou eie taal en die vertaling vervang jou sleutelslae in reële tyd in enige Windows-program.",
     .about_feature0 = L"⚡ Sleep-en-vertaal: kies teks in enige program en die swewende ikoon vertaal dit dadelik.",
-    .about_feature1 = L"🔊 Neuronale TTS: spreek al 37 tale uit deur geïnstalleerde Windows-stempakke.",
-    .about_feature2 = L"🔒 100% op die toestel en privaat: aktief net terwyl die snelsleutel ingehou word; die knipbord bly onaangeraak.",
+    .about_feature1 = L"🔊 Neuronale TTS: spreek al 107 tale uit deur geïnstalleerde Windows-stempakke.",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"In 2000 v.C. het Mesopotamiese skrywers dié wat taal in 'n brug tussen wêrelde verander, “Eme-bala” genoem.",
     .about_link_website = L"Webwerf",
     .about_link_contact = L"Kontak",
@@ -20084,8 +20624,8 @@ const LocalizedStrings kStringsCatalan = {
     .app_com_failed = L"La inicialització de COM ha fallat.\nEl distintiu flotant i la síntesi de veu no estaran disponibles,\nperò la traducció, les dreceres, l'àrea de notificacions i els sons continuen funcionant.",
     .about_tagline = L"No tornis a copiar i enganxar. Escriu amb naturalitat en la teva llengua i la traducció substituirà les teves pulsacions en temps real a qualsevol aplicació de Windows.",
     .about_feature0 = L"⚡ Traducció arrossegant: selecciona text a qualsevol aplicació i la icona flotant el tradueix a l'instant.",
-    .about_feature1 = L"🔊 TTS neuronal: pronuncia les 37 llengües amb els paquets de veu de Windows instal·lats.",
-    .about_feature2 = L"🔒 100 % al dispositiu i privat: només actiu mentre es manté la drecera; el porta-retalls no es toca.",
+    .about_feature1 = L"🔊 TTS neuronal: pronuncia les 107 llengües amb els paquets de veu de Windows instal·lats.",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"L'any 2000 aC, els escribes de Mesopotàmia anomenaven «Eme-bala» els qui converteixen la llengua en un pont entre mons.",
     .about_link_website = L"Lloc web",
     .about_link_contact = L"Contacte",
@@ -20402,8 +20942,8 @@ const LocalizedStrings kStringsIcelandic = {
     .app_com_failed = L"Upphleðsla COM mistókst.\nFljótandi merkið og talgervin verða ekki í boði,\nen þýðing, flýtileiðir, tilkynningarsvæði og hljóð virka áfram.",
     .about_tagline = L"Ekki afrita og líma lengur. Skrifaðu eðlilega á þínu máli og þýðingin kemur í staðinn fyrir lyklatóka þína í rauntíma í hvaða Windows-forriti sem er.",
     .about_feature0 = L"⚡ Dragðu til að þýða: veldu texta í hvaða forriti sem er og fljótandi táknið þýðir hann samstundis.",
-    .about_feature1 = L"🔊 Taugakerfis-TTS: talar allar 37 tungumál með uppsettum Windows-raddpökkum.",
-    .about_feature2 = L"🔒 100 % á tækinu og einkarekið: virkt aðeins meðan flýtileiðinni er haldið; klippiborðið er ósnert.",
+    .about_feature1 = L"🔊 Taugakerfis-TTS: talar allar 107 tungumál með uppsettum Windows-raddpökkum.",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"Árið 2000 f.Kr. kölluðu mesópótamískir skrifarar þá sem gera málið að brú milli heima „Eme-bala“.",
     .about_link_website = L"Vefsíða",
     .about_link_contact = L"Hafðu samband",
@@ -20720,8 +21260,8 @@ const LocalizedStrings kStringsAlbanian = {
     .app_com_failed = L"Inicializimi i COM dështoi.\nDistinktivi lundrues dhe sintetizimi i tekstit në të folur nuk do të jenë të disponueshëm,\npor përkthimi, shkurtoret, zona e njoftimeve dhe tingujt vazhdojnë të punojnë.",
     .about_tagline = L"Mos kopjo dhe ngjit më. Shkruaj natyrshëm në gjuhën tënde dhe përkthimi zëvendëson shtypjen e tasteve në kohë reale në çdo aplikacion Windows.",
     .about_feature0 = L"⚡ Përkthim me tërheqje: zgjidh tekst në çdo aplikacion dhe ikona lundruese e përkthen menjëherë.",
-    .about_feature1 = L"🔊 TTS neural: shqipton të 37 gjuhët përmes paketave të zërit të Windows të instaluara.",
-    .about_feature2 = L"🔒 100 % në pajisje dhe privat: aktiv vetëm sa mbahet shkurtorja; clipboard mbetet i paprekur.",
+    .about_feature1 = L"🔊 TTS neural: shqipton të 107 gjuhët përmes paketave të zërit të Windows të instaluara.",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"Në vitin 2000 p.e.s., skribët e Mesopotamisë ata që e kthejnë gjuhën në një urë mes botëve i quanin „Eme-bala“.",
     .about_link_website = L"Faqja e internetit",
     .about_link_contact = L"Kontakt",
@@ -21038,8 +21578,8 @@ const LocalizedStrings kStringsMacedonian = {
     .app_com_failed = L"Иницијализацијата на COM не успеа.\nПловечката значка и претворањето текст во говор нема да бидат достапни,\nно преведувањето, кратенките, делот за известувања и звуците продолжуваат да работат.",
     .about_tagline = L"Веќе нема копирање и лепење. Пишувајте природно на својот јазик и преводот во реално време ќе го замени вашето пишување во која било Windows апликација.",
     .about_feature0 = L"⚡ Превод со влечење: изберете текст во која било апликација и пловечката икона веднаш го преведува.",
-    .about_feature1 = L"🔊 Неврален TTS: изговара сите 37 јазици преку инсталираните гласовни пакети на Windows.",
-    .about_feature2 = L"🔒 100 % на уредот и приватно: активно само додека се држи кратенката; таблата за исечоци останува непроменета.",
+    .about_feature1 = L"🔊 Неврален TTS: изговара сите 107 јазици преку инсталираните гласовни пакети на Windows.",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"Во 2000 г. пр. н. е. месопотамиските писари ги нарекувале „Еме-бала“ оние што јазикот го претвораат во мост меѓу световите.",
     .about_link_website = L"Веб-страница",
     .about_link_contact = L"Контакт",
@@ -21356,8 +21896,8 @@ const LocalizedStrings kStringsWelsh = {
     .app_com_failed = L"Methwyd â chychwyn COM.\nNi fydd y bathodyn arnofiol na lleferydd testun ar gael,\nond mae cyfieithu, byrlwybrau, ardal hysbysiadau a seiniau yn dal i weithio.",
     .about_tagline = L"Dim mwy o gopïo a gludo. Teipiwch yn naturiol yn eich iaith a bydd y cyfieithiad yn disodli eich teipiadau mewn amser real ym mhob ap Windows.",
     .about_feature0 = L"⚡ Llusgo i gyfieithu: dewiswch destun mewn unrhyw ap a bydd yr eicon arnofiol yn ei gyfieithu ar unwaith.",
-    .about_feature1 = L"🔊 TTS niwral: yn llefaru pob un o'r 37 iaith trwy becynnau llais Windows sydd wedi'u gosod.",
-    .about_feature2 = L"🔒 100% ar y ddyfais ac yn breifat: gweithredol dim ond tra bydd y byrlwybr yn cael ei ddal; nid yw'r clipfwrdd yn cael ei gyffwrdd.",
+    .about_feature1 = L"🔊 TTS niwral: yn llefaru pob un o'r 107 iaith trwy becynnau llais Windows sydd wedi'u gosod.",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"Yn 2000 CC, galwodd ysgrifenwyr Mesopotamia y rhai sy'n troi iaith yn bont rhwng bydoedd yn “Eme-bala”.",
     .about_link_website = L"Gwefan",
     .about_link_contact = L"Cysylltu",
@@ -21674,8 +22214,8 @@ const LocalizedStrings kStringsIrish = {
     .app_com_failed = L"Theip ar thúsú COM.\nNí bheidh an suaitheantas ar snámh ná an téacs-go-hurlabhra ar fáil,\nach leanfaidh an t-aistriú, na haicearraí, an tráidire agus na fuaimeanna ag obair.",
     .about_tagline = L"Ná cóipeáil agus greamaigh a thuilleadh. Clóscríobh go nádúrtha i do theanga féin agus cuirfidh an t-aistriúchán in ionad do chlóscríbhneoireachta i bhfíor-am in aon fheidhmchlár Windows.",
     .about_feature0 = L"⚡ Tarraing chun aistriú: roghnaigh téacs in aon fheidhmchlár agus aistríonn an deilbhín ar snámh é láithreach.",
-    .about_feature1 = L"🔊 TTS néarúil: labhraíonn sé na 37 teanga go léir trí phacáistí gutha Windows atá suiteáilte.",
-    .about_feature2 = L"🔒 100% ar an bhfeiste agus príobháideach: gníomhach ach amháin agus an aicearra á choinneáil; ní dhéantar an ghearrthaisce a thadhall.",
+    .about_feature1 = L"🔊 TTS néarúil: labhraíonn sé na 107 teanga go léir trí phacáistí gutha Windows atá suiteáilte.",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"Sa bhliain 2000 RCh, thug scríobhaithe na Measpatáime “Eme-bala” orthu siúd a chasann teanga ina droichead idir saolta.",
     .about_link_website = L"Suíomh gréasáin",
     .about_link_contact = L"Teagmháil",
@@ -21992,8 +22532,8 @@ const LocalizedStrings kStringsBasque = {
     .app_com_failed = L"COM hasieraketak huts egin du.\nTxartel esekia eta testutik ahotsa ez dira erabilgarri egongo,\nbaina itzulpenak, laster-teklen, jakinarazpen-eremuak eta soinuek lanean jarraitzen dute.",
     .about_tagline = L"Ez kopiatu eta itsatsi gehiago. Idatzi modu naturalean zure hizkuntzan eta itzulpenak zure teklak denbora errealean ordezkatuko ditu edozein Windows aplikaziotan.",
     .about_feature0 = L"⚡ Arrastatu eta itzuli: hautatu testua edozein aplikaziotan eta ikono esekiak berehala itzultzen du.",
-    .about_feature1 = L"🔊 TTS neurala: 37 hizkuntza guztiak ahoskatzen ditu instalatutako Windows ahots-paketeen bidez.",
-    .about_feature2 = L"🔒 %100 gailuan eta pribatua: laster-tekla mantentzen den bitartean bakarrik dago aktibo; arbelea ukitu gabe geratzen da.",
+    .about_feature1 = L"🔊 TTS neurala: 107 hizkuntza guztiak ahoskatzen ditu instalatutako Windows ahots-paketeen bidez.",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"K. a. 2000. urtean, Mesopotamiako idazleek hizkuntza munduen arteko zubi bihurtzen zutenak „Eme-bala“ deitzen zituzten.",
     .about_link_website = L"Webgunea",
     .about_link_contact = L"Kontaktua",
@@ -22308,8 +22848,8 @@ const LocalizedStrings kStringsGalician = {
     .app_com_failed = L"Produciuse un erro na inicialización de COM.\nA insignia flotante e a conversión de texto a voz non estarán dispoñibles,\npero a tradución, os atallos, a bandexa e os sons seguen funcionando.",
     .about_tagline = L"Non copies e pegues máis. Escribe naturalmente na túa lingua e as traducións substitúen as túas pulsacións de teclado en tempo real dentro de calquera aplicación de Windows.",
     .about_feature0 = L"⚡ Tradución cun arrastre: selecciona texto en calquera aplicación e a icona flotante tradúceo ao instante.",
-    .about_feature1 = L"🔊 TTS neural: fala as 37 linguas coas voces de Windows instaladas.",
-    .about_feature2 = L"🔒 100 % no dispositivo e privado: activo só mentres se mantece o atallo; o portapapeis queda intacto.",
+    .about_feature1 = L"🔊 TTS neural: fala as 107 linguas coas voces de Windows instaladas.",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"No 2000 a.C., os escribas de Mesopotamia chamaban „Eme-bala“ a quen convertía a lingua en ponte entre mundos.",
     .about_link_website = L"Sitio web",
     .about_link_contact = L"Contacto",
@@ -22626,8 +23166,8 @@ const LocalizedStrings kStringsSwahili = {
     .app_com_failed = L"Uanzishaji wa COM umeshindikana.\nNembe inayopangusa na ubadilishaji wa maandishi kuwa sauti hautapatikana,\nlakini kutafsiri, mbinu za mkato, trei na sauti bado zinafanya kazi.",
     .about_tagline = L"Usinakili na kubandika tena. Andika kwa asili kwa lugha yako na tafsiri hubadilisha mabofya yako ya kibodi kwa wakati halisi ndani ya programu yoyote ya Windows.",
     .about_feature0 = L"⚡ Kutelezesha kutafsiri: chagua maandishi katika programu yoyote na ikoni eseki inatafsiri mara moja.",
-    .about_feature1 = L"🔊 TTS neva: huzungumza lugha zote 37 kupitia vifurushi vya sauti vya Windows vilivyosakinishwa.",
-    .about_feature2 = L"🔒 100% kwenye kifaa na faragha: inafanya kazi tu wakati mkato unashikiliwa; ubao wa kunakili hubaki kuguswa.",
+    .about_feature1 = L"🔊 TTS neva: huzungumza lugha zote 107 kupitia vifurushi vya sauti vya Windows vilivyosakinishwa.",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"Mwaka 2000 KK, waandishi wa Mesopotamia waliwaita „Eme-bala\" wale waliogeuzia lugha kuwa daraja kati ya ulimwengu.",
     .about_link_website = L"Tovuti",
     .about_link_contact = L"Mawasiliano",
@@ -22944,8 +23484,8 @@ const LocalizedStrings kStringsHaitianCreole = {
     .app_com_failed = L"Inisyalizasyon COM echwe.\nEnsèy flotan an ak tèks-pou-lapawòl yo pa pral disponib,\nmen tradiksyon, tiptou, twalinèt ak son yo toujou ap mache.",
     .about_tagline = L"Yo pa bezwen kopi-kole ankò. Tape natirèlman nan lang ou epi tradiksyon yo ranplase touch klavye ou yo an tan reyèl nan nenpòt aplikasyon Windows.",
     .about_feature0 = L"⚡ Tranye pou tradui: chwazi tèks nan nenpòt aplikasyon, ikòn flotan an tradui li touswit.",
-    .about_feature1 = L"🔊 TTS nevral: li pale tout 37 lang yo atravè pake vwa Windows ki enstale yo.",
-    .about_feature2 = L"🔒 100% sou aparèy a ak prive: aktif sèlman pandan ou kenbe tiptou a; clipboard la rete san manyen.",
+    .about_feature1 = L"🔊 TTS nevral: li pale tout 107 lang yo atravè pake vwa Windows ki enstale yo.",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"Nan lane 2000 av. J.-K., skrib Mesopotam yo te rele „Eme-bala\" moun ki te voye lang pou fè pon ant mond yo.",
     .about_link_website = L"Sit wèb",
     .about_link_contact = L"Kontak",
@@ -23262,8 +23802,8 @@ const LocalizedStrings kStringsUzbek = {
     .app_com_failed = L"COM ishga tushirib boʻlmadi.\nSuzuvchi belgi va matn-dan-ovoz ishlamaydi,\nlekin tarjima, yorliqlar, vazifa paneli va ovozlar ishlaydi.",
     .about_tagline = L"Endi nusxalash-joylashtirish shart emas. Ona tilingizda tabiiy yozing va tarjimlar istalgan Windows ilovasida klaviatura bosishingizni real vaqtda almashtiradi.",
     .about_feature0 = L"⚡ Sudrab tarjima qilish: istalgan ilovada matnni tanlang, suzuvchi belgi darhol tarjima qiladi.",
-    .about_feature1 = L"🔊 Neyron TTS: oʻrnatilgan Windows ovoz paketlari orqali barcha 37 tilni gapiradi.",
-    .about_feature2 = L"🔒 100% qurilmada va xavfsiz: faqat yorliq bosilib turganida faol; almashish buferiga tegilmaydi.",
+    .about_feature1 = L"🔊 Neyron TTS: oʻrnatilgan Windows ovoz paketlari orqali barcha 107 tilni gapiradi.",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"Miloddan avvalgi 2000-yilda Mesopotamiya yozuvchilari tilni olam oʻrtasida koʻprikka aylantirganlarni „Eme-bala“ deb atagan.",
     .about_link_website = L"Veb-sayt",
     .about_link_contact = L"Aloqa",
@@ -23580,8 +24120,8 @@ const LocalizedStrings kStringsAzerbaijani = {
     .app_com_failed = L"COM başlatma uğursuz oldu.\nÜzən nişan və mətn-dən-səs əlçatan olmayacaq,\nlakin tərcümə, qısayollar, trey və səslər işləməyə davam edir.",
     .about_tagline = L"Artıq kopyala-yapışdır yox. Ana dilinizdə təbii yazın və tərcümələr istənilən Windows tətbiqində klaviatura basışlarınızı real vaxtda əvəz edir.",
     .about_feature0 = L"⚡ Sürüşdür-tərcümə et: istənilən tətbiqdə mətn seçin, üzən nişan dərhal tərcümə edir.",
-    .about_feature1 = L"🔊 Neyron TTS: quraşdırılmış Windows səs paketləri ilə bütün 37 dili danışır.",
-    .about_feature2 = L"🔒 100% cihazda və məxfi: yalnız qısayol saxlanıldığı müddətdə aktiv; mübadilə buferinə toxunulmur.",
+    .about_feature1 = L"🔊 Neyron TTS: quraşdırılmış Windows səs paketləri ilə bütün 107 dili danışır.",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"Eramızdan əvvəl 2000-ci ildə Mesopotamiya yazıçıları dili dünyalar arasında körpüyə çevirənləri „Eme-bala“ adlandırırdı.",
     .about_link_website = L"Veb sayt",
     .about_link_contact = L"Əlaqə",
@@ -23898,8 +24438,8 @@ const LocalizedStrings kStringsBelarusian = {
     .app_com_failed = L"Памылка ініцыялізацыі COM.\nПлывучы значок і сінтэз маўлення будуць недаступныя,\nале пераклад, гарачыя клавішы, трэй і гукі працуюць.",
     .about_tagline = L"Больш не трэба капіяваць і ўстаўляць. Друкуйце натуральна на роднай мове, і пераклады замяняюць націскі клавішаў у рэальным часе ў любой праграме Windows.",
     .about_feature0 = L"⚡ Перацягні-і-перакладзі: вылучыце тэкст у любой праграме, плывучы значок адразу перакладзе.",
-    .about_feature1 = L"🔊 Нейраларычальны TTS: гаворыць усіма 37 мовамі праз усталяваныя галасавыя пакеты Windows.",
-    .about_feature2 = L"🔒 100% на прыладзе і прыватна: актыўны толькі пакуль трымаецца гарачая клавіша; буфер абмену не чапаецца.",
+    .about_feature1 = L"🔊 Нейраларычальны TTS: гаворыць усіма 107 мовамі праз усталяваныя галасавыя пакеты Windows.",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"У 2000 г. да н.э. месапатамскія пісары называлі «Eme-bala» тых, хто ператвараў мову ў мост паміж светамі.",
     .about_link_website = L"Сайт",
     .about_link_contact = L"Кантакт",
@@ -24216,8 +24756,8 @@ const LocalizedStrings kStringsKyrgyz = {
     .app_com_failed = L"COM демилгелөө ишке ашкан жок.\nКалкып турган белги жана тексттен-үндөө жеткиликтүү болбойт,\nбирок котормо, жылмактар, трей жана үндөр иштеп жатат.",
     .about_tagline = L"Эми көчүрүү-жабыштыруу жок. Туруктуу тилиңизде табигий жазсаңыз, котормолор каалаган Windows колдонмосунда баскыч бастыңызды реалдуу убакытта алмаштырат.",
     .about_feature0 = L"⚡ Суруп которуу: каалаган колдонмодон текст тандасаңыз, калкып турган белги дароо которот.",
-    .about_feature1 = L"🔊 Нейрондук TTS: орнотулган Windows үн пакеттери аркылуу баардык 37 тилде сүйлөйт.",
-    .about_feature2 = L"🔒 100% түзмөктө жана жеке: жылмак басылып турганда гана иштейт; алмашуу буфери тийгизилбейт.",
+    .about_feature1 = L"🔊 Нейрондук TTS: орнотулган Windows үн пакеттери аркылуу баардык 107 тилде сүйлөйт.",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"Б.з.ч. 2000-жылы Месопотамия жазуучулары тилди дүйнөлөр ортосунда көпүрөгө айланткандарды „Eme-bala“ деп аташкан.",
     .about_link_website = L"Сайт",
     .about_link_contact = L"Байланыш",
@@ -24534,8 +25074,8 @@ const LocalizedStrings kStringsTajik = {
     .app_com_failed = L"Оғози COM иҷро нашуд.\nНишонаи шиновар ва матн-ба-овоз дастрас намешаванд,\nаммо тарҷума, миёнбурҳо, трей ва овоҳо кор мекунанд.",
     .about_tagline = L"Дигар нусха гирифтану часбондан лозим нест. Бо забони модарии худ табиӣ нависед ва тарҷумаҳо тули нақши клавиатураи шуморо дар вақти воқеӣ дар ҳар як барномаи Windows иваз мекунанд.",
     .about_feature0 = L"⚡ Кашидан-ва-тарҷума: матнро дар ҳар як барнома интихоб кунед, нишонаи шиновар фавран тарҷума мекунад.",
-    .about_feature1 = L"🔊 TTS-и нейронӣ: бо бастаҳои овозии насбшудаи Windows ҳамаи 37 забонро мегӯяд.",
-    .about_feature2 = L"🔒 100% дар дастгоҳ ва махфӣ: танҳо вақте фаъол аст, ки миёнбур нигоҳ дошта мешавад; буфери мубодила даст намезанад.",
+    .about_feature1 = L"🔊 TTS-и нейронӣ: бо бастаҳои овозии насбшудаи Windows ҳамаи 107 забонро мегӯяд.",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"Соли 2000 то мелод, нависандагони Месопотамия касонеро, ки забонро ба пул байни ҷаҳонҳо табдил медоданд, «Eme-bala» меномиданд.",
     .about_link_website = L"Сомона",
     .about_link_contact = L"Тамос",
@@ -24852,8 +25392,8 @@ const LocalizedStrings kStringsEsperanto = {
     .app_com_failed = L"La inicialigo de COM fiaskis.\nLa flosanta insigno kaj tekst-al-parolo ne haveblos,\nsed tradukado, fulmoklavoj, taskopleto kaj sonoj daŭre funkcias.",
     .about_tagline = L"Ne plu kopiu-algluu. Tajpu nature en via denaska lingvo kaj la tradukoj anstataŭigas viajn klavofrapojn reale en iu ajn Windows-aplikaĵo.",
     .about_feature0 = L"⚡ Trenu por traduki: elektu tekston en iu ajn aplikaĵo, la flosanta piktogramo tuj tradukas.",
-    .about_feature1 = L"🔊 Neŭrala TTS: parolas ĉiujn 37 lingvojn per instalitaj Windows-vocpakoj.",
-    .about_feature2 = L"🔒 100% en aparato kaj privata: aktiva nur dum la fulmoklavo estas tenata; la tondejo restas netuŝita.",
+    .about_feature1 = L"🔊 Neŭrala TTS: parolas ĉiujn 107 lingvojn per instalitaj Windows-vocpakoj.",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"En 2000 a.K., mesopotamaj skribistoj nomis „Eme-bala\" tiujn, kiuj ŝanĝis lingvon al ponto inter mondoj.",
     .about_link_website = L"Retejo",
     .about_link_contact = L"Kontakto",
@@ -25170,8 +25710,8 @@ const LocalizedStrings kStringsArmenian = {
     .app_com_failed = L"COM-ի սկզբնավորումը ձախողվեց.\nԼողացող նշանը և տեքստից-ձայնը հասանելի չեն լինի,\nսակայն թարգմանությունը, դյուրացումները, պատկերակը և ձայները շարունակում են աշխատել.",
     .about_tagline = L"Այլևս մի պատճենեք-տեղադրեք. Գրեք բնականորեն ձեր լեզվով, և թարգմանությունները իրական ժամանակում կփոխարինեն ձեր ստեղնաշարի սեղմումները ցանկացած Windows ծրագրում.",
     .about_feature0 = L"⚡ Քարշակիր թարգմանելու համար. ընտրեք տեքստը ցանկացած ծրագրում, լողացող պատկերակը անհապաղ թարգմանում է.",
-    .about_feature1 = L"🔊 Նեյրոնային TTS. խոսում է բոլոր 37 լեզուներով տեղադրված Windows ձայնային փաթեթների միջոցով.",
-    .about_feature2 = L"🔒 100% սարքի վրա և գաղտնի. ակտիվ է միայն դյուրացումը պահելիս, քլիպբոարդը անձեռնմխելի է մնում.",
+    .about_feature1 = L"🔊 Նեյրոնային TTS. խոսում է բոլոր 107 լեզուներով տեղադրված Windows ձայնային փաթեթների միջոցով.",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"Մ.թ.ա. 2000 թվականին Մեսոպոտամիայի գրագիրները լեզուն աշխարհների միջև կամուրջ դարձնողներին էին կոչում «Էմե-բալա».",
     .about_link_website = L"Կայք",
     .about_link_contact = L"Կապ",
@@ -25488,8 +26028,8 @@ const LocalizedStrings kStringsGeorgian = {
     .app_com_failed = L"COM-ის ინიციალიზაცია ვერ მოხერხდა.\nმცურავი ნიშანი და ტექსტიდან-ხმაში ხელმისაწვდომი არ იქნება,\nმაგრამ თარგმნა, კომბინაციები, სისტემური უჯრა და ხმები კვლავ მუშაობს.",
     .about_tagline = L"აღარ გჭირდებათ კოპირება-ჩასმა. დაბეჭდეთ ბუნებრივად თქვენს ენაზე და თარგმანი თქვენს კლავიშებს რეალურ დროში ცვლის ნებისმიერ Windows აპლიკაციაში.",
     .about_feature0 = L"⚡ გაათრიე თარგმნისთვის: მონიშნეთ ტექსტი ნებისმიერ აპლიკაციაში, მცურავი ხატულა მაშინვე თარგმნის.",
-    .about_feature1 = L"🔊 ნეირონული TTS: ლაპარაკობს ყველა 37 ენაზე დაყენებული Windows ხმის პაკეტებით.",
-    .about_feature2 = L"🔒 100% მოწყობილობაზე და კონფიდენციალური: აქტიურია მხოლოდ კომბინაციის დაჭერისას, ბუფერი ხელუხლებელი რჩება.",
+    .about_feature1 = L"🔊 ნეირონული TTS: ლაპარაკობს ყველა 107 ენაზე დაყენებული Windows ხმის პაკეტებით.",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"ძვ. წ. 2000 წელს მესოპოტამიელი მწერლები ენას, რომელიც სამყაროებს შორის ხიდად აქცევდნენ, „Eme-bala“ ეძახდნენ.",
     .about_link_website = L"ვებგვერდი",
     .about_link_contact = L"კონტაქტი",
@@ -25806,8 +26346,8 @@ const LocalizedStrings kStringsSinhala = {
     .app_com_failed = L"COM ආරම්භය අසාර්ථක විය.\nපාවෙන ලකුණ සහ පාඨ-කථනය ලබා ගත නොහැකි වේ,\nනමුත් පරිවර්තනය, කෙටිමං, තැටිය සහ ශබ්ද ක්‍රියාත්මක වේ.",
     .about_tagline = L"තවදුරටත් පිටපත්-අලවීම අවශ්‍ය නැත. ඔබේ මව් භාෂාවෙන් ස්වාභාවිකව සංවාද කරන්න; පරිවර්තනයන් ඕනෑම Windows යෙදුමක ඔබේ යතුරු එබුම් ක්ෂණිකව ආදේශ කරයි.",
     .about_feature0 = L"⚡ අදින්න-පරිවර්තනය කරන්න: ඕනෑම යෙදුමක පාඨය තෝරන්න, පාවෙන නිරූපකය ක්ෂණිකව පරිවර්තනය කරයි.",
-    .about_feature1 = L"🔊 ස්නායු TTS: ස්ථාපිත Windows ශබ්ද පැකේජ හරහා සියලුම 37 භාෂා කථනය කරයි.",
-    .about_feature2 = L"🔒 100% උපකරණයේ සහ පෞද්ගලිකව: කෙටිමං ඔබා තිබෙන විට පමණක් ක්‍රියාත්මක; ක්ලිප්පුව ස්පර්ශ නොවේ.",
+    .about_feature1 = L"🔊 ස්නායු TTS: ස්ථාපිත Windows ශබ්ද පැකේජ හරහා සියලුම 107 භාෂා කථනය කරයි.",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"ක්‍රි.පූ. 2000දී මෙසපොතේමියා ලේඛකයෝ භාෂාව ලෝක අතර පාලමක් කළ අයව „Eme-bala“ ලෙස හැඳින්වූහ.",
     .about_link_website = L"වෙබ් අඩවිය",
     .about_link_contact = L"සම්බන්ධතා",
@@ -26124,8 +26664,8 @@ const LocalizedStrings kStringsMalayalam = {
     .app_com_failed = L"COM ആരംഭം പരാജയപ്പെട്ടു.\nപറക്കുന്ന ബേജും ടെക്സ്റ്റ്-ടു-സ്പീച്ചും ലഭ്യമാകില്ല,\nഎന്നാൽ വിവർത്തനം, ഷോർട്ട്ക്കട്ടുകൾ, ട്രേ, ശബ്ദങ്ങൾ തുടർന്നും പ്രവർത്തിക്കും.",
     .about_tagline = L"ഇനി കോപ്പി-പേസ്റ്റ് വേണ്ട. നിങ്ങളുടെ മാതൃഭാഷയിൽ സ്വാഭാവികമായി ടൈപ്പ് ചെയ്യൂ; വിവർത്തനങ്ങൾ ഏതൊരു Windows ആപ്ലിക്കേഷനിലും നിങ്ങളുടെ കീ അമർത്തലങ്ങൾ തത്സമയം മാറ്റിസ്ഥാപിക്കും.",
     .about_feature0 = L"⚡ വലിച്ച് വിവർത്തനം ചെയ്യുക: ഏതൊരു ആപ്പിലും ടെക്സ്റ്റ് തിരഞ്ഞെടുത്താൽ പറക്കുന്ന ഐക്കൺ ഉടൻ വിവർത്തനം ചെയ്യും.",
-    .about_feature1 = L"🔊 ന്യൂറൽ TTS: ഇൻസ്റ്റാൾ ചെയ്ത Windows വോയ്സ് പാക്കേജുകൾ വഴി എല്ലാ 37 ഭാഷകളും സംസാരിക്കും.",
-    .about_feature2 = L"🔒 100% ഉപകരണത്തിലും സ്വകാര്യവും: ഷോർട്ട്ക്കട്ട് പിടിച്ചിരിക്കുമ്പോൾ മാത്രം സജീവം; ക്ലിപ്പ്ബോർഡ് തൊടുന്നില്ല.",
+    .about_feature1 = L"🔊 ന്യൂറൽ TTS: ഇൻസ്റ്റാൾ ചെയ്ത Windows വോയ്സ് പാക്കേജുകൾ വഴി എല്ലാ 107 ഭാഷകളും സംസാരിക്കും.",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"ക്രി.മു. 2000-ൽ മെസപ്പൊട്ടേമിയൻ എഴുത്തുകാർ ഭാഷയെ ലോകങ്ങൾക്കിടയിലെ പാലമാക്കിയവരെ „Eme-bala“ എന്ന് വിളിച്ചു.",
     .about_link_website = L"വെബ്സൈറ്റ്",
     .about_link_contact = L"ബന്ധപ്പെടുക",
@@ -26449,8 +26989,8 @@ const LocalizedStrings kStringsKannada = {
     L"ಆದರೆ ಅನುವಾದ, ಹಾಟ್ಕೀಗಳು, ಟ್ರೇ ಮತ್ತು ಶಬ್ದಗಳು ಇನ್ನೂ ಕಾರ್ಯನಿರ್ವಹಿಸುತ್ತವೆ.",
     .about_tagline = L"ಇನ್ನು ನಕಲಿಸಿ-ಅಂಟಿಸಬೇಡಿ. ನಿಮ್ಮ ಮಾತೃಭಾಷೆಯಲ್ಲಿ ಸಹಜವಾಗಿ ಟೈಪ್ ಮಾಡಿ; ಯಾವುದೇ Windows ಅಪ್ಲಿಕೇಶನ್‌ನಲ್ಲಿ ಅನುವಾದಗಳು ನಿಮ್ಮ ಕೀಲಿ ಒತ್ತುವಿಕೆಗಳನ್ನು ನೈಜ ಸಮಯದಲ್ಲಿ ಬದಲಾಯಿಸುತ್ತವೆ.",
     .about_feature0 = L"⚡ ಎಳೆದು ಅನುವಾದಿಸಿ: ಯಾವುದೇ ಅಪ್ಲಿಕೇಶನ್‌ನಲ್ಲಿ ಪಠ್ಯ ಆಯ್ಕೆ ಮಾಡಿ, ತೇಲುವ ಐಕಾನ್ ತಕ್ಷಣ ಅನುವಾದಿಸುತ್ತದೆ.",
-    .about_feature1 = L"🔊 ನ್ಯೂರಲ್ TTS: ಸ್ಥಾಪಿತ Windows ಧ್ವನಿ ಪ್ಯಾಕ್ಗಳ ಮೂಲಕ ಎಲ್ಲಾ 37 ಭಾಷೆಗಳನ್ನೂ ಮಾತನಾಡಿಸುತ್ತದೆ.",
-    .about_feature2 = L"🔒 100% ಸಾಧನದಲ್ಲೇ ಮತ್ತು ಖಾಸಗಿ: ಶಾರ್ಟ್ಕಟ್ ಹಿಡಿದಿರುವಾಗ ಮಾತ್ರ ಸಕ್ರಿಯ; ಕ್ಲಿಪ್ಬೋರ್ಡ್ ಮುಟ್ಟುವುದಿಲ್ಲ.",
+    .about_feature1 = L"🔊 ನ್ಯೂರಲ್ TTS: ಸ್ಥಾಪಿತ Windows ಧ್ವನಿ ಪ್ಯಾಕ್ಗಳ ಮೂಲಕ ಎಲ್ಲಾ 107 ಭಾಷೆಗಳನ್ನೂ ಮಾತನಾಡಿಸುತ್ತದೆ.",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"ಕ್ರಿ.ಪೂ. 2000ರಲ್ಲಿ ಮೆಸೊಪೊಟೇಮಿಯಾದ ಲೇಖಕರು ಇವರನ್ನು “ಎಮೆ-ಬಾಲಾ” ಎಂದು ಕರೆದರು, ಅಂದರೆ ಭಾಷೆಯನ್ನು ತಿರುಗಿಸಿ ಜಗತ್ತುಗಳನ್ನು ಸೇರಿಸುವವರು.",
     .about_link_website = L"ವೆಬ್ಸೈಟ್",
     .about_link_contact = L"ಸಂಪರ್ಕ",
@@ -26778,8 +27318,8 @@ const LocalizedStrings kStringsPunjabi = {
     L"ਪਰ ਅਨੁਵਾਦ, ਹਾਟਕੀ, ਟਰੇ ਅਤੇ ਆਵਾਜ਼ਾਂ ਅਜੇ ਵੀ ਕੰਮ ਕਰਨਗੀਆਂ।",
     .about_tagline = L"ਹੁਣ ਕਦੇ ਕਾਪੀ-ਪੇਸਟ ਨਾ ਕਰੋ। ਆਪਣੀ ਮਾਤ ਭਾਸ਼ਾ ਵਿੱਚ ਕੁਦਰਤੀ ਢੰਗ ਨਾਲ ਟਾਈਪ ਕਰੋ; ਅਨੁਵਾਦ ਤੁਹਾਡੇ ਕੀਅਰਜ਼ ਨੂੰ ਕਿਸੇ ਵੀ Windows ਐਪ ਵਿੱਚ ਤੁਰੰਤ ਬਦਲ ਦਿੰਦੇ ਹਨ।",
     .about_feature0 = L"⚡ ਖਿੱਚੋ-ਅਨੁਵਾਦ: ਕਿਸੇ ਵੀ ਐਪ ਵਿੱਚ ਟੈਕਸਟ ਚੁਣੋ, ਤੈਰਦਾ ਆਈਕਨ ਤੁਰੰਤ ਅਨੁਵਾਦ ਕਰਦਾ ਹੈ।",
-    .about_feature1 = L"🔊 ਨਿਊਰਲ TTS: ਇੰਸਟਾਲ ਕੀਤੇ Windows ਵਾਇਸ ਪੈਕਾਂ ਰਾਹੀਂ ਸਾਰੀਆਂ 37 ਭਾਸ਼ਾਵਾਂ ਬੋਲਦਾ ਹੈ।",
-    .about_feature2 = L"🔒 100% ਡਿਵਾਈਸ 'ਤੇ ਅਤੇ ਨਿੱਜੀ: ਸਿਰਫ਼ ਸ਼ਾਰਟਕਟ ਦਬਾਈ ਰੱਖਣ ਵੇਲੇ ਸਰਗਰਮ; ਕਲਿੱਪਬੋਰਡ ਨੂੰ ਨਹੀਂ ਛੂਹਦਾ।",
+    .about_feature1 = L"🔊 ਨਿਊਰਲ TTS: ਇੰਸਟਾਲ ਕੀਤੇ Windows ਵਾਇਸ ਪੈਕਾਂ ਰਾਹੀਂ ਸਾਰੀਆਂ 107 ਭਾਸ਼ਾਵਾਂ ਬੋਲਦਾ ਹੈ।",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"2000 ਈਸਾ ਪੂਰਵ ਵਿੱਚ, ਮੈਸੋਪੋਟੇਮੀਆ ਦੇ ਲਿਖਾਰੀ ਇਹਨਾਂ ਨੂੰ “ਐਮੇ-ਬਾਲਾ” ਕਹਿੰਦੇ ਸਨ, ਭਾਵ ਜੋ ਭਾਸ਼ਾ ਨੂੰ ਮੋੜ ਕੇ ਦੁਨੀਆਵਾਂ ਨੂੰ ਜੋੜਦੇ ਹਨ।",
     .about_link_website = L"ਵੈੱਬਸਾਈਟ",
     .about_link_contact = L"ਸੰਪਰਕ",
@@ -27107,8 +27647,8 @@ const LocalizedStrings kStringsOdia = {
     L"କିନ୍ତୁ ଅନୁବାଦ, ହଟକି, ଟ୍ରେ ଏବଂ ଧ୍ୱନି ଅବଶ୍ୟ କାମ କରିବ।",
     .about_tagline = L"ଆଉ କେବେ କପି-ପେଷ୍ଟ କରନ୍ତୁ ନାହିଁ। ନିଜ ମାତୃଭାଷାରେ ସ୍ୱାଭାବିକ ଭାବେ ଟାଇପ୍ କରନ୍ତୁ; ଯେକୌଣସି Windows ଆପରେ ଅନୁବାଦ ଆପଣଙ୍କ କି-ପ୍ରେସ୍‌ଗୁଡ଼ିକୁ ତତକ୍ଷଣାତ୍ ବଦଳାଇଦିଏ।",
     .about_feature0 = L"⚡ ଡ୍ରାଗ୍-ଟୁ-ଅନୁବାଦ: ଯେକୌଣସି ଆପରେ ଟେକ୍ସଟ୍ ଚୟନ କରନ୍ତୁ, ଭାସମାନ ଆଇକନ୍ ତୁରନ୍ତ ଅନୁବାଦ କରେ।",
-    .about_feature1 = L"🔊 ନ୍ୟୁରାଲ୍ TTS: ସ୍ଥାପିତ Windows ଭଏସ୍ ପ୍ୟାକ୍ ମାଧ୍ୟମରେ ସମସ୍ତ 37 ଭାଷା କହେ।",
-    .about_feature2 = L"🔒 100% ଡିଭାଇସରେ ଏବଂ ଗୋପନୀୟ: କେବଳ ଶର୍ଟକଟ୍ ଧରି ରଖିବା ସମୟରେ ସକ୍ରିୟ; କ୍ଲିପବୋର୍ଡ ସ୍ପର୍ଶ କରେ ନାହିଁ।",
+    .about_feature1 = L"🔊 ନ୍ୟୁରାଲ୍ TTS: ସ୍ଥାପିତ Windows ଭଏସ୍ ପ୍ୟାକ୍ ମାଧ୍ୟମରେ ସମସ୍ତ 107 ଭାଷା କହେ।",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"ଖ୍ରୀଷ୍ଟପୂର୍ବ 2000 ରେ, ମେସୋପୋଟାମିଆର ଲେଖକମାନେ ସେମାନଙ୍କୁ “ଏମେ-ବାଲା” କହୁଥିଲେ, ଅର୍ଥାତ୍ ଯେଉଁମାନେ ଭାଷାକୁ ବୁଲାଇ ଦୁନିଆକୁ ଯୋଡ଼ନ୍ତି।",
     .about_link_website = L"ୱେବସାଇଟ୍",
     .about_link_contact = L"ସମ୍ପର୍କ",
@@ -27436,8 +27976,8 @@ const LocalizedStrings kStringsAmharic = {
     L"ነገር ግን ትርጉም፣ አቋራጭ ቁልፎች፣ ትሬይ እና ድምፆች አሁንም ይሰራሉ።",
     .about_tagline = L"ከእንግዲህ ቅዳና ለጥፍ አታድርግ። በአፍ መፍቻ ቋንቋህ በተፈጥሮ ጻፍ፤ ትርጉሞች የቁልፍ ጭነቶችህን በየትኛውም Windows መተግበሪያ ውስጥ በቀጥታ ይተካሉ።",
     .about_feature0 = L"⚡ ጎትተህ ተርጉም: በየትኛውም መተግበሪያ ጽሑፍ መርጠህ ተንሳፋፊው አዶ ወዲያውኑ ይተረጉማል።",
-    .about_feature1 = L"🔊 ነርቭ TTS: በተጫኑ የWindows ድምፅ ጥቅሎች አማካኝነት ሁሉንም 37 ቋንቋዎች ይናገራል።",
-    .about_feature2 = L"🔒 100% በመሣሪያው ላይ እና ግላዊ: አቋራጩ ቁልፍ ሲይዝ ብቻ ንቁ ነው፤ ቅንጥብ ሰሌዳውን አይነካም።",
+    .about_feature1 = L"🔊 ነርቭ TTS: በተጫኑ የWindows ድምፅ ጥቅሎች አማካኝነት ሁሉንም 107 ቋንቋዎች ይናገራል።",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"ከክርስቶስ ልደት በፊት 2000 ዓመት የመስጴጦሚያ ጸሐፊዎች እነሱን “ኤመ-ባላ” ብለው ይጠሩዋቸው ነበር፤ ማለትም ቋንቋን አዞረው ዓለሞችን የሚያገናኙ።",
     .about_link_website = L"ድረ ገጽ",
     .about_link_contact = L"አግኙን",
@@ -27765,8 +28305,8 @@ const LocalizedStrings kStringsTigrinya = {
     L"ግን ትርጉም፣ ቀልጢፍ ቁልፊታት፣ ትሬይን ድምጽታትን ገና ይሰርሑ።",
     .about_tagline = L"ድሕሪ ሕጂ ኣይትቕዳሕን ኣይትለጥፍን። ብቋንቋ ኣደኻ ብተፈጥሮ ጽሓፍ፤ ትርጉማት ነቲ ቁልፊታትካ ኣብ ዝኾነ Windows ኣፕ ብቕጽበት ይትክኡ።",
     .about_feature0 = L"⚡ ጎትት እሞ ተርጉም: ኣብ ዝኾነ ኣፕ ጽሑፍ ምረጽ፣ እቲ ተንሳፋፊ ኣይኮን ብኡንቑ ይትርጉም።",
-    .about_feature1 = L"🔊 ኒውራል TTS: ብዝተጠየቑ ፓክ ድምጺ Windows ኩሎም 37 ቋንቋታት ይዛረብ።",
-    .about_feature2 = L"🔒 100% ኣብ መሳርሒኻን ብሕታውን: እቲ ሓጺር መንገዲ ክሓዝ እንከሎ ጥራይ ንጡፍ፤ ክሊፕቦርድ ኣይትንክፍን።",
+    .about_feature1 = L"🔊 ኒውራል TTS: ብዝተጠየቑ ፓክ ድምጺ Windows ኩሎም 107 ቋንቋታት ይዛረብ።",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"ቅድሚ 2000 ዓ.ዓ. ጸሓፍቲ መስጶጦሚያ ንዓቶም “ኤመ-ባላ” ይብልዎም ነይሮም፣ ማለት ቋንቋ ጠዊሮም ዓለማት ዘራኽቡ።",
     .about_link_website = L"ወብሳይት",
     .about_link_contact = L"ርኸቡና",
@@ -28094,8 +28634,8 @@ const LocalizedStrings kStringsPashto = {
     L"خو ژباړه، لنډلارې، ټرې او غږونه بیا هم کار کوي.",
     .about_tagline = L"بیا هېڅکله کاپي-پیست مه کوئ. په خپله مورنۍ ژبه په طبیعي ډول ولیکئ؛ ژباړې ستاسو د کیلي فشارونه په هر Windows اپ کې سملاسي بدلوي.",
     .about_feature0 = L"⚡ کش کړئ او ژباړئ: په هر اپ کې متن وټاکئ، الوتونکی آیکون سملاسي ژباړي.",
-    .about_feature1 = L"🔊 عصبي TTS: د نصب شوو Windows غږیزو کڅوړو له لارې ټولې 37 ژبې وایي.",
-    .about_feature2 = L"🔒 100% په وسیله او خصوصي: یوازې هغه وخت فعال دی چې لنډلار نیول شوې وي؛ کلیپ بورډ نه لمس کوي.",
+    .about_feature1 = L"🔊 عصبي TTS: د نصب شوو Windows غږیزو کڅوړو له لارې ټولې 107 ژبې وایي.",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"په 2000 مخکې له میلاد کې، د میسوپوتامیا لیکوالو هغوی ته “ایمې-بالا” ویل، یعنې هغه چې ژبه ګرځوي او نړۍ سره نښلوي.",
     .about_link_website = L"ویبسایټ",
     .about_link_contact = L"اړیکه",
@@ -28423,8 +28963,8 @@ const LocalizedStrings kStringsSindhi = {
     L"پر ترجمو، شارٽ ڪٽ، ٽري ۽ آواز اڃا به ڪم ڪندا.",
     .about_tagline = L"وڌيڪ ڪڏهن به ڪاپي-پيسٽ نه ڪريو. پنهنجي مادري ٻولي ۾ قدرتي طرح لکو؛ ترجما توهان جي ڪي-دٻائڻ کي ڪنهن به Windows ايپ ۾ فوراً مٽائي ڇڏيندا.",
     .about_feature0 = L"⚡ ڇڪي ترجمو ڪريو: ڪنهن به ايپ ۾ متن چونڊيو، ترندڙ آئڪن فوراً ترجمو ڪري ٿو.",
-    .about_feature1 = L"🔊 نيرل TTS: نصب ٿيل Windows آواز پيڪن ذريعي سڀئي 37 ٻوليون ڳالهائي ٿو.",
-    .about_feature2 = L"🔒 100% ڊيوائس تي ۽ ذاتي: رڳو شارٽ ڪٽ دٻايل هجڻ وقت فعال؛ ڪلپ بورڊ کي نه ڇهي ٿو.",
+    .about_feature1 = L"🔊 نيرل TTS: نصب ٿيل Windows آواز پيڪن ذريعي سڀئي 107 ٻوليون ڳالهائي ٿو.",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"2000 ق.م ۾، ميسوپوٽيميا جا لکندڙ انهن کي “ايمي-بالا” سڏيندا هئا، يعني اهي جيڪي ٻولي موڙي دنيايون ملائين ٿا.",
     .about_link_website = L"ويبسائيٽ",
     .about_link_contact = L"رابطو",
@@ -28752,8 +29292,8 @@ const LocalizedStrings kStringsNepali = {
     L"तर अनुवाद, हट्की, ट्रे र ध्वनिहरू अझै काम गर्छन्।",
     .about_tagline = L"अब कहिल्यै प्रतिलिपि-टाँस्नु पर्दैन। आफ्नो मातृभाषामा स्वाभाविक रूपमा टाइप गर्नुहोस्; अनुवादहरूले कुनै पनि Windows एपमा तपाईंका कुञ्जी-थिचाइहरू तुरुन्तै बदल्छन्।",
     .about_feature0 = L"⚡ तानेर अनुवाद गर्नुहोस्: कुनै पनि एपमा पाठ छान्नुहोस्, तैरने आइकनले तुरुन्तै अनुवाद गर्छ।",
-    .about_feature1 = L"🔊 न्युरल TTS: स्थापित Windows आवाज प्याकहरूमार्फत सबै 37 भाषाहरू बोल्छ।",
-    .about_feature2 = L"🔒 100% यन्त्रैमा र निजी: सर्टकट थिचिरहेको बेला मात्र सक्रिय; क्लिपबोर्ड छुँदैन।",
+    .about_feature1 = L"🔊 न्युरल TTS: स्थापित Windows आवाज प्याकहरूमार्फत सबै 107 भाषाहरू बोल्छ।",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"ईसापूर्व 2000 मा, मेसोपोटामियाका लेखकहरूले उनीहरूलाई “एमे-बाला” भन्थे, अर्थात् जसले भाषा घुमाएर संसार जोड्छन्।",
     .about_link_website = L"वेबसाइट",
     .about_link_contact = L"सम्पर्क",
@@ -29081,8 +29621,8 @@ const LocalizedStrings kStringsAssamese = {
     L"কিন্তু অনুবাদ, হটকী, ট্ৰে আৰু শব্দই এতিয়াও কাম কৰিব।",
     .about_tagline = L"আৰু কেতিয়াও কপি-পেষ্ট নকৰিব। আপোনাৰ মাতৃভাষাত স্বাভাৱিকভাৱে টাইপ কৰক; অনুবাদে যিকোনো Windows এপত আপোনাৰ কি-টিপাত তৎক্ষণাত সলনি কৰে।",
     .about_feature0 = L"⚡ টানি অনুবাদ কৰক: যিকোনো এপত পাঠ বাছনি কৰক, ভাঁহি থকা আইকনে তৎক্ষণাত অনুবাদ কৰে।",
-    .about_feature1 = L"🔊 নিউৰেল TTS: ইনষ্টল কৰা Windows মাতৰ পেকৰ জৰিয়তে সকলো 37 টা ভাষা কয়।",
-    .about_feature2 = L"🔒 100% ডিভাইচত আৰু ব্যক্তিগত: কেৱল শ্বৰ্টকাট ধৰি ৰখাৰ সময়ত সক্ৰিয়; ক্লিপবৰ্ড স্পৰ্শ নকৰে।",
+    .about_feature1 = L"🔊 নিউৰেল TTS: ইনষ্টল কৰা Windows মাতৰ পেকৰ জৰিয়তে সকলো 107 টা ভাষা কয়।",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"খ্ৰীষ্টপূৰ্ব 2000 চনত, মেছ'পটেমিয়াৰ লেখকসকলে তেওঁলোকক “এমে-বালা” বুলিছিল, অৰ্থাৎ যিসকলে ভাষা ঘূৰাই জগতসমূহ জোড়ে।",
     .about_link_website = L"ৱেবচাইট",
     .about_link_contact = L"যোগাযোগ",
@@ -29410,8 +29950,8 @@ const LocalizedStrings kStringsDzongkha = {
     L"ཡིན་ནའང་བསྒྱུར་བ། མགྱོགས་ཐེབས། ཐོ་ཡིག་དང་སྒྲ་བཅས་ད་དུང་ལས་ཀ་བྱེད།",
     .about_tagline = L"ད་ནས་འདྲ་བཤུས་-སྦྱར་བ་གཏན་ནས་མི་བྱེད། ཁྱེད་ཀྱི་མ་སྐད་ནང་རང་བཞིན་གྱིས་འབྲི། བསྒྱུར་ཡིག་གིས་ Windows ཉེར་སྤྱོད་གང་རུང་ནང་ཁྱེད་ཀྱི་མཐེབ་རྡེབ་འཕྲལ་དུ་བརྗེ།",
     .about_feature0 = L"⚡ འཐེན་ནས་བསྒྱུར། ཉེར་སྤྱོད་གང་རུང་ནང་ཡིག་ཆ་འདེམས་པས་འཕུར་བཞིན་པའི་རྟགས་མཚན་གྱིས་འཕྲལ་དུ་བསྒྱུར།",
-    .about_feature1 = L"🔊 དབང་རྒྱུད་ TTS: གཞི་བཙུགས་པའི་ Windows སྐད་ཀྱི་ཕོན་ཆས་བརྒྱུད་སྐད་ཡིག་ 37 ཆ་ཚང་བཤད།",
-    .about_feature2 = L"🔒 100% ཐབས་ཆས་སྟེང་དང་སྒེར་གྱི། མགྱོགས་ཐེབས་བཟུང་བཞིན་པའི་ཚེ་ཙམ་ལས་སྐྱོད་མི་བྱེད། འདྲ་སྦྱོར་ལ་མི་འཕྲོ།",
+    .about_feature1 = L"🔊 དབང་རྒྱུད་ TTS: གཞི་བཙུགས་པའི་ Windows སྐད་ཀྱི་ཕོན་ཆས་བརྒྱུད་སྐད་ཡིག་ 107 ཆ་ཚང་བཤད།",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"སྤྱི་ལོ་སྔོན་ 2000 ལོར། མེ་སོ་པོ་ཏ་མི་ཡའི་ཡིག་རྒྱུགས་མཁན་ཚོས་ཁོང་ཚོ་“ཨེ་མེ-བ་ལ”ཟེར། དེ་ནི་སྐད་བསྒྱུར་ཏེ་འཛམ་གླིང་སྦྲེལ་མཁན་ཚོ་ལ་གོ་བ།",
     .about_link_website = L"དྲ་ཚིགས",
     .about_link_contact = L"འབྲེལ་བ",
@@ -29739,8 +30279,8 @@ const LocalizedStrings kStringsSanskrit = {
     L"किन्तु अनुवादः, सङ्केताः, सूचनावलीः ध्वनयः च अद्यापि प्रवर्तन्ते।",
     .about_tagline = L"इतः परं कदापि प्रतिलिपिं मा कुरु। स्वमातृभाषायां सहजं लिख; अनुवादाः कस्यामपि Windows अनुप्रयोगे तव कुञ्जीनुदनानि तत्क्षणं प्रतिस्थापयन्ति।",
     .about_feature0 = L"⚡ आकर्ष्य अनुवद: कस्यामपि अनुप्रयोगे पाठं चिनु, प्लवमानं चिह्नं तत्क्षणम् अनुवदति।",
-    .about_feature1 = L"🔊 स्नायु TTS: संस्थापितैः Windows वाणीसमूहैः सर्वाः 37 भाषाः वदति।",
-    .about_feature2 = L"🔒 100% यन्त्रे एव गोपनीयम् च: सङ्केतः धृतः चेत् एव सक्रियः; प्रतिलिपिपटलं न स्पृशति।",
+    .about_feature1 = L"🔊 स्नायु TTS: संस्थापितैः Windows वाणीसमूहैः सर्वाः 107 भाषाः वदति।",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"ईसापूर्व 2000 वर्षे मेसोपोटामियायाः लेखकाः तान् “एमे-बाला” इति अवदन्, अर्थात् ये भाषां परिवर्त्य लोकान् योजयन्ति।",
     .about_link_website = L"जालस्थानम्",
     .about_link_contact = L"सम्पर्कः",
@@ -30068,8 +30608,8 @@ const LocalizedStrings kStringsMaithili = {
     L"मुदा अनुवाद, हॉटकी, ट्रे आ आवाज सभ एखनो काज करत।",
     .about_tagline = L"आब कहियो कॉपी-पेस्ट नहि करू। अपन मातृभाषामे स्वाभाविक रूपेँ टाइप करू; अनुवाद सभ कोनो Windows एपमे अहाँक की-दबाब तुरन्ते बदलि दैत अछि।",
     .about_feature0 = L"⚡ खींचि अनुवाद करू: कोनो एपमे पाठ चुनू, तैरैत आइकन तुरन्ते अनुवाद करैत अछि।",
-    .about_feature1 = L"🔊 न्यूरल TTS: स्थापित Windows आवाज प्याक सँ सभ 37 भाषा बजैत अछि।",
-    .about_feature2 = L"🔒 100% उपकरण पर आ निजी: केवल शॉर्टकट दबाबैत समय सक्रिय; क्लिपबोर्ड नहि छुइत अछि।",
+    .about_feature1 = L"🔊 न्यूरल TTS: स्थापित Windows आवाज प्याक सँ सभ 107 भाषा बजैत अछि।",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"ईसा पूर्व 2000 मे, मेसोपोटामियाक लेखक सभ ओकरा “एमे-बाला” कहैत छल, अर्थात् जे भाषा घुमा कऽ दुनिया जोड़ैत अछि।",
     .about_link_website = L"वेबसाइट",
     .about_link_contact = L"संपर्क",
@@ -30397,8 +30937,8 @@ const LocalizedStrings kStringsKonkaniGoan = {
     L"पूण अणकार, हॉटकी, ट्रे आनी आवाज आयजूनय चलतात.",
     .about_tagline = L"आतां केन्नाच कॉपी-पेस्ट करू नाका. तुमच्या मायभासेंत सहजपणान टाइप करा; अणकार खंयच्याय Windows ॲपांत तुमचीं कि-दाबां रोखडींच बदलतात.",
     .about_feature0 = L"⚡ ओडून अणकार कर: खंयच्याय ॲपांत मजकूर निवड, तरंगपी आयकॉन रोखडेंच अणकार करता.",
-    .about_feature1 = L"🔊 न्यूरल TTS: इन्स्टॉल केल्ल्या Windows उलोवपा पॅकांनी सगळ्यो 37 भासो उलयता.",
-    .about_feature2 = L"🔒 100% साधनाचेर आनी खाजगी: फकत शॉर्टकट धरून दवरतकच सक्रिय; क्लिपबोर्डाक स्पर्श करना.",
+    .about_feature1 = L"🔊 न्यूरल TTS: इन्स्टॉल केल्ल्या Windows उलोवपा पॅकांनी सगळ्यो 107 भासो उलयता.",
+    .about_feature2 = L"🔒 100% on-device & private — F9 toggles translation on/off; the clipboard is used for only ~120 ms during each paste and then restored.",
     .about_etymology = L"इसवेपूर्व 2000 वर्सा, मेसोपोटामियाचे बरोवपी तांकां “एमे-बाला” म्हणटाले, म्हळ्यार जे भास घुंवडावन संवसार जोडटात.",
     .about_link_website = L"वेबसायट",
     .about_link_contact = L"संपर्क",
@@ -31282,6 +31822,20 @@ std::wstring I18n::Get(StringId id) {
         // Auto view's chip no longer renders MenuEngineLocal.
         case StringId::LanguageSearchAutoChip:    return s.language_search_auto_chip;
 
+        // 261226_0001 fix5b: the About tutorial-rewatch row label + hover
+        // hint. The struct slots sit before language_search_auto_chip (the
+        // English positional table keeps the AUTO chip last); the switch is
+        // the mapping, only completeness matters.
+        case StringId::AboutTutorialRow:          return s.about_tutorial_row;
+        case StringId::AboutTutorialRowHint:      return s.about_tutorial_row_hint;
+
+        // 261227 5B (v0.10.14 Wave 5, audit §2.3 P2-12): the 3 remaining
+        // hardcoded labels - About account row + hub Explain hotkey/fallback
+        // captions. Same tail-slot rule as the block above.
+        case StringId::AboutFreeAccountSync:      return s.about_free_account_sync;
+        case StringId::HubExplainFallbackCaption: return s.hub_explain_fallback_caption;
+        case StringId::HubExplainHotkeyCaption:   return s.hub_explain_hotkey_caption;
+
         // 261116_0003 P9c-1b (language-menu redesign, plan Phase 3 / P9c): the
         // OpenAI settings declaration checklist's section title + fail-open
         // hint. The struct slots sit before language_search_auto_chip (the
@@ -31434,6 +31988,7 @@ std::wstring I18n::Get(StringId id) {
         case StringId::SystemPromptModeCustom: return s.system_prompt_mode_custom;
         case StringId::SystemPromptModeEmpty: return s.system_prompt_mode_empty;
         case StringId::SystemPromptModeBuiltin: return s.system_prompt_mode_builtin;
+        case StringId::SystemPromptLoadDefault: return s.system_prompt_load_default;
         case StringId::SystemPromptTextLabel: return s.system_prompt_text_label;
         case StringId::SystemPromptPlaceholderHint: return s.system_prompt_placeholder_hint;
         case StringId::SystemPromptPlaintextWarning: return s.system_prompt_plaintext_warning;
@@ -31509,6 +32064,127 @@ std::wstring I18n::Get(StringId id) {
         case StringId::SystemPromptOfficialRefHeader: return s.system_prompt_official_ref_header;
         case StringId::SystemPromptUserGgufNoTemplate: return s.system_prompt_user_gguf_no_template;
         case StringId::SystemPromptCloseBtn: return s.system_prompt_close_btn;
+        // 261226_0001 Wave 0.2 Unit C: Smart-Bypass pulse micro-reasons, the
+        // tooltip provenance chip's local tag, the Shift+click bilingual-copy
+        // hint, the first-run sandbox title/prompt and the OpenAI HTTP-400
+        // parameter-strip hint (enum ids at the enum tail right before
+        // EnumCount, members ahead of the AUTO chip; switch order is irrelevant).
+        case StringId::BypassPulseAlreadyTarget: return s.bypass_pulse_already_target;
+        case StringId::BypassPulseLinkNumber: return s.bypass_pulse_link_number;
+        case StringId::BypassPulseScriptMismatch: return s.bypass_pulse_script_mismatch;
+        case StringId::TooltipChipLocal: return s.tooltip_chip_local;
+        case StringId::TooltipBilingualCopyHint: return s.tooltip_bilingual_copy_hint;
+        case StringId::SandboxTitle: return s.sandbox_title;
+        case StringId::SandboxPlaceholder: return s.sandbox_placeholder;
+        case StringId::OpenAiParamStrippedHint: return s.openai_param_stripped_hint;
+        case StringId::HubTabFeatures: return s.hub_tab_features;
+        case StringId::HubTabAccount: return s.hub_tab_account;
+        case StringId::TrayEngineAuto: return s.tray_engine_auto;
+        case StringId::SettingsExplainOnDrag: return s.settings_explain_on_drag;
+        case StringId::DragActionTranslate: return s.drag_action_translate;
+        case StringId::DragActionExplain: return s.drag_action_explain;
+        case StringId::ExplainTitle: return s.explain_title;
+        case StringId::ExplainSourceSection: return s.explain_source_section;
+        case StringId::ExplainLoading: return s.explain_loading;
+        case StringId::ExplainSimpler: return s.explain_simpler;
+        case StringId::ExplainDetailed: return s.explain_detailed;
+        case StringId::ExplainViewTranslation: return s.explain_view_translation;
+        case StringId::ExplainCancel: return s.explain_cancel;
+        case StringId::ExplainCancelled: return s.explain_cancelled;
+        case StringId::ExplainFailed: return s.explain_failed;
+        case StringId::ExplainNotSupportedEngine: return s.explain_not_supported_engine;
+        case StringId::ExplainConfigureOpenAi: return s.explain_configure_open_ai;
+        case StringId::ExplainUseOpenAiOnce: return s.explain_use_open_ai_once;
+        case StringId::ExplainUserGgufCaveat: return s.explain_user_gguf_caveat;
+        case StringId::ExplainInputTruncated: return s.explain_input_truncated;
+        case StringId::ExplainNothingToExplain: return s.explain_nothing_to_explain;
+        case StringId::ExplainPrivacyCloudNotice: return s.explain_privacy_cloud_notice;
+        case StringId::ExplainCloudConsentPrompt: return s.explain_cloud_consent_prompt;
+        case StringId::ExplainSecretWarning: return s.explain_secret_warning;
+        case StringId::ExplainModePlain: return s.explain_mode_plain;
+        case StringId::ExplainModeSummary: return s.explain_mode_summary;
+        case StringId::ExplainModeContext: return s.explain_mode_context;
+        case StringId::AccountAuthDisabled: return s.account_auth_disabled;
+        case StringId::AccountSignedIn: return s.account_signed_in;
+        case StringId::AccountSignInBtn: return s.account_sign_in_btn;
+        case StringId::AccountSignOutBtn: return s.account_sign_out_btn;
+        case StringId::AccountReaderNotice: return s.account_reader_notice;
+        case StringId::AuthDialogTitle: return s.auth_dialog_title;
+        case StringId::AuthModeSignIn: return s.auth_mode_sign_in;
+        case StringId::AuthModeCreate: return s.auth_mode_create;
+        case StringId::AuthModeForgot: return s.auth_mode_forgot;
+        case StringId::AuthWaitingGoogle: return s.auth_waiting_google;
+        case StringId::AuthEmailLabel: return s.auth_email_label;
+        case StringId::AuthPasswordLabel: return s.auth_password_label;
+        case StringId::AuthShowPassword: return s.auth_show_password;
+        case StringId::AuthCodeCounter: return s.auth_code_counter;
+        case StringId::AuthAgeAttest: return s.auth_age_attest;
+        case StringId::AuthTermsAccepted: return s.auth_terms_accepted;
+        case StringId::AuthPrivacyAccepted: return s.auth_privacy_accepted;
+        case StringId::AuthPasswordRule: return s.auth_password_rule;
+        case StringId::AuthGoogleBtn: return s.auth_google_btn;
+        case StringId::AuthSubmitBtn: return s.auth_submit_btn;
+        case StringId::AuthCheckEmail: return s.auth_check_email;
+        case StringId::AuthErrCredentials: return s.auth_err_credentials;
+        case StringId::AuthErrEmailInUse: return s.auth_err_email_in_use;
+        case StringId::AuthErrRateLimited: return s.auth_err_rate_limited;
+        case StringId::AuthErrNetwork: return s.auth_err_network;
+        case StringId::AuthErrConsentRequired: return s.auth_err_consent_required;
+        case StringId::AuthErrLinkRequired: return s.auth_err_link_required;
+        case StringId::AuthErrLocked: return s.auth_err_locked;
+        case StringId::AuthErrGeneric: return s.auth_err_generic;
+        case StringId::AuthResetSentExpiry: return s.auth_reset_sent_expiry;
+        // 261226_0001 Wave 4a Unit G (T4a telemetry): the 17 telemetry ids.
+        case StringId::TelemetryConsentTitle: return s.telemetry_consent_title;
+        case StringId::TelemetryConsentBody: return s.telemetry_consent_body;
+        case StringId::TelemetryConsentPreviewLink: return s.telemetry_consent_preview_link;
+        case StringId::TelemetryConsentSourceLink: return s.telemetry_consent_source_link;
+        case StringId::TelemetryConsentPrivacyLink: return s.telemetry_consent_privacy_link;
+        case StringId::TelemetryConsentAccept: return s.telemetry_consent_accept;
+        case StringId::TelemetryConsentDecline: return s.telemetry_consent_decline;
+        case StringId::TelemetryConsentLegal: return s.telemetry_consent_legal;
+        case StringId::TelemetryConsentFinePrint: return s.telemetry_consent_fine_print;
+        case StringId::TelemetrySection: return s.telemetry_section;
+        case StringId::TelemetryShareLabel: return s.telemetry_share_label;
+        case StringId::TelemetryDontShareLabel: return s.telemetry_dont_share_label;
+        case StringId::TelemetryDescription: return s.telemetry_description;
+        case StringId::TelemetryPreviewButton: return s.telemetry_preview_button;
+        case StringId::TelemetryLastSentNever: return s.telemetry_last_sent_never;
+        case StringId::TelemetryLastSentDate: return s.telemetry_last_sent_date;
+        case StringId::TelemetryPreviewTitle: return s.telemetry_preview_title;
+        case StringId::SupporterNoticeTitle: return s.supporter_notice_title;
+        case StringId::SupporterNoticeBody: return s.supporter_notice_body;
+        // 261226_0001 F8: the unified OpenAI settings window's section map.
+        case StringId::OpenAiSectionConnection: return s.openai_section_connection;
+        case StringId::OpenAiSectionTranslateModel: return s.openai_section_translate_model;
+        case StringId::OpenAiSectionExplainModel: return s.openai_section_explain_model;
+        case StringId::OpenAiExplainModelLabel: return s.openai_explain_model_label;
+        case StringId::OpenAiExplainModelSameAsTranslate:
+            return s.openai_explain_model_same_as_translate;
+        case StringId::OpenAiExplainModelHint: return s.openai_explain_model_hint;
+        case StringId::OpenAiSectionParameters: return s.openai_section_parameters;
+        case StringId::PromptFamilyTranslation: return s.prompt_family_translation;
+        case StringId::PromptFamilyExplain: return s.prompt_family_explain;
+        case StringId::PromptPurposeTranslation: return s.prompt_purpose_translation;
+        case StringId::PromptPurposeExplain: return s.prompt_purpose_explain;
+        case StringId::PromptLadderHeading: return s.prompt_ladder_heading;
+        case StringId::PromptSourceLine: return s.prompt_source_line;
+        case StringId::PromptExplainBanner: return s.prompt_explain_banner;
+        case StringId::PromptExplainOneLiner: return s.prompt_explain_one_liner;
+        case StringId::PromptExplainBuiltinPreview: return s.prompt_explain_builtin_preview;
+        case StringId::PromptExplainCustomHint: return s.prompt_explain_custom_hint;
+        case StringId::PromptInspectAll: return s.prompt_inspect_all;
+        case StringId::PromptScopeCommonShort: return s.prompt_scope_common_short;
+        case StringId::PromptScopeOpenAiShort: return s.prompt_scope_openai_short;
+        case StringId::PromptScopeLocalShort: return s.prompt_scope_local_short;
+        case StringId::PromptScopeUserGgufShort: return s.prompt_scope_user_gguf_short;
+        case StringId::PromptScopeProfileShort: return s.prompt_scope_profile_short;
+        case StringId::PromptScopeCommonLine: return s.prompt_scope_common_line;
+        case StringId::PromptScopeOpenAiLine: return s.prompt_scope_openai_line;
+        case StringId::PromptScopeLocalLine: return s.prompt_scope_local_line;
+        case StringId::PromptScopeUserGgufLine: return s.prompt_scope_user_gguf_line;
+        case StringId::PromptScopeProfileLine: return s.prompt_scope_profile_line;
+
 
 
         case StringId::EnumCount:

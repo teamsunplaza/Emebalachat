@@ -5,6 +5,8 @@
 #include "dwrite_helpers.hpp"  // REF-3.7: shared IsPointInRect / CloneFormatWithLocale
 #include "support_link.hpp"    // fix round 1 R1-20: the ONE shared heart-support URL
 #include "ui/theme.hpp"
+#include "ui/typography.hpp"
+#include "ui/icons.hpp"
 #include "../bidi_utils.hpp"  // DirectionForLocale / TextDirection
 #include "../i18n.hpp"
 #include "../unicode_utils.hpp"
@@ -37,7 +39,10 @@ bool ApplyFormatLocale(IDWriteFactory* factory, IDWriteTextFormat** slot,
     if (SUCCEEDED((*slot)->GetLocaleName(cur, 64)) && EqualsIgnoreCaseAscii<wchar_t>(cur, tag)) {
         return true; // unchanged tag: never churn the COM object (B-2 rule)
     }
-    IDWriteTextFormat* swapped = CloneFormatWithLocale(factory, *slot, tag.c_str());
+    IDWriteTextFormat* swapped = ui::CloneFormatWithLocale(*slot, tag.c_str());
+    if (!swapped && factory) {
+        swapped = ::emebalachat::CloneFormatWithLocale(factory, *slot, tag.c_str());
+    }
     if (!swapped) return false;
     wchar_t read[64] = {};
     if (FAILED(swapped->GetLocaleName(read, 64)) || !EqualsIgnoreCaseAscii<wchar_t>(read, tag)) {
@@ -65,6 +70,73 @@ std::wstring LocaleTagForUi(UiLocale locale) {
 // switching themes live repaints AboutWindow in Fluent Craft, Warm Editorial,
 // or Refined Monolith.
 
+// 261227 2D: one cached arc per 10-degree breathing step (210..290 degrees).
+HRESULT BuildSpinnerArc(ID2D1Factory* factory, float sweep_degrees,
+                        ID2D1PathGeometry** out) {
+    if (!factory || !out) return E_INVALIDARG;
+    *out = nullptr;
+    ID2D1PathGeometry* geometry = nullptr;
+    HRESULT hr = factory->CreatePathGeometry(&geometry);
+    if (FAILED(hr) || !geometry) return FAILED(hr) ? hr : E_FAIL;
+    ID2D1GeometrySink* sink = nullptr;
+    hr = geometry->Open(&sink);
+    if (FAILED(hr) || !sink) {
+        if (sink) sink->Release();
+        geometry->Release();
+        return FAILED(hr) ? hr : E_FAIL;
+    }
+    sink->BeginFigure(D2D1::Point2F(10.0f, 0.0f), D2D1_FIGURE_BEGIN_HOLLOW);
+    float remaining = sweep_degrees;
+    float angle = 0.0f;
+    while (remaining > 0.0f) {
+        const float step = (remaining > 180.0f) ? 180.0f : remaining;
+        angle += step;
+        const float radians = angle * 3.14159265358979323846f / 180.0f;
+        sink->AddArc(D2D1::ArcSegment(
+            D2D1::Point2F(10.0f * std::cos(radians), 10.0f * std::sin(radians)),
+            D2D1::SizeF(10.0f, 10.0f), 0.0f,
+            D2D1_SWEEP_DIRECTION_CLOCKWISE, D2D1_ARC_SIZE_SMALL));
+        remaining -= step;
+    }
+    sink->EndFigure(D2D1_FIGURE_END_OPEN);
+    hr = sink->Close();
+    sink->Release();
+    if (FAILED(hr)) {
+        geometry->Release();
+        return hr;
+    }
+    *out = geometry;
+    return S_OK;
+}
+
+// 261227 2D-fix: About fills this contour, so it must begin as FILLED. The
+// coordinates mirror icons::AddHeart's 16 DIP grid exactly; icons.hpp keeps its
+// HOLLOW stroke figure for consumers that call DrawGeometry.
+void AddFilledHeart(ID2D1GeometrySink* sink) noexcept {
+    if (!sink) return;
+
+    sink->BeginFigure(D2D1::Point2F(8.0f, 13.75f), D2D1_FIGURE_BEGIN_FILLED);
+    sink->AddBezier(D2D1::BezierSegment(D2D1::Point2F(10.5f, 11.5f),
+                                        D2D1::Point2F(14.0f, 9.2f),
+                                        D2D1::Point2F(14.0f, 6.2f)));
+    sink->AddBezier(D2D1::BezierSegment(D2D1::Point2F(14.0f, 3.6f),
+                                        D2D1::Point2F(12.2f, 2.25f),
+                                        D2D1::Point2F(10.3f, 2.25f)));
+    sink->AddBezier(D2D1::BezierSegment(D2D1::Point2F(8.9f, 2.25f),
+                                        D2D1::Point2F(8.25f, 3.2f),
+                                        D2D1::Point2F(8.0f, 4.35f)));
+    sink->AddBezier(D2D1::BezierSegment(D2D1::Point2F(7.75f, 3.2f),
+                                        D2D1::Point2F(7.1f, 2.25f),
+                                        D2D1::Point2F(5.7f, 2.25f)));
+    sink->AddBezier(D2D1::BezierSegment(D2D1::Point2F(3.8f, 2.25f),
+                                        D2D1::Point2F(2.0f, 3.6f),
+                                        D2D1::Point2F(2.0f, 6.2f)));
+    sink->AddBezier(D2D1::BezierSegment(D2D1::Point2F(2.0f, 9.2f),
+                                        D2D1::Point2F(5.5f, 11.5f),
+                                        D2D1::Point2F(8.0f, 13.75f)));
+    sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+}
+
 // Button variants (design spec §5).
 enum UcButtonVariant { kUcPrimary, kUcSecondary, kUcDanger, kUcText };
 
@@ -85,6 +157,12 @@ const float kIntroShift = 29.0f;
 
 // Copyright: universal factual brand data (never translated), two lines.
 const wchar_t kCopyrightText[] = L"\x00A9 2026 Emebala Project\nMIT License";
+
+// 261226_0001 T1-IA: the About card's one quiet account row (blueprint §6.2).
+// It states what the row is for without promising a feature the build does not
+// carry yet; Wave 3 retargets it at Hub > Account & Privacy.
+// 261227 5B (audit §2.3 P2-12): the label is StringId::AboutFreeAccountSync
+// (src/i18n.cpp); the old hardcoded literal lived here.
 
 // REQ-UC: quiet status glyph ids (hand-drawn vectors, no emoji per spec).
 enum UcGlyph { kGlyphCheck, kGlyphClock, kGlyphCross, kGlyphWarn };
@@ -133,13 +211,11 @@ AboutWindow::~AboutWindow() {
     Destroy();
 }
 
-// 261128_0001 (designer-report.md §3): the about main card's 3-pass shadow
-// expands up to 0.90*8 + 0.4 = 7.6 DIP outside the card rect, so a card that
-// fills the layered window clips the shadow at the DIB edge. Same halo
-// reservation as tooltip.cpp (kShadowPadDip = 6) and badge.cpp (= 8): the
-// window/DIB grows by 2*pad and Render translates the whole card coordinate
-// space by pad, so every layout rect, hit-test rect and cached member rect
-// keeps its existing card-space values (the logical card stays 440x625 DIP).
+// 261128_0001 + 261227 2D: DrawElevatedCard v2 paints a wide key shadow at
+// 0.85*8 = 6.8 DIP expansion (+2 DIP Y) and a tight ambient pass at
+// 0.18*8 = 1.44 DIP (+0.5 DIP Y). The 8 DIP transparent halo contains both,
+// so the window/DIB is the card plus 2*pad and Render translates card space by
+// +pad. Layout, hit-test and cached member rects stay in card coordinates.
 constexpr int kShadowPadDip = 8;
 
 int AboutWindow::PhysW() const {
@@ -188,30 +264,44 @@ bool AboutWindow::Create(HINSTANCE hInstance) {
         return false;
     }
 
+    animation_scheduler_.Attach(hwnd_);
+
     // C1: the persistent scratch brush + the REQ-UC gold progress gradient
     // live with the target (created here and at device-lost recovery).
     EnsureScratchBrush();
 
-    // REQ-UC: the 270-degree spinner arc geometry (device-independent; one
-    // geometry for the lifetime of the factory). Rotated per frame via a
-    // transform at draw time.
-    ID2D1GeometrySink* sink = nullptr;
-    if (SUCCEEDED(d2d_factory_->CreatePathGeometry(&spinner_arc_)) && spinner_arc_ &&
-        SUCCEEDED(spinner_arc_->Open(&sink)) && sink) {
-        sink->BeginFigure(D2D1::Point2F(10.0f, 0.0f), D2D1_FIGURE_BEGIN_HOLLOW);
-        sink->AddArc(D2D1::ArcSegment(D2D1::Point2F(0.0f, 10.0f), D2D1::SizeF(10.0f, 10.0f),
-                                      0.0f, D2D1_SWEEP_DIRECTION_CLOCKWISE,
-                                      D2D1_ARC_SIZE_SMALL)); // 0..90 deg
-        sink->AddArc(D2D1::ArcSegment(D2D1::Point2F(-10.0f, 0.0f), D2D1::SizeF(10.0f, 10.0f),
-                                      0.0f, D2D1_SWEEP_DIRECTION_CLOCKWISE,
-                                      D2D1_ARC_SIZE_SMALL)); // 90..180
-        sink->AddArc(D2D1::ArcSegment(D2D1::Point2F(0.0f, -10.0f), D2D1::SizeF(10.0f, 10.0f),
-                                      0.0f, D2D1_SWEEP_DIRECTION_CLOCKWISE,
-                                      D2D1_ARC_SIZE_SMALL)); // 180..270
-        sink->EndFigure(D2D1_FIGURE_END_OPEN);
-        sink->Close();
-        sink->Release();
+    // 261227 2D: bake the nine breathing arcs once. Frames only select one.
+    for (int i = 0; i < 9; ++i) {
+        BuildSpinnerArc(d2d_factory_, 210.0f + static_cast<float>(i) * 10.0f,
+                        &spinner_arcs_[i]);
     }
+    // 261227 2D-fix: the support glyph uses the same 16 DIP six-cubic contour
+    // as icons.hpp, authored locally as FILLED for FillGeometry.
+    {
+        ID2D1PathGeometry* heart_geo = nullptr;
+        ID2D1GeometrySink* sink = nullptr;
+        const bool heart_ready =
+            SUCCEEDED(d2d_factory_->CreatePathGeometry(&heart_geo)) &&
+            heart_geo != nullptr && SUCCEEDED(heart_geo->Open(&sink)) && sink != nullptr;
+        if (!heart_ready) {
+            if (sink != nullptr) { sink->Release(); sink = nullptr; }
+            if (heart_geo != nullptr) { heart_geo->Release(); heart_geo = nullptr; }
+        } else {
+            AddFilledHeart(sink);
+            const HRESULT hr = sink->Close();
+            sink->Release();
+            // 261227 DBG-batch2: transfer the ONE reference to the member. The
+            // earlier unconditional heart_geo->Release() dropped it to zero and
+            // left heart_geometry_ dangling, so Destroy() double-released a freed
+            // D2D geometry (use-after-free AV in the Batch 2 suite).
+            if (SUCCEEDED(hr)) {
+                heart_geometry_ = heart_geo;
+            } else {
+                heart_geo->Release();
+            }
+        }
+    }
+    ui::icons::BakeIcon(d2d_factory_, ui::icons::IconKind::ClearX, &close_icon_);
 
     ReallocateBuffer(PhysW(), PhysH());
     LoadLogoBitmap();
@@ -224,22 +314,11 @@ bool AboutWindow::Create(HINSTANCE hInstance) {
         return false;
     }
 
-    const wchar_t* fontName = L"Segoe UI Variable Text";
-    IDWriteFontCollection* sysFonts = nullptr;
-    if (SUCCEEDED(dwrite_factory_->GetSystemFontCollection(&sysFonts)) && sysFonts) {
-        UINT32 index = 0;
-        BOOL exists = FALSE;
-        if (FAILED(sysFonts->FindFamilyName(fontName, &index, &exists)) || !exists) {
-            fontName = L"Segoe UI";
-        }
-        sysFonts->Release();
-    }
-
     auto makeFormat = [&](DWRITE_FONT_WEIGHT weight, DWRITE_FONT_STYLE style,
                           FLOAT size, DWRITE_TEXT_ALIGNMENT align,
                           bool wrap, IDWriteTextFormat** out) {
         if (FAILED(dwrite_factory_->CreateTextFormat(
-                fontName, nullptr, weight, style, DWRITE_FONT_STRETCH_NORMAL,
+                ui::ResolveUiFontFamily(size), nullptr, weight, style, DWRITE_FONT_STRETCH_NORMAL,
                 size, L"", out))) {
             return;
         }
@@ -266,8 +345,6 @@ bool AboutWindow::Create(HINSTANCE hInstance) {
                DWRITE_TEXT_ALIGNMENT_CENTER, false, &link_format_);       // intro link pills
     makeFormat(DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, 10.5f,
                DWRITE_TEXT_ALIGNMENT_CENTER, false, &small_format_);      // intro contacts
-    makeFormat(DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_STYLE_NORMAL, 12.0f,
-               DWRITE_TEXT_ALIGNMENT_CENTER, false, &header_format_);     // close glyph
     makeFormat(DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_STYLE_NORMAL, 12.5f,
                DWRITE_TEXT_ALIGNMENT_CENTER, true, &uz_head_format_);     // state headline
     makeFormat(DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, 10.5f,
@@ -290,17 +367,9 @@ bool AboutWindow::Create(HINSTANCE hInstance) {
     makeFormat(DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, 9.0f,
                DWRITE_TEXT_ALIGNMENT_LEADING, true, &copyright_format_);  // footer copyright
 
-    // Footer reset pill: a WRAPPING variant of the link-pill typography — a
-    // long localized label (Arabic) wraps to a second line inside a taller
-    // pill instead of overflowing (trimming is NOT used here: a trimming
-    // sign makes DWrite break lines at the layout width even for short
-    // clamped pills — see the unified footer block below).
-    makeFormat(DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_FONT_STYLE_NORMAL, 12.0f,
-               DWRITE_TEXT_ALIGNMENT_CENTER, true, &reset_footer_format_);
-
     // REQ-UC §11: zone button labels ellipsis at word boundaries (the buttons
     // are content-sized, so trimming never engages wrap in practice). NOTE:
-    // never set trimming on link_format_/reset_footer_format_ — a trimming
+    // never set trimming on link_format_ — a trimming
     // sign makes DWrite break lines at the layout width, which turned the
     // width-clamped Arabic reset label into a 3-line overflow inside its
     // pill (blind-QA defect).
@@ -315,19 +384,15 @@ bool AboutWindow::Create(HINSTANCE hInstance) {
         }
     };
     set_word_trimming(uz_button_format_);
-    if (header_format_) {
-        header_format_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-    }
     // R2-12d (FIX-B2): makeFormat defaults every format to
     // DWRITE_PARAGRAPH_ALIGNMENT_NEAR, so the five pill-button labels
     // (Website / Contact / Reddit / Check for updates / Reset settings)
     // rendered slammed against the top border of their pills. Their rects are
-    // exactly the pill bodies, so centering the line is the whole fix; the
-    // wrapping member (reset_footer_format_) centers its line block the same
-    // way. The dialog text buttons and update-zone buttons share these
-    // formats and get the same vertical centering - same pill idiom.
+    // exactly the pill bodies, so centering the line is the whole fix. The
+    // dialog text buttons and update-zone buttons share these formats and get
+    // the same vertical centering - same pill idiom.
     IDWriteTextFormat* const pill_formats[] = {
-        link_format_, uz_button_format_, uz_textbtn_format_, reset_footer_format_};
+        link_format_, uz_button_format_, uz_textbtn_format_};
     for (IDWriteTextFormat* fmt : pill_formats) {
         if (fmt) {
             fmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
@@ -379,11 +444,11 @@ void AboutWindow::Destroy() {
         job_.reset();
     }
 
+    animation_scheduler_.Detach();
+    animation_id_ = ui::AnimationScheduler::kInvalidId;
+
     if (hwnd_) {
-        ::KillTimer(hwnd_, kResetFeedbackTimerId);
-        ::KillTimer(hwnd_, kUpdateAnimTimerId);
         ::KillTimer(hwnd_, kUpToDateReturnTimerId);
-        reset_feedback_until_ = 0;
         ::SetWindowLongPtrW(hwnd_, GWLP_USERDATA, 0);
         ::DestroyWindow(hwnd_);
         hwnd_ = nullptr;
@@ -395,8 +460,13 @@ void AboutWindow::Destroy() {
 
     visible_ = false;
 
-    if (spinner_arc_) { spinner_arc_->Release(); spinner_arc_ = nullptr; }
+    for (ID2D1PathGeometry*& arc : spinner_arcs_) {
+        if (arc) { arc->Release(); arc = nullptr; }
+    }
+    if (heart_geometry_) { heart_geometry_->Release(); heart_geometry_ = nullptr; }
+    if (close_icon_) { close_icon_->Release(); close_icon_ = nullptr; }
     if (logo_bitmap_) { logo_bitmap_->Release(); logo_bitmap_ = nullptr; }
+    ReleaseCounterLayouts();
     if (copyright_format_) { copyright_format_->Release(); copyright_format_ = nullptr; }
     if (uz_pct_format_) { uz_pct_format_->Release(); uz_pct_format_ = nullptr; }
     if (uz_value_format_) { uz_value_format_->Release(); uz_value_format_ = nullptr; }
@@ -406,10 +476,8 @@ void AboutWindow::Destroy() {
     if (uz_label_format_) { uz_label_format_->Release(); uz_label_format_ = nullptr; }
     if (uz_sub_format_) { uz_sub_format_->Release(); uz_sub_format_ = nullptr; }
     if (uz_head_format_) { uz_head_format_->Release(); uz_head_format_ = nullptr; }
-    if (header_format_) { header_format_->Release(); header_format_ = nullptr; }
     if (small_format_) { small_format_->Release(); small_format_ = nullptr; }
     if (link_format_) { link_format_->Release(); link_format_ = nullptr; }
-    if (reset_footer_format_) { reset_footer_format_->Release(); reset_footer_format_ = nullptr; }
     if (etymology_format_) { etymology_format_->Release(); etymology_format_ = nullptr; }
     if (body_format_) { body_format_->Release(); body_format_ = nullptr; }
     if (tagline_format_) { tagline_format_->Release(); tagline_format_ = nullptr; }
@@ -447,9 +515,31 @@ void AboutWindow::EnsureScratchBrush() {
             collection->Release();
         }
     }
+    if (!heart_glow_brush_ && dc_render_target_) {
+        const auto& theme = ui::GetActiveTheme();
+        const D2D1_GRADIENT_STOP stops[2] = {
+            { 0.00f, ui::ColorFromHex(theme.accent_primary, 1.0f) },
+            { 1.00f, ui::ColorFromHex(theme.accent_primary, 0.0f) },
+        };
+        ID2D1GradientStopCollection* collection = nullptr;
+        if (SUCCEEDED(dc_render_target_->CreateGradientStopCollection(
+                stops, 2, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP, &collection)) && collection) {
+            dc_render_target_->CreateRadialGradientBrush(
+                D2D1::RadialGradientBrushProperties(
+                    D2D1::Point2F(static_cast<float>(current_width_) / 2.0f, 62.0f),
+                    D2D1::Point2F(0.0f, 0.0f), 76.0f, 76.0f),
+                collection, &heart_glow_brush_);
+            collection->Release();
+        }
+        if (heart_glow_brush_) heart_glow_brush_->SetOpacity(0.08f);
+    }
 }
 
 void AboutWindow::ReleaseScratchBrush() {
+    if (heart_glow_brush_) {
+        heart_glow_brush_->Release();
+        heart_glow_brush_ = nullptr;
+    }
     if (progress_brush_) {
         progress_brush_->Release();
         progress_brush_ = nullptr;
@@ -515,19 +605,20 @@ void AboutWindow::ShowAt(int x, int y) {
         y = clamped.y;
     }
 
+    for (ui::motion::Tween& tween : hover_tweens_) tween.Start(tween.Value(), 0.0f, 0.0f);
     hovered_ctl_ = -1;
+    open_fade_.Start(0.0f, 1.0f, 0.16f, ui::motion::Easing::kOutCubic);
+    // 261228 FINAL-P2-6: commit the fresh frame at the fade's start alpha
+    // BEFORE SWP_SHOWWINDOW, so a re-open cannot reveal the previous session's
+    // presented DIB for one frame (under reduced motion the tween's start value
+    // is already 1, which presents the final frame).
+    Render();
+    UpdateLayered();
     ::SetWindowPos(hwnd_, HWND_TOPMOST, x, y, PhysW(), PhysH(), SWP_SHOWWINDOW);
     ::SetForegroundWindow(hwnd_); // activatable: keyboard focus for ESC
     ::SetFocus(hwnd_);
     visible_ = true;
-
-    const bool indeterminate =
-        (zone_state_ == UpdateZoneState::Checking) ||
-        (zone_state_ == UpdateZoneState::Downloading &&
-         (!job_ || job_->total.load(std::memory_order_relaxed) == 0));
-    if (indeterminate) {
-        ::SetTimer(hwnd_, kUpdateAnimTimerId, 50, nullptr);
-    }
+    EnsureAnimation();
 
     Render();
     UpdateLayered();
@@ -540,11 +631,12 @@ void AboutWindow::Dismiss() {
         return;
     }
     if (!visible_.load(std::memory_order_relaxed)) return;
-    ::KillTimer(hwnd_, kResetFeedbackTimerId);
-    ::KillTimer(hwnd_, kUpdateAnimTimerId);
     ::KillTimer(hwnd_, kUpToDateReturnTimerId);
-    reset_feedback_until_ = 0;
     visible_ = false;
+    if (animation_id_ != ui::AnimationScheduler::kInvalidId) {
+        animation_scheduler_.Unregister(animation_id_);
+        animation_id_ = ui::AnimationScheduler::kInvalidId;
+    }
     // V10F/ABT-U1: the UpToDate zone auto-returns to Idle on the 6 s timer this
     // function just killed, so dismissing the card inside that window used to
     // strand the NEXT Show in the expired "up to date" panel (only a click in
@@ -555,6 +647,7 @@ void AboutWindow::Dismiss() {
         SetZoneState(UpdateZoneState::Idle);
     }
     hovered_ctl_ = -1;
+    for (ui::motion::Tween& tween : hover_tweens_) tween.Start(0.0f, 0.0f, 0.0f);
     ::ShowWindow(hwnd_, SW_HIDE);
 }
 
@@ -563,6 +656,10 @@ void AboutWindow::RefreshTheme() {
     if (::GetCurrentThreadId() != gui_thread_id_) {
         ::PostMessageW(hwnd_, kLocaleRefreshMessage, 0, 0);
         return;
+    }
+    if (heart_glow_brush_) {
+        heart_glow_brush_->Release();
+        heart_glow_brush_ = nullptr;
     }
     if (progress_brush_) {
         progress_brush_->Release();
@@ -583,6 +680,10 @@ void AboutWindow::RequestLocaleRefresh() {
     }
     ::SetWindowTextW(hwnd_, I18n::Get(StringId::AboutTitle).c_str());
     ApplyLocaleFormatting();
+    if (heart_glow_brush_) {
+        heart_glow_brush_->Release();
+        heart_glow_brush_ = nullptr;
+    }
     if (progress_brush_) {
         progress_brush_->Release();
         progress_brush_ = nullptr;
@@ -594,11 +695,10 @@ void AboutWindow::RequestLocaleRefresh() {
     }
 }
 
-// P4 Batch B-5 (design §2.2.3): bind the UI-locale-dependent text formats to
-// the active locale. The three intro prose formats (body/tagline/etymology)
-// take the RTL/LTR reading direction; every format that paints localized copy
-// gets the Q5-A font-fallback localeName (clone-swap, verified readback).
-// Chrome formats (version/percent/close/copyright) stay LTR/neutral-locale.
+// P4 Batch B-5 (design §2.2.3) + 261227 2D: every text format is cloned under
+// the active UI locale. Prose and update copy take the locale reading direction;
+// factual version/copyright/counter text stays LTR while retaining locale-aware
+// font fallback. Counter layouts are rebuilt after their base formats change.
 void AboutWindow::ApplyLocaleFormatting() {
     const UiLocale locale = I18n::GetCurrentLocale();
     const TextDirection text_dir = DirectionForLocale(locale);
@@ -616,13 +716,14 @@ void AboutWindow::ApplyLocaleFormatting() {
     if (uz_value_format_) uz_value_format_->SetReadingDirection(dir);
 
     const std::wstring tag = LocaleTagForUi(locale);
+    ReleaseCounterLayouts();
     bool swap_failed = false;
     if (!ApplyFormatLocale(dwrite_factory_, &title_format_, tag)) swap_failed = true;
+    if (!ApplyFormatLocale(dwrite_factory_, &version_format_, tag)) swap_failed = true;
     if (!ApplyFormatLocale(dwrite_factory_, &tagline_format_, tag)) swap_failed = true;
     if (!ApplyFormatLocale(dwrite_factory_, &body_format_, tag)) swap_failed = true;
     if (!ApplyFormatLocale(dwrite_factory_, &etymology_format_, tag)) swap_failed = true;
     if (!ApplyFormatLocale(dwrite_factory_, &link_format_, tag)) swap_failed = true;
-    if (!ApplyFormatLocale(dwrite_factory_, &reset_footer_format_, tag)) swap_failed = true;
     if (!ApplyFormatLocale(dwrite_factory_, &small_format_, tag)) swap_failed = true;
     if (!ApplyFormatLocale(dwrite_factory_, &uz_head_format_, tag)) swap_failed = true;
     if (!ApplyFormatLocale(dwrite_factory_, &uz_sub_format_, tag)) swap_failed = true;
@@ -631,6 +732,8 @@ void AboutWindow::ApplyLocaleFormatting() {
     if (!ApplyFormatLocale(dwrite_factory_, &uz_textbtn_format_, tag)) swap_failed = true;
     if (!ApplyFormatLocale(dwrite_factory_, &uz_dlgtitle_format_, tag)) swap_failed = true;
     if (!ApplyFormatLocale(dwrite_factory_, &uz_value_format_, tag)) swap_failed = true;
+    if (!ApplyFormatLocale(dwrite_factory_, &uz_pct_format_, tag)) swap_failed = true;
+    if (!ApplyFormatLocale(dwrite_factory_, &copyright_format_, tag)) swap_failed = true;
     if (swap_failed) {
         DIAG_F("ABOUT/ApplyLocaleFormatting/001: localeName clone-swap failed for tag '%ls'; keeping previous formats\n",
                tag.c_str());
@@ -684,11 +787,22 @@ void AboutWindow::OpenSupportLink() {
 }
 
 void AboutWindow::ShowSupportTooltip(const POINT& client_pt) {
+    ShowRowTooltip(client_pt, I18n::Get(StringId::SupportEmebalaLink));
+}
+
+// 261226_0001 fix5b: the tutorial rewatch row's hover hint on the SAME
+// tracked control (the card's one tooltip bubble, one tool rect).
+void AboutWindow::ShowTutorialHintTooltip(const POINT& client_pt) {
+    ShowRowTooltip(client_pt, I18n::Get(StringId::AboutTutorialRowHint));
+}
+
+void AboutWindow::ShowRowTooltip(const POINT& client_pt, const std::wstring& text) {
     if (support_tooltip_ == nullptr) return;
     // Copy into a member buffer: the tooltip control keeps the lpszText
     // POINTER (TTM_SETTOOLINFOW does not copy the string), so a local or a
     // reallocating member std::wstring would dangle while the bubble shows.
-    const std::wstring text = I18n::Get(StringId::SupportEmebalaLink);
+    // The text arrives already resolved from i18n by the caller, so a live
+    // UI-language switch is honored at every show.
     ::wcsncpy_s(support_tooltip_text_, text.c_str(), _TRUNCATE);
     support_tool_.lpszText = support_tooltip_text_;
     ::SendMessageW(support_tooltip_, TTM_SETTOOLINFOW, 0,
@@ -713,6 +827,18 @@ void AboutWindow::HideSupportTooltip() {
     if (support_tooltip_ == nullptr) return;
     ::SendMessageW(support_tooltip_, TTM_TRACKACTIVATE, FALSE,
                    reinterpret_cast<LPARAM>(&support_tool_));
+}
+
+// 261226_0001 fix5b: the About row's REWATCH gate (see the header contract).
+bool DispatchTutorialRewatch(bool tutorial_visible, bool modal_owns_screen,
+                             const std::function<void()>& show_once) {
+    if (tutorial_visible || modal_owns_screen) {
+        return false; // no double-show; a modal keeps the screen it owns
+    }
+    if (show_once) {
+        show_once();
+    }
+    return true;
 }
 
 std::wstring AboutWindow::ReplaceToken(std::wstring text, std::wstring_view token,
@@ -750,9 +876,9 @@ bool AboutWindow::ShouldResetZoneOnDismiss(UpdateZoneState state) {
     return state == UpdateZoneState::UpToDate;
 }
 
-// V10F/ABT-U2(1): the Available state's scrim makes the card modal, so the
-// footer reset pill joins theme_rects_ behind the state gate (a click there
-// used to pop the destructive-reset confirm OVER the consent dialog).
+// V10F/ABT-U2(1), rescoped by the 261226_0001 remediation: the Visible scrim
+// makes the card modal, so the footer pills stay behind this gate (a click there
+// used to reach the chrome BEHIND the consent dialog).
 bool AboutWindow::FooterResetInteractive(UpdateZoneState state) {
     return state != UpdateZoneState::Available;
 }
@@ -762,29 +888,6 @@ bool AboutWindow::FooterResetInteractive(UpdateZoneState state) {
 // focused button, so the keyboard can never contradict what the ring shows.
 bool AboutWindow::ConsentConfirmIsDownload(int dlg_focus) {
     return dlg_focus != 0;
-}
-
-// 261205_0002 (designer heart-links): the footer reset pill's REQ-020 +
-// REQ-052 confirm flow, shared by the click handler and the Tab-focus
-// keyboard activation (Enter/Space on the focused reset pill).
-void AboutWindow::ActivateReset() {
-    std::wstring confirm_body = I18n::Get(StringId::AboutResetButton);
-    confirm_body += L'?';
-    confirm_pending_ = true;
-    const int confirm = ::MessageBoxW(
-        hwnd_, confirm_body.c_str(), I18n::Get(StringId::AppName).c_str(),
-        MB_YESNO | MB_ICONWARNING | MB_SETFOREGROUND);
-    confirm_pending_ = false;
-    if (confirm != IDYES) {
-        return; // declined: state untouched, no "done" feedback
-    }
-    if (reset_callback_) {
-        reset_callback_();
-    }
-    reset_feedback_until_ = ::GetTickCount64() + kResetFeedbackMs;
-    ::SetTimer(hwnd_, kResetFeedbackTimerId, kResetFeedbackMs, nullptr);
-    Render();
-    UpdateLayered();
 }
 
 float AboutWindow::MeasureTextWidth(IDWriteTextFormat* format, const std::wstring& text) {
@@ -799,6 +902,171 @@ float AboutWindow::MeasureTextWidth(IDWriteTextFormat* format, const std::wstrin
     const HRESULT hr = layout->GetMetrics(&m);
     layout->Release();
     return SUCCEEDED(hr) ? m.width : 0.0f;
+}
+
+void AboutWindow::ReleaseCounterLayouts() {
+    if (pct_layout_) { pct_layout_->Release(); pct_layout_ = nullptr; }
+    if (meta_layout_) { meta_layout_->Release(); meta_layout_ = nullptr; }
+    pct_layout_text_.clear();
+    meta_layout_text_.clear();
+}
+
+void AboutWindow::UpdateCounterLayout(IDWriteTextLayout** slot,
+                                      std::wstring& cached_text,
+                                      IDWriteTextFormat* format,
+                                      const std::wstring& text,
+                                      float width, float height) {
+    if (!slot || !format || !dwrite_factory_ || *slot && cached_text == text) return;
+    if (*slot) { (*slot)->Release(); *slot = nullptr; }
+    cached_text.clear();
+    IDWriteTextLayout* layout = nullptr;
+    if (FAILED(dwrite_factory_->CreateTextLayout(
+            text.c_str(), static_cast<UINT32>(text.size()), format,
+            width, height, &layout)) || !layout) {
+        return;
+    }
+    ui::ApplyTabularFigures(layout);
+    *slot = layout;
+    cached_text = text;
+}
+
+void AboutWindow::EnsureAnimation() {
+    if (animation_id_ != ui::AnimationScheduler::kInvalidId ||
+        ui::motion::ReducedMotionEnabled()) {
+        return;
+    }
+    animation_id_ = animation_scheduler_.Register(
+        [this](float dt_seconds) { AdvanceAnimation(dt_seconds); });
+}
+
+void AboutWindow::AdvanceAnimation(float dt_seconds) {
+    const bool reduced = ui::motion::ReducedMotionEnabled();
+    bool active = false;
+    open_fade_.Update(dt_seconds);
+    active = active || !open_fade_.Settled();
+    for (ui::motion::Tween& tween : hover_tweens_) {
+        tween.Update(dt_seconds);
+        active = active || !tween.Settled();
+    }
+    if (zone_state_ == UpdateZoneState::Checking) {
+        if (!reduced) {
+            spinner_phase_ += dt_seconds;
+            active = true;
+        }
+    } else if (zone_state_ == UpdateZoneState::Downloading) {
+        const std::shared_ptr<UpdateJob> job = job_;
+        const std::uint64_t total = job ? job->total.load(std::memory_order_relaxed) : 0;
+        if (total == 0) {
+            if (!reduced) {
+                spinner_phase_ += dt_seconds;
+                active = true;
+            }
+        } else {
+            const std::uint64_t received = job->received.load(std::memory_order_relaxed);
+            displayed_target_pct_ = static_cast<float>(received) * 100.0f /
+                                    static_cast<float>(total);
+            if (displayed_target_pct_ > 100.0f) displayed_target_pct_ = 100.0f;
+            if (reduced) {
+                displayed_pct_ = displayed_target_pct_;
+            } else {
+                displayed_pct_ += (displayed_target_pct_ - displayed_pct_) *
+                                  (1.0f - std::exp(-dt_seconds / 0.08f));
+                if (std::fabs(displayed_target_pct_ - displayed_pct_) < 0.1f) {
+                    displayed_pct_ = displayed_target_pct_;
+                } else {
+                    active = true;
+                }
+            }
+        }
+    }
+    if (visible_.load(std::memory_order_relaxed)) {
+        Render();
+        UpdateLayered();
+    }
+    if (!active && animation_id_ != ui::AnimationScheduler::kInvalidId) {
+        animation_scheduler_.Unregister(animation_id_);
+        animation_id_ = ui::AnimationScheduler::kInvalidId;
+    }
+}
+
+void AboutWindow::SetHoveredControl(int hover) {
+    if (hover == hovered_ctl_) return;
+    const int previous = hovered_ctl_;
+    hovered_ctl_ = hover;
+    auto animate_slot = [&](int slot, bool on) {
+        if (slot < 0 || slot >= kHoverCount) return;
+        hover_tweens_[slot].Start(hover_tweens_[slot].Value(), on ? 1.0f : 0.0f,
+                                  0.12f, ui::motion::Easing::kOutCubic);
+    };
+    animate_slot(previous, false);
+    animate_slot(hover, true);
+    if (visible_.load(std::memory_order_relaxed)) EnsureAnimation();
+}
+
+int AboutWindow::BuildChromeFocusOrder(int* order) const {
+    int count = 0;
+    order[count++] = kFocusSupport;
+    order[count++] = kFocusAccount;
+    order[count++] = kFocusTutorial;
+    if (zone_state_ == UpdateZoneState::Idle) {
+        for (int i = 0; i < kNumLinks; ++i) order[count++] = kFocusLink0 + i;
+        order[count++] = kFocusUpdateCheck;
+    } else {
+        switch (zone_state_) {
+            case UpdateZoneState::Ready:
+                order[count++] = kFocusReadyLater;
+                order[count++] = kFocusReadyInstall;
+                break;
+            case UpdateZoneState::Downloading:
+                if (!download_cancelling_) order[count++] = kFocusDlCancel;
+                break;
+            case UpdateZoneState::ErrHash:
+                order[count++] = kFocusRetry;
+                break;
+            case UpdateZoneState::Snoozed:
+            case UpdateZoneState::Cancelled:
+            case UpdateZoneState::ErrOffline:
+            case UpdateZoneState::ErrRate:
+                order[count++] = kFocusUpdateCheck;
+                break;
+            default:
+                break;
+        }
+    }
+    order[count++] = kFocusClose;
+    return count;
+}
+
+void AboutWindow::ActivateChromeFocus() {
+    switch (chrome_focus_) {
+        case kFocusSupport: OpenSupportLink(); break;
+        case kFocusAccount:
+            if (account_callback_) account_callback_();
+            break;
+        case kFocusTutorial:
+            if (tutorial_rewatch_callback_) tutorial_rewatch_callback_();
+            break;
+        case kFocusLink0:
+        case kFocusLink0 + 1:
+        case kFocusLink2:
+            OpenLink(chrome_focus_ - kFocusLink0);
+            break;
+        case kFocusUpdateCheck:
+            if (zone_state_ == UpdateZoneState::Idle ||
+                zone_state_ == UpdateZoneState::Snoozed ||
+                zone_state_ == UpdateZoneState::Cancelled ||
+                zone_state_ == UpdateZoneState::ErrOffline ||
+                zone_state_ == UpdateZoneState::ErrRate) {
+                StartUpdateCheck();
+            }
+            break;
+        case kFocusDlCancel: RequestDownloadCancel(); break;
+        case kFocusRetry: StartDownload(); break;
+        case kFocusReadyLater: SetZoneState(UpdateZoneState::Snoozed); break;
+        case kFocusReadyInstall: EnterInstall(); break;
+        case kFocusClose: Dismiss(); break;
+        default: break;
+    }
 }
 
 // 261205_0002 (designer heart-links): headless render seam for the visual
@@ -860,33 +1128,35 @@ void AboutWindow::SetZoneState(UpdateZoneState state) {
     // new download always starts with a live [Cancel] and the progress label.
     download_cancelling_ = false;
     if (state == UpdateZoneState::Checking) {
-        checking_started_ = ::GetTickCount64();
+        spinner_phase_ = 0.0f;
     }
     if (state == UpdateZoneState::Downloading) {
         displayed_pct_ = 0.0f;
+        displayed_target_pct_ = 0.0f;
     }
     if (state == UpdateZoneState::Available) {
         dlg_focus_ = 1; // Enter == Download (design spec §8)
     }
+    int focus_order[8] = {};
+    const int focus_count = BuildChromeFocusOrder(focus_order);
+    bool focus_still_live = false;
+    for (int i = 0; i < focus_count; ++i) {
+        if (focus_order[i] == chrome_focus_) focus_still_live = true;
+    }
+    if (!focus_still_live) chrome_focus_ = -1;
+    if (hovered_ctl_ != kHoverSupport && hovered_ctl_ != kHoverAccount &&
+        hovered_ctl_ != kHoverTutorial && hovered_ctl_ != kHoverClose) {
+        SetHoveredControl(-1);
+        HideSupportTooltip();
+    }
     if (hwnd_) {
-        // Bug 6 fix: only run the 50ms animation timer when progress is indeterminate
-        // (Checking spinner or Downloading before total size is known); stop it once
-        // determinate progress or idle is reached.
-        const bool indeterminate =
-            (state == UpdateZoneState::Checking) ||
-            (state == UpdateZoneState::Downloading &&
-             (!job_ || job_->total.load(std::memory_order_relaxed) == 0));
-        if (indeterminate && visible_.load(std::memory_order_relaxed)) {
-            ::SetTimer(hwnd_, kUpdateAnimTimerId, 50, nullptr);
-        } else {
-            ::KillTimer(hwnd_, kUpdateAnimTimerId);
-        }
         if (state == UpdateZoneState::UpToDate) {
             ::SetTimer(hwnd_, kUpToDateReturnTimerId, kUpToDateReturnMs, nullptr);
         } else {
             ::KillTimer(hwnd_, kUpToDateReturnTimerId);
         }
     }
+    if (visible_.load(std::memory_order_relaxed)) EnsureAnimation();
     if (visible_.load(std::memory_order_relaxed)) {
         Render();
         UpdateLayered();
@@ -895,6 +1165,14 @@ void AboutWindow::SetZoneState(UpdateZoneState state) {
 
 // REQ-UC: detached worker runs CheckForUpdate (blocking WinHTTP, never on the
 // GUI thread) and wakes the WndProc with a pure (0,0) message.
+void AboutWindow::RequestUpdateCheck() {
+    if (hwnd_ == nullptr) return;
+    if (::PostMessageW(hwnd_, kRequestUpdateCheckMessage, 0, 0) == FALSE) {
+        DIAG_F("ABOUT/RequestUpdateCheck/001: PostMessage failed (GLE %lu); no check started\n",
+               ::GetLastError());
+    }
+}
+
 void AboutWindow::StartUpdateCheck() {
     if (!hwnd_) return;
     if (zone_state_ == UpdateZoneState::Checking ||
@@ -1082,18 +1360,11 @@ void AboutWindow::Render() {
 
     const LocalizedContent content = BuildLocalizedContent();
     const auto& theme = ui::GetActiveTheme();
-    const I18nStrings theme_strings = I18n::GetThemeStrings();
 
     // ------------------------------------------------------------------
     // (1) Card fill + outer border + inset inner border via DrawElevatedCard.
-    // 261128_0001 (designer-report.md §3): shadow_pad_dip = 8 on the main
-    // card, held clip-free by the window's transparent halo (kShadowPadDip):
-    // the layered window/DIB is the card PLUS 2*8 DIP, Render translates the
-    // card coordinate space by +8, so the worst-case 0.90*8 + 0.4 = 7.6 DIP
-    // shadow expansion fades inside the buffer on every side. The REQ-005/D1
-    // behavioral pins (tests/run_tests.cpp GetWindowRect checks) now expect
-    // the padded 456x641 DIP geometry. The consent-dialog call below draws in
-    // the same translated space (its interior margins hold its own shadow).
+    // 261227 2D: v2 paints the 6.8 DIP key shadow and 1.44 DIP ambient pass
+    // inside this 8 DIP halo. The consent panel uses the same helper and pad.
     // ------------------------------------------------------------------
     const D2D1_RECT_F card_rect = D2D1::RectF(0.5f, 0.5f, w - 0.5f, h - 0.5f);
     ui::DrawElevatedCard(dc_render_target_, card_rect, theme.card_radius, 1.0f, theme,
@@ -1104,6 +1375,14 @@ void AboutWindow::Render() {
     // and interactive 3-pill Theme Switcher bar (Fluent | Editorial | Monolith).
     // ------------------------------------------------------------------
     const D2D1_RECT_F logoTile = D2D1::RectF(cx - 40.0f, 22.0f, cx + 40.0f, 102.0f);
+    if (heart_glow_brush_) {
+        const float glow = 0.08f + 0.04f * hover_tweens_[kHoverSupport].Value();
+        heart_glow_brush_->SetOpacity(ui::motion::ReducedMotionEnabled()
+                                          ? (hovered_ctl_ == kHoverSupport ? 0.12f : 0.08f)
+                                          : glow);
+        dc_render_target_->FillRectangle(
+            D2D1::RectF(cx - 76.0f, -14.0f, cx + 76.0f, 138.0f), heart_glow_brush_);
+    }
     scratch_brush_->SetColor(ui::ColorFromHex(theme.surface_elevated, 1.0f));
     dc_render_target_->FillRoundedRectangle(
         D2D1::RoundedRect(logoTile, theme.card_radius, theme.card_radius), scratch_brush_);
@@ -1139,70 +1418,120 @@ void AboutWindow::Render() {
     // ------------------------------------------------------------------
     // Shared helpers for the middle region + footer.
     // ------------------------------------------------------------------
-    const int hover = hovered_ctl_;
+    auto hover_mix = [&](int control) {
+        return hover_tweens_[control].Value();
+    };
+    auto mix_color = [](const D2D1_COLOR_F& from, const D2D1_COLOR_F& to, float t) {
+        return D2D1::ColorF(from.r + (to.r - from.r) * t,
+                            from.g + (to.g - from.g) * t,
+                            from.b + (to.b - from.b) * t,
+                            from.a + (to.a - from.a) * t);
+    };
 
     auto measure = [&](IDWriteTextFormat* format, const std::wstring& text) -> float {
         return MeasureTextWidth(format, text);
     };
 
-    // Interactive 3-pill Theme Switcher bar (Fluent | Editorial | Monolith)
-    // replacing the removed twin gold hairlines in the header band (y = 158..182).
+    // 261226_0001 T1-IA (locked D6): the three interactive theme pills are
+    // GONE - the UI theme has exactly ONE home (Hub > General), and a second
+    // live switcher on the About card duplicated it. The freed header band
+    // carries two quiet rows instead: the account/sync link (raised to
+    // 152..172 by fix5b) and, directly below it, the tutorial-rewatch row
+    // (172..191, ends where the tagline starts). Both are one low-contrast
+    // text link with no frame; Wave 3 retargets the account row at the
+    // Account tab.
     {
-        const std::wstring theme_labels[3] = {
-            theme_strings.theme_fluent,
-            theme_strings.theme_editorial,
-            theme_strings.theme_monolith
-        };
-        const float t_pill_w = 112.0f;
-        const float t_pill_gap = 6.0f;
-        const float t_total_w = t_pill_w * 3.0f + t_pill_gap * 2.0f;
-        const float t_start_x = cx - t_total_w / 2.0f;
-        const float t_top = 158.0f;
-        const float t_bottom = 182.0f;
+        // 261227 5B (audit §2.3 P2-12): localized through StringId.
+        const std::wstring account_label = I18n::Get(StringId::AboutFreeAccountSync);
+        const float account_w = measure(link_format_, account_label) + 24.0f;
+        account_rect_ = D2D1::RectF(cx - account_w / 2.0f, 152.0f,
+                                    cx + account_w / 2.0f, 172.0f);
+        if (link_format_) {
+            scratch_brush_->SetColor(mix_color(
+                ui::ColorFromHex(theme.text_dim, 1.0f),
+                ui::ColorFromHex(theme.accent_primary, 1.0f), hover_mix(kHoverAccount)));
+            dc_render_target_->DrawText(account_label.c_str(),
+                                        static_cast<UINT32>(account_label.size()),
+                                        link_format_, account_rect_, scratch_brush_,
+                                        D2D1_DRAW_TEXT_OPTIONS_CLIP);
+        }
+    }
 
-        for (int i = 0; i < 3; ++i) {
-            const float px = t_start_x + static_cast<float>(i) * (t_pill_w + t_pill_gap);
-            theme_rects_[i] = D2D1::RectF(px, t_top, px + t_pill_w, t_bottom);
-            const bool is_active = (static_cast<int>(theme.id) == i);
-            const bool is_hovered = (hover == kHoverTheme0 + i);
-            const D2D1_ROUNDED_RECT rpill = D2D1::RoundedRect(
-                theme_rects_[i], theme.control_radius, theme.control_radius);
-
-            if (is_active) {
-                scratch_brush_->SetColor(ui::ColorFromHex(theme.accent_subtle, 0.95f));
-                dc_render_target_->FillRoundedRectangle(rpill, scratch_brush_);
-                scratch_brush_->SetColor(ui::ColorFromHex(theme.accent_primary, 0.90f));
-                dc_render_target_->DrawRoundedRectangle(rpill, scratch_brush_, 1.2f);
-            } else {
-                scratch_brush_->SetColor(ui::ColorFromHex(
-                    is_hovered ? theme.surface_hover : theme.surface_elevated, 0.90f));
-                dc_render_target_->FillRoundedRectangle(rpill, scratch_brush_);
-                scratch_brush_->SetColor(is_hovered
-                    ? ui::ColorFromHex(theme.border_hover, theme.border_hover_alpha)
-                    : ui::ColorFromHex(theme.border_subtle, theme.border_subtle_alpha));
-                dc_render_target_->DrawRoundedRectangle(rpill, scratch_brush_, 1.0f);
+    // 261226_0001 fix5b: the quiet tutorial-rewatch row, same family as the
+    // account row above it (icon + label, no frame; text_dim -> accent_primary
+    // on hover). The label draws into a TEXT-only rect so link_format_'s
+    // centered paragraph aligns the line on the text; tutorial_rect_ is the
+    // whole icon+label group and owns the hit test. The hint (the row's
+    // second StringId) travels through the shared hover tooltip.
+    {
+        const std::wstring tut_label = I18n::Get(StringId::AboutTutorialRow);
+        const float tut_text_w = measure(link_format_, tut_label);
+        const float tut_group_w = 14.0f + 6.0f + tut_text_w;
+        const float tut_gx = cx - tut_group_w / 2.0f;
+        const float tut_top = 172.0f;
+        const float tut_bottom = 191.0f;
+        const float tut_mid = (tut_top + tut_bottom) / 2.0f;
+        tutorial_rect_ = D2D1::RectF(tut_gx, tut_top, tut_gx + tut_group_w, tut_bottom);
+        const D2D1_COLOR_F tut_color = mix_color(
+            ui::ColorFromHex(theme.text_dim, 1.0f),
+            ui::ColorFromHex(theme.accent_primary, 1.0f), hover_mix(kHoverTutorial));
+        // Icon: a counter-clockwise replay arc (300 deg sweep, gap at the
+        // bottom) with a two-barb arrowhead at the sweep start - hand-drawn
+        // vectors, no emoji (spec §9 "quiet"), same idiom as draw_glyph.
+        // D2D1 has no DrawArc primitive, so the sweep is approximated with
+        // short DrawLine segments (12 x 25 deg - visually smooth at 14 DIP).
+        const float icon_x = ui_rtl ? (tut_gx + tut_group_w - 14.0f) : tut_gx;
+        const float icx = icon_x + 7.0f;
+        scratch_brush_->SetColor(tut_color);
+        {
+            constexpr float kPi = 3.14159265358979323846f;
+            constexpr int kArcSegments = 12;
+            const float radius = 5.5f;
+            const float start = 120.0f * kPi / 180.0f;
+            const float sweep = 300.0f * kPi / 180.0f;
+            float prev_x = icx + radius * std::cos(start);
+            float prev_y = tut_mid + radius * std::sin(start);
+            for (int i = 1; i <= kArcSegments; ++i) {
+                const float angle =
+                    start + sweep * static_cast<float>(i) / static_cast<float>(kArcSegments);
+                const float next_x = icx + radius * std::cos(angle);
+                const float next_y = tut_mid + radius * std::sin(angle);
+                dc_render_target_->DrawLine(D2D1::Point2F(prev_x, prev_y),
+                                            D2D1::Point2F(next_x, next_y),
+                                            scratch_brush_, 1.4f);
+                prev_x = next_x;
+                prev_y = next_y;
             }
-
-            if (uz_textbtn_format_) {
-                scratch_brush_->SetColor(ui::ColorFromHex(
-                    is_active ? theme.accent_primary
-                              : (is_hovered ? theme.text_primary : theme.text_secondary),
-                    1.0f));
-                dc_render_target_->DrawText(
-                    theme_labels[i].c_str(),
-                    static_cast<UINT32>(theme_labels[i].size()),
-                    uz_textbtn_format_, theme_rects_[i], scratch_brush_,
-                    D2D1_DRAW_TEXT_OPTIONS_CLIP);
-            }
+        }
+        // Sweep start at 120 deg = (cos120, sin120) = (-0.5, +0.866); the
+        // arrowhead barbs trail the clockwise travel (down-right of the tip).
+        const float tip_x = icx - 2.75f;
+        const float tip_y = tut_mid + 4.76f;
+        dc_render_target_->DrawLine(D2D1::Point2F(tip_x, tip_y),
+                                    D2D1::Point2F(tip_x + 1.4f, tip_y + 3.1f),
+                                    scratch_brush_, 1.4f);
+        dc_render_target_->DrawLine(D2D1::Point2F(tip_x, tip_y),
+                                    D2D1::Point2F(tip_x + 3.4f, tip_y - 0.3f),
+                                    scratch_brush_, 1.4f);
+        const float label_left = ui_rtl ? tut_gx : (icon_x + 14.0f + 6.0f);
+        const float label_right = ui_rtl ? (icon_x - 6.0f) : (tut_gx + tut_group_w);
+        if (link_format_) {
+            scratch_brush_->SetColor(tut_color);
+            dc_render_target_->DrawText(tut_label.c_str(),
+                                        static_cast<UINT32>(tut_label.size()),
+                                        link_format_,
+                                        D2D1::RectF(label_left, tut_top, label_right, tut_bottom),
+                                        scratch_brush_, D2D1_DRAW_TEXT_OPTIONS_CLIP);
         }
     }
 
     // Button painter (design spec §5, theme-aware).
     auto draw_button = [&](D2D1_RECT_F rect, const std::wstring& label, UcButtonVariant variant,
-                           bool hovered) {
+                           float hovered) {
         if (variant == kUcText) {
-            scratch_brush_->SetColor(ui::ColorFromHex(
-                hovered ? theme.accent_primary : theme.text_secondary, 1.0f));
+            scratch_brush_->SetColor(mix_color(
+                ui::ColorFromHex(theme.text_secondary, 1.0f),
+                ui::ColorFromHex(theme.accent_primary, 1.0f), hovered));
             if (uz_textbtn_format_) {
                 dc_render_target_->DrawText(label.c_str(), static_cast<UINT32>(label.size()),
                                             uz_textbtn_format_, rect, scratch_brush_);
@@ -1213,28 +1542,31 @@ void AboutWindow::Render() {
             rect, theme.control_radius, theme.control_radius);
         switch (variant) {
             case kUcPrimary:
-                scratch_brush_->SetColor(ui::ColorFromHex(
-                    theme.accent_primary, hovered ? 0.90f : 1.0f));
+                scratch_brush_->SetColor(mix_color(
+                    ui::ColorFromHex(theme.accent_primary, 1.0f),
+                    ui::ColorFromHex(theme.accent_primary, 0.90f), hovered));
                 dc_render_target_->FillRoundedRectangle(btn, scratch_brush_);
                 scratch_brush_->SetColor(ui::ColorFromHex(theme.border_hover, theme.border_hover_alpha));
                 dc_render_target_->DrawRoundedRectangle(btn, scratch_brush_, 1.0f);
                 scratch_brush_->SetColor(ui::ColorFromHex(theme.surface_canvas, 1.0f));
                 break;
             case kUcDanger:
-                scratch_brush_->SetColor(ui::ColorFromHex(
-                    hovered ? theme.danger_hover : theme.danger_fill, 1.0f));
+                scratch_brush_->SetColor(mix_color(
+                    ui::ColorFromHex(theme.danger_fill, 1.0f),
+                    ui::ColorFromHex(theme.danger_hover, 1.0f), hovered));
                 dc_render_target_->FillRoundedRectangle(btn, scratch_brush_);
                 scratch_brush_->SetColor(ui::ColorFromHex(theme.danger_stroke, 1.0f));
                 dc_render_target_->DrawRoundedRectangle(btn, scratch_brush_, 1.0f);
                 scratch_brush_->SetColor(ui::ColorFromHex(theme.danger_ink, 1.0f));
                 break;
             default: // kUcSecondary
-                scratch_brush_->SetColor(ui::ColorFromHex(
-                    hovered ? theme.surface_hover : theme.surface_elevated, 0.95f));
+                scratch_brush_->SetColor(mix_color(
+                    ui::ColorFromHex(theme.surface_elevated, 0.95f),
+                    ui::ColorFromHex(theme.surface_hover, 0.95f), hovered));
                 dc_render_target_->FillRoundedRectangle(btn, scratch_brush_);
-                scratch_brush_->SetColor(hovered
-                    ? ui::ColorFromHex(theme.border_hover, theme.border_hover_alpha)
-                    : ui::ColorFromHex(theme.border_subtle, theme.border_subtle_alpha));
+                scratch_brush_->SetColor(mix_color(
+                    ui::ColorFromHex(theme.border_subtle, theme.border_subtle_alpha),
+                    ui::ColorFromHex(theme.border_hover, theme.border_hover_alpha), hovered));
                 dc_render_target_->DrawRoundedRectangle(btn, scratch_brush_, 1.0f);
                 scratch_brush_->SetColor(ui::ColorFromHex(theme.text_primary, 1.0f));
                 break;
@@ -1442,19 +1774,21 @@ void AboutWindow::Render() {
                                          base + 74.0f,
                                          pills_x + static_cast<float>(i) * (pill_w + pill_gap) + pill_w,
                                          base + 102.0f);
-            const bool link_hover = (hover == kHoverLink0 + i);
+            const float link_mix = hover_mix(kHoverLink0 + i);
             const D2D1_ROUNDED_RECT pill = D2D1::RoundedRect(
                 link_rects_[i], theme.control_radius, theme.control_radius);
-            scratch_brush_->SetColor(ui::ColorFromHex(
-                link_hover ? theme.surface_hover : theme.surface_elevated, 0.95f));
+            scratch_brush_->SetColor(mix_color(
+                ui::ColorFromHex(theme.surface_elevated, 0.95f),
+                ui::ColorFromHex(theme.surface_hover, 0.95f), link_mix));
             dc_render_target_->FillRoundedRectangle(pill, scratch_brush_);
-            scratch_brush_->SetColor(link_hover
-                ? ui::ColorFromHex(theme.border_hover, theme.border_hover_alpha)
-                : ui::ColorFromHex(theme.border_subtle, theme.border_subtle_alpha));
+            scratch_brush_->SetColor(mix_color(
+                ui::ColorFromHex(theme.border_subtle, theme.border_subtle_alpha),
+                ui::ColorFromHex(theme.border_hover, theme.border_hover_alpha), link_mix));
             dc_render_target_->DrawRoundedRectangle(pill, scratch_brush_, 1.0f);
             if (link_format_) {
-                scratch_brush_->SetColor(ui::ColorFromHex(
-                    link_hover ? theme.text_primary : theme.text_secondary, 1.0f));
+                scratch_brush_->SetColor(mix_color(
+                    ui::ColorFromHex(theme.text_secondary, 1.0f),
+                    ui::ColorFromHex(theme.text_primary, 1.0f), link_mix));
                 dc_render_target_->DrawText(content.link_labels[i].c_str(),
                                             static_cast<UINT32>(content.link_labels[i].size()),
                                             link_format_, link_rects_[i], scratch_brush_);
@@ -1490,20 +1824,35 @@ void AboutWindow::Render() {
             scratch_brush_->SetColor(ui::ColorFromHex(theme.border_subtle, theme.border_subtle_alpha));
             dc_render_target_->DrawEllipse(D2D1::Ellipse(spin_c, 10.0f, 10.0f),
                                            scratch_brush_, 2.0f);
-            if (spinner_arc_) {
-                const float angle = static_cast<float>(
-                    ((::GetTickCount64() - checking_started_) % 900) * 360 / 900);
+            const bool reduced = ui::motion::ReducedMotionEnabled();
+            const float angle = reduced ? 0.0f : std::fmod(spinner_phase_, 0.9f) * 400.0f;
+            const float sweep = reduced ? 270.0f
+                : 250.0f + 40.0f * std::sin(spinner_phase_ * 6.28318530718f / 1.8f);
+            int arc_index = static_cast<int>(std::lround((sweep - 210.0f) / 10.0f));
+            if (arc_index < 0) arc_index = 0;
+            if (arc_index > 8) arc_index = 8;
+            ID2D1PathGeometry* arc = spinner_arcs_[arc_index];
+            if (arc) {
                 // The arc GEOMETRY is origin-centered (radius 10 around (0,0)).
                 // Blind-QA fix: rotate around the ORIGIN first, then translate
                 // to the spinner center — Rotation(angle, spin_c) alone rotated
                 // the origin-centered arc IN PLACE around the spinner center,
                 // so the gold arc never reached the spinner (visible only as a
                 // flash at the card's top-left at angle 0).
+                // 261227 P0-09 (a): the frame-start transform maps card space
+                // into the padded buffer at (+kShadowPadDip, +kShadowPadDip),
+                // and the track ellipse above is drawn under that transform.
+                // Overriding it here must land the arc's origin on the SAME
+                // padded track center (spin_c + pad); translating to spin_c
+                // alone drew the rotating arc 8 DIP up-left, detached from its
+                // circular track.
                 dc_render_target_->SetTransform(
                     D2D1::Matrix3x2F::Rotation(angle) *
-                    D2D1::Matrix3x2F::Translation(spin_c.x, spin_c.y));
+                    D2D1::Matrix3x2F::Translation(
+                        spin_c.x + static_cast<float>(kShadowPadDip),
+                        spin_c.y + static_cast<float>(kShadowPadDip)));
                 scratch_brush_->SetColor(ui::ColorFromHex(theme.accent_primary, 1.0f));
-                dc_render_target_->DrawGeometry(spinner_arc_, scratch_brush_, 2.0f);
+                dc_render_target_->DrawGeometry(arc, scratch_brush_, 2.0f);
                 // 261128_0001: restore the frame-start halo translation (NOT
                 // Identity — the card coordinate space lives at (+pad, +pad)
                 // in the padded buffer; see kShadowPadDip).
@@ -1569,10 +1918,17 @@ void AboutWindow::Render() {
             wchar_t pct_buf[16] = {};
             std::swprintf(pct_buf, 16, L"%d%%", static_cast<int>(displayed_pct_));
             scratch_brush_->SetColor(ui::ColorFromHex(theme.accent_primary, 1.0f));
-            dc_render_target_->DrawText(pct_buf, static_cast<UINT32>(std::wcslen(pct_buf)),
-                                        uz_pct_format_,
-                                        D2D1::RectF(pct_left, top, pct_left + 48.0f, top + 18.0f),
-                                        scratch_brush_);
+            UpdateCounterLayout(&pct_layout_, pct_layout_text_, uz_pct_format_,
+                                pct_buf, 48.0f, 18.0f);
+            if (pct_layout_) {
+                dc_render_target_->DrawTextLayout(
+                    D2D1::Point2F(pct_left, top), pct_layout_, scratch_brush_);
+            } else {
+                dc_render_target_->DrawText(pct_buf, static_cast<UINT32>(std::wcslen(pct_buf)),
+                                            uz_pct_format_,
+                                            D2D1::RectF(pct_left, top, pct_left + 48.0f, top + 18.0f),
+                                            scratch_brush_);
+            }
             const D2D1_RECT_F track = D2D1::RectF(x0, top + 26.0f, x0 + 316.0f, top + 34.0f);
             scratch_brush_->SetColor(ui::ColorFromHex(theme.surface_elevated, 1.0f));
             dc_render_target_->FillRoundedRectangle(D2D1::RoundedRect(track, 4.0f, 4.0f),
@@ -1605,11 +1961,12 @@ void AboutWindow::Render() {
             const float meta_left_x = ui_rtl ? x0 + 116.0f : x0;
             // 261128_0001: text_dim (AA) for the download status meta line.
             scratch_brush_->SetColor(ui::ColorFromHex(theme.text_dim, 1.0f));
-            dc_render_target_->DrawText(meta.c_str(), static_cast<UINT32>(meta.size()),
-                                        uz_label_format_,
-                                        D2D1::RectF(meta_left_x, top + 42.0f,
-                                                    meta_left_x + 200.0f, top + 57.0f),
-                                        scratch_brush_);
+            UpdateCounterLayout(&meta_layout_, meta_layout_text_, uz_label_format_,
+                                meta, 200.0f, 15.0f);
+            if (meta_layout_) {
+                dc_render_target_->DrawTextLayout(
+                    D2D1::Point2F(meta_left_x, top + 42.0f), meta_layout_, scratch_brush_);
+            }
             const std::wstring cancel = I18n::Get(StringId::UpdateDlCancel);
             const float cw = measure(uz_textbtn_format_, cancel) + 12.0f;
             // V10F/RISK-02: an already-cancelling zone drops the affordance —
@@ -1621,8 +1978,9 @@ void AboutWindow::Render() {
                                   ? D2D1::RectF(0.0f, 0.0f, 0.0f, 0.0f)
                                   : D2D1::RectF(cx - cw / 2.0f - 4.0f, top + 66.0f - 4.0f,
                                                 cx + cw / 2.0f + 4.0f, top + 82.0f + 4.0f);
-            scratch_brush_->SetColor(ui::ColorFromHex(
-                hover == kHoverDlCancel ? theme.accent_primary : theme.text_secondary, 1.0f));
+            scratch_brush_->SetColor(mix_color(
+                ui::ColorFromHex(theme.text_secondary, 1.0f),
+                ui::ColorFromHex(theme.accent_primary, 1.0f), hover_mix(kHoverDlCancel)));
             if (!download_cancelling_ && uz_textbtn_format_) {
                 dc_render_target_->DrawText(cancel.c_str(), static_cast<UINT32>(cancel.size()),
                                             uz_textbtn_format_,
@@ -1675,8 +2033,8 @@ void AboutWindow::Render() {
             const float second_x = ui_rtl ? pair_x : pair_x + lw + 8.0f;
             ready_later_rect_ = D2D1::RectF(first_x, by, first_x + lw, by + 32.0f);
             ready_install_rect_ = D2D1::RectF(second_x, by, second_x + iw, by + 32.0f);
-            draw_button(ready_later_rect_, later, kUcSecondary, hover == kHoverReadyLater);
-            draw_button(ready_install_rect_, install, kUcPrimary, hover == kHoverReadyInstall);
+            draw_button(ready_later_rect_, later, kUcSecondary, hover_mix(kHoverReadyLater));
+            draw_button(ready_install_rect_, install, kUcPrimary, hover_mix(kHoverReadyInstall));
             break;
         }
         case UpdateZoneState::Snoozed:
@@ -1685,13 +2043,13 @@ void AboutWindow::Render() {
             const std::wstring line =
                 I18n::Get(snoozed ? StringId::UpdateSnoozedLine : StringId::UpdateDlCancelled);
             draw_status_line(snoozed ? kGlyphClock : kGlyphCross,
-                             ui::ColorFromHex(theme.text_secondary, 1.0f), line,
+                             ui::ColorFromHex(theme.state_bypass, 1.0f), line,
                              ui::ColorFromHex(theme.text_secondary, 1.0f),
                              L"", block_top(70.0f), 316.0f, uz_head_format_);
             const float top = block_top(70.0f);
             update_check_rect_ = plan_button(check_label, cx, top + 38.0f);
             draw_button(update_check_rect_, check_label, kUcSecondary,
-                        hover == kHoverUpdateCheck);
+                        hover_mix(kHoverUpdateCheck));
             break;
         }
         case UpdateZoneState::ErrOffline:
@@ -1699,13 +2057,15 @@ void AboutWindow::Render() {
             const std::wstring line = I18n::Get(zone_state_ == UpdateZoneState::ErrRate
                                                     ? StringId::UpdateErrRate
                                                     : StringId::UpdateErrOffline);
-            draw_status_line(kGlyphWarn, ui::ColorFromHex(theme.state_busy, 1.0f),
+            draw_status_line(kGlyphWarn,
+                             ui::ColorFromHex(zone_state_ == UpdateZoneState::ErrRate
+                                                  ? theme.warning_stroke : theme.state_info, 1.0f),
                              line, ui::ColorFromHex(theme.text_secondary, 1.0f), L"",
                              block_top(70.0f), 316.0f, uz_head_format_);
             const float top = block_top(70.0f);
             update_check_rect_ = plan_button(check_label, cx, top + 38.0f);
             draw_button(update_check_rect_, check_label, kUcSecondary,
-                        hover == kHoverUpdateCheck);
+                        hover_mix(kHoverUpdateCheck));
             break;
         }
         case UpdateZoneState::ErrHash: {
@@ -1717,7 +2077,7 @@ void AboutWindow::Render() {
             const std::wstring retry = I18n::Get(StringId::UpdateErrRetry);
             const float top = block_top(70.0f);
             retry_rect_ = plan_button(retry, cx, top + 38.0f);
-            draw_button(retry_rect_, retry, kUcDanger, hover == kHoverRetry);
+            draw_button(retry_rect_, retry, kUcDanger, hover_mix(kHoverRetry));
             break;
         }
         default:
@@ -1734,10 +2094,6 @@ void AboutWindow::Render() {
     // slot — no overlap ever).
     // ------------------------------------------------------------------
     {
-        const bool feedback = (reset_feedback_until_ != 0 &&
-                               ::GetTickCount64() < reset_feedback_until_);
-        const std::wstring reset_text =
-            feedback ? I18n::Get(StringId::AboutResetDone) : content.reset_label;
 
         // Copyright reservation: the wider of its two lines, padded.
         const float copy_w = measure(copyright_format_, L"\x00A9 2026 Emebalachat Project") + 8.0f;
@@ -1752,16 +2108,13 @@ void AboutWindow::Render() {
         // It always claims its slot in the row budget so the reset pill
         // wraps instead of ever colliding with it.
         const float support_w = 26.0f;
-        const float reset_natural = measure(link_format_, reset_text) + 40.0f;
-        float reset_w = reset_natural;
-        const float max_reset = w - margin * 2.0f - copy_res - gap -
-                                (upd_w > 0.0f ? upd_w + gap : 0.0f) -
-                                (support_w + gap);
-        if (reset_w > max_reset) reset_w = max_reset;
-        // The floor is the narrowest pill that still holds the longest
-        // localized word plus padding; below it the label wraps to a third
-        // line and the pill budget grows instead (see reset_h below).
-        if (reset_w < 76.0f) reset_w = 76.0f;
+        // 261226_0001 T1-IA (locked D6): [Reset settings] left the About card -
+        // the destructive reset lives in Hub > Advanced > Danger zone ONLY, next
+        // to its own scope sentence. The slot collapses to zero width, so the
+        // copyright, the heart and the update pill keep the seats the shared
+        // budget already gives them and nothing can overlap the gap.
+        const float reset_w = 0.0f;
+        const float reset_h = 32.0f;
 
         // Positions (LTR; mirrored by swapping edge anchors under RTL). The
         // reset pill BOTTOM stays anchored at base+224 whether it is a
@@ -1784,24 +2137,6 @@ void AboutWindow::Render() {
             support_x = (upd_w > 0.0f) ? upd_x + upd_w + gap
                                        : reset_x + reset_w + gap;
         }
-        // Two-line pill when the localized label cannot fit one line in the
-        // clamped width (Arabic reset label). Drawn with the WRAPPING
-        // reset_footer_format_ (link_format_ is no-wrap for the intro pills).
-        // Pill height follows the ESTIMATED wrap line count (word wrapping
-        // is approximated with the ceil of the single-line width over the
-        // text slot; a slightly over-tall pill is harmless, an overflowing
-        // one is the defect this replaces — the pre-261205 EN card rendered
-        // the reset label spilling past its 46 DIP pill at 110 DIP wide).
-        const float reset_text_w = reset_natural - 40.0f;
-        const float reset_slot = reset_w - 16.0f;
-        int reset_lines = 1;
-        if (reset_slot > 1.0f && reset_text_w > reset_slot) {
-            reset_lines = static_cast<int>(reset_text_w / reset_slot + 0.9999f);
-            if (reset_lines < 2) reset_lines = 2;
-            if (reset_lines > 3) reset_lines = 3;
-        }
-        const float reset_h =
-            reset_lines <= 1 ? 32.0f : (reset_lines == 2 ? 46.0f : 60.0f);
         const float footer_bottom = base + 224.0f;
         reset_rect_ = D2D1::RectF(reset_x, footer_bottom - reset_h,
                                   reset_x + reset_w, footer_bottom);
@@ -1827,110 +2162,60 @@ void AboutWindow::Render() {
         // as the neighboring pills, with a hand-drawn Bezier heart glyph in
         // the theme's danger_stroke red (>= 3:1 on the elevated face).
         {
-            const bool sup_hover = (hover == kHoverSupport);
+            const float support_mix = hover_mix(kHoverSupport);
             const D2D1_ROUNDED_RECT sup_btn = D2D1::RoundedRect(
                 support_rect_, theme.control_radius, theme.control_radius);
-            scratch_brush_->SetColor(ui::ColorFromHex(
-                sup_hover ? theme.surface_hover : theme.surface_elevated, 0.95f));
+            scratch_brush_->SetColor(mix_color(
+                ui::ColorFromHex(theme.surface_elevated, 0.95f),
+                ui::ColorFromHex(theme.surface_hover, 0.95f), support_mix));
             dc_render_target_->FillRoundedRectangle(sup_btn, scratch_brush_);
-            scratch_brush_->SetColor(sup_hover
-                ? ui::ColorFromHex(theme.border_hover, theme.border_hover_alpha)
-                : ui::ColorFromHex(theme.border_subtle, theme.border_subtle_alpha));
+            scratch_brush_->SetColor(mix_color(
+                ui::ColorFromHex(theme.border_subtle, theme.border_subtle_alpha),
+                ui::ColorFromHex(theme.border_hover, theme.border_hover_alpha), support_mix));
             dc_render_target_->DrawRoundedRectangle(sup_btn, scratch_brush_, 1.0f);
             const float sup_cx = (support_rect_.left + support_rect_.right) / 2.0f;
             const float sup_cy = (support_rect_.top + support_rect_.bottom) / 2.0f;
-            const float hs = 7.0f; // heart half-size (14 DIP glyph)
-            const float hl = sup_cx - hs;
-            const float htp = sup_cy - hs * 0.9f;
-            const float hr = sup_cx + hs;
-            const float hb = sup_cy + hs;
-            scratch_brush_->SetColor(
-                ui::ColorFromHex(theme.danger_stroke, 1.0f));
-            ID2D1PathGeometry* heart_geo = nullptr;
-            ID2D1GeometrySink* sink = nullptr;
-            const bool heart_ready =
-                SUCCEEDED(d2d_factory_->CreatePathGeometry(&heart_geo)) &&
-                heart_geo != nullptr &&
-                SUCCEEDED(heart_geo->Open(&sink)) &&
-                sink != nullptr;
-            if (!heart_ready) {
-                // Fix round 1 R1-18: a geometry whose sink never opened is
-                // dead weight — release heart_geo on this separate
-                // early-exit branch so a failed Open() can never leak it.
-                if (sink != nullptr) { sink->Release(); sink = nullptr; }
-                if (heart_geo != nullptr) {
-                    heart_geo->Release();
-                    heart_geo = nullptr;
-                }
-            } else {
-                sink->BeginFigure(D2D1::Point2F(sup_cx, hb), D2D1_FIGURE_BEGIN_FILLED);
-                D2D1_BEZIER_SEGMENT segs[4] = {
-                    // left lower side (up from the bottom tip)
-                    {D2D1::Point2F(hl + hs * 0.35f, htp + hs * 1.7f),
-                     D2D1::Point2F(hl, htp + hs * 1.5f),
-                     D2D1::Point2F(hl, htp + hs * 0.9f)},
-                    // left lobe into the center dip
-                    {D2D1::Point2F(hl, htp + hs * 0.4f),
-                     D2D1::Point2F(hl + hs * 0.4f, htp),
-                     D2D1::Point2F(sup_cx, htp + hs * 0.5f)},
-                    // right lobe out of the dip
-                    {D2D1::Point2F(hl + hs * 1.6f, htp),
-                     D2D1::Point2F(hr, htp + hs * 0.4f),
-                     D2D1::Point2F(hr, htp + hs * 0.9f)},
-                    // right lower side down to the bottom tip
-                    {D2D1::Point2F(hr, htp + hs * 1.5f),
-                     D2D1::Point2F(hl + hs * 1.65f, htp + hs * 1.7f),
-                     D2D1::Point2F(sup_cx, hb)},
-                };
-                sink->AddBeziers(segs, 4);
-                sink->EndFigure(D2D1_FIGURE_END_CLOSED);
-                sink->Close();
-                sink->Release();
-                dc_render_target_->FillGeometry(heart_geo, scratch_brush_);
-                heart_geo->Release();
+            scratch_brush_->SetColor(ui::ColorFromHex(theme.danger_stroke, 1.0f));
+            if (heart_geometry_) {
+                const float pulse = ui::motion::ReducedMotionEnabled()
+                    ? (hovered_ctl_ == kHoverSupport ? 1.12f : 1.0f)
+                    : 1.0f + 0.12f * support_mix;
+                const D2D1_RECT_F heart_bounds = D2D1::RectF(
+                    sup_cx - 8.0f, sup_cy - 8.0f, sup_cx + 8.0f, sup_cy + 8.0f);
+                // 261228 FINAL-P1-02: D2D row-vector order is left-to-right
+                // (A * B applies A first), so the grid-baked glyph maps first,
+                // then the D2D center overload scales it about the pill center,
+                // and the halo pad translation stays outer.
+                dc_render_target_->SetTransform(
+                    ui::icons::GridMatrix(heart_bounds) *
+                    D2D1::Matrix3x2F::Scale(pulse, pulse, D2D1::Point2F(sup_cx, sup_cy)) *
+                    D2D1::Matrix3x2F::Translation(
+                        static_cast<float>(kShadowPadDip), static_cast<float>(kShadowPadDip)));
+                dc_render_target_->FillGeometry(heart_geometry_, scratch_brush_);
+                dc_render_target_->SetTransform(D2D1::Matrix3x2F::Translation(
+                    static_cast<float>(kShadowPadDip), static_cast<float>(kShadowPadDip)));
             }
         }
 
         if (upd_w > 0.0f) {
-            const bool upd_hover = (hover == kHoverUpdateCheck);
+            const float update_mix = hover_mix(kHoverUpdateCheck);
             const D2D1_ROUNDED_RECT upd_btn = D2D1::RoundedRect(
                 update_check_rect_, theme.control_radius, theme.control_radius);
-            scratch_brush_->SetColor(ui::ColorFromHex(
-                upd_hover ? theme.surface_hover : theme.surface_elevated, 0.95f));
+            scratch_brush_->SetColor(mix_color(
+                ui::ColorFromHex(theme.surface_elevated, 0.95f),
+                ui::ColorFromHex(theme.surface_hover, 0.95f), update_mix));
             dc_render_target_->FillRoundedRectangle(upd_btn, scratch_brush_);
-            scratch_brush_->SetColor(upd_hover
-                ? ui::ColorFromHex(theme.border_hover, theme.border_hover_alpha)
-                : ui::ColorFromHex(theme.border_subtle, theme.border_subtle_alpha));
+            scratch_brush_->SetColor(mix_color(
+                ui::ColorFromHex(theme.border_subtle, theme.border_subtle_alpha),
+                ui::ColorFromHex(theme.border_hover, theme.border_hover_alpha), update_mix));
             dc_render_target_->DrawRoundedRectangle(upd_btn, scratch_brush_, 1.0f);
             if (uz_textbtn_format_) {
-                scratch_brush_->SetColor(ui::ColorFromHex(
-                    upd_hover ? theme.text_primary : theme.text_secondary, 1.0f));
+                scratch_brush_->SetColor(mix_color(
+                    ui::ColorFromHex(theme.text_secondary, 1.0f),
+                    ui::ColorFromHex(theme.text_primary, 1.0f), update_mix));
                 dc_render_target_->DrawText(check_label.c_str(),
                                             static_cast<UINT32>(check_label.size()),
                                             uz_textbtn_format_, update_check_rect_, scratch_brush_);
-            }
-        }
-        // Reset pill: unified corner radius (theme.control_radius) and subtle border at rest.
-        {
-            const bool rst_hover = (hover == kHoverReset);
-            const D2D1_ROUNDED_RECT btn = D2D1::RoundedRect(
-                reset_rect_, theme.control_radius, theme.control_radius);
-            scratch_brush_->SetColor(ui::ColorFromHex(
-                rst_hover ? theme.surface_hover : theme.surface_elevated, 0.95f));
-            dc_render_target_->FillRoundedRectangle(btn, scratch_brush_);
-            scratch_brush_->SetColor(rst_hover
-                ? ui::ColorFromHex(theme.border_hover, theme.border_hover_alpha)
-                : ui::ColorFromHex(theme.border_subtle, theme.border_subtle_alpha));
-            dc_render_target_->DrawRoundedRectangle(btn, scratch_brush_, 1.0f);
-            if (reset_footer_format_) {
-                scratch_brush_->SetColor(ui::ColorFromHex(
-                    rst_hover ? theme.text_primary : theme.text_secondary, 1.0f));
-                dc_render_target_->DrawText(reset_text.c_str(),
-                                            static_cast<UINT32>(reset_text.size()),
-                                            reset_footer_format_,
-                                            D2D1::RectF(reset_rect_.left + 6.0f, reset_rect_.top,
-                                                        reset_rect_.right - 6.0f, reset_rect_.bottom),
-                                            scratch_brush_);
             }
         }
         if (copyright_format_) {
@@ -1947,34 +2232,47 @@ void AboutWindow::Render() {
 
     // Close button top-right.
     close_btn_rect_ = D2D1::RectF(w - 32.0f, 12.0f, w - 12.0f, 32.0f);
-    if (header_format_) {
-        scratch_brush_->SetColor((hover == kHoverClose)
-                                     ? ui::ColorFromHex(theme.state_danger, 1.0f)
-                                     : ui::ColorFromHex(theme.text_muted, 0.85f));
-        dc_render_target_->DrawText(L"\u2715", 1, header_format_, close_btn_rect_,
-                                    scratch_brush_);
+    scratch_brush_->SetColor(mix_color(
+        ui::ColorFromHex(theme.text_muted, 0.85f),
+        ui::ColorFromHex(theme.state_danger, 1.0f), hover_mix(kHoverClose)));
+    if (close_icon_) {
+        // 261228 FINAL-P1-02: grid-baked 16 DIP glyph maps first, halo pad last.
+        dc_render_target_->SetTransform(
+            ui::icons::GridMatrix(D2D1::RectF(w - 29.0f, 15.0f, w - 15.0f, 29.0f)) *
+            D2D1::Matrix3x2F::Translation(
+                static_cast<float>(kShadowPadDip), static_cast<float>(kShadowPadDip)));
+        dc_render_target_->DrawGeometry(close_icon_, scratch_brush_, ui::icons::kStrokeDip,
+                                        ui::icons::RoundStrokeStyle(d2d_factory_));
+        dc_render_target_->SetTransform(D2D1::Matrix3x2F::Translation(
+            static_cast<float>(kShadowPadDip), static_cast<float>(kShadowPadDip)));
     }
 
-    // 261205_0002 (designer heart-links): the Tab-cycle focus ring (1.5 px
-    // accent ring inset inside the focused pill - the same ring idiom as the
-    // consent dialog's dlg_focus_ ring). Hidden under the consent scrim,
-    // which owns its own focus cycle.
+    // 261227 2D: every live chrome stop paints the same theme focus ring.
     if (chrome_focus_ >= 0 && zone_state_ != UpdateZoneState::Available) {
         D2D1_RECT_F target = {};
         switch (chrome_focus_) {
-            case 0: target = support_rect_; break;
-            case 1: target = update_check_rect_; break;
-            case 2: target = reset_rect_; break;
-            case 3: target = close_btn_rect_; break;
+            case kFocusSupport: target = support_rect_; break;
+            case kFocusUpdateCheck: target = update_check_rect_; break;
+            case kFocusClose: target = close_btn_rect_; break;
+            case kFocusAccount: target = account_rect_; break;
+            case kFocusTutorial: target = tutorial_rect_; break;
+            case kFocusLink0: target = link_rects_[0]; break;
+            case kFocusLink0 + 1: target = link_rects_[1]; break;
+            case kFocusLink2: target = link_rects_[2]; break;
+            case kFocusDlCancel: target = dl_cancel_rect_; break;
+            case kFocusRetry: target = retry_rect_; break;
+            case kFocusReadyLater: target = ready_later_rect_; break;
+            case kFocusReadyInstall: target = ready_install_rect_; break;
             default: break;
         }
-        if (target.right > target.left) {
+        if (target.right > target.left && target.bottom > target.top) {
+            const float half = ui::SnapStrokeHalfDip(1.5f, static_cast<float>(dpi_));
             const D2D1_ROUNDED_RECT ring = D2D1::RoundedRect(
-                D2D1::RectF(target.left + 1.5f, target.top + 1.5f,
-                            target.right - 1.5f, target.bottom - 1.5f),
-                theme.control_radius, theme.control_radius);
+                D2D1::RectF(target.left - half, target.top - half,
+                            target.right + half, target.bottom + half),
+                theme.control_radius + half, theme.control_radius + half);
             scratch_brush_->SetColor(ui::ColorFromHex(theme.focus_ring, 1.0f));
-            dc_render_target_->DrawRoundedRectangle(ring, scratch_brush_, 1.5f);
+            dc_render_target_->DrawRoundedRectangle(ring, scratch_brush_, half * 2.0f);
         }
     }
 
@@ -2010,11 +2308,9 @@ void AboutWindow::Render() {
         const float dlg_y = (h - dlg_h) / 2.0f;
 
         const D2D1_RECT_F dlg_rect = D2D1::RectF(dlg_x, dlg_y, dlg_x + dlg_w, dlg_y + dlg_h);
-        // 261128_0001 (designer-report.md §3): shadow_pad_dip = 8 on the
-        // raised consent panel. Worst-case shadow extent is 0.90*8 + 0.4 =
-        // 7.6 DIP beyond dlg_rect; the centered dialog keeps >= 34 DIP
-        // horizontal (372 DIP wide in a 440 DIP card) and >= ~180 DIP vertical
-        // margins, so the shadow fades inside the buffer and never clips.
+        // 261227 2D: DrawElevatedCard v2 keeps its 6.8 DIP key and 1.44 DIP
+        // ambient shadows inside this 8 DIP pad; the centered panel's margins
+        // leave room for both passes without clipping.
         ui::DrawElevatedCard(dc_render_target_, dlg_rect, theme.card_radius, 1.0f, theme,
                              1.0f, 8.0f);
 
@@ -2058,12 +2354,23 @@ void AboutWindow::Render() {
                                                     row_y + 36.0f),
                                         scratch_brush_);
             if (!paren.empty()) {
+                // 261227 P1-13(a): on the inline path the parenthetical used
+                // to be drawn at value_x directly on top of the main value;
+                // it now follows the measured main text in LTR
+                // (value_x + main_w + 4). The value column is leading-aligned
+                // in the current reading direction, so under RTL the leading
+                // edge is the RIGHT edge and the same inline slot shrinks to
+                // the left of the main text.
+                const float inline_w = value_w - main_w - 4.0f;
+                const float paren_x =
+                    (paren_below || ui_rtl) ? value_x : value_x + main_w + 4.0f;
+                const float paren_rect_w = paren_below ? value_w : inline_w;
                 // 261128_0001: text_dim (AA) replaces text_muted (designer §2.4).
                 scratch_brush_->SetColor(ui::ColorFromHex(theme.text_dim, 1.0f));
                 dc_render_target_->DrawText(
                     paren.c_str(), static_cast<UINT32>(paren.size()), uz_label_format_,
-                    D2D1::RectF(value_x, row_y + (paren_below ? 18.0f : 1.0f),
-                                value_x + value_w, row_y + 34.0f),
+                    D2D1::RectF(paren_x, row_y + (paren_below ? 18.0f : 1.0f),
+                                paren_x + paren_rect_w, row_y + 34.0f),
                     scratch_brush_);
             }
         };
@@ -2117,13 +2424,16 @@ void AboutWindow::Render() {
         const float dw = measure(uz_button_format_, download) + 40.0f;
         const float btn_y = note_y + note_h + 16.0f;
         const float end_x = pad_x + dlg_w - 40.0f;
-        // LTR: Later then Download right-to-left; RTL: Download leftmost.
-        const float later_x = ui_rtl ? end_x - (lw + 8.0f + dw) : end_x - lw;
-        const float download_x = ui_rtl ? end_x - dw : end_x - (lw + 8.0f + dw);
+        // 261227 P1-13(b): mirror the Ready state's convention - the primary
+        // action sits at the inline end (LTR: [Later][Download]; RTL:
+        // [Download][Later] because RTL mirrors the order), end-aligned as
+        // one group. The pre-fix order put Download LEFT of Later in LTR.
+        const float later_x = ui_rtl ? end_x - lw : end_x - (lw + 8.0f + dw);
+        const float download_x = ui_rtl ? end_x - (lw + 8.0f + dw) : end_x - dw;
         dlg_later_rect_ = D2D1::RectF(later_x, btn_y, later_x + lw, btn_y + 32.0f);
         dlg_download_rect_ = D2D1::RectF(download_x, btn_y, download_x + dw, btn_y + 32.0f);
-        draw_button(dlg_later_rect_, later, kUcSecondary, hover == kHoverDlgLater);
-        draw_button(dlg_download_rect_, download, kUcPrimary, hover == kHoverDlgDownload);
+        draw_button(dlg_later_rect_, later, kUcSecondary, hover_mix(kHoverDlgLater));
+        draw_button(dlg_download_rect_, download, kUcPrimary, hover_mix(kHoverDlgDownload));
 
         // (6) Focus ring on top of everything (spec §5): 2 px accent, 2 DIP
         // offset around the focused dialog button.
@@ -2160,8 +2470,12 @@ void AboutWindow::RecreateAfterDeviceLost() {
 }
 
 void AboutWindow::UpdateLayered() {
-    // REQ-R15: physical blit size; alpha fixed 245 (~96% opacity).
-    renderer_.Present(hwnd_, PhysW(), PhysH(), 245);
+    RECT rc = {};
+    ::GetWindowRect(hwnd_, &rc);
+    const float fade = open_fade_.Value();
+    const BYTE alpha = static_cast<BYTE>(ui::motion::Lerp(0.0f, 245.0f, fade) + 0.5f);
+    renderer_.PresentAt(hwnd_, POINT{rc.left, rc.top},
+                        static_cast<UINT>(PhysW()), static_cast<UINT>(PhysH()), alpha);
 }
 
 LRESULT CALLBACK AboutWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
@@ -2208,19 +2522,28 @@ LRESULT CALLBACK AboutWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             pThis->HandleUpdateDownloadDone();
             return 0;
         }
+        // 261226_0001 T1-IA (blueprint §6.3 defect 8): the hub's [Check updates]
+        // starts the check here instead of only raising this card.
+        case kRequestUpdateCheckMessage: {
+            pThis->StartUpdateCheck();
+            return 0;
+        }
         case kUpdateProgressMessage: {
             if (pThis->zone_state_ == UpdateZoneState::Downloading && pThis->job_) {
                 const std::uint64_t total = pThis->job_->total.load(std::memory_order_relaxed);
                 const std::uint64_t received = pThis->job_->received.load(std::memory_order_relaxed);
                 if (total > 0) {
-                    pThis->displayed_pct_ =
+                    pThis->displayed_target_pct_ =
                         static_cast<float>(received) * 100.0f / static_cast<float>(total);
-                    if (pThis->displayed_pct_ > 100.0f) pThis->displayed_pct_ = 100.0f;
-                    // Bug 6 fix: once progress is determinate (total > 0), stop the 50ms
-                    // timer and repaint directly on chunk arrival.
-                    ::KillTimer(hwnd, kUpdateAnimTimerId);
+                    if (pThis->displayed_target_pct_ > 100.0f) {
+                        pThis->displayed_target_pct_ = 100.0f;
+                    }
+                    if (ui::motion::ReducedMotionEnabled()) {
+                        pThis->displayed_pct_ = pThis->displayed_target_pct_;
+                    }
                 }
                 if (pThis->visible_.load(std::memory_order_relaxed)) {
+                    pThis->EnsureAnimation();
                     pThis->Render();
                     pThis->UpdateLayered();
                 }
@@ -2239,25 +2562,21 @@ LRESULT CALLBACK AboutWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                                                kShadowPadDip);
             const float y = static_cast<float>(emebalachat::ui::ScalePixelsToDips(pt.y, pThis->dpi_) -
                                                kShadowPadDip);
-            // V10F/ABT-U2(1): the reset pill is gated exactly like theme_rects_
-            // below — the Available scrim owns the card, so neither the hand
-            // cursor nor a click may reach the intro chrome behind it.
+            // V10F/ABT-U2(1): the footer pills are gated behind the Available
+            // scrim, exactly like every other intro-chrome target.
+            // 261226_0001 T1-IA: the reset pill and the theme pills are gone
+            // from this card; the account/sync row is a hit target, and fix5b
+            // adds the tutorial-rewatch row beside it (hand cursor on both,
+            // gated off under the consent scrim).
             bool interactive = IsPointInRect(pThis->close_btn_rect_, x, y) ||
-                               (FooterResetInteractive(pThis->zone_state_) &&
-                                IsPointInRect(pThis->reset_rect_, x, y));
-            // 261205_0002: the heart pill is interactive chrome exactly like
-            // the reset pill — gated off only under the consent scrim.
+                               (pThis->zone_state_ != UpdateZoneState::Available &&
+                                (IsPointInRect(pThis->account_rect_, x, y) ||
+                                 IsPointInRect(pThis->tutorial_rect_, x, y)));
+            // 261205_0002: the heart pill is interactive chrome, gated off only
+            // under the consent scrim.
             if (!interactive && FooterResetInteractive(pThis->zone_state_) &&
                 IsPointInRect(pThis->support_rect_, x, y)) {
                 interactive = true;
-            }
-            if (!interactive && pThis->zone_state_ != UpdateZoneState::Available) {
-                for (int i = 0; i < 3; ++i) {
-                    if (IsPointInRect(pThis->theme_rects_[i], x, y)) {
-                        interactive = true;
-                        break;
-                    }
-                }
             }
             if (!interactive && pThis->zone_state_ == UpdateZoneState::Idle) {
                 for (int i = 0; i < kNumLinks; ++i) {
@@ -2285,6 +2604,15 @@ LRESULT CALLBACK AboutWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                     case UpdateZoneState::ErrHash:
                         interactive = IsPointInRect(pThis->retry_rect_, x, y);
                         break;
+                    case UpdateZoneState::Snoozed:
+                    case UpdateZoneState::Cancelled:
+                    case UpdateZoneState::ErrOffline:
+                    case UpdateZoneState::ErrRate:
+                        // 261227 P1-13(c): the four retry states own the zone
+                        // [Check again] pill in update_check_rect_; the hand
+                        // cursor now matches the WM_LBUTTONUP click arm.
+                        interactive = IsPointInRect(pThis->update_check_rect_, x, y);
+                        break;
                     default:
                         break;
                 }
@@ -2296,29 +2624,28 @@ LRESULT CALLBACK AboutWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
 
         case WM_MOUSEMOVE: {
             // 261128_0001: client-px -> DIP, minus the halo pad (card space).
+            // 261227 P1-13(d): keep the raw client px for the tooltip anchor.
+            const int client_x = static_cast<int>(static_cast<short>(LOWORD(lParam)));
+            const int client_y = static_cast<int>(static_cast<short>(HIWORD(lParam)));
             const float x = static_cast<float>(emebalachat::ui::ScalePixelsToDips(
-                static_cast<int>(static_cast<short>(LOWORD(lParam))), pThis->dpi_) - kShadowPadDip);
+                client_x, pThis->dpi_) - kShadowPadDip);
             const float y = static_cast<float>(emebalachat::ui::ScalePixelsToDips(
-                static_cast<int>(static_cast<short>(HIWORD(lParam))), pThis->dpi_) - kShadowPadDip);
+                client_y, pThis->dpi_) - kShadowPadDip);
 
             int hover = -1;
             if (IsPointInRect(pThis->close_btn_rect_, x, y)) {
                 hover = kHoverClose;
             } else if (FooterResetInteractive(pThis->zone_state_) &&
-                       IsPointInRect(pThis->reset_rect_, x, y)) {
-                // V10F/ABT-U2(1): no hover paint under the consent scrim.
-                hover = kHoverReset;
-            } else if (FooterResetInteractive(pThis->zone_state_) &&
                        IsPointInRect(pThis->support_rect_, x, y)) {
                 // 261205_0002: the heart pill's hover paint + tooltip.
                 hover = kHoverSupport;
-            } else if (pThis->zone_state_ != UpdateZoneState::Available) {
-                for (int i = 0; i < 3; ++i) {
-                    if (IsPointInRect(pThis->theme_rects_[i], x, y)) {
-                        hover = kHoverTheme0 + i;
-                        break;
-                    }
-                }
+            } else if (pThis->zone_state_ != UpdateZoneState::Available &&
+                       IsPointInRect(pThis->account_rect_, x, y)) {
+                hover = kHoverAccount;
+            } else if (pThis->zone_state_ != UpdateZoneState::Available &&
+                       IsPointInRect(pThis->tutorial_rect_, x, y)) {
+                // 261226_0001 fix5b: the tutorial-rewatch row.
+                hover = kHoverTutorial;
             }
             if (hover == -1) {
                 if (pThis->zone_state_ == UpdateZoneState::Idle &&
@@ -2347,6 +2674,16 @@ LRESULT CALLBACK AboutWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                         case UpdateZoneState::ErrHash:
                             if (IsPointInRect(pThis->retry_rect_, x, y)) hover = kHoverRetry;
                             break;
+                        case UpdateZoneState::Snoozed:
+                        case UpdateZoneState::Cancelled:
+                        case UpdateZoneState::ErrOffline:
+                        case UpdateZoneState::ErrRate:
+                            // 261227 P1-13(c): hover paint for the retry-state
+                            // [Check again] pill (same rect as the hand cursor
+                            // and WM_LBUTTONUP arm added above).
+                            if (IsPointInRect(pThis->update_check_rect_, x, y))
+                                hover = kHoverUpdateCheck;
+                            break;
                         default:
                             break;
                     }
@@ -2354,19 +2691,26 @@ LRESULT CALLBACK AboutWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             }
 
             if (hover != pThis->hovered_ctl_) {
-                pThis->hovered_ctl_ = hover;
+                pThis->SetHoveredControl(hover);
                 pThis->Render();
                 pThis->UpdateLayered();
 
                 // 261205_0002: the heart pill's tooltip tracks the hover
                 // state (client-px cursor position for the track anchor).
-                if (hover == kHoverSupport) {
-                    POINT pt_px = {
-                        emebalachat::ui::ScaleDipsToPixels(
-                            static_cast<int>(x), pThis->dpi_),
-                        emebalachat::ui::ScaleDipsToPixels(
-                            static_cast<int>(y), pThis->dpi_)};
-                    pThis->ShowSupportTooltip(pt_px);
+                // 261226_0001 fix5b: the SAME tracked control carries the
+                // tutorial row's hint while that row is hovered.
+                if (hover == kHoverSupport || hover == kHoverTutorial) {
+                    // 261227 P1-13(d): the track anchor takes RAW client px
+                    // (LOWORD/HIWORD(lParam)). x/y above are card-space DIP
+                    // with kShadowPadDip already subtracted, so converting
+                    // them back to pixels shifted the tooltip by
+                    // -kShadowPadDip on both axes.
+                    const POINT pt_px = { client_x, client_y };
+                    if (hover == kHoverSupport) {
+                        pThis->ShowSupportTooltip(pt_px);
+                    } else {
+                        pThis->ShowTutorialHintTooltip(pt_px);
+                    }
                 } else {
                     pThis->HideSupportTooltip();
                 }
@@ -2382,7 +2726,7 @@ LRESULT CALLBACK AboutWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
 
         case WM_MOUSELEAVE: {
             if (pThis->hovered_ctl_ != -1) {
-                pThis->hovered_ctl_ = -1;
+                pThis->SetHoveredControl(-1);
                 pThis->Render();
                 pThis->UpdateLayered();
             }
@@ -2408,18 +2752,30 @@ LRESULT CALLBACK AboutWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                 pThis->Dismiss();
                 return 0;
             }
-            if (pThis->zone_state_ != UpdateZoneState::Available) {
-                static constexpr const char* kThemeKeys[3] = { "fluent", "editorial", "monolith" };
-                for (int i = 0; i < 3; ++i) {
-                    if (IsPointInRect(pThis->theme_rects_[i], x, y)) {
-                        ui::SetActiveTheme(kThemeKeys[i]);
-                        if (pThis->theme_change_callback_) {
-                            pThis->theme_change_callback_(kThemeKeys[i]);
-                        }
-                        pThis->RefreshTheme();
-                        return 0;
-                    }
+            // 261226_0001 T1-IA + Wave 3 Unit F: the header account/sync row
+            // opens the settings hub ON the Account tab (OpenSettingsHubAtTab
+            // kAccount, wired in main.cpp). The row itself is not the flag
+            // gate: with config.account_auth_enabled false the page renders
+            // the calm AccountAuthDisabled card and every sign-in entry is
+            // disabled — zero dialog / network / listener surface. Gated off
+            // under the consent scrim like every other intro-chrome target.
+            if (pThis->zone_state_ != UpdateZoneState::Available &&
+                IsPointInRect(pThis->account_rect_, x, y)) {
+                if (pThis->account_callback_) {
+                    pThis->account_callback_();
                 }
+                return 0;
+            }
+            // 261226_0001 fix5b: the tutorial-rewatch row notifies main (the
+            // account row's seam, mirrored); main decides eligibility through
+            // DispatchTutorialRewatch. Gated off under the consent scrim like
+            // every other intro-chrome target.
+            if (pThis->zone_state_ != UpdateZoneState::Available &&
+                IsPointInRect(pThis->tutorial_rect_, x, y)) {
+                if (pThis->tutorial_rewatch_callback_) {
+                    pThis->tutorial_rewatch_callback_();
+                }
+                return 0;
             }
             // Intro link pills (Idle only — they are not rendered in flow
             // states, and the zone swap owns the middle region then).
@@ -2436,21 +2792,12 @@ LRESULT CALLBACK AboutWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                 }
             }
             // 261205_0002 (designer heart-links): the footer heart pill opens
-            // the support page. Like the reset pill it is gated off under the
-            // consent scrim, and it lives in EVERY zone state (its rect is
-            // always computed in the footer pass).
+            // the support page. It is gated off under the consent scrim and
+            // lives in EVERY zone state (its rect is always computed in the
+            // footer pass).
             if (FooterResetInteractive(pThis->zone_state_) &&
                 IsPointInRect(pThis->support_rect_, x, y)) {
                 pThis->OpenSupportLink();
-                return 0;
-            }
-            // Footer reset pill: same REQ-020 callback + REQ-052 confirm gate
-            // as the historical button. V10F/ABT-U2(1): the Available consent
-            // scrim is modal, so a click behind it must not open the
-            // destructive-reset MessageBox over the dialog.
-            if (FooterResetInteractive(pThis->zone_state_) &&
-                IsPointInRect(pThis->reset_rect_, x, y)) {
-                pThis->ActivateReset();
                 return 0;
             }
 
@@ -2539,21 +2886,12 @@ LRESULT CALLBACK AboutWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                 pThis->Dismiss();
                 return 0;
             }
-            // 261205_0002 (designer heart-links): the About card's footer
-            // chrome is keyboard-reachable. Tab / Shift+Tab cycles the focus
-            // ring over the heart, the (Idle-only) update pill, the reset
-            // pill and the close button; Enter / Space activates the focused
-            // pill. The consent dialog above keeps its own dlg_focus_ cycle.
+            // 261227 2D: Tab / Shift+Tab covers every live row, link and update
+            // button in the current zone. Available keeps its modal cycle above.
             if (wParam == VK_TAB) {
                 const bool shift = (::GetKeyState(VK_SHIFT) & 0x8000) != 0;
-                int order[4] = {0, 1, 2, 3};
-                int count = 4;
-                if (pThis->zone_state_ != UpdateZoneState::Idle) {
-                    // The footer update pill is rendered only in Idle (the
-                    // zone owns its own update button in flow states).
-                    order[1] = 3;
-                    count = 3;
-                }
+                int order[8] = {};
+                const int count = pThis->BuildChromeFocusOrder(order);
                 int idx = -1;
                 for (int i = 0; i < count; ++i) {
                     if (order[i] == pThis->chrome_focus_) idx = i;
@@ -2568,61 +2906,14 @@ LRESULT CALLBACK AboutWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             }
             if ((wParam == VK_RETURN || wParam == VK_SPACE) &&
                 pThis->chrome_focus_ >= 0) {
-                switch (pThis->chrome_focus_) {
-                    case 0:
-                        pThis->OpenSupportLink();
-                        break;
-                    case 1:
-                        if (pThis->zone_state_ == UpdateZoneState::Idle) {
-                            pThis->StartUpdateCheck();
-                        }
-                        break;
-                    case 2:
-                        pThis->ActivateReset();
-                        break;
-                    case 3:
-                        pThis->Dismiss();
-                        break;
-                    default:
-                        break;
-                }
+                pThis->ActivateChromeFocus();
                 return 0;
             }
             break;
         }
 
         case WM_TIMER: {
-            if (wParam == kResetFeedbackTimerId) {
-                ::KillTimer(hwnd, kResetFeedbackTimerId);
-                pThis->reset_feedback_until_ = 0;
-                if (pThis->visible_.load(std::memory_order_relaxed)) {
-                    pThis->Render();
-                    pThis->UpdateLayered();
-                }
-                return 0;
-            }
-            if (wParam == kUpdateAnimTimerId) {
-                // Bug 6 fix: only run the 50ms animation timer while progress is indeterminate;
-                // stop it once determinate progress or idle/hidden is reached.
-                if (!pThis->visible_.load(std::memory_order_relaxed) ||
-                    (pThis->zone_state_ != UpdateZoneState::Checking &&
-                     pThis->zone_state_ != UpdateZoneState::Downloading)) {
-                    ::KillTimer(hwnd, kUpdateAnimTimerId);
-                    return 0;
-                }
-                if (pThis->zone_state_ == UpdateZoneState::Downloading && pThis->job_) {
-                    const std::uint64_t total = pThis->job_->total.load(std::memory_order_relaxed);
-                    const std::uint64_t received =
-                        pThis->job_->received.load(std::memory_order_relaxed);
-                    if (total > 0) {
-                        pThis->displayed_pct_ =
-                            static_cast<float>(received) * 100.0f / static_cast<float>(total);
-                        if (pThis->displayed_pct_ > 100.0f) pThis->displayed_pct_ = 100.0f;
-                        ::KillTimer(hwnd, kUpdateAnimTimerId);
-                    }
-                }
-                pThis->Render();
-                pThis->UpdateLayered();
+            if (pThis->animation_scheduler_.HandleMessage(hwnd, msg, wParam, lParam)) {
                 return 0;
             }
             if (wParam == kUpToDateReturnTimerId) {
@@ -2633,6 +2924,17 @@ LRESULT CALLBACK AboutWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                 return 0;
             }
             break;
+        }
+
+        case WM_SETTINGCHANGE: {
+            if (wParam == SPI_SETCLIENTAREAANIMATION) {
+                ui::motion::InvalidateReducedMotionCache();
+                if (ui::motion::ReducedMotionEnabled() &&
+                    pThis->visible_.load(std::memory_order_relaxed)) {
+                    pThis->AdvanceAnimation(1.0f);
+                }
+            }
+            return 0;
         }
 
         case WM_KILLFOCUS: {
@@ -2646,9 +2948,13 @@ LRESULT CALLBACK AboutWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         case WM_DPICHANGED: {
             const RECT* suggested = reinterpret_cast<const RECT*>(lParam);
             pThis->dpi_ = emebalachat::ui::WindowDpi(hwnd);
-            ::SetWindowPos(hwnd, nullptr, suggested->left, suggested->top,
-                           pThis->PhysW(), pThis->PhysH(),
-                           SWP_NOZORDER | SWP_NOACTIVATE);
+            // 261227 P3-03: lParam is nullable on a synthetic / malformed
+            // message - skip the suggested-origin move instead of dereferencing.
+            if (suggested) {
+                ::SetWindowPos(hwnd, nullptr, suggested->left, suggested->top,
+                               pThis->PhysW(), pThis->PhysH(),
+                               SWP_NOZORDER | SWP_NOACTIVATE);
+            }
             pThis->ReallocateBuffer(pThis->PhysW(), pThis->PhysH());
             pThis->Render();
             pThis->UpdateLayered();

@@ -14,6 +14,7 @@
 #include <dwrite.h>
 
 #include "layered_renderer.hpp"
+#include "ui/anim_scheduler.hpp"
 #include "ui/theme.hpp"
 #include "../i18n.hpp"           // V10F/RISK-02: StringId in the pure zone helpers
 #include "../update_checker.hpp" // REQ-UC: ReleaseInfo + check/download outcomes
@@ -78,6 +79,10 @@ public:
     static constexpr UINT kUpdateCheckDoneMessage = WM_APP + 0x304;
     static constexpr UINT kUpdateDownloadDoneMessage = WM_APP + 0x305;
     static constexpr UINT kUpdateProgressMessage = WM_APP + 0x306;
+    // 261226_0001 T1-IA: the cross-thread [Check updates] request. 0x307 is the
+    // free slot right after the About band (0x301..0x306); 0x300 / 0x400 /
+    // 0x500.. are other owners' bands.
+    static constexpr UINT kRequestUpdateCheckMessage = WM_APP + 0x307;
 
     // Coordinate packing for kShowMessage (SEC-ADJ): x travels in WPARAM, y
     // in LPARAM, as sign-extended int values — the exact DragIconWindow
@@ -100,14 +105,27 @@ public:
     // UI-language switch. Thread-safe (marshals like Show/Dismiss).
     void RequestLocaleRefresh();
 
-    // Phase 4 (REQ-020): wires the "Reset to system defaults" action. The
-    // window stays a pure view: on click it invokes this callback (GUI
-    // thread — the WndProc runs there) after an explicit Yes confirm.
-    void SetResetCallback(std::function<void()> cb) { reset_callback_ = std::move(cb); }
-
-    // Multi-theme live switcher callback & repaint trigger.
+    // 261226_0001 T1-IA (locked D6): the theme pills are retired with their
+    // live-preview callback; the seam stays for the existing wiring.
     using ThemeChangeCallback = std::function<void(const std::string&)>;
     void SetOnThemeChangeCallback(ThemeChangeCallback cb) { theme_change_callback_ = std::move(cb); }
+
+    // 261226_0001 T1-IA: the header account/sync link opens the settings hub
+    // (Wave 3 retargets it at the Account tab). Unset = an inert row.
+    void SetAccountRowCallback(std::function<void()> cb) { account_callback_ = std::move(cb); }
+
+    // 261226_0001 fix5b: the quiet tutorial-rewatch row under the account row.
+    // Click → the main window's rewatch request (the account row's callback
+    // seam, mirrored). Unset = an inert row.
+    void SetTutorialRewatchCallback(std::function<void()> cb) {
+        tutorial_rewatch_callback_ = std::move(cb);
+    }
+
+    // 261226_0001 T1-IA (blueprint §6.3 defect 8 fix): the settings hub's
+    // [Check updates] starts the check DIRECTLY instead of merely raising the
+    // About card, which made the button look broken. Marshals like Show, so any
+    // thread may ask.
+    void RequestUpdateCheck();
     void RefreshTheme();
     void Invalidate() { RefreshTheme(); }
 
@@ -140,9 +158,9 @@ public:
     };
     bool RenderOffscreenForTest(const wchar_t* path, UINT dpi,
                                 FooterRectsForTest* rects);
-    // 261205_0002: the Tab-cycle focus index (-1 none; 0 support / 1 update /
-    // 2 reset / 3 close) — the keyboard-accessibility gate reads it after
-    // driving WM_KEYDOWN directly (a message, never injected input).
+    // 261227 2D: the Tab-cycle focus index (-1 none). Slots 0..2 keep the
+    // heart/update/close contract; the remaining slots cover every live row,
+    // link and update button in every zone state.
     int ChromeFocusForTest() const { return chrome_focus_; }
 
     // ------------------------------------------------------------------
@@ -303,10 +321,10 @@ public:
     // old zone band could clear it). Every other state is either user intent
     // (Snoozed / Cancelled / the retry arms) or a live job, and survives a hide.
     static bool ShouldResetZoneOnDismiss(UpdateZoneState state);
-    // ABT-U2(1): the footer reset pill is intro chrome. The Available state
-    // paints a full-card scrim and the consent dialog is modal within the card,
-    // so the pill must not answer the cursor, the hover paint, or a click —
-    // theme_rects_ already sit behind the same state gate.
+    // ABT-U2(1), scoped by the 261226_0001 remediation to the pills this card
+    // still paints: the Available state draws a full-card scrim and the consent
+    // dialog is modal within the card, so the heart / update / account rows must
+    // not answer the cursor, the hover paint, or a click.
     static bool FooterResetInteractive(UpdateZoneState state);
     // ABT-U2(2): the consent dialog's painted focus ring (dlg_focus_: 0=Later,
     // 1=Download) owns the default action for Enter AND Space.
@@ -341,20 +359,35 @@ private:
     void EnsureScratchBrush();   // also (re)builds the cached progress gradient
     void ReleaseScratchBrush();  // releases scratch + gradient (target still alive)
     void ApplyLocaleFormatting();
+    void UpdateCounterLayout(IDWriteTextLayout** slot, std::wstring& cached_text,
+                             IDWriteTextFormat* format, const std::wstring& text,
+                             float width, float height);
+    void ReleaseCounterLayouts();
     float MeasureTextWidth(IDWriteTextFormat* format, const std::wstring& text);
+    // 261227 2D: one demand-driven scheduler drives fade, spinner, progress and
+    // every hover tween; its registration disappears at rest.
+    void EnsureAnimation();
+    void AdvanceAnimation(float dt_seconds);
+    void SetHoveredControl(int hover);
+    int BuildChromeFocusOrder(int* order) const;
+    void ActivateChromeFocus();
     void OpenLink(int index); // 0=website 1=contact 2=reddit (ShellExecuteW)
     // 261205_0002 (designer heart-links): the footer heart pill opens the
     // CEO-requested support page through the SAME validated ShellExecuteW
     // primitive OpenLink uses (no new dependency / network client).
     void OpenSupportLink();
-    // 261205_0002 (designer heart-links): the footer reset pill's REQ-020 +
-    // REQ-052 confirm flow, shared by the click handler and the Tab-focus
-    // keyboard activation (Enter/Space on the focused reset pill).
-    void ActivateReset();
     // The heart pill's hover tooltip (a real TOOLTIPS_CLASS control, created
     // in Create). Shows/hides on WM_MOUSEMOVE entry/leave of support_rect_.
+    // 261226_0001 fix5b: the tutorial rewatch row shares the SAME tracked
+    // control through ShowTutorialHintTooltip (the row's hint StringId);
+    // both funnel into ShowRowTooltip, and the text is re-fetched from i18n
+    // at every show so a live UI-language switch is honored.
     void ShowSupportTooltip(const POINT& client_pt);
+    void ShowTutorialHintTooltip(const POINT& client_pt);
     void HideSupportTooltip();
+    // 261226_0001 fix5b: the shared track/activate body; `text` is the
+    // already-localized bubble string (the caller resolves it from i18n).
+    void ShowRowTooltip(const POINT& client_pt, const std::wstring& text);
 
     // REQ-UC seams (GUI thread only).
     void StartUpdateCheck();
@@ -409,7 +442,10 @@ private:
     ID2D1DCRenderTarget* dc_render_target_ = nullptr; // alias of renderer_.target()
     ID2D1SolidColorBrush* scratch_brush_ = nullptr;   // C1: persistent single brush
     ID2D1LinearGradientBrush* progress_brush_ = nullptr; // REQ-UC: cached gold fill
-    ID2D1PathGeometry* spinner_arc_ = nullptr;        // REQ-UC: cached 270-degree arc
+    ID2D1RadialGradientBrush* heart_glow_brush_ = nullptr; // 261227 2D: logo halo
+    ID2D1PathGeometry* spinner_arcs_[9] = {};        // 261227 2D: 210..290 deg
+    ID2D1PathGeometry* heart_geometry_ = nullptr;    // 261227 2D: filled icons grid
+    ID2D1PathGeometry* close_icon_ = nullptr;        // 261227 2D: icons::ClearX
     ID2D1Bitmap* logo_bitmap_ = nullptr;
     IDWriteFactory* dwrite_factory_ = nullptr;
     // REQ-UC chrome formats (design spec §3): brand header typography.
@@ -419,9 +455,7 @@ private:
     IDWriteTextFormat* body_format_ = nullptr;      // 12, wrapped, leading
     IDWriteTextFormat* etymology_format_ = nullptr; // 11 italic, centered
     IDWriteTextFormat* link_format_ = nullptr;      // 12 medium, centered
-    IDWriteTextFormat* reset_footer_format_ = nullptr; // footer reset pill (wraps)
     IDWriteTextFormat* small_format_ = nullptr;     // 10.5, centered (contact)
-    IDWriteTextFormat* header_format_ = nullptr;    // 12 centered (close ✕)
     // REQ-UC update-zone formats (design spec §3).
     IDWriteTextFormat* uz_head_format_ = nullptr;     // 12.5 SemiBold centered
     IDWriteTextFormat* uz_sub_format_ = nullptr;      // 10.5 normal centered
@@ -432,15 +466,26 @@ private:
     IDWriteTextFormat* uz_value_format_ = nullptr;    // 12 SemiBold leading
     IDWriteTextFormat* uz_pct_format_ = nullptr;      // 13 SemiBold trailing
     IDWriteTextFormat* copyright_format_ = nullptr;   // 10 normal leading
+    IDWriteTextLayout* pct_layout_ = nullptr;         // 261227 2D: tnum counter
+    IDWriteTextLayout* meta_layout_ = nullptr;        // 261227 2D: tnum counter
+    std::wstring pct_layout_text_;
+    std::wstring meta_layout_text_;
 
     // Interactive rectangles, DIP window coords (recomputed every Render).
     D2D1_RECT_F close_btn_rect_ = {};
-    D2D1_RECT_F theme_rects_[3] = {};        // 3-pill Theme Switcher bar (Fluent / Editorial / Monolith)
+    // 261226_0001 T1-IA (locked D6): the 3-pill theme switcher is retired; the
+    // header band carries the quiet account/sync link instead.
+    D2D1_RECT_F account_rect_ = {};
+    // 261226_0001 fix5b: the quiet tutorial-rewatch row (icon + label) that
+    // sits directly BELOW the account row in the freed header band.
+    D2D1_RECT_F tutorial_rect_ = {};
     D2D1_RECT_F link_rects_[kNumLinks] = {}; // restored intro link pills
-    D2D1_RECT_F reset_rect_ = {};            // footer reset pill (REQ-020 confirm)
+    // The retired reset pill's zero-width anchor: the footer pass still derives
+    // the shared row band from it, so nothing else has to know the y budget.
+    D2D1_RECT_F reset_rect_ = {};
     D2D1_RECT_F update_check_rect_ = {};     // REQ-UC: idle footer / zone retry
     // 261205_0002 (designer heart-links): the footer heart/support pill,
-    // immediately LEFT of the update-check pill (Idle) / reset pill (flows).
+    // immediately LEFT of the update-check pill (Idle) / the row's end (flows).
     D2D1_RECT_F support_rect_ = {};
     // The copyright band rect the footer pass computed (read by the
     // RenderOffscreenForTest collision gates).
@@ -455,7 +500,6 @@ private:
     static constexpr int kHoverLink0 = 0; // intro link pills 0..2
     static constexpr int kHoverLink2 = 2;
     static constexpr int kHoverClose = 3;
-    static constexpr int kHoverReset = 4;
     static constexpr int kHoverUpdateCheck = 5;
     static constexpr int kHoverDlgLater = 6;
     static constexpr int kHoverDlgDownload = 7;
@@ -464,13 +508,38 @@ private:
     static constexpr int kHoverReadyLater = 10;
     static constexpr int kHoverReadyInstall = 11;
     static constexpr int kHoverSupport = 12; // 261205_0002 heart pill
-    static constexpr int kHoverTheme0 = 20; // theme switcher pills 20..22
-    static constexpr int kHoverTheme2 = 22;
+    // 261226_0001 T1-IA: the account/sync link (replaces the retired 20..22
+    // theme pill band; the number is kept out of every landed hover id).
+    static constexpr int kHoverAccount = 13;
+    // 261226_0001 fix5b: the tutorial-rewatch row (the number stays out of
+    // every landed hover id, same rule as kHoverAccount).
+    static constexpr int kHoverTutorial = 14;
+    static constexpr int kHoverCount = 15;
+
+    // 261227 2D: complete chrome focus order. The first three values preserve
+    // the established heart/update/close slots.
+    static constexpr int kFocusSupport = 0;
+    static constexpr int kFocusUpdateCheck = 1;
+    static constexpr int kFocusClose = 2;
+    static constexpr int kFocusAccount = 3;
+    static constexpr int kFocusTutorial = 4;
+    static constexpr int kFocusLink0 = 5;
+    static constexpr int kFocusLink2 = 7;
+    static constexpr int kFocusDlgLater = 8;
+    static constexpr int kFocusDlgDownload = 9;
+    static constexpr int kFocusDlCancel = 10;
+    static constexpr int kFocusRetry = 11;
+    static constexpr int kFocusReadyLater = 12;
+    static constexpr int kFocusReadyInstall = 13;
 
     // 261205_0002 (designer heart-links): keyboard focus index over the
     // always-interactive chrome (the consent dialog keeps its own dlg_focus_).
-    // -1 = none; 0 support heart / 1 update check / 2 reset / 3 close.
     int chrome_focus_ = -1;
+    ui::AnimationScheduler animation_scheduler_;
+    int animation_id_ = ui::AnimationScheduler::kInvalidId;
+    ui::motion::Tween open_fade_;
+    ui::motion::Tween hover_tweens_[kHoverCount];
+    float displayed_target_pct_ = 0.0f;
     // The heart pill's hover tooltip control + its tracked tool. Created in
     // Create(), destroyed with the window; the text is re-fetched from i18n
     // at every show so a live UI-language switch is honored.
@@ -480,18 +549,19 @@ private:
     // fixed member buffer (never a local / reallocating string).
     wchar_t support_tooltip_text_[128] = {};
 
-    // REQ-020: reset feedback + the REQ-052 confirm gate.
-    static constexpr UINT_PTR kResetFeedbackTimerId = 0xB1B1; // unique on this hwnd
-    static constexpr UINT kResetFeedbackMs = 1600;
-    ULONGLONG reset_feedback_until_ = 0;
-    std::function<void()> reset_callback_;
+    // 261226_0001 T1-IA remediation: the RESET pill, its callback, its
+    // feedback timer and its confirm flow are all gone from this card - the
+    // destructive reset lives in Hub > Advanced > Danger zone behind its own
+    // scope sentence (locked D6).
     ThemeChangeCallback theme_change_callback_;
+    std::function<void()> account_callback_;
+    // 261226_0001 fix5b: the tutorial-rewatch row's click seam (mirror of
+    // account_callback_; unset = the row renders but does nothing).
+    std::function<void()> tutorial_rewatch_callback_;
     bool confirm_pending_ = false;
 
-    // REQ-UC timers: 50 ms animation (indeterminate spinner rotation) and
-    // the ~6 s up-to-date auto-return.
-    static constexpr UINT_PTR kUpdateAnimTimerId = 0xB2;
-    static constexpr UINT_PTR kTimerProgressAnim = kUpdateAnimTimerId;
+    // 261227 2D: animation is demand-driven by one AnimationScheduler. The
+    // separate ~6 s timer only parks the UpToDate result.
     static constexpr UINT_PTR kUpToDateReturnTimerId = 0xB3;
     static constexpr UINT kUpToDateReturnMs = 6000;
 
@@ -516,8 +586,19 @@ private:
     // CWE-367 TOCTOU window). Set with ready_path_ from the same download.
     std::optional<std::string> ready_sha256_;
     float displayed_pct_ = 0.0f;               // smoothed progress (chase target)
-    ULONGLONG checking_started_ = 0;           // spinner rotation anchor (ms)
+    float spinner_phase_ = 0.0f;               // 261227 2D: rotation/breath time
     int dlg_focus_ = 0;                        // consent focus: 0=Later 1=Download
 };
+
+// 261226_0001 fix5b (v0.10.14): the About row's REWATCH gate. Dispatches
+// `show_once` (the main window's "recreate-if-needed + Show()" action)
+// EXACTLY ONCE when eligible, and zero times while the tutorial is already
+// visible (no double-show) or while a modal owns the screen (privacy notice /
+// account auth dialog / picker). Pure so the rewatch request is
+// headlessly testable; the visibility and modal inputs are computed by the
+// caller (TutorialWindow::IsVisibleOnAnyThread + the main.cpp modal checks).
+// Returns true when the show action ran.
+bool DispatchTutorialRewatch(bool tutorial_visible, bool modal_owns_screen,
+                             const std::function<void()>& show_once);
 
 } // namespace emebalachat

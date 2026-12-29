@@ -963,8 +963,8 @@ void Test261123LocalContextI18nWiring() {
     // run_tests.cpp:18330 precedent; the compile-time guards live at the ten
     // micro-pass pins).
     volatile int observed_enum_count = static_cast<int>(StringId::EnumCount);
-    TEST_CHECK(observed_enum_count == 353,
-               "261123 ctx: StringId::EnumCount is 353 after the Unit-C +1 id, the 261124_0001 +2 ids, the 261128_0001 +18 ids, the 261128_0001 fix-r1 +1 id, the 261128_0001 fix-r1-remaining +4 ids, the 261128_0001 final-completion +1 save-failure id, the 261203_0001 MT3 +2 ids and the 261204 SP1-09 +1 host-unsupported id, the 261205_0002 +1 support id, the 261205_0002 prompt-editor-v2 +27 ids, the 261205_0002 S6 +1 model-identity id, and the 261206_0001 Wave 1C +20 ids");
+    TEST_CHECK(observed_enum_count == 471,
+               "261123 ctx: StringId::EnumCount is 364 after the Unit-C +1 id, the 261124_0001 +2 ids, the 261128_0001 +18 ids, the 261128_0001 fix-r1 +1 id, the 261128_0001 fix-r1-remaining +4 ids, the 261128_0001 final-completion +1 save-failure id, the 261203_0001 MT3 +2 ids and the 261204 SP1-09 +1 host-unsupported id, the 261205_0002 +1 support id, the 261205_0002 prompt-editor-v2 +27 ids, the 261205_0002 S6 +1 model-identity id, and the 261206_0001 Wave 1C +20 ids");
 
     I18n::SetLocale(before); // restore the shared locale state for later suites
 
@@ -1022,11 +1022,11 @@ void Test261123HubLocalContextRowPins() {
     TEST_CHECK(have_hub_src,
                "261123 ctx: settings_hub_window.cpp resolves for the row pins");
     if (have_hub_src) {
-        TEST_CHECK(hub_cpp.find("tb.AddItem(CHK, 8, 52, 404, 10, kIdLocalContext, BTN_CLS,") !=
+        TEST_CHECK(hub_cpp.find("tb.AddItem(CHK, 8, 52, 444, 10, kIdLocalContext, BTN_CLS,") !=
                        std::string::npos,
                    "261123 ctx: the new row owns the full-width slot at y 52, directly "
                    "below the auto-send row");
-        TEST_CHECK(hub_cpp.find("tb.AddItem(CHK, 8, 64, 196, 10, kIdSound, BTN_CLS,") !=
+        TEST_CHECK(hub_cpp.find("tb.AddItem(CHK, 8, 64, 218, 10, kIdSound, BTN_CLS,") !=
                        std::string::npos,
                    "261123 ctx: the sound row shifted +12 DLU to y 64");
         TEST_CHECK(hub_cpp.find("draft.local_context = snap.local_context_enabled;") !=
@@ -1041,8 +1041,8 @@ void Test261123HubLocalContextRowPins() {
                            std::string::npos,
                    "261123 ctx: the apply plan folds and diffs the new toggle (an "
                    "untouched hub writes nothing)");
-        TEST_CHECK(hub_cpp.find("const int toggle_ids[8]") != std::string::npos,
-                   "261123 ctx: the toggle sync array grew to 8 entries");
+        TEST_CHECK(hub_cpp.find("const int toggle_ids[10]") != std::string::npos,
+                   "261123 ctx + 261226 Wave 2.5: the toggle sync array grew to 10 entries");
         TEST_CHECK(hub_cpp.find("st->config->SetLocalContextEnabled(plan.local_context);") !=
                        std::string::npos,
                    "261123 ctx: [OK] persists through the flag's locked verb (not an "

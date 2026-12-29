@@ -248,8 +248,26 @@ void TestP2GStructuralPins() {
     }
 
     if (!editor_cpp.empty()) {
-        TEST_CHECK(editor_cpp.find("LoadLibraryW(L\"msftedit.dll\")") != std::string::npos,
-                   "L2-B pin: the RichEdit50W backing library loads via LoadLibraryW");
+        // 261227 FX-1 P2-01 lockstep: audit P2-01 (CWE-427) replaced the bare
+        // LoadLibraryW with the system32-only ::LoadLibraryExW call. The source
+        // wraps the call after "nullptr," (P2GReadSrc strips only CR), so pin
+        // the qualified call head, require the flag right after it with only
+        // whitespace in between, and prove the bare load is gone.
+        const std::string richedit_call = "::LoadLibraryExW(L\"msftedit.dll\", nullptr,";
+        const size_t richedit_pos = editor_cpp.find(richedit_call);
+        const size_t richedit_flag_pos =
+            richedit_pos == std::string::npos
+                ? std::string::npos
+                : editor_cpp.find("LOAD_LIBRARY_SEARCH_SYSTEM32)", richedit_pos);
+        const bool richedit_system32_only =
+            richedit_pos != std::string::npos &&
+            editor_cpp.find_first_not_of(" \t\n", richedit_pos + richedit_call.size()) ==
+                richedit_flag_pos;
+        TEST_CHECK(richedit_system32_only,
+                   "L2-B pin: the RichEdit50W backing library loads via system32-only "
+                   "::LoadLibraryExW");
+        TEST_CHECK(editor_cpp.find("LoadLibraryW(L\"msftedit.dll\")") == std::string::npos,
+                   "L2-B pin: the bare LoadLibraryW msftedit load is gone (CWE-427)");
         TEST_CHECK(editor_cpp.find("L\"RichEdit50W\"") != std::string::npos &&
                        editor_cpp.find("L\"EDIT\"") != std::string::npos,
                    "L2-B pin: the multiline EDIT fallback class is present");
@@ -269,8 +287,10 @@ void TestP2GStructuralPins() {
                    "L2-B pin: the retranslate button uses the EditRetranslate id");
         TEST_CHECK(editor_cpp.find("StringId::ApplyToOriginalWindow") != std::string::npos,
                    "L2-B pin: the apply button uses the ApplyToOriginalWindow id");
-        TEST_CHECK(editor_cpp.find("PlanEditorLayout(") != std::string::npos,
-                   "L2-B pin: the window lays out from the pure DIP planner");
+        TEST_CHECK(editor_cpp.find("PlanEditorCards(") != std::string::npos &&
+                       editor_cpp.find("ClientPixelsToDips(") != std::string::npos,
+                   "L2-B pin: the window lays out from the pure DIP planner (261228: "
+                   "px->DIP conversion feeds PlanEditorCards, ScalePlanRect at move/paint)");
         TEST_CHECK(editor_cpp.find("IsWindow(st.hwnd)") != std::string::npos,
                    "L2-B pin: reopening Open() refreshes the single live instance");
         TEST_CHECK(editor_cpp.find("ui::WindowDpi") != std::string::npos &&

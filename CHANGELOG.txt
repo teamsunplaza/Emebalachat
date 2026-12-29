@@ -1,3 +1,260 @@
+v0.10.14 - 2026-12-26
+=====================
+
+Trust-foundation and interface release: a six-root-cause fix for the F9
+green-light desync, a slimmed tray with a six-tab settings hub, drag-bar
+Explain (consent-gated OpenAI-compatible routing), the Emebala Family account
+and optional anonymous usage-statistics infrastructure, and a round of P0
+polish and copy corrections. The bundled model, the official Hy-MT3 defaults,
+and the sampling presets are unchanged.
+
+What's fixed
+------------
+
+* F9 green-light desync (six verified root causes): the badge could show
+  translation active (green) while Enter passed through
+  untranslated. The fix collapses badge and tray state onto one derived truth
+  table, replaces the raw wParam status message with a value-free wake-up,
+  splits hook intent from running state so a failed Start() can be retried
+  by the watchdog, re-reads the latest effective-active state in the tray fx
+  worker instead of capturing a stale value, and adds an edge-triggered F9
+  auto-repeat filter. The six root causes are RC-1 through RC-5 (workers
+  forcing Active after pause, the raw wParam/GUI fast-path reorder, the
+  broken reinstall rollback plus dead self-heal watchdog plus silent OS
+  unhook, the stale by-value fx capture, and the F9 repeat/config-string
+  race) together with RC-6, the set of paths where the hook is legitimately
+  green (documented as non-bugs, not fixed away).
+
+What's new in this build
+------------------------
+
+* Slim tray and six-tab settings hub: the tray menu is trimmed, the orphan
+  engine-host modal is retired into the hub, and the settings hub becomes six
+  tabs. The engine radio rows collapse to a single Auto/Google pair, the badge
+  engine switcher and About cleanup land, and the Explain toggle lives on hub
+  tab 3 only (no tray row). A language pick commits immediately and an open
+  hub refreshes live.
+* Drag Explain: the floating drag bar gains an [Explain] half.
+  explain_on_drag (default true) is seeded from drag_to_translate on first load
+  so a disabled bar never comes back. Explain uses a configured
+  OpenAI-compatible profile, is gated by the dedicated explain_cloud_consent
+  (never inferred from other flags), pins the destination host before the
+  first cloud request, keeps results in memory only (LRU-20, zeroized on exit)
+  and never writes them to disk or logs. Google Translate remains unsupported.
+* Emebala Family account infrastructure: Google OAuth sign-in with PKCE, a
+  strict loopback redirect handler, a DPAPI-protected shared session file, and
+  a hardened WinHTTP auth client. The account surface is enabled by default
+  through account_auth_enabled; Google sign-in remains subject to OAuth
+  service verification.
+* Optional anonymous usage statistics: an opt-in telemetry service with a
+  strict single-schema allowlist payload, a one-time neutral consent modal
+  (Model C: default "Don't Share", equal-weight buttons, live JSON preview),
+  and an isolated Cloudflare Worker. Default OFF, fail-silent while the
+  endpoint is dark, and never sent without an affirmative consent.
+* P0 polish: a reason-specific smart-bypass pulse on the two drag /
+  double-Ctrl+C bypass gates, a tooltip engine-provenance chip with
+  Shift+click bilingual copy, a first-run "Try it here" sandbox card, and an
+  OpenAI HTTP 400 parameter-strip indicator.
+
+What's changed
+--------------
+
+* Copy corrections across 89 locales: the About feature line now says 107
+  languages (was 37) in every locale table, the stale "held shortcut /
+  clipboard untouched" claim is rewritten to match the real F9 toggle and the
+  ~120 ms RAII clipboard behavior, and other trust-foundation copy drift is
+  corrected. Zero behavior change.
+
+Completeness pass (same-day)
+-----------------------------
+
+* Supporter trial account: the sign-in dialog displays shared supporter
+  credentials for manual type-in, with no autofill shortcut. The normal
+  refresh flow keeps the session active indefinitely, and the account surface
+  is enabled by default.
+* Explain consent-flow dead-end fixed: the missing-consent path now shows the
+  one-shot cloud-consent card for configured OpenAI-compatible profiles across
+  supported engines, with Google remaining unsupported. Consent is bound to
+  the exact destination host displayed on the card, so a profile change cannot
+  redirect the confirmed request.
+* Explain popover redesign: a modern, unclipped layout adds a clear header,
+  quoted-source panel, mode controls, provenance and destination labels, and a
+  footer that keeps every action inside narrow and resized windows.
+* Interactive first-run tutorial: a 36-second, language-free animated tutorial
+  demonstrates drag-to-translate, Explain, the F9 pause/resume toggle,
+  back-translation before Enter, and engine selection. It supports skip,
+  replay, click-to-advance, keyboard controls, and reduced motion.
+* System-prompt editor redesign: a two-column editor separates scope and
+  precedence context from the editing surface, adds a dedicated Explain prompt
+  scope, and keeps saved-effective state, presets, and host support details
+  visible without changing translation prompt precedence.
+* Unified OpenAI settings: translation and Explain model pickers, saved model
+  history, connection details, parameters, language declarations, and prompt
+  controls now live in one scrollable window. Explain can use its own saved
+  model or follow the translation model.
+* Beginner-friendly first-run privacy notice: the notice now explains the
+  local-model privacy boundary, Google routing, diagnostic-log defaults,
+  optional account and statistics choices, and how to keep text off the cloud
+  in short, plain language.
+
+Design and animation audit pass (2026-12-27/28)
+----------------------------------------------
+
+* Stability and correctness: all nine P0 findings from the consolidated
+  design/animation/architecture audit are fixed - the low-level-hook deadlock
+  path, a settings-hub out-of-bounds hotkey row, the prompt editor's
+  swallowed Enter and white GDI borders, a download dialog whose progress
+  control was a non-rendering list box, quadratic DPI font scaling, white
+  RichEdit panes, off-screen badge overflow, and a detached About spinner.
+* Shared UI foundations: one GUI-thread GraphicsContext (single D2D/DWrite/
+  WIC factories plus a zero-allocation card brush cache), an analytical
+  spring/easing motion library on a coalesced 60 FPS scheduler that
+  auto-kills on settle (zero sustained timers under reduced motion), Segoe UI
+  Variable typography resolution with tabular figures and locale cloning, a
+  closed-geometry vector icon library, and a shared subclass-based dialog
+  chrome kit (no owner-draw) uniform across every secondary dialog.
+* Motion and polish: badge, tooltip, drag icon, About, Explain popover and
+  the first-run tutorial gained the audit's choreography (compositor-only
+  PresentAt frames, spring width morphs, translating arcs, success/error/
+  bypass feedback wired to real pipeline events, soft synthesized chimes
+  replacing raw beeps), the tray caches DPI-aware icons, and the settings hub
+  paints section cards with a sliding tab indicator and semantic status
+  banners under an opt-in Mica Alt backdrop.
+* Accessibility and world-readiness: chrome painters mirror for the ten RTL
+  locales, three hardcoded labels moved into the string tables
+  (StringId::EnumCount 467 -> 470), High Contrast re-processing and keyboard
+  traversal gaps are closed across the dialogs, and the first-run sandbox
+  follows the shared theme tokens.
+* Final NONLIVE suite this pass: 24,555 checks, 0 failures (see the final
+  gate run below for the shipping numbers).
+
+Final verification polish (2026-12-28)
+--------------------------------------
+
+A six-auditor independent review of the audit pass itself landed five
+surgical P0 fixes and a P1/P2 cluster; all are fixed in this build.
+
+* P0 visual/crash fixes: the shared dialog chrome no longer wipes the text
+  interior of every subclassed input, the translation editor lays out from
+  DIP coordinates at any DPI, the OpenAI settings window keeps its height
+  when the scroll metrics update, the My-languages manager sizes its outer
+  window with the non-client extents, and the system-prompt editor no
+  longer recurses into a stack overflow under High Contrast.
+* Motion and overlay correctness: the badge's translating orbital arc uses
+  the correct transform order and short translations arm their animation,
+  the About hovered heart and close button draw in place, the tooltip and
+  Explain popover release their 66 Hz timers on every exit path, the badge
+  wash-out keeps its zone through the fade and never dims mid-translation,
+  and the drag bar repaints direct Translate-to-Explain hovers.
+* Hub and prompt editor: hotkey capture is scoped to its own dialog, the
+  prompt layout derives from the footer at 768p/150% DPI, the profile
+  editor re-anchors its footer when clamped and re-maps its template on
+  DPI change, and the hub editor clamps to its monitor on both axes.
+* Security: the async GGUF copy completion is replay-proof, the OpenAI
+  chat path validates the consent origin like every other HTTP path, a
+  spoofed WM_DPICHANGED can no longer crash the app, the config-folder
+  shortcut refuses reparse points, and DPAPI unwraps without UI prompts.
+* Hygiene: the language-manager list row height applies, the GGUF manager
+  refreshes live after an async add and lays RTL rows correctly, cue
+  banners greet the My-language name edits, High Contrast covers the
+  download, account, and telemetry dialogs, the scheduler stops re-arming
+  its timer every frame, the picker highlight follows wheel scroll, and
+  the Korean installer typo is corrected.
+* Final NONLIVE suite this polish: 24,556 checks, 0 failures; CTest 5/5;
+  all four installer gates pass; the telemetry-off build compiles clean;
+  the shipping installer is Emebalachat_Setup_0.10.14.exe (860,295,517
+  bytes, SHA-256 bf4f7f28a311c19551b7c1a291d9555e346346e851be72cb023d47f5b5c6c0a6).
+  Superseded the same day by the interface-simplification build below.
+
+Interface simplification (2026-12-29)
+-------------------------------------
+
+A direct pass on the settings and tooltip surfaces from real use:
+
+* Settings window: content surfaces are fully opaque now (the layered
+  see-through look is gone); clicking a control shows a subtle accent tint
+  instead of a strong color block, and the focus ring appears only for
+  keyboard focus.
+* System prompt editors (translation and Explain alike): one window each -
+  the second status tab is gone, the editing area takes the space, a
+  [Load default] button fills the scope's built-in prompt, the mode
+  explanations are one plain sentence, mouse-wheel scrolling is immediate
+  (no more judder), and "inherit" is now "apply" in every language.
+* Explain popover: the mode buttons (plain / summary / context) respond in
+  every state, opening the popover starts the explanation right away in
+  plain mode (the consent card still gates the first request, and granting
+  consent now persists with the exact host it was granted for), the text
+  no longer clips at the bottom, and granting consent no longer dead-ends.
+* Translation tooltip: the glittering shimmer sweep is removed; the chunk
+  progress keeps its solid fill; new -/+ buttons resize the reading text
+  for low-vision users (the choice persists in config.json and is shared
+  with the Explain popover).
+* Final NONLIVE suite this pass: 24,547 checks, 0 failures; CTest 5/5; all
+  four installer gates pass; the telemetry-off build compiles clean; the
+  shipping installer is Emebalachat_Setup_0.10.14.exe (860,279,726 bytes,
+  SHA-256 2eac16dde691c257dd288c65bc6b6f5167bd15e081a663eac57212b3dd31a391).
+* Crash fix: a GPU device-lost blip during the language picker's repaint no
+  longer crashes the app - the freed draw target is dropped from the paint
+  in the same breath (a use-after-free that called a null address).
+
+Settings and OpenAI follow-ups (2026-12-29)
+-------------------------------------------
+
+A second pass on the settings surfaces and the Explain leg, plus vision
+support for the Explain drag:
+
+* Settings hub one-surface redesign: every section card now sits on one
+  opaque canvas - the per-label fill layers are gone, section text answers
+  the canvas brush, and the theme token values stay unchanged (only the
+  rebase bases move), so the hub reads as one continuous sheet in all three
+  themes.
+* System prompt editor fit + white-edit fix: the editor shell shrinks from
+  740 DLU of dead canvas to a 463x410 DLU fit, and the white edit box root
+  cause is fixed - the scope lock makes the edit read-only (EM_SETREADONLY,
+  never disabled), and the dialog answers both WM_CTLCOLOREDIT and
+  WM_CTLCOLORSTATIC for the edit with the explicit dark field brush pair
+  instead of falling into the shared holder's disabled-EDIT COLOR_BTNFACE
+  arm.
+* Per-purpose reasoning effort + temperature: the translation model and the
+  Explain model each carry their own reasoning-effort and opt-in temperature
+  pair (an empty Explain effort follows the translate block, and the pair
+  defaults OFF so the explain body emits no temperature key until enabled),
+  so a thinking-model translate preset no longer leaks into explanations.
+* Reasoning effort xhigh / max: the two top rungs join the accepted list and
+  the standard fallback ladder (none < minimal < low < medium < high < xhigh
+  < max).
+* Tutorial caption-sag and invisible-icon fixes: the first-run tutorial's
+  caption band no longer sags below the frame, and its icon renders at every
+  DPI.
+* Vision Explain: when the configured Explain model advertises vision in its
+  model catalog, dropping or selecting a local image file (PNG / JPEG / WebP
+  / GIF / BMP, up to 15 MiB) explains the picture through the same consent
+  gates, the same in-memory cache and the same popover as text - the request
+  rides as a multimodal chat completion with a base64 data URL, and every
+  failure mode (unknown type, oversize file, non-vision model, catalog probe
+  outage) keeps the existing "nothing to explain" notice.
+
+Security hardening
+------------------
+
+* Redirect policy uses the named constant: the three pre-existing WinHTTP
+  clients (auth, Google, OpenAI) that pinned redirect policy through a raw
+  = 0 literal now use the named WINHTTP_OPTION_REDIRECT_POLICY_NEVER
+  constant (same value, self-documenting), guarded by compile-time
+  static_asserts and source pins. The = 0 literals were already the NEVER
+  policy, so this hardens against a misreading rather than fixing a live
+  redirect vulnerability.
+
+Engine and verification
+-----------------------
+
+* The shared engine binaries are unchanged this release, so the installer's
+  ENGINE_REVISION stays .r22; only the bundled version string moves to
+  0.10.14.r22.
+* Final NONLIVE suite: 23,178 checks, 0 failures, exit 0 (fix-program tree,
+  2026-12-27). CTest: 5/5. Counts are environment-conditional; failures must
+  always be 0.
+
 v0.10.13 - 2026-12-10
 ====================
 

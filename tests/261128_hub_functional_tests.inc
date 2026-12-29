@@ -253,7 +253,7 @@ void TestHubFunctional() {
                    "261128 hub: the tab strip still carries WS_TABSTOP");
 
         // The warmup gap fix: description at y70, the old y96 row gone.
-        TEST_CHECK(hub_cpp.find("tb.AddItem(LBL, 8, 70, 404, 22, kIdWarmupDesc, "
+        TEST_CHECK(hub_cpp.find("tb.AddItem(LBL, 8, 70, 444, 22, kIdWarmupDesc, "
                                 "STATIC_CLS, L\"\");") !=
                        std::string::npos,
                    "261128 hub: kIdWarmupDesc moved y96 -> y70 (gap closed)");
@@ -262,16 +262,16 @@ void TestHubFunctional() {
                    "261128 hub: the old y96 warmup description row is gone");
 
         // Cloud fallback moved: new id + Engines row, old General usage gone.
-        TEST_CHECK(hub_cpp.find("tb.AddItem(CHK, 8, 154, 404, 10, "
+        TEST_CHECK(hub_cpp.find("tb.AddItem(CHK, 8, 154, 444, 10, "
                                 "kIdCloudFallbackEngines, BTN_CLS,") !=
                        std::string::npos,
                    "261128 hub: the cloud-fallback row lives on the Engines tab");
         TEST_CHECK(hub_cpp.find("IsChecked(dlg, kIdCloudFallback);") ==
                        std::string::npos,
                    "261128 hub: no kIdCloudFallback read-back remains");
-        TEST_CHECK(hub_cpp.find("kIdDragToTranslate, kIdCloudFallbackEngines};") !=
+        TEST_CHECK(hub_cpp.find("kIdExplainOnDrag, kIdExplainAllowOpenAiFallback};") !=
                        std::string::npos,
-                   "261128 hub: the 8-entry toggle sync array follows the move");
+                   "261128 hub + 261226 Wave 2.5: the 10-entry toggle sync array follows the move and Explain rows");
 
         // Active-engine selector: population + gating + honest status.
         TEST_CHECK(hub_cpp.find("kIdActiveEngineCombo") != std::string::npos &&

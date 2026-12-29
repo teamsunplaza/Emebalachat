@@ -36,25 +36,68 @@ enum class TrayToggleAction {
 
 struct TrayToggleDecision {
     TrayToggleAction action;
-    bool timer_pending; // armed state to carry into the next event
+    bool timer_pending;   // armed state to carry into the next event
+    // 261226_0001 remediation (F-02b): a WM_LBUTTONDBLCLK was processed in the
+    // CURRENT click sequence, so the trailing WM_LBUTTONUP belongs to that pair
+    // and must not start a new one.
+    bool sequence_dblclk = false;
 };
 
 // Pure transition function. `timer_pending` is the debounce timer's armed
 // state BEFORE this event; the returned `timer_pending` is the state AFTER.
+// `sequence_dblclk` is the carried "a DBLCLK already happened in this pair"
+// term (the third field of the returned decision).
+//
+// The trailing-UP rule is what makes the pair commit exactly ONE action in
+// every band: a double-click is DBLCLK *then* UP, so without consuming that UP
+// the (cap, OS-window] band toggled twice (once at the cap, once from the
+// re-armed trailing click) while the badge arm was already suppressed.
 inline TrayToggleDecision TrayToggleDebounceStateMachine(TrayToggleEvent event,
-                                                         bool timer_pending) {
+                                                         bool timer_pending,
+                                                         bool sequence_dblclk = false) {
     switch (event) {
         case TrayToggleEvent::kLeftButtonUp:
-            return { TrayToggleAction::kArmTimer, true };
+            if (sequence_dblclk) {
+                // Consume the pair's trailing UP: no re-arm, no second toggle.
+                return { TrayToggleAction::kNone, false, false };
+            }
+            return { TrayToggleAction::kArmTimer, true, false };
         case TrayToggleEvent::kLeftButtonDblClk:
-            return { TrayToggleAction::kCancelTimer, false };
+            return { TrayToggleAction::kCancelTimer, false, true };
         case TrayToggleEvent::kTimerExpired:
             if (timer_pending) {
-                return { TrayToggleAction::kToggleNow, false };
+                return { TrayToggleAction::kToggleNow, false, sequence_dblclk };
             }
-            return { TrayToggleAction::kNone, false };
+            return { TrayToggleAction::kNone, false, sequence_dblclk };
     }
-    return { TrayToggleAction::kNone, timer_pending };
+    return { TrayToggleAction::kNone, timer_pending, sequence_dblclk };
+}
+
+// 261226_0001 T1-IA (locked D6): the single-click arbitration window is
+// min(GetDoubleClickTime(), 300ms). The OS value follows the user's mouse
+// settings and can reach 900ms, which made a pause click feel broken on a slow
+// double-click setting; the 300ms cap keeps the deliberate double-click
+// reachable while the single click lands promptly. Pure so the suite pins the
+// rule without a live timer.
+inline constexpr unsigned long kTrayToggleMaxArmMs = 300;
+inline constexpr unsigned long TrayToggleArmMs(unsigned long double_click_time) {
+    return double_click_time < kTrayToggleMaxArmMs ? double_click_time
+                                                   : kTrayToggleMaxArmMs;
+}
+
+// 261226_0001 T1-IA review remediation (F-01): the SECOND click of a pair must
+// not add a second action. The arm is capped at 300ms while the OS keeps its own
+// (larger) double-click window, so an interval in (300ms, GetDoubleClickTime()]
+// used to fire the single-toggle at 300ms AND then run the WM_LBUTTONDBLCLK arm.
+// One gesture, two actions. Rule: a double-click that lands after a toggle has
+// ALREADY committed inside the OS window is the same gesture - it adds nothing;
+// a double-click with no landed toggle (the normal case, interval <= 300ms)
+// commits its own badge action.
+inline constexpr bool TrayDoubleClickAddsAction(bool toggle_landed,
+                                                unsigned long long since_landed_ms,
+                                                unsigned long long double_click_ms) {
+    if (!toggle_landed) return true;
+    return since_landed_ms > double_click_ms;
 }
 
 } // namespace emebalachat

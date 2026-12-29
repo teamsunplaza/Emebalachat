@@ -3,8 +3,8 @@
 // ---------------------------------------------------------------------------
 // REQ-048 R2-D: the registered user-.gguf model manager dialog. The user asked
 // for a way to "at least rename, or delete" the registered third-party .gguf
-// models (user feedback round 2, REQ-048 R2). A plain Win32 modal dialog (no
-// D2D — functional form, same contract as openai_settings_window).
+// models (user feedback round 2, REQ-048 R2). A plain Win32 modal dialog that
+// adopts the shared D2D-backed secondary-dialog chrome kit (261227 4F).
 //
 // REQ-050: the tray's two user-model rows (the file-picker row and this
 // manager row) are MERGED — the manager is now the single entry point:
@@ -14,7 +14,8 @@
 //     auto-conversion (REQ-050 2-1) -> https-only host-pinned WinHTTP
 //     download with progress + cancel -> registration).
 //   * Below: the ListBox of the registry's origin != "bundled" models
-//     (label "id — file"), Rename (small second dialog: one edit + OK/Cancel)
+//     (261227 4F: 42-DIP two-line rows: Model ID + Active pill + residency tag /
+//     mono filename), Rename (small second dialog: one edit + OK/Cancel)
 //     with validation (non-empty, no duplicate id, no path separators /
 //     whitespace, <= 64 chars), and Delete behind an explicit confirmation —
 //     the .gguf FILE ITSELF STAYS ON DISK (multi-GB files are never
@@ -253,7 +254,10 @@ inline constexpr RECT kHfProgressRectDlu = { 8, 35, 254, 47 };
 // must pass through MapDialogRect before CreateWindowExW (which takes pixels).
 // left/top/right/bottom in dialog units.
 inline constexpr RECT kDupWarningLabelRectDlu = { 8, 5, 196, 18 };
-inline constexpr RECT kDupWarningButtonRectDlu = { 204, 5, 278, 18 };
+// 261227 FR-4 F-01: right edge 278 -> 276 so the runtime [중복 정리] button
+// ends on the same 276-DLU content margin the P1-17 template row uses
+// (8+131 / 145+131, list 8+268) instead of protruding 2 DLU past it.
+inline constexpr RECT kDupWarningButtonRectDlu = { 204, 5, 276, 18 };
 
 // ---- The modal manager dialog ----
 // `parent` is the owner HWND (g_hControllerWnd from main.cpp). On any applied

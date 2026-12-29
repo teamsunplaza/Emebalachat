@@ -49,16 +49,19 @@ inline SoundEnqueueDecision SoundEnqueuePolicy(std::size_t queue_size,
 }
 
 // Non-blocking sound dispatch: enqueues the tone onto the resident worker
-// thread (lazily created on first call) and returns immediately. The actual
-// Win32 Beep runs on the worker, serialized in queue order. Safe fallback if
-// audio hardware is unavailable; thread-creation failure is suppressed.
+// thread (lazily created on first call) and returns immediately. The worker
+// plays the synthesized chime (261227 2H, sound_synth.hpp) and falls back to
+// the legacy Win32 Beep when WinMM playback fails, serialized in queue order.
+// Safe fallback if audio hardware is unavailable; thread-creation failure is
+// suppressed.
 void PlaySoundAsync(SoundType type);
 
 // Requests shutdown of the resident sound worker and joins it. Call once from
 // the application exit path AFTER every beep producer is down (main.cpp clean
 // shutdown). Pending queued tones are discarded; the join is bounded by one
-// in-flight Beep (<= 120 ms per the kToneTable durations). Idempotent-safe
-// when no worker was ever created.
+// in-flight playback: chime or Beep, both <= 120 ms worst case (the Disable
+// row: 50+70 ms chime, 120 ms Beep). Idempotent-safe when no worker was ever
+// created.
 void ShutdownSound();
 
 // Convenience sound functions

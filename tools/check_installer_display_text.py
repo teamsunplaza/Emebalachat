@@ -39,6 +39,24 @@ What it does
 3. Exit code 0 = PASS, non-zero = FAIL (fails closed; run before shipping
    alongside tools/check_installer_encoding.py).
 
+Non-intrusive mode (261226_0001): the probe wizard must never appear on the
+user's desktop. The parent process creates a dedicated desktop
+(CreateDesktopW, name "emebala-display-gate", on the current window station,
+access = DESKTOP_READOBJECTS|CREATEWINDOW|ENUMERATE|WRITEOBJECTS; never
+SWITCHDESKTOP) and then re-execs THIS script onto it via
+CreateProcessW(STARTUPINFOW.lpDesktop=..., --on-hidden-desktop <name>),
+waiting and relaying the child's exit code; CloseDesktop runs in a finally.
+The child process starts ON that desktop (lpDesktop, not SetThreadDesktop:
+SetThreadDesktop fails on any thread that owns windows and a desktop cannot
+be inherited by a fresh thread - a fresh PROCESS picks it up from lpDesktop
+instead), so its EnumWindows/WM_GETTEXT/close sequence sees the probe there
+and the probe can never be shown on the interactive desktop. The probe
+dgate.exe is itself launched with an explicit lpDesktop. Fallbacks, printed
+as WARNING and running exactly the legacy interactive path: CreateDesktopW
+failure, or re-exec CreateProcessW failure. Env kill-switch
+EMEGATE_INTERACTIVE=1 forces the legacy path. The R3-03 ownership/title/kill
+safeguards below are per-process-tree and desktop-agnostic - unchanged.
+
 Run isolation (R3-03, 261205_0002): each gate invocation compiles its probe
 with a UNIQUE AppName/AppId token (InstDispGate-<pid>-<hex>), and ownership of
 every window this gate reads, closes or kills is bound to the LAUNCHED process
@@ -63,6 +81,7 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+import msvcrt
 import os
 import pathlib
 import re
@@ -80,6 +99,31 @@ ISS = WS / "installer" / "setup.iss"
 user32 = ctypes.windll.user32
 kernel32 = ctypes.windll.kernel32
 WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+# Hidden-desktop mode (261226_0001): full-width HANDLE results and exact
+# signatures for the calls the re-exec/hidden-desktop path makes (the
+# defaults would truncate handles to 32 bits on x64).
+user32.CreateDesktopW.restype = wintypes.HANDLE
+user32.CloseDesktop.argtypes = [wintypes.HANDLE]
+user32.CloseDesktop.restype = wintypes.BOOL
+kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+kernel32.DuplicateHandle.argtypes = [
+    wintypes.HANDLE, wintypes.HANDLE, wintypes.HANDLE,
+    ctypes.POINTER(wintypes.HANDLE), wintypes.DWORD, wintypes.BOOL,
+    wintypes.DWORD,
+]
+kernel32.DuplicateHandle.restype = wintypes.BOOL
+kernel32.GetStdHandle.restype = wintypes.HANDLE
+kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+kernel32.WaitForSingleObject.restype = wintypes.DWORD
+kernel32.GetExitCodeProcess.argtypes = [
+    wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD),
+]
+kernel32.GetExitCodeProcess.restype = wintypes.BOOL
+kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+kernel32.CloseHandle.restype = wintypes.BOOL
+kernel32.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
+kernel32.TerminateProcess.restype = wintypes.BOOL
 
 WM_GETTEXT = 0x000D
 WM_GETTEXTLENGTH = 0x000E
@@ -586,6 +630,214 @@ def close_owned_wizards(owned: dict[int, int]) -> None:
         kill_owned(pid, ft)
 
 
+# ---------------------------------------------------- hidden desktop (261226_0001)
+# The gate's own window/enum thread must SEE the probe, and the probe must
+# never be shown on the user's interactive desktop. SetThreadDesktop cannot
+# deliver that: it fails on any thread that owns windows (a GUI-ish host may
+# own some), and a fresh thread cannot inherit a desktop. A fresh PROCESS can:
+# STARTUPINFOW.lpDesktop puts every thread of the child on the named desktop
+# from process start, before it creates anything. So the parent stays on the
+# interactive desktop, creates the gate desktop, re-execs THIS script onto it
+# (--on-hidden-desktop), waits and relays the exit code; the child runs the
+# whole gate (compile + probe launches + enum/read/close) on that desktop.
+HIDDEN_DESKTOP_NAME = "emebala-display-gate"
+# DESKTOP_READOBJECTS | DESKTOP_CREATEWINDOW | DESKTOP_ENUMERATE |
+# DESKTOP_WRITEOBJECTS. DESKTOP_SWITCHDESKTOP deliberately absent: nothing
+# in this gate ever makes the gate desktop the input desktop.
+DESKTOP_ACCESS = 0x0001 | 0x0002 | 0x0040 | 0x0080
+EMEGATE_INTERACTIVE_ENV = "EMEGATE_INTERACTIVE"
+STARTF_USESTDHANDLES = 0x00000100
+DUPLICATE_SAME_ACCESS = 0x00000002
+INFINITE = 0xFFFFFFFF
+STILL_ACTIVE = 259
+STD_INPUT_HANDLE = -10
+STD_OUTPUT_HANDLE = -11
+STD_ERROR_HANDLE = -12
+
+# Desktop the current process runs this gate on: None = interactive desktop
+# (the legacy path). Set in main() before any probe is launched; the probe
+# inherits it explicitly, never by accident.
+PROBE_DESKTOP: str | None = None
+
+
+class STARTUPINFOW(ctypes.Structure):
+    _fields_ = [
+        ("cb", wintypes.DWORD),
+        ("lpReserved", wintypes.LPWSTR),
+        ("lpDesktop", wintypes.LPWSTR),
+        ("lpTitle", wintypes.LPWSTR),
+        ("dwX", wintypes.DWORD),
+        ("dwY", wintypes.DWORD),
+        ("dwXSize", wintypes.DWORD),
+        ("dwYSize", wintypes.DWORD),
+        ("dwXCountChars", wintypes.DWORD),
+        ("dwYCountChars", wintypes.DWORD),
+        ("dwFillAttribute", wintypes.DWORD),
+        ("dwFlags", wintypes.DWORD),
+        ("wShowWindow", wintypes.WORD),
+        ("cbReserved2", wintypes.WORD),
+        ("lpReserved2", ctypes.c_void_p),
+        ("hStdInput", wintypes.HANDLE),
+        ("hStdOutput", wintypes.HANDLE),
+        ("hStdError", wintypes.HANDLE),
+    ]
+
+
+class PROCESS_INFORMATION(ctypes.Structure):
+    _fields_ = [
+        ("hProcess", wintypes.HANDLE),
+        ("hThread", wintypes.HANDLE),
+        ("dwProcessId", wintypes.DWORD),
+        ("dwThreadId", wintypes.DWORD),
+    ]
+
+
+def _handle_valid(handle: int | None) -> bool:
+    """Non-NULL, non-INVALID_HANDLE_VALUE (c_void_p(-1) is all-ones)."""
+    if not handle:
+        return False
+    return (handle & 0xFFFFFFFFFFFFFFFF) not in (0, 0xFFFFFFFFFFFFFFFF)
+
+
+def _stdio_handle(stream, std_id: int) -> int:
+    """HANDLE of `stream` (falls back to the process std handle), or 0."""
+    try:
+        if stream is not None:
+            h = msvcrt.get_osfhandle(stream.fileno())
+            if _handle_valid(h):
+                return h
+    except (OSError, ValueError, AttributeError):
+        pass
+    h = kernel32.GetStdHandle(std_id)
+    return h if _handle_valid(h) else 0
+
+
+def _inheritable_copy(handle: int) -> int | None:
+    """Duplicate `handle` with inheritance enabled - STARTF_USESTDHANDLES
+    only forwards INHERITABLE handles (at the same handle value) into the
+    child, and the parent's std handles are not guaranteed to be."""
+    if not _handle_valid(handle):
+        return None
+    dup = wintypes.HANDLE()
+    if not kernel32.DuplicateHandle(kernel32.GetCurrentProcess(), handle,
+                                    kernel32.GetCurrentProcess(),
+                                    ctypes.byref(dup), 0, True,
+                                    DUPLICATE_SAME_ACCESS):
+        return None
+    return dup.value
+
+
+def spawn_gate_child(desktop: str) -> int | None:
+    """Re-exec this script ONTO `desktop` (STARTUPINFOW.lpDesktop) with
+    --on-hidden-desktop, forwarding this process' std handles so the child's
+    output flows straight through our stdout/stderr. Returns the child's exit
+    code, or None if the spawn itself failed (caller falls back to the
+    interactive desktop)."""
+    argv = [sys.executable, str(pathlib.Path(__file__).resolve()),
+            *sys.argv[1:], "--on-hidden-desktop", desktop]
+    si = STARTUPINFOW()
+    si.cb = ctypes.sizeof(STARTUPINFOW)
+    si.lpDesktop = desktop
+    si.dwFlags = STARTF_USESTDHANDLES
+    dups: list[int | None] = []
+    ok = False
+    pi = PROCESS_INFORMATION()
+    try:
+        for stream, std_id in ((sys.stdin, STD_INPUT_HANDLE),
+                               (sys.stdout, STD_OUTPUT_HANDLE),
+                               (sys.stderr, STD_ERROR_HANDLE)):
+            dups.append(_inheritable_copy(_stdio_handle(stream, std_id)))
+        if not _handle_valid(dups[1]):
+            # no usable stdout: the child's verdict would be lost - refuse and
+            # let the caller fall back instead of reporting an unknown result.
+            return None
+        si.hStdInput = dups[0] or 0
+        si.hStdOutput = dups[1] or 0
+        si.hStdError = dups[2] or 0
+        buf = ctypes.create_unicode_buffer(subprocess.list2cmdline(argv))
+        ok = kernel32.CreateProcessW(None, buf, None, None, True, 0, None,
+                                     None, ctypes.byref(si), ctypes.byref(pi))
+        if not ok:
+            err = kernel32.GetLastError()
+            print(f"WARNING: CreateProcessW(re-exec on {desktop!r}) failed "
+                  f"with error {err}")
+            return None
+    finally:
+        for d in dups:
+            if d:
+                kernel32.CloseHandle(d)
+    kernel32.CloseHandle(pi.hThread)
+    try:
+        kernel32.WaitForSingleObject(pi.hProcess, INFINITE)
+        code = wintypes.DWORD()
+        if not kernel32.GetExitCodeProcess(pi.hProcess, ctypes.byref(code)):
+            return 1
+        return code.value
+    finally:
+        kernel32.CloseHandle(pi.hProcess)
+
+
+class DesktopProcess:
+    """Popen-shaped result of launching a process with an explicit
+    lpDesktop. Only the members run_language uses exist: pid, poll(), kill(),
+    wait(timeout)."""
+
+    def __init__(self, handle, pid: int):
+        self._handle = handle
+        self.pid = pid
+        self._exit: int | None = None
+
+    def _close(self, exit_code: int) -> int:
+        if self._handle is not None:
+            kernel32.CloseHandle(self._handle)
+            self._handle = None
+        self._exit = exit_code
+        return exit_code
+
+    def poll(self) -> int | None:
+        if self._handle is None:
+            return self._exit
+        code = wintypes.DWORD()
+        if not kernel32.GetExitCodeProcess(self._handle, ctypes.byref(code)):
+            return self._close(1)
+        if code.value == STILL_ACTIVE:
+            return None
+        return self._close(code.value)
+
+    def kill(self) -> None:
+        if self._handle is not None:
+            kernel32.TerminateProcess(self._handle, 1)
+
+    def wait(self, timeout: float | None = None) -> int | None:
+        if self._handle is not None:
+            ms = INFINITE if timeout is None else max(0, int(timeout * 1000))
+            kernel32.WaitForSingleObject(self._handle, ms)
+        return self.poll()
+
+
+def launch_probe(exe: pathlib.Path, lang: str, logf: pathlib.Path):
+    """Launch the probe wizard for one language. On the hidden-desktop path
+    the launch carries an EXPLICIT lpDesktop so the probe lands on the gate
+    desktop even if desktop inheritance were ever to change; on the legacy
+    interactive path it is the original plain Popen."""
+    argv = [f"/LANG={lang}", f"/LOG={logf}"]
+    if not PROBE_DESKTOP:
+        return subprocess.Popen([str(exe), *argv])
+    si = STARTUPINFOW()
+    si.cb = ctypes.sizeof(STARTUPINFOW)
+    si.lpDesktop = PROBE_DESKTOP
+    pi = PROCESS_INFORMATION()
+    buf = ctypes.create_unicode_buffer(subprocess.list2cmdline([str(exe), *argv]))
+    ok = kernel32.CreateProcessW(None, buf, None, None, False, 0, None, None,
+                                 ctypes.byref(si), ctypes.byref(pi))
+    if not ok:
+        err = kernel32.GetLastError()
+        raise OSError(err, f"CreateProcessW(probe on desktop "
+                           f"{PROBE_DESKTOP!r}) failed")
+    kernel32.CloseHandle(pi.hThread)
+    return DesktopProcess(pi.hProcess, pi.dwProcessId)
+
+
 # ---------------------------------------------------------- one lang (R3-03)
 # (launch FILETIME, owned pid -> creation FILETIME) per launched probe; the
 # main() safety net reaps only these, never title-matching foreign windows.
@@ -597,7 +849,7 @@ def run_language(exe: pathlib.Path, lang: str, failures: list[str]) -> None:
     if logf.exists():
         logf.unlink()
     launch_ft = filetime_now()
-    proc = subprocess.Popen([str(exe), f"/LANG={lang}", f"/LOG={logf}"])
+    proc = launch_probe(exe, lang, logf)
     owned: dict[int, int] = {}
     RUN_OWNED_REGISTRY.append((launch_ft, owned))
     tmp_dirs: list[pathlib.Path] = []
@@ -690,13 +942,10 @@ def run_language(exe: pathlib.Path, lang: str, failures: list[str]) -> None:
             shutil.rmtree(d, ignore_errors=True)
 
 
-def main() -> int:
-    ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--langs", default=",".join(LANGS_DEFAULT))
-    ap.add_argument("--inno", default=None, help="Inno Setup 6 install dir override")
-    ap.add_argument("--keep", action="store_true", help="keep the probe build dir")
-    args = ap.parse_args()
-
+def run_gate(args: argparse.Namespace) -> int:
+    """The gate proper: compile the probe, run every language, assert.
+    Executes on the hidden gate desktop when invoked as the re-exec'd child
+    (spawn_gate_child), and on the interactive desktop on the legacy path."""
     langs = [l.strip() for l in args.langs.split(",") if l.strip()]
     for lang in langs:
         if lang not in EXPECTED_ABOUT:
@@ -732,6 +981,59 @@ def main() -> int:
             close_owned_wizards(reg_owned)
         if not args.keep:
             shutil.rmtree(workdir, ignore_errors=True)
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--langs", default=",".join(LANGS_DEFAULT))
+    ap.add_argument("--inno", default=None, help="Inno Setup 6 install dir override")
+    ap.add_argument("--keep", action="store_true", help="keep the probe build dir")
+    ap.add_argument("--on-hidden-desktop", default=None, metavar="NAME",
+                    help=argparse.SUPPRESS)
+    args = ap.parse_args()
+
+    global PROBE_DESKTOP
+    if args.on_hidden_desktop:
+        # Re-exec'd child: created WITH lpDesktop=<name>, so this whole
+        # process - its EnumWindows/WM_GETTEXT/close sequence and every probe
+        # it launches - lives on the gate desktop and can never surface a
+        # window on the interactive desktop.
+        PROBE_DESKTOP = args.on_hidden_desktop
+        return run_gate(args)
+
+    if os.environ.get(EMEGATE_INTERACTIVE_ENV) == "1":
+        print(f"{EMEGATE_INTERACTIVE_ENV}=1: interactive-desktop mode (legacy); "
+              "the probe wizard may become briefly visible.", flush=True)
+        return run_gate(args)
+
+    # Parent stays on the interactive desktop: create the gate desktop, spawn
+    # ourselves onto it, wait, relay the exit code; CloseDesktop in finally.
+    hdesk = None
+    err: object = None
+    try:
+        hdesk = user32.CreateDesktopW(HIDDEN_DESKTOP_NAME, None, None, 0,
+                                      DESKTOP_ACCESS, None)
+    except (OSError, AttributeError, ValueError) as e:  # non-Windows/rights
+        err = e
+    if not _handle_valid(hdesk):
+        detail = err if err is not None else kernel32.GetLastError()
+        print(f"WARNING: CreateDesktopW({HIDDEN_DESKTOP_NAME!r}) failed "
+              f"({detail}); falling back to the interactive desktop - the "
+              "probe wizard may become briefly visible.", flush=True)
+        return run_gate(args)
+
+    print(f"DISPLAY GATE: hidden desktop {HIDDEN_DESKTOP_NAME!r} - the probe "
+          "wizard runs off the interactive desktop.", flush=True)
+    try:
+        rc = spawn_gate_child(HIDDEN_DESKTOP_NAME)
+        if rc is None:
+            print("WARNING: could not re-exec onto the hidden desktop; "
+                  "falling back to the interactive desktop - the probe wizard "
+                  "may become briefly visible.", flush=True)
+            return run_gate(args)
+        return rc
+    finally:
+        user32.CloseDesktop(hdesk)
 
 
 if __name__ == "__main__":

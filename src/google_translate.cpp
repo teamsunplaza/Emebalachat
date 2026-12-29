@@ -243,25 +243,79 @@ bool HttpGet(const std::wstring& host, const std::wstring& path, std::string& re
     // treats every non-200 as an honest transport failure (a 3xx now stays a
     // 3xx instead of being followed), which falls through to the gtx endpoint
     // or the no-network path.
-    // WINHTTP_OPTION_REDIRECT_POLICY_NEVER == 0 (winhttp.h defines the name;
-    // the literal keeps this block byte-identical to the OpenAI client's, so a
-    // reviewer can diff the two clients against each other).
-    DWORD redirect_policy_disable = 0;
-    // R2-11 (session 261029_0001): the result of this call was ignored, so a
-    // failed policy set silently left WinHTTP's default (FOLLOW) in place and
-    // the CWE-601 protection this block exists for was gone - with no trace
-    // anywhere. Fail OPEN on purpose (neither endpoint needs a redirect and the
-    // translate path must not die over a hardening knob), but make the
-    // degradation VISIBLE and shape-only: error code only, never the request.
+    // 6-seat remediation #5: the NAMED constant replaces the raw literal —
+    // winhttp.h pins WINHTTP_OPTION_REDIRECT_POLICY_NEVER == 0 (ALWAYS is 2),
+    // so `= 0` was already NEVER; the name makes the intent reviewable at a
+    // glance and immune to the inverted-literal misreading. Same name the
+    // OpenAI and Auth clients use.
+    DWORD redirect_policy = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
+    // R2-11 (session 261029_0001) made a failed policy set VISIBLE (DIAG_F,
+    // shape-only: error code only, never the request) but still fail-OPEN.
+    // 261227 P2-02 closes that, mirroring openai_compatible_client.cpp's F-5
+    // (261111_0001 round 3): a session that cannot be pinned to NEVER is
+    // ABANDONED before Connect/OpenRequest/SendRequest, so the q= text is
+    // never put on a session that may follow a redirect. The caller sees an
+    // ordinary transport failure (false), which falls through to the gtx
+    // endpoint or the no-network path exactly like any other send failure.
     if (!::WinHttpSetOption(hSession.get(), WINHTTP_OPTION_REDIRECT_POLICY,
-                            &redirect_policy_disable, sizeof(redirect_policy_disable))) {
-        // R3 (261029_0001, round-3 security L-2): stderr-only was the visibility
-        // gap - a windowless context has no stderr, so route it through DIAG_F
-        // (dual sink: stderr + the opt-in diagnostic log). Still fail-open and
-        // shape-only (error code only).
+                            &redirect_policy, sizeof(redirect_policy))) {
         DIAG_F("GOOGLE_T/HttpGet/004: WinHttpSetOption(WINHTTP_OPTION_REDIRECT_POLICY=NEVER) "
-               "failed (err=%lu); redirects may be followed on this session (fail-open, R2-11)\n",
+               "failed (err=%lu); refusing to send the request (fail-closed, 261227 P2-02)\n",
                ::GetLastError());
+        return false;
+    }
+
+    // 261227 P2-02 (CWE-327): TLS floor mirroring openai_compatible_client.cpp
+    // (261226_0001 Wave 2 Unit E). HttpGet is HTTPS-only (WINHTTP_FLAG_SECURE
+    // on INTERNET_DEFAULT_HTTPS_PORT), so the floor always applies:
+    //   * attempt TLS 1.2 | TLS 1.3;
+    //   * ERROR_INVALID_PARAMETER (pre-TLS1.3 builds) -> TLS 1.2 only;
+    //   * anything else (or the fallback failing) -> fail CLOSED (false, no
+    //     request is sent, the q= text never rides a weaker protocol).
+    // Never a security-flag-ignore bit anywhere in this file.
+    {
+        DWORD protocols = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2;
+#ifdef WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3
+        protocols |= WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3;
+#else
+        protocols |= 0x00002000u; // TLS 1.3 flag value on older SDK headers
+#endif
+        if (!::WinHttpSetOption(hSession.get(), WINHTTP_OPTION_SECURE_PROTOCOLS,
+                                &protocols, sizeof(protocols))) {
+            const DWORD tls_err = ::GetLastError();
+            if (tls_err == ERROR_INVALID_PARAMETER) {
+                DWORD tls12_only = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2;
+                if (!::WinHttpSetOption(hSession.get(), WINHTTP_OPTION_SECURE_PROTOCOLS,
+                                        &tls12_only, sizeof(tls12_only))) {
+                    DIAG_F("GOOGLE_T/HttpGet/007: TLS 1.2 floor could not be set "
+                           "(err=%lu); refusing to send the request (fail-closed, 261227 P2-02)\n",
+                           ::GetLastError());
+                    return false;
+                }
+            } else {
+                DIAG_F("GOOGLE_T/HttpGet/006: WINHTTP_OPTION_SECURE_PROTOCOLS failed "
+                       "(err=%lu); refusing to send the request (fail-closed, 261227 P2-02)\n",
+                       tls_err);
+                return false;
+            }
+        }
+    }
+
+    // 261227 P2-02 (CWE-400): a 64 KiB response-HEADER cap on the session,
+    // mirroring openai_compatible_client.cpp - WinHTTP enforces it while
+    // receiving/querying the response headers, so a hostile endpoint cannot
+    // stream megabytes of headers into the query path. Fail-closed like the
+    // redirect policy above; the F5 10 MiB BODY cap in the read loop below is
+    // unchanged and orthogonal.
+    {
+        DWORD max_header_bytes = 64u * 1024u;
+        if (!::WinHttpSetOption(hSession.get(), WINHTTP_OPTION_MAX_RESPONSE_HEADER_SIZE,
+                                &max_header_bytes, sizeof(max_header_bytes))) {
+            DIAG_F("GOOGLE_T/HttpGet/008: WINHTTP_OPTION_MAX_RESPONSE_HEADER_SIZE failed "
+                   "(err=%lu); refusing to send the request (fail-closed, 261227 P2-02)\n",
+                   ::GetLastError());
+            return false;
+        }
     }
 
     ScopedHInternet hConnect(::WinHttpConnect(

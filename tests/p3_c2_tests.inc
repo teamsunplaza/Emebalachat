@@ -412,9 +412,11 @@ void TestP3C2BadgeZoneSourcePins() {
             TEST_CHECK(body.find("UpdateAlpha(51)") == std::string::npos &&
                            body.find("> 51") == std::string::npos,
                        "P3-C2 pin: the old 20% floor is gone");
-            TEST_CHECK(body.find("!self->is_hovered_ && !self->is_mouse_down_") !=
-                           std::string::npos,
-                       "P3-C2 pin: hover and press still suppress the fade");
+            TEST_CHECK(body.find("!translating_now && !self->is_hovered_") !=
+                           std::string::npos &&
+                           body.find("!self->is_mouse_down_") != std::string::npos,
+                       "P3-C2 pin: hover and press still suppress the fade, and "
+                       "261228 NEW-1 adds the mid-translation status gate");
         }
     }
 
@@ -482,6 +484,7 @@ void TestP3C2BadgeZoneLiveLayout() {
                      "the live layout leg was skipped." << std::endl;
         return;
     }
+    ParkOffscreenForTest(badge.GetHwnd());
 
     // The badge may sit on a non-96-DPI monitor (Create defaults to the
     // primary work area), so all client-x probes are converted with the

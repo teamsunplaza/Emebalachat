@@ -23,7 +23,11 @@ namespace {
 // GetWindowTextW on ANOTHER process's window does NOT send WM_GETTEXT: per
 // documented Win32 behavior (MS Learn / Raymond Chen) it reads the kernel-side
 // cached caption and cannot block on a hung target thread (WM_GETTEXT is only
-// sent for same-process windows). The lookup is cheap but not free, so an
+// sent for same-process windows). 261227 P0-01: that same-process WM_GETTEXT
+// send is exactly the AB-BA deadlock hazard when the foreground window is an
+// Emebala dialog, so RefreshForegroundWindowInfo now skips the title read
+// entirely for own-process windows (and whenever content logging is off, see
+// there). The lookup is cheap but not free, so an
 // uncached call per keystroke at typing speed remains wasteful on the hook
 // thread. Cache keyed by HWND with a ~200 ms TTL per the VP directive;
 // GetClassNameW is local (no cross-thread send). The cache is
@@ -39,6 +43,15 @@ struct ForegroundWindowCache {
     wchar_t cls[120] = L"";
 };
 ForegroundWindowCache g_fg_cache;
+// 261227 P2-04: private message + window class for the in-place hook cycle
+// (see ReinstallHookOnly). Registered once per process; RegisterWindowMessageW
+// returns the same id to every caller, so tests and extra hook instances see
+// one message.
+constexpr wchar_t kReinstallWindowClassName[] = L"EmebalaChatHookReinstallMsgWindow";
+UINT ReinstallCycleMessage() {
+    static const UINT msg = ::RegisterWindowMessageW(L"EmebalaChat.HookReinstallCycle");
+    return msg;
+}
 
 // UTF-8 copies of the cached title/class for the current foreground window,
 // refreshed at most every kFgCacheTtlMs while the HWND stays the same (an HWND
@@ -57,7 +70,22 @@ HWND RefreshForegroundWindowInfo(std::string& out_title_utf8, std::string& out_c
         // 64-bit store: no truncating cast (the old static_cast<DWORD> here
         // defeated the TTL permanently on machines with >2^32 ms uptime).
         g_fg_cache.next_refresh_ms = now + kFgCacheTtlMs;
-        ::GetWindowTextW(hwnd, g_fg_cache.title, 120);
+        // 261227 P0-01: ::GetWindowTextW on a SAME-PROCESS window sends a
+        // synchronous WM_GETTEXT (SendMessage-class) to that window's thread
+        // (the kernel-side cached-caption shortcut exists only for
+        // cross-process reads). Inside an Emebala dialog this can AB-BA
+        // deadlock against the GUI thread joining the hook thread, and it
+        // violates the LL-hook isolation rule (zero SendMessage). Skip the
+        // title read entirely for own-process windows AND whenever content
+        // logging is off (the title is PII and is only consumed by the
+        // content-enabled log line, so there is no reader left to serve).
+        DWORD fg_pid = 0;
+        ::GetWindowThreadProcessId(hwnd, &fg_pid);
+        if (fg_pid != ::GetCurrentProcessId() && diag::ContentLoggingEnabled()) {
+            ::GetWindowTextW(hwnd, g_fg_cache.title, 120);
+        } else {
+            g_fg_cache.title[0] = L'\0';
+        }
         ::GetClassNameW(hwnd, g_fg_cache.cls, 120);
     }
     out_title_utf8 = emebalachat::ToUtf8(g_fg_cache.title);
@@ -206,7 +234,8 @@ const char* ExceptionClassToken(const std::exception& e) {
 KeyboardHook* KeyboardHook::s_instance = nullptr;
 
 KeyboardHook::KeyboardHook(AppConfig& config, PipelineWorker& worker, FloatingBadge& badge, SystemTray& tray)
-    : config_(config), worker_(worker), badge_(badge), tray_(tray) {
+    : config_(config), worker_(worker), badge_(badge), tray_(tray),
+      owner_thread_id_(std::this_thread::get_id()) {
     s_instance = this;
     hReadyEvent_ = ::CreateEventW(nullptr, TRUE, FALSE, nullptr);
 }
@@ -278,6 +307,9 @@ void KeyboardHook::StopAsyncWorker() {
     // that guarantee (the queue is drained under the same mutex either way).
     {
         std::lock_guard<std::mutex> lk(hotkey_fx_mutex_);
+        if (!hotkey_fx_queue_.empty()) {
+            tray_sync_dirty_.store(true, std::memory_order_release);
+        }
         hotkey_fx_queue_.clear();
         hotkey_fx_cv_.notify_all();
     }
@@ -339,8 +371,10 @@ void KeyboardHook::HotkeyFxWorkerLoop(std::stop_token st) {
 }
 
 void KeyboardHook::DispatchHotkeyFx(std::function<void()> body) {
-    KeyboardHook* self = s_instance;
-    if (!self) {
+    if (!hotkey_fx_worker_live_.load(std::memory_order_acquire)) {
+        if (running_.load(std::memory_order_acquire)) {
+            DIAG_F("HOOK/DispatchHotkeyFx/001: fx worker not live while hook running; effect dropped\n");
+        }
         return;
     }
     // F-10 (fix-list round 1): there is deliberately NO inline fallback. The
@@ -357,21 +391,45 @@ void KeyboardHook::DispatchHotkeyFx(std::function<void()> body) {
     // if the impossible running-but-not-live state is ever seen. Nothing is
     // ever executed inline: that is the P0-1 rule (no SaveToFile disk I/O,
     // no Shell_NotifyIconW on the hook thread).
-    if (!self->hotkey_fx_worker_live_.load(std::memory_order_acquire)) {
-        if (self->running_.load(std::memory_order_acquire)) {
-            DIAG_F("HOOK/DispatchHotkeyFx/001: fx worker not live while hook running; effect dropped\n");
-        }
-        return;
-    }
     // Non-blocking: one short mutex section (the worker never holds it
     // across a body) + notify_one. The deque is unbounded in theory; in
     // practice a human hotkey press rate can queue only a handful of
     // one-shot effects between worker pops.
     {
-        std::lock_guard<std::mutex> lk(self->hotkey_fx_mutex_);
-        self->hotkey_fx_queue_.push_back(std::move(body));
+        std::lock_guard<std::mutex> lk(hotkey_fx_mutex_);
+        hotkey_fx_queue_.push_back(std::move(body));
     }
-    self->hotkey_fx_cv_.notify_one();
+    hotkey_fx_cv_.notify_one();
+}
+
+void KeyboardHook::DispatchActiveObserver(std::function<void()> body) {
+    if (hotkey_fx_worker_live_.load(std::memory_order_acquire)) {
+        DispatchHotkeyFx(std::move(body));
+        return;
+    }
+    if (std::this_thread::get_id() == owner_thread_id_) {
+        body();
+    }
+}
+
+void KeyboardHook::SyncTrayStatus() {
+    const AppConfig::Snapshot snap = config_.GetSnapshot();
+    tray_.UpdateStatus(
+        EffectiveActive(),
+        {},
+        snap.type_source_language,
+        snap.type_target_language,
+        snap.drag_source_language,
+        snap.drag_target_language,
+        snap.auto_send,
+        snap.sound_enabled,
+        badge_.IsVisible()
+    );
+}
+
+void KeyboardHook::PublishEffectiveState() {
+    badge_.SetEffectiveActive(EffectiveActive());
+    SyncTrayStatus();
 }
 
 void KeyboardHook::DoubleCtrlCWorkerLoop(std::stop_token st) {
@@ -453,7 +511,11 @@ void KeyboardHook::RunDoubleCtrlCBody() {
 }
 
 bool KeyboardHook::Start() {
+    const bool cold_start = !desired_running_.exchange(true, std::memory_order_release);
+    if (cold_start) toggle_repeat_filter_.Reset();
+    max_callback_us_.store(0, std::memory_order_relaxed);
     if (running_.exchange(true)) {
+        PublishEffectiveState();
         return true;
     }
 
@@ -496,6 +558,15 @@ bool KeyboardHook::Start() {
     quit_requested_.store(false, std::memory_order_release);
     hHook_.store(nullptr, std::memory_order_release);
 
+    // 261227 P2-04: the in-place cycle ack event must exist BEFORE the pump
+    // thread spawns (the pump's ReinstallWndProc SetEvents it); created once
+    // per object lifetime, closed in StopForReinstall().
+    if (!reinstall_ack_event_.load(std::memory_order_acquire)) {
+        reinstall_ack_event_.store(
+            ::CreateEventW(nullptr, /*manual*/ TRUE, /*nonsignaled*/ FALSE, nullptr),
+            std::memory_order_release);
+    }
+
     thread_ = std::thread(&KeyboardHook::HookThreadProc, this);
 
     // R1-14: bounded install handshake. It joins the pump on every non-installed
@@ -504,6 +575,12 @@ bool KeyboardHook::Start() {
     const HookInstallOutcome install =
         FinishLowLevelHookStart(hReadyEvent_, hHook_, hook_thread_id_, quit_requested_, thread_);
     if (install == HookInstallOutcome::kInstalled) {
+        badge_.SetEffectiveActive(EffectiveActive());
+        if (tray_sync_dirty_.exchange(false, std::memory_order_acq_rel)) {
+            DispatchHotkeyFx([this] { SyncTrayStatus(); });
+        } else {
+            SyncTrayStatus();
+        }
         return true;
     }
 
@@ -516,19 +593,25 @@ bool KeyboardHook::Start() {
     // restartable state (the handshake already joined the pump).
     StopAsyncWorker();
     running_.store(false);
+    PublishEffectiveState();
     return false;
 }
 
-void KeyboardHook::Stop() {
+void KeyboardHook::StopForReinstall() {
+    // 261227 P2-04: close the in-place cycle ack event on every teardown exit
+    // (Start() recreates it before the next spawn). Kept with the worker
+    // teardown so Reinstall() = StopForReinstall()+Start() can never strand it.
+    auto close_ack_event = [this]() {
+        if (HANDLE ack = reinstall_ack_event_.exchange(nullptr, std::memory_order_acq_rel)) {
+            ::CloseHandle(ack);
+        }
+    };
     if (!running_.exchange(false)) {
-        // Hook thread was never running; still guarantee the REQ-R06 worker is
-        // joined (covers destructor without Start(), and the double-Stop case).
         StopAsyncWorker();
+        close_ack_event();
         return;
     }
 
-    // R1-14: acquire load - the pump stores this with release as its first
-    // action, so a Start() that returned kInstalled synchronizes with it.
     const DWORD hook_tid = hook_thread_id_.load(std::memory_order_acquire);
     if (hook_tid != 0) {
         ::PostThreadMessageW(hook_tid, WM_QUIT, 0, 0);
@@ -538,9 +621,50 @@ void KeyboardHook::Stop() {
         thread_.join();
     }
 
-    // Join the async worker AFTER the hook thread is down: a double-Ctrl+C
-    // detected microseconds before WM_QUIT could otherwise race the join.
     StopAsyncWorker();
+    close_ack_event();
+}
+
+// 261227 P2-04 (audit P2-04, implementation half): see the declaration in
+// hook.hpp for the full contract. Post + bounded ack wait only; every failure
+// path is fail-soft and reports the current health state.
+bool KeyboardHook::ReinstallHookOnly() {
+    if (!desired_running_.load(std::memory_order_acquire) ||
+        !running_.load(std::memory_order_acquire)) {
+        return IsHealthy(); // stopped hook: nothing to cycle, report as-is
+    }
+    const HWND hwnd = reinstall_hwnd_.load(std::memory_order_acquire);
+    HANDLE ack = reinstall_ack_event_.load(std::memory_order_acquire);
+    if (!hwnd || !::IsWindow(hwnd)) {
+        return IsHealthy(); // pump mid-start/mid-stop
+    }
+    if (ack) {
+        ::ResetEvent(ack);
+    }
+    // Scalar (0,0) post - SEC-ADJ/SEC-B5: no raw pointers cross in WPARAM/LPARAM.
+    if (!::PostMessageW(hwnd, ReinstallCycleMessage(), 0, 0)) {
+        return IsHealthy(); // pump gone between the IsWindow check and the post
+    }
+    if (ack) {
+        // Bounded: the cycle is two hook API calls on the pump thread; a
+        // timeout means a starved/dying pump, and the next watchdog tick
+        // retries. Never an unbounded wait on the GUI thread.
+        // 261228 P2 #2: a failed wait is reported as unhealthy instead of
+        // being discarded.
+        const DWORD wr = ::WaitForSingleObject(ack, kHookReinstallCycleAckWaitMs);
+        if (wr != WAIT_OBJECT_0) {
+            DIAG_F("HOOK/ReinstallOnly/002: in-place cycle ack wait failed (wr=%lu)\n",
+                   static_cast<unsigned long>(wr));
+            return false;
+        }
+    }
+    return IsHealthy(); // the new health state after the in-place cycle
+}
+
+void KeyboardHook::Stop() {
+    desired_running_.store(false, std::memory_order_release);
+    StopForReinstall();
+    PublishEffectiveState();
 }
 
 // ---- REQ-R08 (audit §3.2): pure, unit-testable hotkey parsing ----
@@ -712,7 +836,7 @@ void KeyboardHook::SetActive(bool active) {
     if (is_active_.exchange(active) != active) {
         DIAG_LOG("STATE", "active %d -> %d (badge/tray/sound/observers refresh)",
                  active ? 0 : 1, active ? 1 : 0);
-        badge_.SetStatus(active ? BadgeStatus::Active : BadgeStatus::Disabled);
+        badge_.SetEffectiveActive(EffectiveActive());
         // Input P0-1 (v0.10.5): the config snapshot (mutex), the tray refresh
         // (synchronous Shell_NotifyIconW RPC into explorer.exe) and the toggle
         // chime move to the hotkey-effects worker - none of them may run inside
@@ -724,6 +848,7 @@ void KeyboardHook::SetActive(bool active) {
         // mouse_hook.SetEnabled from it, and the R07 contract requires the
         // sync edge to land before SetActive returns).
         DispatchHotkeyFx([this, active] {
+            const bool latest_active = EffectiveActive();
             // I4: this runs on the fx worker; read shared fields via a locked
             // snapshot instead of touching std::string members unsynchronized.
             // Phase 3 Batch 2 (plan §2.4): the tray tip displays the TYPE pair.
@@ -738,7 +863,7 @@ void KeyboardHook::SetActive(bool active) {
             // actually serving, so an empty view preserves the GUI-resolved stem
             // refresh_tray() pushed from engine.GetActiveEngineName().
             tray_.UpdateStatus(
-                active,
+                latest_active,
                 std::string_view{},
                 snap.type_source_language,
                 snap.type_target_language,
@@ -825,7 +950,7 @@ void KeyboardHook::CycleTargetLanguage() {
     // check index + user-model stem at open (main.cpp's resolver).
     // R2-5 (FIX-B2): empty engine view = keep the GUI-resolved display stem.
     tray_.UpdateStatus(
-        is_active_.load(),
+        EffectiveActive(),
         std::string_view{},
         snap.type_source_language,
         snap.type_target_language,
@@ -860,7 +985,7 @@ void KeyboardHook::ToggleAutoSend() {
         // check index + user-model stem at open (main.cpp's resolver).
         // R2-5 (FIX-B2): empty engine view = keep the GUI-resolved display stem.
         tray_.UpdateStatus(
-            is_active_.load(std::memory_order_relaxed),
+            EffectiveActive(),
             std::string_view{},
             snap.type_source_language,
             snap.type_target_language,
@@ -884,8 +1009,75 @@ void KeyboardHook::HookThreadProc() {
     // WM_QUIT-terminated loop are documented invariants there. R1-15 (priority
     // boost) and R1-14 (late-install takeover) live in the shared pump, so both
     // hook threads inherit them from this one site.
+    //
+    // 261227 P2-04: wrap the shared pump with a message-only window (this
+    // thread owns it). The pump loop hands every non-NULL-hwnd message to
+    // DispatchMessageW, so a ReinstallHookOnly request posted to this window
+    // runs the in-place HHOOK cycle on THIS thread - the thread the hook was
+    // installed on, which is the only thread whose SetWindowsHookExW keeps the
+    // callback's delivery context. Window is published before the pump starts
+    // (requests posted early queue up and dispatch once the pump enters its
+    // loop) and torn down after the pump returns.
+    HINSTANCE hInst = ::GetModuleHandleW(nullptr);
+    WNDCLASSW wc = {};
+    wc.lpfnWndProc = &KeyboardHook::ReinstallWndProc;
+    wc.hInstance = hInst;
+    wc.lpszClassName = kReinstallWindowClassName;
+    // A later pump thread reusing the still-registered class gets
+    // ERROR_CLASS_ALREADY_EXISTS - that is the expected path, not a failure.
+    ::RegisterClassW(&wc);
+    const HWND reinstall_hwnd =
+        ::CreateWindowExW(0, kReinstallWindowClassName, nullptr, 0,
+                          0, 0, 0, 0, HWND_MESSAGE, nullptr, hInst, nullptr);
+    reinstall_hwnd_.store(reinstall_hwnd, std::memory_order_release);
     RunLowLevelHookPump(WH_KEYBOARD_LL, KeyboardHook::LowLevelKeyboardProc,
                         hReadyEvent_, running_, hHook_, hook_thread_id_, quit_requested_);
+    reinstall_hwnd_.store(nullptr, std::memory_order_release);
+    if (reinstall_hwnd && ::IsWindow(reinstall_hwnd)) {
+        ::DestroyWindow(reinstall_hwnd);
+    }
+}
+
+// 261227 P2-04: pump-thread body of the in-place cycle. The exchange pattern
+// mirrors the shared pump's exit unhook: whichever path takes a handle out of
+// hHook_ owns its UnhookWindowsHookEx, so the two can never double-unhook even
+// if WM_QUIT (StopForReinstall) lands in the same queue window.
+void KeyboardHook::CycleHookHandleInPlace() {
+    // 261227 FR-1 (R1 P3): publish the cycle span so IsHealthy() keeps the
+    // pre-cycle answer while hHook_ is transiently null (two hook API calls).
+    // Cleared only AFTER the fresh store, so a snapshot can never land between
+    // the null handle and a cleared flag. Pump thread only - the scope is
+    // bounded by the two calls below.
+    cycle_in_flight_.store(true, std::memory_order_release);
+    if (HHOOK old = hHook_.exchange(nullptr, std::memory_order_acq_rel)) {
+        ::UnhookWindowsHookEx(old);
+    }
+    HHOOK fresh = ::SetWindowsHookExW(WH_KEYBOARD_LL, &KeyboardHook::LowLevelKeyboardProc,
+                                      ::GetModuleHandleW(nullptr), 0);
+    hHook_.store(fresh, std::memory_order_release);
+    cycle_in_flight_.store(false, std::memory_order_release);
+    if (!fresh) {
+        // Rare (the original install succeeded in this process). Reported, not
+        // retried here: hHook_ stays null so IsHealthy() is false and the next
+        // watchdog tick's Reinstall() (full teardown+Start) heals it.
+        DIAG_F("HOOK/ReinstallOnly/001: in-place SetWindowsHookExW failed (gle=%lu); "
+               "hHook_ left null for the watchdog to heal\n",
+               static_cast<unsigned long>(::GetLastError()));
+    }
+}
+
+LRESULT CALLBACK KeyboardHook::ReinstallWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    // 261227 P2-04: runs on the hook pump thread via the shared pump's
+    // DispatchMessageW. No hook-callback context, no SendMessage, no I/O: two
+    // hook API calls plus the ack. Everything else falls through untouched.
+    if (msg == ReinstallCycleMessage() && s_instance) {
+        s_instance->CycleHookHandleInPlace();
+        if (HANDLE ack = s_instance->reinstall_ack_event_.load(std::memory_order_acquire)) {
+            ::SetEvent(ack);
+        }
+        return 0;
+    }
+    return ::DefWindowProcW(hwnd, msg, wParam, lParam);
 }
 
 LRESULT CALLBACK KeyboardHook::LowLevelKeyboardProc(int nCode, WPARAM wParam, LPARAM lParam) {
@@ -894,6 +1086,31 @@ LRESULT CALLBACK KeyboardHook::LowLevelKeyboardProc(int nCode, WPARAM wParam, LP
     }
 
     const auto* kbd = reinterpret_cast<const KBDLLHOOKSTRUCT*>(lParam);
+
+    struct CallbackTimer {
+        LARGE_INTEGER start{};
+        std::atomic<uint64_t>& maximum;
+        CallbackTimer(std::atomic<uint64_t>& max) : maximum(max) {
+            ::QueryPerformanceCounter(&start);
+        }
+        ~CallbackTimer() {
+            LARGE_INTEGER end{};
+            ::QueryPerformanceCounter(&end);
+            static const ULONGLONG frequency = [] {
+                LARGE_INTEGER value{};
+                ::QueryPerformanceFrequency(&value);
+                return static_cast<ULONGLONG>(value.QuadPart);
+            }();
+            if (frequency == 0 || end.QuadPart < start.QuadPart) return;
+            const uint64_t elapsed =
+                static_cast<uint64_t>(end.QuadPart - start.QuadPart) * 1000000ULL / frequency;
+            uint64_t observed = maximum.load(std::memory_order_relaxed);
+            while (elapsed > observed &&
+                   !maximum.compare_exchange_weak(observed, elapsed,
+                       std::memory_order_relaxed)) {
+            }
+        }
+    } callback_timer(s_instance->max_callback_us_);
 
     // Completely bypass all synthetic inputs generated by Emebalachat
     if (kbd->dwExtraInfo == EXTRA_INFO_MARKER) {
@@ -910,6 +1127,7 @@ LRESULT CALLBACK KeyboardHook::LowLevelKeyboardProc(int nCode, WPARAM wParam, LP
     // that masks the Start menu; the physical key-up ALWAYS reaches the OS via
     // CallNextHookEx below, so win32k clears the Win pressed state.
     if (wParam == WM_KEYUP || wParam == WM_SYSKEYUP) {
+        s_instance->toggle_repeat_filter_.OnKeyUp(kbd->vkCode, s_instance->toggle_spec_.vk);
         if (IsWinKey(kbd->vkCode)) {
             bool expected = true;
             if (s_instance->suppress_win_keyup_.compare_exchange_strong(
@@ -978,6 +1196,7 @@ LRESULT CALLBACK KeyboardHook::LowLevelKeyboardProc(int nCode, WPARAM wParam, LP
                                     s_instance->line_break_);
             s_instance->k_anchor_hwnd_ = nullptr;
             s_instance->last_ctrl_c_time_ = 0;
+            s_instance->toggle_repeat_filter_.Reset();
             DIAG_LOG("HOOK", "picker_session_reset generation=%llu",
                      static_cast<unsigned long long>(picker_generation));
         }
@@ -1049,7 +1268,16 @@ LRESULT CALLBACK KeyboardHook::LowLevelKeyboardProc(int nCode, WPARAM wParam, LP
         // diag::ContentLoggingEnabled). With the gate off the line keeps its
         // shape-only fields and the KeyChar ToUnicodeEx call is skipped
         // entirely (also removes that residual hook-latency vector).
-        {
+        // ---- 261227 P0-01: the whole per-keystroke diagnostic block runs only
+        // while the diagnostic logger is enabled. Pre-fix it executed on EVERY
+        // real keydown system-wide: two heap-allocated UTF-8 std::strings plus
+        // the foreground-window cache refresh per keystroke, even with
+        // diagnostics off (the audit's per-keystroke allocation cost), and the
+        // refresh path could reach ::GetWindowTextW. DIAG_LOG/DIAG_F are
+        // already runtime-gated internally, so wrapping changes nothing while
+        // enabled; while disabled the hook callback now does zero diagnostic
+        // work at all.
+        if (diag::IsEnabled()) {
             std::string fg_title;
             std::string fg_cls;
             const HWND fg = RefreshForegroundWindowInfo(fg_title, fg_cls);
@@ -1098,6 +1326,14 @@ LRESULT CALLBACK KeyboardHook::LowLevelKeyboardProc(int nCode, WPARAM wParam, LP
                       "B5 dispatch table = toggle, lang, mode rows in priority order");
         const HotkeyAction hotkey_action = ResolveBoundHotkeyAction(
             bound_hotkeys, 3, kbd->vkCode, ctrl, shift, alt, win);
+        const bool toggle_edge = s_instance->toggle_repeat_filter_.OnKeyDown(
+            hotkey_action == HotkeyAction::Toggle);
+        if (hotkey_action == HotkeyAction::Toggle && !toggle_edge) {
+            if (win) {
+                s_instance->suppress_win_keyup_.store(true, std::memory_order_relaxed);
+            }
+            return 1;
+        }
         if (hotkey_action != HotkeyAction::None) {
             switch (hotkey_action) {
                 case HotkeyAction::Toggle:

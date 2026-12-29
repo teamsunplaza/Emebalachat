@@ -82,6 +82,7 @@ static void TestTooltipLocaleRepaintVisibleCard() {
     }
 
     tooltip.ShowTranslation(200, 200, L"안녕하세요", "KO", "English", L"Hello");
+    ParkOffscreenForTest(tooltip.GetHwnd());
     TEST_CHECK(tooltip.IsVisible(), "U7: ShowTranslation publishes a visible translation card");
     TEST_CHECK(tooltip.GetTargetLang() == "English", "U7: the card starts on target English");
     TEST_CHECK(!tooltip.IsMessageMode(), "U7: the card starts in translation mode");
@@ -178,6 +179,7 @@ static void TestTooltipLocaleRepaintHiddenMessageNoWindow() {
 
     // ---- hidden: the dismiss semantics are preserved ----------------------
     tooltip.ShowTranslation(200, 200, L"안녕하세요", "KO", "English", L"Hello");
+    ParkOffscreenForTest(tooltip.GetHwnd());
     TEST_CHECK(tooltip.IsVisible(), "U7 hidden: the card shows before the dismiss");
     tooltip.Dismiss();
     TEST_CHECK(!tooltip.IsVisible(), "U7 hidden: Dismiss hides the card");
@@ -197,6 +199,7 @@ static void TestTooltipLocaleRepaintHiddenMessageNoWindow() {
 
     // ---- message mode: the REQ-R08 notice keeps its message semantics -----
     tooltip.ShowMessage(200, 200, L"알림", L"본문");
+    ParkOffscreenForTest(tooltip.GetHwnd());
     TEST_CHECK(tooltip.IsVisible(), "U7 message: the notice card shows");
     TEST_CHECK(tooltip.IsMessageMode(), "U7 message: the notice card is in message mode");
     {
@@ -214,6 +217,7 @@ static void TestTooltipLocaleRepaintHiddenMessageNoWindow() {
 
     // ---- cross-thread: the documented GUI-only no-op ----------------------
     tooltip.ShowTranslation(200, 200, L"안녕하세요", "KO", "English", L"Hello");
+    ParkOffscreenForTest(tooltip.GetHwnd());
     TEST_CHECK(tooltip.IsVisible(), "U7 thread: the card shows for the thread probe");
     {
         const uint64_t thread_before = tooltip.RenderCountForTest();

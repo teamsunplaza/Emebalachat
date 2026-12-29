@@ -63,6 +63,12 @@ public:
     // monitor on every reallocation; badge/tooltip/about bound inline here,
     // drag_icon passes bind=false and rebinds through Rebind() itself).
     // The skip-when-no-target guard matched all four originals.
+    // P2-07 guards: width <= 0 / height <= 0 is rejected outright, and a call
+    // repeating the live (width, height, dpi) triple is a no-op when `bind`
+    // is false or the attached target is already bound to this buffer. The
+    // device-lost recreate preamble (CreateTarget + ReallocateBuffer with
+    // unchanged dims, badge/tooltip/about) still reaches the SetDpi + BindDC
+    // step for the FRESH target - only the GDI triple churn is skipped.
     void ReallocateBuffer(int width, int height, UINT dpi, bool bind = true);
 
     // Free the GDI triple (idempotent). The bits pointer is nulled here;
@@ -80,13 +86,26 @@ public:
     void Rebind(int width, int height, UINT dpi, bool set_dpi);
 
     // Commit the buffer to the layered window. No-op when hwnd or the buffer
-    // is missing (matches each site's `if (!hwnd_ || !hMemDC_) return;`).
+    // is missing (matches each site's `if (!hwnd_ || !hMemDC_) return;`, plus
+    // the P2-07 `!bitmap_` fail-soft on a failed CreateDIBSection).
     // ptDst comes from GetWindowRect(hwnd) in screen coords (all four sites;
     // audit §2.2), the ULW destination DC is GetDC(nullptr) released right
     // after, and the blend is AC_SRC_OVER + AC_SRC_ALPHA with the per-window
     // constant `alpha` (badge 217/51 member, drag_icon 230 member,
     // tooltip/about fixed 245).
     void Present(HWND hwnd, int width, int height, BYTE alpha);
+
+    // Compositor-only present (audit §3.1 / P2-07): commit the ALREADY-RENDERED
+    // cached DIB to the layered window at an explicit screen destination,
+    // physical-pixel size and constant alpha WITHOUT any reallocation and
+    // without touching the D2D target - one UpdateLayeredWindow call per
+    // animation frame, zero D2D redraws (Wave 2 float-in/dismiss/shake
+    // choreography consumes this). Returns false and presents nothing when
+    // hwnd/bitmap_/mem_dc_ is missing or (width, height) mismatches the live
+    // DIB; otherwise returns UpdateLayeredWindow's result. pt_dst is in screen
+    // coordinates (same space Present derives from GetWindowRect).
+    bool PresentAt(HWND hwnd, const POINT& pt_dst, UINT width, UINT height,
+                   BYTE alpha);
 
     ID2D1DCRenderTarget* target() const { return target_; }
     bool has_bitmap() const { return bitmap_ != nullptr; }
@@ -102,6 +121,16 @@ private:
     HBITMAP old_bitmap_ = nullptr;
     void* bits_ = nullptr;
     ID2D1DCRenderTarget* target_ = nullptr;
+    // P2-07 no-op guard state: the geometry the LIVE DIB was allocated at
+    // (all zero while no buffer exists) and whether target_ currently holds
+    // the SetDpi + BindDC binding to it. target_bound_ is invalidated when
+    // target_ identity changes (CreateTarget) and when the buffer goes away
+    // (FreeBuffer), so a stale "bound" flag can never suppress the
+    // device-lost rebind.
+    int buffer_width_ = 0;
+    int buffer_height_ = 0;
+    UINT buffer_dpi_ = 0;
+    bool target_bound_ = false;
 };
 
 } // namespace emebalachat

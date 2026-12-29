@@ -3,6 +3,7 @@
 #include "config.hpp"
 #include "engine.hpp"
 #include "ui/badge.hpp"
+#include "ui/badge_transient.hpp" // 261226_0001 Wave 0.2 follow-up (Unit C wire): SmartBypassPulseReason + the shared classifier for the typing-path pulse seam
 #include "win32_input.hpp"
 
 #include <atomic>
@@ -668,6 +669,30 @@ constexpr SelectionReplaceOutcome PlanSelectionReplaceOutcome(bool canceled,
     return SelectionReplaceOutcome{true, false};
 }
 
+// 261226_0001 Wave 0.2 follow-up (Unit C wire, v0.10.14 §7.1-2 typing path):
+// the Enter pipeline's smart-bypass verdict -> pulse reason, as ONE pure
+// definition shared by worker.cpp's bypass send-through arm and the unit
+// tests (same discipline as the predicates above). The worker already owns
+// the bypass decision (was_smart_bypassed / translate_decision_bypassed ->
+// should_translate); this only NAMES it through the SAME
+// ClassifySmartBypassPulseForText classifier the drag and double-Ctrl+C gates
+// in main.cpp use, so the three surfaces can never disagree about the reason.
+//   - line_empty:   the R5 empty-capture paths own their own notices; an
+//                   empty capture is not a smart bypass and must never pulse.
+//   - should_translate: translation continues; there is no skip to name.
+//   - otherwise:    classify `text` - the whole capture, or the WS2 tail the
+//                   decision was actually made on - against (target, source).
+inline SmartBypassPulseReason TypingBypassPulseReason(bool line_empty,
+                                                      bool should_translate,
+                                                      std::wstring_view text,
+                                                      std::string_view target,
+                                                      std::string_view source) {
+    if (line_empty || should_translate) {
+        return SmartBypassPulseReason::None;
+    }
+    return ClassifySmartBypassPulseForText(text, target, source);
+}
+
 class PipelineWorker {
 public:
     PipelineWorker(AppConfig& config, TranslationManager& engine, FloatingBadge& badge);
@@ -813,6 +838,21 @@ public:
         first_multichunk_hint_cb_ = std::move(cb);
     }
 
+    // 261226_0001 Wave 0.2 follow-up (Unit C wire, v0.10.14 §7.1-2): called
+    // (on the worker thread) exactly when the Enter path takes the smart-bypass
+    // send-through arm with a non-empty capture (worker.cpp
+    // decision=bypass_pipeline reason=smart_bypass), carrying the named reason
+    // from TypingBypassPulseReason. Same registration contract as the other
+    // SetXxxCallback seams: registered once at startup BEFORE Start(),
+    // read-only afterwards, so the worker thread reads it without a lock. The
+    // registered wrapper marshals to the GUI thread itself (main.cpp mirrors
+    // the show_smart_bypass_pulse lambda over
+    // TooltipWindow::ShowMessageThreadSafe with kSmartBypassPulseAutohideMs);
+    // the worker never touches a window. A None reason is never delivered.
+    void SetSmartBypassBypassedCallback(std::function<void(SmartBypassPulseReason)> cb) {
+        smart_bypass_bypassed_cb_ = std::move(cb);
+    }
+
     // V10F (RISK-03, session 261122_0002 P2-D): the typing-mode error-detail
     // seam. Called (on the worker thread) exactly when the Enter path's
     // Translate() reports TranslationStatus::EngineFailed on an OpenAI leg AND a
@@ -915,6 +955,11 @@ private:
     // above. Single-worker-thread reads inside ExecuteTask.
     std::function<void()> translation_cancelled_cb_;
     std::function<void()> first_multichunk_hint_cb_;
+
+    // 261226_0001 Wave 0.2 follow-up (Unit C wire): set once at startup via
+    // SetSmartBypassBypassedCallback (see contract there). Single-worker-thread
+    // read inside ExecuteTask's bypass send-through arm.
+    std::function<void(SmartBypassPulseReason)> smart_bypass_bypassed_cb_;
 
     // V10F (RISK-03): set once at startup via SetOnTypingError (see the
     // contract there). Single-worker-thread read inside ExecuteTask.

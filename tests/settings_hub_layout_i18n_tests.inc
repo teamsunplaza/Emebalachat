@@ -213,6 +213,30 @@ void TestSettingsHubLayoutI18n() {
         TEST_CHECK(!cramped.fits,
                    "261129 u2 layout: the hotkey block reports overflow past "
                    "max_bottom");
+        // 261227 P0-02: the General flow's fifth (Explain) row is real layout.
+        // The default row_count stays 4 (the pin above); row_count=5 spaces the
+        // Explain row by the same measured row math and extends the block
+        // bottom by exactly one row + gap.
+        const sh::HubHotkeyBlockLayout block5 =
+            sh::HubHotkeyBlockLayoutFor(100, 24, 12, 12, 2, 0, 5);
+        TEST_CHECK(block5.rows[4].msg_h == 24 &&
+                       block5.rows[4].label_y == 100 + 4 * 26 + 6 &&
+                       block5.rows[4].edit_y == 100 + 4 * 26 &&
+                       block5.bottom == 100 + 5 * 26 - 2 && block5.fits,
+                   "261227 P0-02: row_count=5 lays the Explain row inside the "
+                   "block (no out-of-bounds read past the old rows[4])");
+        const sh::HubHotkeyBlockLayout block4 =
+            sh::HubHotkeyBlockLayoutFor(100, 24, 12, 12, 2, 0);
+        TEST_CHECK(block4.rows[4].label_y == 0 && block4.rows[4].msg_h == 0 &&
+                       block4.bottom == block.bottom,
+                   "261227 P0-02: the default row_count=4 leaves the fifth row "
+                   "untouched (the landed 4-row contract)");
+        const sh::HubHotkeyBlockLayout clamped5 =
+            sh::HubHotkeyBlockLayoutFor(100, 24, 12, 12, 2, 0, 9);
+        TEST_CHECK(clamped5.bottom == block5.bottom &&
+                       clamped5.rows[4].label_y == block5.rows[4].label_y,
+                   "261227 P0-02: an out-of-range row_count clamps to the "
+                   "five-row array instead of reading past it");
         TEST_CHECK(sh::HubFitWidthFor(200, 4, 72, 500) == 208 &&
                        sh::HubFitWidthFor(20, 4, 72, 500) == 72 &&
                        sh::HubFitWidthFor(2000, 4, 72, 500) == 500,
@@ -238,7 +262,7 @@ void TestSettingsHubLayoutI18n() {
         m.lang_button_cx = 40;
         m.theme_label_cx = 30;
         m.theme_cx[0] = m.theme_cx[1] = m.theme_cx[2] = 150;
-        for (int i = 0; i < 4; ++i) m.hotkey_label_cx[i] = 100;
+        for (int i = 0; i < 5; ++i) m.hotkey_label_cx[i] = 100;
         m.verdict_cx = 180;
         m.cheat_cx = 90;
         m.glyph_pad = 20;
@@ -259,6 +283,14 @@ void TestSettingsHubLayoutI18n() {
                        g.hotkey_edits[0].w >= m.hotkey_edit_min_w,
                    "261129 u2 layout: the flow gives every verdict row two "
                    "lines and the edits their floor width");
+        // 261227 P0-02: the Explain row (slot 4) is laid out below slot 3 and
+        // the cheat-sheet button follows it - the flow no longer reads past
+        // the hotkey block array.
+        TEST_CHECK(g.hotkey_msgs[4].h == 2 * m.line_h &&
+                       g.hotkey_labels[4].y > g.hotkey_labels[3].y &&
+                       g.cheat_button.y >= g.hotkey_msgs[4].y,
+                   "261227 P0-02: the General flow lays all FIVE hotkey rows "
+                   "and the cheat-sheet button below the Explain row");
         TEST_CHECK(g.toggle_y[0] == m.top &&
                        g.lang_label.y > g.toggle_y[6] &&
                        g.theme_label.y > g.lang_label.y &&
@@ -366,9 +398,13 @@ void TestSettingsHubLayoutI18n() {
                 ::MapDialogRect(probe, &rc);
                 return rc.bottom;
             };
+            // 261227 FR-2b: derive the General flow box from the same public
+            // production band the layout apply uses.
             const int anchor_probe[12] = {
-                dlu_y(38),  dlu_x(8),   dlu_x(212), dlu_x(412),
-                dlu_y(284), dlu_x(92),  dlu_x(132), dlu_x(16),
+                dlu_y(38),  dlu_x(8),   dlu_x(212),
+                dlu_x(emebalachat::settings_hub::kHubPageBandDlu.right),
+                dlu_y(emebalachat::settings_hub::kHubPageBandDlu.bottom),
+                dlu_x(92),  dlu_x(132), dlu_x(16),
                 dlu_y(13),  dlu_x(120), dlu_x(72),  dlu_x(240)};
             for (int i = 0; i < 12; ++i) {
                 anchor96[i] =
@@ -437,6 +473,9 @@ void TestSettingsHubLayoutI18n() {
                 m.hotkey_label_cx[1] = cx(StringId::SettingsHotkeyLang);
                 m.hotkey_label_cx[2] = cx(StringId::SettingsHotkeyMode);
                 m.hotkey_label_cx[3] = cx(StringId::SettingsHotkeySelection);
+                // 261227 FR-2c: measure the settings_hub caption authority.
+                m.hotkey_label_cx[4] = HubLayMeasureCx(
+                    dc, emebalachat::settings_hub::HubExplainHotkeyCaption());
                 const int invalid_cx = cx(StringId::SettingsHotkeyCaptureInvalid);
                 const int success_cx = cx(StringId::SettingsHotkeyCaptureSuccess);
                 m.verdict_cx =
@@ -615,7 +654,6 @@ void TestSettingsHubLayoutI18n() {
         seam.change_drag_pair = [] {};
         seam.change_typing_target = [] {};
         seam.change_drag_target = [] {};
-        seam.set_badge_visible = [](bool) {};
         seam.apply_extra = [](const sh::HubExtraSettings&) {};
         seam.after_apply = [](const sh::HubApplyResult&) {};
         seam.save_config = [](emebalachat::AppConfig&) { return true; };
@@ -654,7 +692,8 @@ void TestSettingsHubLayoutI18n() {
             };
             RECT page{0, 0, 0, 0};
             {
-                RECT dlu{8, 36, 412, 284};
+                // 261226_0001 T1-IA: the shared page band (460 x 320 surface).
+                RECT dlu = sh::kHubPageBandDlu;
                 ::MapDialogRect(dlg, &dlu);
                 page = dlu;
             }
@@ -981,9 +1020,10 @@ void TestSettingsHubLayoutI18n() {
         const emebalachat::UiLocale fit_initial_locale =
             emebalachat::I18n::GetCurrentLocale();
         const ui::ThemeId fit_initial_theme = ui::GetActiveThemeId();
-        static const int kFitHeaders[6] = {
+        static const int kFitHeaders[9] = {
             sh::kIdUiThemeLabel,   sh::kIdHotkeyHeader,  sh::kIdWarmupLabel,
-            sh::kIdActiveEngineLabel, sh::kIdUserLangHeader, sh::kIdSamplingSection};
+            sh::kIdActiveEngineLabel, sh::kIdUserLangHeader, sh::kIdSamplingSection,
+            sh::kIdExplainSection, sh::kIdAccountSection, sh::kIdTelemetrySection};
         int fit_bad = 0;
         int overlap_bad = 0;
         std::string fit_first;

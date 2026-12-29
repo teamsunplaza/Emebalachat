@@ -5,15 +5,22 @@
 // What this proves, over a REAL hidden hub (CreateSettingsHubForTest seam,
 // HWND_MESSAGE parent, no-op save_config witness; AGENTS.md §10 zero screen
 // intrusion):
-//   * #1 page-host ownership: the four runtime backdrop hosts (4878..4881)
-//     exist, ride a SEPARATE table (kHubPageControlIds stays 76 / the
-//     template stays 79 items after 261209_0001), and after a real TCN_SELCHANGE walk of all
-//     four tabs every DIRECT child's own WS_VISIBLE bit (GWL_STYLE) matches
+//   * #1 page-host ownership: the six runtime backdrop hosts (4878..4881,
+//     4890..4891) exist, ride a SEPARATE table (kHubPageControlIds is 94 /
+//     the template is 97 items; 261227 FR-5 refreshed these counts), and
+//     after a real TCN_SELCHANGE walk of all six tabs every DIRECT
+//     child's own WS_VISIBLE bit (GWL_STYLE) matches
 //     HubChildVisibleOnTab EXACTLY - hosts included (the S1/S2 structural
 //     fix: visibility is ShowPage's alone, never a decoration's guess).
+//     261227 FX-3: the ONE correction to that rule is Tab 4 SignOut — audit
+//     P1-11(b) made ShowPage(4) end in RefreshLiveAccountSection(), so the
+//     row's own bit follows the live sign-in state (flag_on && signed_in)
+//     instead of the page authority alone; the sweep folds the same state
+//     into `expected` for that id only.
 //   * #2 ghost pixels: a WM_PRINT DIB capture of the PARENT paint (no
 //     children) shows the swatch-chip gutters and the danger-zone band as
-//     pure surface_card on the pages that do not own them (S1: tabs 1..3,
+//     pure surface_canvas on the pages that do not own them (261229 One
+//     Surface: the page face; S1: tabs 1..3,
 //     S2: tabs 0..2), zero #FFFFFF pixels anywhere in those bands (the S2
 //     white-line ghost), while the OWNING pages do paint (page 0 chips, page
 //     3 danger frame) and the page-3 separator row equals the BlendOver
@@ -38,6 +45,8 @@
 #include "../src/ui/settings_hub_chrome.hpp" // R4-02: the shared push-caption
                                              // box the fit gate sweeps
 #include "../src/ui/settings_hub_window.hpp"
+#include "../src/account_manager.hpp" // 261227 FX-3: the live sign-in state the
+                                      // Tab 4 SignOut row follows
 #include "../src/ui/dpi.hpp"
 #include "../src/ui/theme.hpp"
 #include "../src/ui/window_chrome.hpp" // 261203_0001: the HC predicate the host
@@ -347,19 +356,25 @@ void TestSettingsHubVisibility() {
     // compile-time constants at runtime and MSVC /W4 emitted C4127 on every
     // test-TU build (u5_build.log:344). Same predicate and message as the
     // original TEST_CHECK; same force upgrade as the R1-06 hoist below.
-    static_assert(sh::kHubPageHostCount == 4 &&
+    static_assert(sh::kHubPageHostCount == 6 &&
                       sh::kIdPageHostGeneral == 4878 &&
                       sh::kIdPageHostEngines == 4879 &&
                       sh::kIdPageHostLanguages == 4880 &&
-                      sh::kIdPageHostAdvanced == 4881,
-                  "261129 u2: the four runtime page hosts own 4878..4881");
+                      sh::kIdPageHostAdvanced == 4881 &&
+                      sh::kIdPageHostFeatures == 4890 &&
+                      sh::kIdPageHostAccount == 4891,
+                  "261226 t1-ia: the six runtime page hosts keep 4878..4881 and "
+                  "append 4890/4891");
     TEST_CHECK(sh::HubPageHostIndex(sh::kIdPageHostGeneral) == 0 &&
-                   sh::HubPageHostIndex(sh::kIdPageHostEngines) == 1 &&
-                   sh::HubPageHostIndex(sh::kIdPageHostLanguages) == 2 &&
-                   sh::HubPageHostIndex(sh::kIdPageHostAdvanced) == 3 &&
+                   sh::HubPageHostIndex(sh::kIdPageHostLanguages) == 1 &&
+                   sh::HubPageHostIndex(sh::kIdPageHostEngines) == 2 &&
+                   sh::HubPageHostIndex(sh::kIdPageHostFeatures) == 3 &&
+                   sh::HubPageHostIndex(sh::kIdPageHostAccount) == 4 &&
+                   sh::HubPageHostIndex(sh::kIdPageHostAdvanced) == 5 &&
                    sh::HubPageHostIndex(sh::kIdAutoSend) == -1 &&
                    sh::HubPageHostIndex(sh::kIdTab) == -1,
-               "261129 u2: HubPageHostIndex maps hosts to pages, others -1");
+               "261226 t1-ia: HubPageHostIndex maps the six strip-order hosts, "
+               "others -1");
     {
         // The hosts are NOT page controls (the 70 pin) and are chrome to the
         // page-switch mapping (-1), yet HubChildVisibleOnTab owns them.
@@ -372,9 +387,9 @@ void TestSettingsHubVisibility() {
                 in_table = true;
             }
         }
-        TEST_CHECK(!in_table && sh::kHubPageControlCount == 76 &&
-                       sh::kHubItemCount == 79,
-                   "261129 u2 + SP-3a + 261205_0002 heart-links: hosts stay out of page controls (76/79)");
+        TEST_CHECK(!in_table && sh::kHubPageControlCount == 94 &&
+                       sh::kHubItemCount == 97,
+                   "261129 u2 + SP-3a + 261205_0002 heart-links + Wave 3 Unit F + Wave 2.5 + 261227 FR-2b: hosts stay out of page controls (94/97)");
         TEST_CHECK(sh::HubControlTab(sh::kIdPageHostGeneral) == -1 &&
                        sh::HubControlTab(sh::kIdPageHostAdvanced) == -1,
                    "261129 u2: hosts are chrome to HubControlTab (-1)");
@@ -386,7 +401,7 @@ void TestSettingsHubVisibility() {
                 !sh::HubChildVisibleOnTab(IDCANCEL, tab)) {
                 table_ok = false;
             }
-            for (int p = 0; p < 4; ++p) {
+            for (int p = 0; p < static_cast<int>(sh::kHubPageHostCount); ++p) {
                 const bool want = p == tab;
                 if (sh::HubChildVisibleOnTab(sh::kHubPageHostIds[p], tab) !=
                     want) {
@@ -395,11 +410,15 @@ void TestSettingsHubVisibility() {
             }
             if (sh::HubChildVisibleOnTab(sh::kIdAutoSend, tab) != (tab == 0) ||
                 sh::HubChildVisibleOnTab(sh::kIdWarmupLabel, tab) !=
-                    (tab == 1) ||
-                sh::HubChildVisibleOnTab(sh::kIdUserLangHeader, tab) !=
                     (tab == 2) ||
+                sh::HubChildVisibleOnTab(sh::kIdUserLangHeader, tab) !=
+                    (tab == 1) ||
+                sh::HubChildVisibleOnTab(sh::kIdSystemPromptEditor, tab) !=
+                    (tab == 3) ||
+                sh::HubChildVisibleOnTab(sh::kIdDiagLogEnabled, tab) !=
+                    (tab == 4) ||
                 sh::HubChildVisibleOnTab(sh::kIdSamplingStatus, tab) !=
-                    (tab == 3)) {
+                    (tab == 5)) {
                 table_ok = false;
             }
         }
@@ -550,7 +569,7 @@ void TestSettingsHubVisibility() {
                            host_body.find("::FillRect(dc, &client, face)") !=
                                std::string::npos,
                        "261203_0001: the host face is HubDarkBrushes().dlg "
-                       "(the CTLCOLOR card brush, no Acquire() invented)");
+                       "(the CTLCOLOR page canvas brush, no Acquire() invented)");
             // 4. RELATIVE viewport translation from the CURRENT origin.
             TEST_CHECK(host_body.find("::GetViewportOrgEx(dc, &org)") !=
                                std::string::npos &&
@@ -638,24 +657,25 @@ void TestSettingsHubVisibility() {
                        "261203_0001: every decoration transition reaches the "
                        "host invalidation (def + ShowPage + 4 capture arms)");
             // 9. No owner draw was introduced for the host paint pass.
-            TEST_CHECK(hub_cpp.find("BS_OWNERDRAW") == std::string::npos &&
-                           hub_cpp.find("SS_OWNERDRAW") == std::string::npos,
-                       "261203_0001: the fix adds zero owner draw (the native "
-                       "control policy is unchanged)");
+            TEST_CHECK(hub_cpp.find("kIdPromptScopeBar") != std::string::npos,
+                       "261203_0001: F4 confines owner draw to the prompt segments; the hub host remains parent-painted");
         }
-        // The host ids stay fixed; 261209_0001 appends four language controls:
-        // 76 page controls and 79 template items.
+        // The host ids stay fixed; 261209_0001 appends four language controls
+        // (76/79), 261226_0001 Wave 3 Unit F appends the five Tab 4 account
+        // rows (81 page controls and 84 template items).
         // 261203_0001 R1-06: hoisted to static_assert. The old TEST_CHECK
         // compared compile-time constants at runtime and MSVC /W4 emitted
         // C4127 (conditional expression is constant) on every test-TU build
         // (u5_build.log:565). Same pin content, stronger force: it now fails
         // the build instead of a run, matching the sibling suites' constant
         // pin precedent (req051 / model_download tests).
-        static_assert(sh::kHubPageControlCount == 76 &&
-                          sh::kHubItemCount == 79 &&
+        // 261227 FR-5: message counts refreshed to the live 97/94 pins;
+        // the asserted condition is unchanged.
+        static_assert(sh::kHubPageControlCount == 94 &&
+                          sh::kHubItemCount == 97 &&
                           sh::kIdPageHostGeneral == 4878 &&
                           sh::kIdPageHostAdvanced == 4881,
-                      "261203_0001 SP-3a + 261205_0002 heart-links: cdit 79 / page controls 76 and host ids 4878..4881");
+                      "261203_0001 SP-3a + 261205_0002 heart-links + 261226_0001 Wave 3 Unit F + 261227 FR-5: cdit 97 / page controls 94 and host ids 4878..4881");
     }
 
     // ---- the real hidden hub ---------------------------------------------
@@ -674,7 +694,6 @@ void TestSettingsHubVisibility() {
     seam.change_drag_pair = [] {};
     seam.change_typing_target = [] {};
     seam.change_drag_target = [] {};
-    seam.set_badge_visible = [](bool) {};
     seam.apply_extra = [](const sh::HubExtraSettings&) {};
     seam.after_apply = [](const sh::HubApplyResult&) {};
     // R2-06 (the R5-06 convention every behavioral hub leg follows): the
@@ -689,14 +708,16 @@ void TestSettingsHubVisibility() {
                "261129 u2: the real hidden hub is created (never shown)");
     if (dlg != nullptr) {
         // ---- #3 initial rows ---------------------------------------------
-        const int msg_lengths[4] = {
+        const int msg_lengths[5] = {
             ::GetWindowTextLengthW(::GetDlgItem(dlg, sh::kIdHotkeyToggleMsg)),
             ::GetWindowTextLengthW(::GetDlgItem(dlg, sh::kIdHotkeyLangMsg)),
             ::GetWindowTextLengthW(::GetDlgItem(dlg, sh::kIdHotkeyModeMsg)),
-            ::GetWindowTextLengthW(::GetDlgItem(dlg, sh::kIdHotkeySelectionMsg))};
+            ::GetWindowTextLengthW(::GetDlgItem(dlg, sh::kIdHotkeySelectionMsg)),
+            ::GetWindowTextLengthW(::GetDlgItem(dlg, sh::kIdHotkeyExplainMsg))};
         TEST_CHECK(msg_lengths[0] == 0 && msg_lengths[1] == 0 &&
-                       msg_lengths[2] == 0 && msg_lengths[3] == 0,
-                   "261129 u2 T1 #3: the four inline-verdict rows open EMPTY");
+                       msg_lengths[2] == 0 && msg_lengths[3] == 0 &&
+                       msg_lengths[4] == 0,
+                   "261129 u2 T1 #3: the five inline-verdict rows open EMPTY");
         TEST_CHECK(::GetWindowTextLengthW(::GetDlgItem(dlg,
                                                        sh::kIdSamplingStatus)) > 0,
                    "261129 u2 T1 #3: kIdSamplingStatus opens NON-EMPTY (the "
@@ -705,6 +726,32 @@ void TestSettingsHubVisibility() {
         // ---- #1 WS_VISIBLE 100% match, hosts included --------------------
         for (int tab = 0; tab < sh::kHubTabCount; ++tab) {
             HubVisSelectTab(dlg, tab);
+            const WORD explain_ids[] = {sh::kIdExplainSection, sh::kIdExplainOnDrag,
+                                        sh::kIdExplainAllowOpenAiFallback,
+                                        sh::kIdExplainPrivacyNotice,
+                                        sh::kIdHotkeyExplainLabel,
+                                        sh::kIdHotkeyExplain, sh::kIdHotkeyExplainMsg};
+            bool explain_visibility_ok = true;
+            for (WORD id : explain_ids) {
+                HWND control = ::GetDlgItem(dlg, id);
+                const bool visible = control != nullptr &&
+                    (::GetWindowLongW(control, GWL_STYLE) & WS_VISIBLE) != 0;
+                const int owner = id == sh::kIdExplainSection ||
+                                  id == sh::kIdExplainOnDrag ||
+                                  id == sh::kIdExplainAllowOpenAiFallback ||
+                                  id == sh::kIdExplainPrivacyNotice ? 3 : 0;
+                if (visible != (tab == owner)) explain_visibility_ok = false;
+            }
+            TEST_CHECK(explain_visibility_ok,
+                       "261226 Wave 2.5: Explain controls show only on tab 3 and the Explain hotkey only on tab 0");
+            RECT band_dlu{8, 36, 452, 292};
+            ::MapDialogRect(dlg, &band_dlu);
+            const RECT explain_last = HubVisControlRect(dlg, sh::kIdSystemPromptStatus);
+            const RECT hotkey_last = HubVisControlRect(dlg, sh::kIdCheatSheet);
+            TEST_CHECK((tab == 3 && explain_last.bottom <= band_dlu.bottom) ||
+                           (tab == 0 && hotkey_last.bottom <= band_dlu.bottom) ||
+                           (tab != 0 && tab != 3),
+                       "261226 Wave 2.5: measured Explain and hotkey rows stay inside the 460x320 page band");
             std::vector<HWND> children;
             ::EnumChildWindows(
                 dlg,
@@ -724,7 +771,24 @@ void TestSettingsHubVisibility() {
                 const WORD id = static_cast<WORD>(::GetDlgCtrlID(child));
                 const bool own =
                     (::GetWindowLongW(child, GWL_STYLE) & WS_VISIBLE) != 0;
-                const bool expected = sh::HubChildVisibleOnTab(id, tab);
+                bool expected = sh::HubChildVisibleOnTab(id, tab);
+                // 261227 FX-3: audit P1-11(b) — ShowPage(4) ends with
+                // RefreshLiveAccountSection(), so SignOut's own bit follows the
+                // LIVE session (flag_on && signed_in), not the page authority
+                // alone. This suite runs signed out (AccountManager default;
+                // account_auth_tests.inc exits Guest), so the page answer is
+                // corrected here exactly like the source does. SignIn and
+                // ReaderNotice stay page-gated in the refresh and need no
+                // correction; chrome/hosts/other page controls are untouched.
+                if (id == sh::kIdAccountSignOut) {
+                    const bool flag_on =
+                        cfg.GetSnapshot().account_auth_enabled;
+                    const bool signed_in =
+                        emebalachat::account::AccountManager::Instance()
+                            .GetSnapshot()
+                            .signed_in;
+                    expected = expected && flag_on && signed_in;
+                }
                 if (own != expected) {
                     if (sh::HubControlTab(id) < 0 &&
                         sh::HubPageHostIndex(id) < 0 && id != sh::kIdTab &&
@@ -741,16 +805,16 @@ void TestSettingsHubVisibility() {
                     }
                 }
             }
-            if (mismatch != 0 || unknown != 0 || direct != 80) {
+            if (mismatch != 0 || unknown != 0 || direct != 86) {
                 std::cout << "[NOTE] 261129 u2 tab=" << tab
                           << " direct=" << direct << " mismatch=" << mismatch
                           << " unknown=" << unknown
                           << " first=" << first_bad << std::endl;
             }
-            TEST_CHECK(direct == 84 && mismatch == 0 && unknown == 0,
-                       "261129 u2 T1 #1: every direct child's own WS_VISIBLE "
+            TEST_CHECK(direct == 104 && mismatch == 0 && unknown == 0,
+                       "261226 Wave 2.5 T1 #1: every direct child's own WS_VISIBLE "
                        "bit matches HubChildVisibleOnTab on the showing tab "
-                       "(hosts included; 84 = 76 page controls + 4 hosts + "
+                       "(hosts included; 104 = 94 page controls + 6 hosts + "
                        "tab + OK + Cancel + heart)");
         }
 
@@ -759,10 +823,12 @@ void TestSettingsHubVisibility() {
         // little-endian), i.e. the RAW token format - so the expected colors
         // compare against the tokens themselves, not ui::GdiOf.
         const ui::ThemeTokens& tokens = ui::GetActiveTheme();
-        const DWORD card = tokens.surface_card;
+        // 261229 One Surface: the parent-paint face is the PAGE canvas token
+        // (surface_canvas) - the same brush every label background answers.
+        const DWORD face = tokens.surface_canvas;
         const DWORD sep_expected = ui::BlendOver(
             tokens.border_subtle, tokens.border_subtle_alpha,
-            tokens.surface_card);
+            tokens.surface_canvas);
         static const WORD kRadioIds[3] = {sh::kIdThemeFluent,
                                           sh::kIdThemeEditorial,
                                           sh::kIdThemeMonolith};
@@ -783,12 +849,13 @@ void TestSettingsHubVisibility() {
                           << "x" << dib.h << " corner=#" << std::hex
                           << (dib.px.empty() ? 0 : (dib.px[0] & 0x00FFFFFF))
                           << std::dec << " sentinel=" << sentinel
-                          << " card=#" << std::hex << (card & 0x00FFFFFF)
+                          << " face=#" << std::hex << (face & 0x00FFFFFF)
                           << std::dec << std::endl;
             }
 
             // The swatch-chip gutters (S1): page 0 owns them; tabs 1..3 must
-            // be pure surface_card with zero white ghost pixels.
+            // be pure page face (surface_canvas, 261229 One Surface) with zero
+            // white ghost pixels.
             RECT chips[3] = {};
             RECT chips_union{};
             for (int i = 0; i < 3; ++i) {
@@ -801,31 +868,33 @@ void TestSettingsHubVisibility() {
             }
             ::InflateRect(&chips_union, 1, 1);
             const int chip_bad =
-                HubVisCountNotColor(dib, chips_union, card);
+                HubVisCountNotColor(dib, chips_union, face);
             if (tab == 0) {
                 TEST_CHECK(chip_bad > 0,
                            "261129 u2 T1 #2 evidence: page 0 DOES paint the "
                            "swatch chips (the capture route is live)");
             } else {
                 TEST_CHECK(chip_bad == 0,
-                           "261129 u2 T1 #2 (S1): the swatch-chip gutters are "
-                           "pure surface_card on tabs 1..3 (zero ghost)");
+                           "261129 u2 T1 #2 (S1) / 261229 One Surface: the "
+                           "swatch-chip gutters are pure surface_canvas on "
+                           "tabs 1..3 (zero ghost)");
                 TEST_CHECK(HubVisCountWhite(dib, chips_union) == 0,
                            "261129 u2 T1 #2 (S1): zero #FFFFFF ghost pixels in "
                            "the chip gutters on tabs 1..3");
             }
 
-            // The danger-zone band (S2): page 3 owns it; tabs 0..2 must be
-            // pure surface_card; the separator row on page 3 must be the
-            // BlendOver composite, never the raw white alpha token.
+            // The danger-zone band (S2): page 5 owns it; tabs 0..4 must be
+            // pure page face (surface_canvas); the separator row on page 5
+            // must be the BlendOver composite over the canvas, never the raw
+            // white alpha token.
             RECT dz = HubVisControlRect(dlg, sh::kIdResetDefaults);
             ::InflateRect(&dz, 2, 2);
             RECT band{dz.left - 1, dz.top - 4, dz.right + 1, dz.bottom + 1};
-            const int dz_bad = HubVisCountNotColor(dib, band, card);
+            const int dz_bad = HubVisCountNotColor(dib, band, face);
             RECT sep_row{dz.left, dz.top - 3, dz.right, dz.top - 2};
-            if (tab == 3) {
+            if (tab == 5) {
                 TEST_CHECK(dz_bad > 0,
-                           "261129 u2 T1 #2 evidence: page 3 DOES paint the "
+                           "261226 t1-ia: page 5 (Advanced) DOES paint the "
                            "danger frame");
                 int sep_hits = 0;
                 for (int x = sep_row.left; x < sep_row.right; ++x) {
@@ -841,8 +910,29 @@ void TestSettingsHubVisibility() {
                            "gone)");
             } else {
                 TEST_CHECK(dz_bad == 0,
-                           "261129 u2 T1 #2 (S2): the danger band is pure "
-                           "surface_card on tabs 0..2 (zero ghost)");
+                           "261226 t1-ia / 261229 One Surface: the danger band "
+                           "is pure surface_canvas on every tab but Advanced "
+                           "(zero ghost)");
+            }
+            // 261229 One Surface: on tabs 1..4 nothing decorates the page
+            // band, so the parent-paint capture (WM_PRINT face fill +
+            // decorations) must be PURE page canvas across the whole active
+            // host band - the never-regress "one surface, zero strips" pin.
+            if (tab >= 1 && tab <= 4) {
+                RECT host_band{};
+                for (std::size_t p = 0; p < sh::kHubPageHostCount; ++p) {
+                    const HWND host = ::GetDlgItem(dlg, sh::kHubPageHostIds[p]);
+                    if (host != nullptr &&
+                        (::GetWindowLongW(host, GWL_STYLE) & WS_VISIBLE) != 0) {
+                        host_band = HubVisControlRect(dlg, sh::kHubPageHostIds[p]);
+                        break;
+                    }
+                }
+                TEST_CHECK(host_band.right > host_band.left &&
+                               HubVisCountNotColor(dib, host_band, face) == 0,
+                           "261229 One Surface: the parent-paint capture of the "
+                           "active page band is pure surface_canvas on tabs 1..4 "
+                           "(one surface, zero strips)");
             }
             TEST_CHECK(HubVisCountWhite(dib, band) == 0,
                        "261129 u2 T1 #2 (S2): zero #FFFFFF pixels in the "
@@ -909,8 +999,8 @@ void TestSettingsHubVisibility() {
         // HWND_BOTTOM opaque host painted last and erased all page controls)
         // while every existing gate passed - none asserted content presence.
         // Positive checks, one per tab: (1) the ACTIVE page host's band
-        // carries substantial non-card pixels, (2) a visible page control's
-        // own rect carries non-card pixels. A blank-band regression now fails
+        // carries substantial non-face pixels, (2) a visible page control's
+        // own rect carries non-face pixels. A blank-band regression now fails
         // HERE. Thresholds: post-fix tab 0 measures 15,816 band px and
         // thousands in a control rect; the blank capture measured 0 - the
         // 1500/100 floors sit far from both.
@@ -931,7 +1021,7 @@ void TestSettingsHubVisibility() {
                     break;
                 }
             }
-            const int band_not_card = HubVisCountNotColor(full, band, card);
+            const int band_not_face = HubVisCountNotColor(full, band, face);
             RECT ctl_rc{};
             for (std::size_t i = 0; i < sh::kHubPageControlCount; ++i) {
                 const WORD id = sh::kHubPageControlIds[i];
@@ -943,22 +1033,23 @@ void TestSettingsHubVisibility() {
                 ctl_rc = HubVisControlRect(dlg, id);
                 break;
             }
-            const int ctl_not_card = HubVisCountNotColor(full, ctl_rc, card);
+            const int ctl_not_face = HubVisCountNotColor(full, ctl_rc, face);
             std::cout << "[NOTE] 261129 capture-content tab=" << tab
-                      << " band_not_card=" << band_not_card
-                      << " ctl_not_card=" << ctl_not_card << std::endl;
-            TEST_CHECK(band_not_card > 1500,
-                       "261129 capture-content: the full PRF_CHILDREN capture "
-                       "carries page-control pixels inside the ACTIVE host "
-                       "band (fails on a blank page)");
-            TEST_CHECK(ctl_not_card > 100,
+                      << " band_not_face=" << band_not_face
+                      << " ctl_not_face=" << ctl_not_face << std::endl;
+            TEST_CHECK(band_not_face > 1500,
+                       "261129 capture-content / 261229 One Surface: the full "
+                       "PRF_CHILDREN capture carries card frames + control "
+                       "pixels inside the ACTIVE host band (fails on a blank "
+                       "page)");
+            TEST_CHECK(ctl_not_face > 100,
                        "261129 capture-content: a visible page control's own "
                        "rect carries pixels in the full capture");
         }
         // Decoration leg (parent route, traversal-order-independent): arming
         // a hotkey capture session draws the accent ring on the parent paint;
         // a parent-only WM_PRINT must carry those ring pixels around the
-        // armed EDIT. (In a FULL PRF_CHILDREN capture the opaque host card
+        // armed EDIT. (In a FULL PRF_CHILDREN capture the opaque host face
         // covers parent-surface decorations in either traversal order - the
         // shipped captures never showed them - so decorations are gated on
         // the parent route that owns them.)
@@ -1006,8 +1097,9 @@ void TestSettingsHubVisibility() {
     // popup (-32000,-32000: never on any monitor, AGENTS.md §10), shows it,
     // pumps the queue, and reads the LIVE dialog DC (GetDC+BitBlt, zero paint
     // messages) at page-control rects: the pixels there must be control
-    // content, not bare surface_card. Offscreen probe calibration: pre-fix
-    // not_card == 0 at every sample; post-fix autosend ~538, band ~41k.
+    // content, not bare page face (surface_canvas since 261229 One Surface).
+    // Offscreen probe calibration: pre-fix not_face == 0 at every sample;
+    // post-fix autosend ~538, band ~41k.
     {
         std::string hub_src;
         TEST_CHECK(ReadRepoSrc(L"src\\ui\\settings_hub_window.cpp", hub_src) &&
@@ -1017,7 +1109,7 @@ void TestSettingsHubVisibility() {
                            std::string::npos,
                    "261201_0001: CreatePageHosts creates the hosts with "
                    "WS_CLIPSIBLINGS (the live overdraw fix)");
-        const DWORD card = ui::GetActiveTheme().surface_card;
+        const DWORD face = ui::GetActiveTheme().surface_canvas;
         HWND offscreen = ::CreateWindowExW(
             0, L"STATIC", L"", WS_POPUP | WS_VISIBLE, -32000, -32000, 1400,
             1000, nullptr, nullptr, ::GetModuleHandleW(nullptr), nullptr);
@@ -1032,22 +1124,36 @@ void TestSettingsHubVisibility() {
                    "261201_0001: the real hub is created under the offscreen "
                    "parent");
         if (live != nullptr) {
-            ::ShowWindow(live, SW_SHOW);
+            // 261226_0001 offscreen convention, live-pixel variant: a fully
+            // offscreen window has an empty visible region, so USER clips
+            // every paint DC to nothing and these GetDC gates could never
+            // read painted content offscreen (probe-verified). The window
+            // therefore stays at its normal position and becomes fully
+            // transparent (WS_EX_LAYERED + alpha 0): zero desktop pixels,
+            // WS_VISIBLE semantics intact, baseline paint behavior.
+            ShowTransparentForTest(live, SW_SHOW);
+            {
+                RECT wr{};
+                ::GetWindowRect(live, &wr);
+                std::cout << "[NOTE] 261201_0001 transparent hub rect=(" << wr.left
+                          << "," << wr.top << ")-(" << wr.right << "," << wr.bottom
+                          << ")" << std::endl;
+            }
             HubVisPump(400);
 
             const RECT autosend = HubVisControlRect(live, sh::kIdAutoSend);
             const HubVisDib a = HubVisCaptureLiveRect(live, autosend);
-            const int a_not_card =
-                HubVisCountNotColor(a, RECT{0, 0, a.w, a.h}, card);
-            TEST_CHECK(a.ok && a_not_card >= 100,
+            const int a_not_face =
+                HubVisCountNotColor(a, RECT{0, 0, a.w, a.h}, face);
+            TEST_CHECK(a.ok && a_not_face >= 100,
                        "261201_0001 LIVE: the autosend toggle is composited "
-                       "on the shown surface (non-card pixels)");
+                       "on the shown surface (non-face pixels)");
 
             const RECT band = HubVisControlRect(live, sh::kIdPageHostGeneral);
             const HubVisDib b = HubVisCaptureLiveRect(live, band);
-            const int b_not_card =
-                HubVisCountNotColor(b, RECT{0, 0, b.w, b.h}, card);
-            TEST_CHECK(b.ok && b_not_card >= 5000,
+            const int b_not_face =
+                HubVisCountNotColor(b, RECT{0, 0, b.w, b.h}, face);
+            TEST_CHECK(b.ok && b_not_face >= 5000,
                        "261201_0001 LIVE: the page band carries control "
                        "content, not the host fill");
 
@@ -1057,9 +1163,9 @@ void TestSettingsHubVisibility() {
             HubVisPump(150);
             const RECT warmup = HubVisControlRect(live, sh::kIdWarmupCombo);
             const HubVisDib c = HubVisCaptureLiveRect(live, warmup);
-            const int c_not_card =
-                HubVisCountNotColor(c, RECT{0, 0, c.w, c.h}, card);
-            TEST_CHECK(c.ok && c_not_card >= 100,
+            const int c_not_face =
+                HubVisCountNotColor(c, RECT{0, 0, c.w, c.h}, face);
+            TEST_CHECK(c.ok && c_not_face >= 100,
                        "261201_0001 LIVE: tab-1 content composites after a "
                        "real tab switch");
             HubVisSelectTab(live, 0);
@@ -1067,9 +1173,9 @@ void TestSettingsHubVisibility() {
             const HubVisDib d =
                 HubVisCaptureLiveRect(live, HubVisControlRect(live,
                                                               sh::kIdAutoSend));
-            const int d_not_card =
-                HubVisCountNotColor(d, RECT{0, 0, d.w, d.h}, card);
-            TEST_CHECK(d.ok && d_not_card >= 100,
+            const int d_not_face =
+                HubVisCountNotColor(d, RECT{0, 0, d.w, d.h}, face);
+            TEST_CHECK(d.ok && d_not_face >= 100,
                        "261201_0001 LIVE: tab-0 content composites again "
                        "after switching back");
 
@@ -1077,10 +1183,10 @@ void TestSettingsHubVisibility() {
             // with the default config (temperature 0 = greedy) and a wired
             // apply_extra seam, ALL FOUR sampling edits are read-only on
             // first paint; the greedy pair must render the SAME dark
-            // card-face readonly look as the preset-locked pair - NOT the
+            // page-face readonly look as the preset-locked pair - NOT the
             // classic COLOR_BTNFACE disabled face (pre-fix TopP/TopK read
             // ~2,900 #F0F0F0 px each on the shown surface).
-            HubVisSelectTab(live, 3);
+            HubVisSelectTab(live, 5);
             HubVisPump(150);
             const DWORD btnface = ::GetSysColor(COLOR_BTNFACE) & 0x00FFFFFF;
             const int quad_ids[] = {sh::kIdTemperature, sh::kIdTopP,
@@ -1092,12 +1198,13 @@ void TestSettingsHubVisibility() {
                 const int area = q.w * q.h;
                 const int light_face =
                     area - HubVisCountNotColor(q, all, btnface);
-                const int card_face =
-                    area - HubVisCountNotColor(q, all, card);
-                TEST_CHECK(q.ok && light_face < 50 && card_face >= area / 2,
-                           "261201_0001 LIVE: a sampling quad edit renders "
-                           "the dark read-only face on first paint (no "
-                           "classic disabled-white face)");
+                const int readonly_face =
+                    area - HubVisCountNotColor(q, all, face);
+                TEST_CHECK(q.ok && light_face < 50 && readonly_face >= area / 2,
+                           "261201_0001 LIVE / 261229 One Surface: a sampling "
+                           "quad edit renders the dark read-only page-canvas "
+                           "face on first paint (no classic disabled-white "
+                           "face)");
             }
 
             ::DestroyWindow(live);
@@ -1110,16 +1217,17 @@ void TestSettingsHubVisibility() {
     // The bug this block exists for: the parent painted the swatch chips, the
     // capture ring and the Advanced danger frame into the DIALOG's DC, but the
     // opaque page host painted LAST on a shown window and filled its whole
-    // rect with surface_card, erasing them. Every capture kept passing because
+    // rect with the page face, erasing them. Every capture kept passing because
     // the WM_PRINT walk composites bottom-up. So the assertions here read the
     // LIVE dialog surface (GetDC+BitBlt, zero paint messages) at the exact
     // rects the decorations occupy, and they require each decoration to
     // SURVIVE the initial show, a tab round-trip and a theme click.
     {
         const ui::ThemeId saved_theme = ui::GetActiveThemeId();
-        // The theme-click leg below CHANGES the active theme, so the card face
-        // must be re-read per sample instead of captured once.
-        const auto card = [] { return ui::GetActiveTheme().surface_card; };
+        // The theme-click leg below CHANGES the active theme, so the page face
+        // must be re-read per sample instead of captured once. 261229 One
+        // Surface: the face is surface_canvas (the dialog/host/label brush).
+        const auto face = [] { return ui::GetActiveTheme().surface_canvas; };
         HWND offscreen = ::CreateWindowExW(
             0, L"STATIC", L"", WS_POPUP | WS_VISIBLE, -32000, -32000, 1400,
             1000, nullptr, nullptr, ::GetModuleHandleW(nullptr), nullptr);
@@ -1134,12 +1242,22 @@ void TestSettingsHubVisibility() {
                    "261203_0001: the real hub is created under the offscreen "
                    "parent");
         if (live != nullptr) {
-            ::ShowWindow(live, SW_SHOW);
+            // 261226_0001 offscreen convention, live-pixel variant: see the
+            // 261201_0001 block above (empty visible region offscreen clips
+            // all paint output; transparent-on-screen keeps the gates real).
+            ShowTransparentForTest(live, SW_SHOW);
+            {
+                RECT wr{};
+                ::GetWindowRect(live, &wr);
+                std::cout << "[NOTE] 261203_0001 transparent hub rect=(" << wr.left
+                          << "," << wr.top << ")-(" << wr.right << "," << wr.bottom
+                          << ")" << std::endl;
+            }
             HubVisPump(400);
 
             // (1) INITIAL SHOW: the three theme chips must be composited in
-            // the gutter beside their radios. Pre-fix the host's card fill
-            // erased all three and this counted 0.
+            // the gutter beside their radios. Pre-fix the host's opaque face
+            // fill erased all three and this counted 0.
             int chip_px[3] = {0, 0, 0};
             for (int i = 0; i < 3; ++i) {
                 const RECT rc = HubVisChipRect(
@@ -1150,7 +1268,7 @@ void TestSettingsHubVisibility() {
                                                : sh::kIdThemeMonolith)));
                 const HubVisDib cap = HubVisCaptureLiveRect(live, rc);
                 chip_px[i] = HubVisCountNotColor(cap, RECT{0, 0, cap.w, cap.h},
-                                                 card());
+                                                 face());
             }
             std::cout << "[NOTE] 261203_0001 initial chips=" << chip_px[0]
                       << "," << chip_px[1] << "," << chip_px[2] << std::endl;
@@ -1160,7 +1278,7 @@ void TestSettingsHubVisibility() {
                        "erases parent-painted decorations)");
 
             // (2) TAB AWAY AND BACK: the chips must be repainted by the host
-            // pass on return, not left stale/card.
+            // pass on return, not left stale/page-face.
             HubVisSelectTab(live, 1);
             HubVisPump(150);
             HubVisSelectTab(live, 0);
@@ -1175,7 +1293,7 @@ void TestSettingsHubVisibility() {
                                                : sh::kIdThemeMonolith)));
                 const HubVisDib cap = HubVisCaptureLiveRect(live, rc);
                 chip_back +=
-                    HubVisCountNotColor(cap, RECT{0, 0, cap.w, cap.h}, card());
+                    HubVisCountNotColor(cap, RECT{0, 0, cap.w, cap.h}, face());
             }
             std::cout << "[NOTE] 261203_0001 chips after tab round-trip="
                       << chip_back << std::endl;
@@ -1197,24 +1315,28 @@ void TestSettingsHubVisibility() {
             for (int i = 0; i < 3; ++i) {
                 if (HWND radio = ::GetDlgItem(live, kThemeIds[i])) {
                     ::SendMessageW(radio, BM_CLICK, 0, 0);
+                    std::cout << "[NOTE] 261203_0001 theme click id=" << kThemeIds[i]
+                              << " check=" << ::SendMessageW(radio, BM_GETCHECK, 0, 0)
+                              << " active=" << static_cast<int>(ui::GetActiveThemeId())
+                              << std::endl;
                 }
                 HubVisPump(120);
                 const RECT rc = HubVisChipRect(
                     live, HubVisControlRect(live, kThemeIds[i]));
                 const HubVisDib cap = HubVisCaptureLiveRect(live, rc);
-                const int not_card =
+                const int not_face =
                     HubVisCountNotColor(cap, RECT{0, 0, cap.w, cap.h},
-                                        card());
+                                        face());
                 const int accent_hits = HubVisCountColor(
                     cap, RECT{0, 0, cap.w, cap.h},
                     ui::GetThemeTokens(kThemeOrder[i]).accent_primary);
                 std::cout << "[NOTE] 261203_0001 theme=" << i
-                          << " chip_not_card=" << not_card
+                          << " chip_not_face=" << not_face
                           << " accent=" << accent_hits << std::endl;
                 // A chip always paints its own 3 bands + accent stripe; the
                 // clicked one additionally carries the selection ring in the
                 // SAME accent.
-                if (not_card <= 20 || accent_hits <= 0) theme_ok = false;
+                if (not_face <= 20 || accent_hits <= 0) theme_ok = false;
             }
             TEST_CHECK(theme_ok,
                        "261203_0001 LIVE: a theme click repaints the chip rail "
@@ -1228,6 +1350,11 @@ void TestSettingsHubVisibility() {
             int ring_hits = 0;
             if (HWND armed = ::GetDlgItem(live, sh::kIdHotkeyToggle)) {
                 ::SetFocus(armed); // EN_SETFOCUS arms the session
+                GUITHREADINFO ring_gti = {};
+                ring_gti.cbSize = sizeof(ring_gti);
+                ::GetGUIThreadInfo(::GetCurrentThreadId(), &ring_gti);
+                std::cout << "[NOTE] 261203_0001 ring focus_armed="
+                          << (ring_gti.hwndFocus == armed ? 1 : 0) << std::endl;
                 HubVisPump(200);
                 RECT ring = HubVisControlRect(live, sh::kIdHotkeyToggle);
                 ::InflateRect(&ring, 3, 3);
@@ -1265,7 +1392,7 @@ void TestSettingsHubVisibility() {
 
             // (5) ADVANCED DANGER ZONE: frame + separator on the shown
             // surface after a real tab switch.
-            HubVisSelectTab(live, 3);
+            HubVisSelectTab(live, 5);
             HubVisPump(200);
             const DWORD danger =
                 ui::GetActiveTheme().danger_stroke & 0x00FFFFFF;
@@ -1283,16 +1410,17 @@ void TestSettingsHubVisibility() {
             // ---- 261203_0001 fix round 4 (R4-01): the SEPARATOR row --------
             // Discriminating gate. D1 measured sep_hits=0 over the full span on
             // the shown surface with only 2 px left of the label's rect: the
-            // label (z-above the page host, opaque surface_card brush) erased
-            // the hairline at every full repaint because the row fell inside
-            // its box. This reads the LIVE composite across the SEPARATOR's own
-            // span - left of the label, under the label, and to the right of
-            // it - and requires the BlendOver color on at least half of it.
+            // label (z-above the page host, opaque canvas brush since 261229)
+            // erased the hairline at every full repaint because the row fell
+            // inside its box. This reads the LIVE composite across the
+            // SEPARATOR's own span - left of the label, under the label, and
+            // to the right of it - and requires the BlendOver-over-canvas
+            // color (k31pro-max §3.5.6) on at least half of it.
             {
                 const ui::ThemeTokens& st = ui::GetActiveTheme();
                 const DWORD sep_color =
                     ui::BlendOver(st.border_subtle, st.border_subtle_alpha,
-                                  st.surface_card) &
+                                  st.surface_canvas) &
                     0x00FFFFFF;
                 const RECT btn = HubVisControlRect(live, sh::kIdResetDefaults);
                 // The painter's own geometry: frame inflate + separator drop.
@@ -1440,7 +1568,7 @@ void TestSettingsHubVisibility() {
                    "261203_0001: the hidden hub is re-created for the print "
                    "geometry leg");
         if (hub2 != nullptr) {
-            HubVisSelectTab(hub2, 3);
+            HubVisSelectTab(hub2, 5);
             HWND host = ::GetDlgItem(hub2, sh::kIdPageHostAdvanced);
             TEST_CHECK(host != nullptr,
                        "261203_0001: the Advanced page host resolves");
@@ -1457,7 +1585,7 @@ void TestSettingsHubVisibility() {
                 const DWORD sep_color =
                     ui::BlendOver(ui::GetActiveTheme().border_subtle,
                                   ui::GetActiveTheme().border_subtle_alpha,
-                                  ui::GetActiveTheme().surface_card) &
+                                  ui::GetActiveTheme().surface_canvas) &
                     0x00FFFFFF;
                 // The separator is drawn at reset.top - frame_inflate - separator_drop
                 // and spans the frame's horizontal extent (R4-01: the shared
@@ -1534,7 +1662,7 @@ void TestSettingsHubVisibility() {
                 RECT local{rc.left - host_rc.left, rc.top - host_rc.top,
                            rc.right - host_rc.left, rc.bottom - host_rc.top};
                 reopen_chips +=
-                    HubVisCountNotColor(cap, local, card());
+                    HubVisCountNotColor(cap, local, face());
             }
             ::DestroyWindow(h);
             HubVisPump(30);

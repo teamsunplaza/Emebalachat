@@ -1030,8 +1030,8 @@ void TestOpenAiProfileI18nStrings() {
     // after 261123_0001 appended the 1 user-model load-failure hint id;
     // 250 -> 251 after 261124_0001 appended the 2 model-load-failed ids --
     volatile int enum_count = static_cast<int>(StringId::EnumCount);
-    TEST_CHECK(enum_count == 353,
-               "B-U2: StringId::EnumCount is 353 (207 + the six OpenAI profile ids + the 8 261122_0002 Phase-2 translation-card editor ids + the 7 261122_0002 Phase-3 settings-window redesign ids + the 19 261122_0002 Phase-3 micro-pass ids + the 1 261123_0001 user-model load-failure hint id + the 1 261123_0001 Unit-C local-context checkbox id + the 2 261124_0001 model-load-failed ids + the 18 261128_0001 sampling-i18n ids + the 1 261128_0001 fix-r1 hotkey section-header id + the 4 261128_0001 fix-r1-remaining ids + the 1 261128_0001 final-completion save-failure id + the 1 261204 SP1-09 host-unsupported id + the 1 261205_0002 heart-links id + the 27 261205_0002 prompt-editor-v2 ids + the 1 261205_0002 S6 model-identity id + the 20 261206_0001 Wave 1C ids)");
+    TEST_CHECK(enum_count == 471,
+               "B-U2: StringId::EnumCount is 364 (207 + the six OpenAI profile ids + the 8 261122_0002 Phase-2 translation-card editor ids + the 7 261122_0002 Phase-3 settings-window redesign ids + the 19 261122_0002 Phase-3 micro-pass ids + the 1 261123_0001 user-model load-failure hint id + the 1 261123_0001 Unit-C local-context checkbox id + the 2 261124_0001 model-load-failed ids + the 18 261128_0001 sampling-i18n ids + the 1 261128_0001 fix-r1 hotkey section-header id + the 4 261128_0001 fix-r1-remaining ids + the 1 261128_0001 final-completion save-failure id + the 1 261204 SP1-09 host-unsupported id + the 1 261205_0002 heart-links id + the 27 261205_0002 prompt-editor-v2 ids + the 1 261205_0002 S6 model-identity id + the 20 261206_0001 Wave 1C ids)");
 
     // ---- (b) insertion order ----------------------------------------------
     // BackTransSectionOriginal + 1 == the first profile id, the six ids are a
@@ -1065,10 +1065,10 @@ void TestOpenAiProfileI18nStrings() {
                    profile_confirm == profile_template + 1 &&
                    profile_limit == profile_confirm + 1 &&
                    progress_after == profile_limit + 1 &&
-                   p5_sentinel == enum_count - 141,
+                   p5_sentinel == enum_count - 259,
                "B-U2: the six profile ids are contiguous right after "
                "BackTransSectionOriginal and right before the 261121_0002 "
-               "progress/cancel run, so the P5 sentinel witness (EnumCount - 141) "
+               "progress/cancel run, so the P5 sentinel witness (EnumCount - 259) "
                "and every relative adjacency pin still hold");
 
     // ---- (c) the designed English and Korean values, verbatim --------------
@@ -1692,8 +1692,10 @@ void TestOpenAiProfileDialogBehavior() {
                    "R3: an empty saved effort re-seeds as the server default, not pending");
 
         // The end-to-end consequence, through the REAL combo planner: a
-        // standard value is shown immediately; a server-extension value stays
-        // pending until a catalog advertises it, and survives to the save path.
+        // standard value is shown immediately; a value outside the fallback
+        // ladder stays pending until a catalog advertises it, and survives to
+        // the save path. (261229_0002 W5 moved xhigh/max INTO the fallback, so
+        // the extension case uses a value outside the 7-rung ladder.)
         const std::vector<std::string> fallback = PlanReasoningEffortItems({});
         int select = -1;
         std::string effective;
@@ -1704,10 +1706,10 @@ void TestOpenAiProfileDialogBehavior() {
         TEST_CHECK(select > 0 && effective == "high" && !still_pending,
                    "R3: a standard effort is selected right away and leaves pending");
 
-        eb::PlanOpenAiReasoningReseed("xhigh", value, pending);
+        eb::PlanOpenAiReasoningReseed("ultra", value, pending);
         PlanOpenAiReasoningComboPopulate(fallback, value, pending, select, effective,
                                         still_pending);
-        TEST_CHECK(select == 0 && effective == "xhigh" && still_pending,
+        TEST_CHECK(select == 0 && effective == "ultra" && still_pending,
                    "R3: a server-extension effort stays pending against the fallback "
                    "list (never silently lost by a profile pick)");
     }
@@ -3103,12 +3105,12 @@ void TestOpenAiSystemPromptSp2() {
         cfg.openai.system_prompt = "request-only payload";
         const std::string emitted = cfg.ToJsonString();
         TEST_CHECK(emitted.find("request-only payload") == std::string::npos &&
-                       emitted.find("system_prompt") == std::string::npos,
+                       emitted.find("\"system_prompt\"") == std::string::npos,
                    "SP-2: request-shape fields never serialize into config.json");
         // An all-Inherit config emits no new key at all (absent-key migration).
         AppConfig fresh;
         const std::string fresh_json = fresh.ToJsonString();
-        TEST_CHECK(fresh_json.find("system_prompt") == std::string::npos &&
+        TEST_CHECK(fresh_json.find("\"system_prompt\"") == std::string::npos &&
                        fresh_json.find("\"local\"") == std::string::npos &&
                        fresh_json.find("\"user_gguf\"") == std::string::npos,
                    "SP-2: a default config is byte-shaped exactly like pre-SP-1");
@@ -3126,7 +3128,7 @@ void TestOpenAiSystemPromptSp2() {
         const std::string profile_json = with_profile.ToJsonString();
         TEST_CHECK(profile_json.find("request-only profile payload") ==
                            std::string::npos &&
-                       profile_json.find("system_prompt") == std::string::npos,
+                       profile_json.find("\"system_prompt\"") == std::string::npos,
                    "SP-2: profile entries never serialize the request-shape fields");
     }
 
@@ -3230,9 +3232,9 @@ void TestOpenAiSystemPromptSp2() {
         TEST_CHECK(ReadRepoSrc(L"src\\google_translate.cpp", google_cpp) &&
                        ReadRepoSrc(L"src\\google_translate.hpp", google_hpp),
                    "SP-2: the Google sources are readable for the negative pin");
-        TEST_CHECK(google_cpp.find("system_prompt") == std::string::npos &&
+        TEST_CHECK(google_cpp.find("\"system_prompt\"") == std::string::npos &&
                        google_cpp.find("SystemPrompt") == std::string::npos &&
-                       google_hpp.find("system_prompt") == std::string::npos &&
+                       google_hpp.find("\"system_prompt\"") == std::string::npos &&
                        google_hpp.find("SystemPrompt") == std::string::npos,
                    "SP-2: Google has NO system-prompt code path (untouched)");
     }
@@ -3543,15 +3545,26 @@ static std::wstring Sp5PresetSlotText(HWND dlg, int slot) {
     return text;
 }
 
-static void Sp5SelectTab(HWND dlg, int tab_index) {
-    namespace eb = emebalachat;
-    HWND tab = ::GetDlgItem(dlg, eb::kIdSpTab);
-    TabCtrl_SetCurSel(tab, tab_index);
-    NMHDR nm{};
-    nm.hwndFrom = tab;
-    nm.idFrom = eb::kIdSpTab;
-    nm.code = TCN_SELCHANGE;
-    ::SendMessageW(dlg, WM_NOTIFY, eb::kIdSpTab, reinterpret_cast<LPARAM>(&nm));
+// 261229 W3 (CEO decision: ONE window only): the profile prompt editor is a
+// single editing surface. Its retired ids - the 2-tab strip, the Tab-1 status
+// panels and the preset hint / provenance paragraphs - keep their pinned
+// values in openai_settings_window.hpp so the suite can assert their ABSENCE
+// from every live dialog.
+static constexpr WORD kSp5RetiredIds[] = {
+    emebalachat::kIdSpTab,
+    emebalachat::kIdSpEffectiveLabel, emebalachat::kIdSpEffectivePanel,
+    emebalachat::kIdSpBuiltinLabel, emebalachat::kIdSpBuiltinPanel,
+    emebalachat::kIdSpPresetInspectLabel, emebalachat::kIdSpPresetInspect,
+    emebalachat::kIdSpInheritHint,
+    emebalachat::kIdSpPresetActionHint, emebalachat::kIdSpPresetProvenance,
+};
+
+static bool Sp5RetiredControlsAbsent(HWND dlg) {
+    if (dlg == nullptr) return false;
+    for (const WORD id : kSp5RetiredIds) {
+        if (::GetDlgItem(dlg, id) != nullptr) return false;
+    }
+    return true;
 }
 
 static bool Sp3bAutoYes(HWND) { return true; }
@@ -3669,7 +3682,7 @@ void TestOpenAiProfileSystemPromptSp3b() {
         {
             AppConfig cfg;
             cfg.SetOpenAiProfiles(out);
-            TEST_CHECK(cfg.ToJsonString().find("system_prompt") == std::string::npos,
+            TEST_CHECK(cfg.ToJsonString().find("\"system_prompt\"") == std::string::npos,
                        "SP-3b (C): an Inherit entry emits NO prompt keys — the pre-SP-1 "
                        "entry shape round-trips byte-identically (absent-key migration)");
         }
@@ -3762,10 +3775,13 @@ void TestOpenAiProfileSystemPromptSp3b() {
                 ::MapWindowPoints(nullptr, dlg, reinterpret_cast<POINT*>(&btn_rc), 2);
                 ::MapWindowPoints(nullptr, dlg, reinterpret_cast<POINT*>(&action_rc), 2);
                 ::GetClientRect(dlg, &client_rc);
-                TEST_CHECK(btn_rc.top >= action_rc.bottom &&
+                // 261226_0001 F8: the strip moved ABOVE the action row (the
+                // unified window's section map owns the full height) and still
+                // fits the shell without clipping.
+                TEST_CHECK(btn_rc.bottom <= action_rc.top &&
                                btn_rc.bottom <= client_rc.bottom,
-                           "SP-3b (D): the strip sits below the unchanged action row and "
-                           "fits the grown shell (no clipping)");
+                           "SP-3b (D): the strip sits above the action row and fits "
+                           "the shell (no clipping)");
             }
             TEST_CHECK(Sp3bCtrlText(dlg, eb::kOpenAiPromptStripModeId) ==
                            I18n::Get(StringId::SystemPromptModeInherit),
@@ -3796,10 +3812,11 @@ void TestOpenAiProfileSystemPromptSp3b() {
             TEST_CHECK(editor != nullptr && !::IsWindowVisible(editor),
                        "SP-3b (D): the editor opens hidden from the strip button");
             if (editor != nullptr) {
-                HWND tab = ::GetDlgItem(editor, eb::kIdSpTab);
-                TEST_CHECK(tab != nullptr && TabCtrl_GetItemCount(tab) == 2 &&
-                               TabCtrl_GetCurSel(tab) == 0,
-                           "SP-3b (D): the editor creates 2 tabs with Tab 0 selected by default");
+                // 261229 W3 (CEO decision: ONE editing window): the profile
+                // editor is a single surface - no 2-tab strip, no Tab-1 panels.
+                TEST_CHECK(::GetDlgItem(editor, eb::kIdSpTab) == nullptr &&
+                               Sp5RetiredControlsAbsent(editor),
+                           "SP-3b (D)/261229 W3: the editor is ONE editing surface (no tab strip)");
                 TEST_CHECK(::SendMessageW(::GetDlgItem(editor, eb::kIdSpEdit), EM_GETLIMITTEXT,
                                           0, 0) == 4000,
                            "SP-3b (D): the native multiline edit enforces 4000 UTF-16 units");
@@ -3868,8 +3885,9 @@ void TestOpenAiProfileSystemPromptSp3b() {
                 Sp5SelectMode(editor, SystemPromptMode::Empty);
                 TEST_CHECK(Sp5SelectedMode(editor) ==
                                    static_cast<int>(SystemPromptMode::Empty) &&
-                               !::IsWindowEnabled(::GetDlgItem(editor, eb::kIdSpEdit)),
-                           "SP-3b (D): Empty in the mode combo selects and disables the edit");
+                               (::GetWindowLongW(::GetDlgItem(editor, eb::kIdSpEdit),
+                                                 GWL_STYLE) & ES_READONLY) != 0,
+                           "SP-3b (D): Empty in the mode combo selects and read-only-locks the edit");
                 ::SendMessageW(editor, WM_COMMAND, MAKEWPARAM(eb::kIdSpOk, BN_CLICKED), 0);
                 Sp3bPump();
                 TEST_CHECK(Sp3bCtrlText(dlg2, eb::kOpenAiPromptStripModeId) ==
@@ -4089,8 +4107,9 @@ void TestOpenAiProfileSystemPromptSp3b() {
                    "SP round3 F3 (G2): the Invalid editor is created hidden (message-only)");
         if (editor != nullptr) {
             TEST_CHECK(Sp5SelectedMode(editor) == -1 &&
-                           !::IsWindowEnabled(::GetDlgItem(editor, eb::kIdSpEdit)),
-                       "SP round3 F3 (G2): Invalid sets mode combo selection -1 and disables edit");
+                           (::GetWindowLongW(::GetDlgItem(editor, eb::kIdSpEdit),
+                                             GWL_STYLE) & ES_READONLY) != 0,
+                       "SP round3 F3 (G2): Invalid sets mode combo selection -1 and read-only-locks the edit");
             TEST_CHECK(Sp3bCtrlText(editor, eb::kIdSpStatus) ==
                            I18n::Get(StringId::SystemPromptInvalidHint),
                        "SP round3 F3 (G2): the editor names the save/repair condition");
@@ -4197,37 +4216,38 @@ static void Sp5EditText(HWND dlg, const wchar_t* text) {
                    reinterpret_cast<LPARAM>(edit));
 }
 
-static void Sp5AssertChildrenFit(HWND dlg, int active_tab = 0) {
+static void Sp5AssertChildrenFit(HWND dlg) {
     namespace eb = emebalachat;
-    static constexpr WORD kAllIds[] = {
-        eb::kIdSpTab,
+    static constexpr WORD kLiveIds[] = {
         eb::kIdSpSummary, eb::kIdSpDraftMarker,
         eb::kIdSpModeLabel, eb::kIdSpModeCombo, eb::kIdSpModeHint,
-        eb::kIdSpPresetLabel, eb::kIdSpPresetCombo,
+        eb::kIdSpPresetLabel, eb::kIdSpPresetCombo, eb::kIdSpLoadDefault,
         eb::kIdSpPresetLoad, eb::kIdSpPresetSave, eb::kIdSpPresetClear,
-        eb::kIdSpPresetActionHint, eb::kIdSpPresetProvenance,
         eb::kIdSpTextLabel, eb::kIdSpCounter, eb::kIdSpHint, eb::kIdSpEdit, eb::kIdSpWarning,
-        eb::kIdSpEffectiveLabel, eb::kIdSpEffectivePanel,
-        eb::kIdSpBuiltinLabel, eb::kIdSpBuiltinPanel,
-        eb::kIdSpPresetInspectLabel, eb::kIdSpPresetInspect,
-        eb::kIdSpInheritHint,
         eb::kIdSpStatus, eb::kIdSpOk, eb::kIdSpCancel,
     };
     int expected_visible = 0;
     int visibility_mismatches = 0;
-    for (const WORD id : kAllIds) {
+    for (const WORD id : kLiveIds) {
         HWND ctrl = ::GetDlgItem(dlg, id);
         const bool visible = ctrl != nullptr &&
             (::GetWindowLongW(ctrl, GWL_STYLE) & WS_VISIBLE) != 0;
-        const bool want_visible = eb::SpEditorChildVisibleOnTab(id, active_tab);
+        const bool want_visible = eb::SpEditorChildVisible(id);
         if (want_visible) ++expected_visible;
         if (ctrl == nullptr || visible != want_visible) ++visibility_mismatches;
     }
-    TEST_CHECK(eb::SpEditorChildVisibleOnTab(eb::kIdSpTab, 0) &&
-                   eb::SpEditorChildVisibleOnTab(eb::kIdSpTab, 1),
-               "SP S5: kIdSpTab is visible on both tabs");
+    TEST_CHECK(eb::SpEditorChildVisible(eb::kIdSpLoadDefault) &&
+                   !eb::SpEditorChildVisible(eb::kIdSpTab) &&
+                   !eb::SpEditorChildVisible(eb::kIdSpEffectivePanel) &&
+                   !eb::SpEditorChildVisible(eb::kIdSpPresetInspect) &&
+                   !eb::SpEditorChildVisible(eb::kIdSpPresetActionHint),
+               "SP S5/261229 W3: single-surface visibility table - [Load default] live, "
+               "retired tab strip / Tab-1 / paragraph ids hidden");
     TEST_CHECK(visibility_mismatches == 0,
-               "SP S5: per-tab visibility matches SpEditorChildVisibleOnTab");
+               "SP S5: every live single-surface control is visible (SpEditorChildVisible)");
+    TEST_CHECK(Sp5RetiredControlsAbsent(dlg) &&
+                   ::GetDlgItem(dlg, eb::kIdSpTab) == nullptr,
+               "SP S5/261229 W3: retired tab strip and Tab-1 status panels are never created");
 
     struct ChildFitState {
         HWND dlg;
@@ -4248,7 +4268,7 @@ static void Sp5AssertChildrenFit(HWND dlg, int active_tab = 0) {
         return TRUE;
     }, reinterpret_cast<LPARAM>(&state));
     TEST_CHECK(state.visible == expected_visible,
-               "SP S5: visible child count matches SpEditorChildVisibleOnTab for active tab");
+               "SP S5: visible child count matches SpEditorChildVisible on the single surface");
     TEST_CHECK(state.clipped == 0, "SP S5: every visible child fits the editor client area");
 }
 
@@ -4256,9 +4276,10 @@ static void TestOpenAiProfilePromptSp5() {
     std::cout << "[TEST] 261205_0002 S5: profile prompt editor parity..." << std::endl;
     const int failures_before = g_failed_count;
     namespace eb = emebalachat;
-    TEST_CHECK(eb::kSpEditorWidthDlu == 432 && eb::kSpEditorHeightDlu == 375 &&
-                   eb::kSpEditorHeightDlu <= 385 && eb::kIdSpEditorItemCount == 27,
-               "SP S5: Wave 2C profile editor DLU budget (432x375 <= 385) and item count (27)");
+    TEST_CHECK(eb::kSpEditorWidthDlu == 432 && eb::kSpEditorHeightDlu == 340 &&
+                   eb::kSpEditorHeightDlu <= 385 && eb::kIdSpEditorItemCount == 19,
+               "SP S5/261229 W3: single-surface profile editor DLU budget (432x340, was 432x375) "
+               "and item count (19, was 27)");
     I18n::SetLocale(UiLocale::Korean);
     HWND message_parent = ::CreateWindowExW(0, L"Message", nullptr, 0, 0, 0, 0, 0,
                                             nullptr, nullptr, ::GetModuleHandleW(nullptr), nullptr);
@@ -4299,32 +4320,27 @@ static void TestOpenAiProfilePromptSp5() {
         L"S5", profile_seed, &out, &applied, message_parent, context);
     TEST_CHECK(dlg != nullptr && !::IsWindowVisible(dlg), "SP S5: editor opens hidden");
     if (dlg != nullptr) {
-        HWND tab = ::GetDlgItem(dlg, eb::kIdSpTab);
-        wchar_t tab0_buf[128] = {}, tab1_buf[128] = {};
-        TCITEMW tci0{}, tci1{};
-        tci0.mask = TCIF_TEXT;
-        tci0.pszText = tab0_buf;
-        tci0.cchTextMax = 128;
-        tci1.mask = TCIF_TEXT;
-        tci1.pszText = tab1_buf;
-        tci1.cchTextMax = 128;
-        TEST_CHECK(tab != nullptr && TabCtrl_GetItemCount(tab) == 2 &&
-                       TabCtrl_GetCurSel(tab) == 0 &&
-                       ::SendMessageW(tab, TCM_GETITEMW, 0, reinterpret_cast<LPARAM>(&tci0)) != 0 &&
-                       ::SendMessageW(tab, TCM_GETITEMW, 1, reinterpret_cast<LPARAM>(&tci1)) != 0 &&
-                       std::wstring(tab0_buf) == I18n::Get(StringId::SystemPromptTabEdit) &&
-                       std::wstring(tab1_buf) == I18n::Get(StringId::SystemPromptTabStatus),
-                   "SP S5: exact 2 tabs with Tab 0 selected by default");
-        RECT r124{0, 0, 0, 124}, r385{0, 0, 432, 385}, edit_rc{}, client_rc{};
-        ::MapDialogRect(dlg, &r124);
-        ::MapDialogRect(dlg, &r385);
+        // 261229 W3 (CEO decision): ONE editing window - the 2-tab strip
+        // (Edit / "Active status & defaults") is gone and so is every Tab-1
+        // status panel and paragraph row.
+        TEST_CHECK(Sp5RetiredControlsAbsent(dlg) &&
+                       ::GetDlgItem(dlg, eb::kIdSpTab) == nullptr,
+                   "SP S5/261229 W3: the editor creates no tab strip (one editing surface)");
+        TEST_CHECK(Sp3bCtrlText(dlg, eb::kIdSpLoadDefault) ==
+                       I18n::Get(StringId::SystemPromptLoadDefault) &&
+                       ::IsWindowEnabled(::GetDlgItem(dlg, eb::kIdSpLoadDefault)),
+                   "SP S5/261229 W3: [Load default] button carries the pinned caption and is live");
+        RECT r160{0, 0, 0, 160}, r340{0, 0, 432, 340}, edit_rc{}, client_rc{};
+        ::MapDialogRect(dlg, &r160);
+        ::MapDialogRect(dlg, &r340);
         ::GetWindowRect(::GetDlgItem(dlg, eb::kIdSpEdit), &edit_rc);
         ::GetClientRect(dlg, &client_rc);
-        TEST_CHECK(client_rc.bottom <= r385.bottom &&
-                       (edit_rc.bottom - edit_rc.top) >= r124.bottom,
-                   "SP S5: dialog client height <= 385 DLU and edit box height >= 124 DLU");
+        TEST_CHECK(client_rc.bottom <= r340.bottom &&
+                       (edit_rc.bottom - edit_rc.top) >= r160.bottom,
+                   "SP S5/261229 W3: dialog client height <= the 340 DLU single-surface "
+                   "budget and the enlarged edit box height >= 160 DLU (was 132)");
 
-        Sp5AssertChildrenFit(dlg, 0);
+        Sp5AssertChildrenFit(dlg);
         const std::wstring profile_winner = Sp5Token(
             StringId::SystemPromptWinnerProfile, L"{n}", L"S5 Profile");
         TEST_CHECK(Sp3bCtrlText(dlg, eb::kIdSpSummary).find(profile_winner) != std::wstring::npos &&
@@ -4332,21 +4348,24 @@ static void TestOpenAiProfilePromptSp5() {
                            I18n::Get(StringId::SystemPromptModeCustom)) != std::wstring::npos &&
                        Sp3bCtrlText(dlg, eb::kIdSpSummary).find(L"KO \u2192 EN") !=
                            std::wstring::npos,
-                   "SP S5: Tab 0 summary line shows saved winner, mode, and language pair");
+                   "SP S5: summary line shows saved winner, mode, and language pair");
         TEST_CHECK(Sp3bCtrlText(dlg, eb::kIdSpDraftMarker).empty(),
                    "SP S5: first open is clean and has no unsaved marker");
         TEST_CHECK(Sp5SelectedMode(dlg) == static_cast<int>(SystemPromptMode::Custom) &&
                        Sp3bCtrlText(dlg, eb::kIdSpModeHint) ==
                            I18n::Get(StringId::SystemPromptModeHintCustom),
                    "SP S5: mode combo opens on Custom with matching mode hint");
-        TEST_CHECK(Sp3bCtrlText(dlg, eb::kIdSpPresetActionHint) ==
-                           I18n::Get(StringId::SystemPromptPresetHint) &&
+        // 261229 W3: the preset action hint / provenance paragraphs are
+        // retired; the single surface carries one mode-hint line + the warning.
+        TEST_CHECK(::GetDlgItem(dlg, eb::kIdSpPresetActionHint) == nullptr &&
+                       ::GetDlgItem(dlg, eb::kIdSpPresetProvenance) == nullptr &&
                        Sp5PresetSlotText(dlg, 0).find(
                            I18n::Get(StringId::SystemPromptPresetEmpty)) != std::wstring::npos &&
                        !::IsWindowEnabled(::GetDlgItem(dlg, eb::kIdSpPresetLoad)) &&
                        ::IsWindowEnabled(::GetDlgItem(dlg, eb::kIdSpPresetSave)) &&
                        ::IsWindowEnabled(::GetDlgItem(dlg, eb::kIdSpPresetClear)),
-                   "SP S5: empty preset slot disables Load while keeping Save/Clear enabled");
+                   "SP S5: empty preset slot disables Load while keeping Save/Clear enabled "
+                   "(no preset hint/provenance paragraphs on the single surface)");
         TEST_CHECK(Sp3bSavePng(dlg, L"docs/261205_0002_session_v01012-completion/sp5-profile-ko.png"),
                    "SP S5: Korean profile editor rendered offscreen");
 
@@ -4355,70 +4374,31 @@ static void TestOpenAiProfilePromptSp5() {
                        I18n::Get(StringId::SystemPromptUnsavedDraft),
                    "SP S5: editing marks unsaved draft");
 
-        // Switch to Tab 1: preserves draft, does NOT apply, refreshes Tab 1 panels.
-        Sp5SelectTab(dlg, 1);
-        TEST_CHECK(!applied && TabCtrl_GetCurSel(tab) == 1,
-                   "SP S5: switching to Tab 1 does not apply");
-        Sp5AssertChildrenFit(dlg, 1);
-        const std::wstring effective_panel = Sp3bCtrlText(dlg, eb::kIdSpEffectivePanel);
-        TEST_CHECK(effective_panel.find(profile_winner) != std::wstring::npos &&
-                       effective_panel.find(L"\r\nsystem:\r\n") != std::wstring::npos &&
-                       effective_panel.find(L"Profile English") != std::wstring::npos &&
-                       effective_panel.find(L"\r\nuser:\r\n") != std::wstring::npos &&
-                       effective_panel.find(L"<source>") != std::wstring::npos &&
-                       // 261207_0001 CR-GLM-04: the preview user line is
-                       // labeled as a sample stand-in (explanatory tag), so it
-                       // cannot be read as literal wire content.
-                       effective_panel.find(std::wstring(L"<source> ") +
-                                            I18n::Get(StringId::SystemPromptSchematicTag)) !=
-                           std::wstring::npos &&
-                       effective_panel.find(L"OpenAI global") == std::wstring::npos &&
-                       effective_panel.find(L"scope draft") == std::wstring::npos,
-                   "SP S5: Tab 1 effective panel shows explicit system:/user: roles for "
-                   "saved winner with the user line labeled as a sample stand-in");
-        const std::wstring builtin_panel = Sp3bCtrlText(dlg, eb::kIdSpBuiltinPanel);
-        TEST_CHECK(builtin_panel.find(ToUtf16(BuildOpenAiSystemPrompt("KO", "EN"))) !=
-                           std::wstring::npos &&
-                       builtin_panel.find(I18n::Get(StringId::SystemPromptSchematicTag)) !=
-                           std::wstring::npos &&
-                       // 261207_0001 CR-MIMO-04: the inheritance order is shown
-                       // ONCE per window by the localized kIdSpInheritHint; the
-                       // hardcoded English chain must not appear in the panel.
-                       builtin_panel.find(L"Profile > OpenAI global > Common > built-in") ==
-                           std::wstring::npos &&
-                       builtin_panel.find(I18n::Get(StringId::SystemPromptGoogleNotApplicable)) !=
-                           std::wstring::npos,
-                   "SP S5: Tab 1 builtin panel shows OpenAI schematic and Google "
-                   "non-applicability; the inheritance chain lives only in the "
-                   "localized inherit hint");
-        TEST_CHECK(builtin_panel.find(L"Translate the following text into {target_lang}") ==
-                           std::wstring::npos &&
-                       builtin_panel.find(L"Hy-MT3") == std::wstring::npos &&
-                       builtin_panel.find(I18n::Get(StringId::SystemPromptOfficialRefHeader)) ==
-                           std::wstring::npos &&
-                       builtin_panel.find(I18n::Get(StringId::SystemPromptHostUnsupported)) ==
-                           std::wstring::npos &&
-                       builtin_panel.find(I18n::Get(StringId::SystemPromptUserGgufNoTemplate)) ==
-                           std::wstring::npos,
-                   "SP S5: Tab 1 OpenAI builtin panel omits Local-only Hy-MT3 reference and Host caveat");
-        TEST_CHECK(Sp3bCtrlText(dlg, eb::kIdSpEffectiveLabel) ==
-                           I18n::Get(StringId::SystemPromptEffectivePanelLabel) &&
-                       Sp3bCtrlText(dlg, eb::kIdSpBuiltinLabel) ==
-                           I18n::Get(StringId::SystemPromptPanelSchematicLabel) &&
-                       Sp3bCtrlText(dlg, eb::kIdSpPresetInspectLabel) ==
-                           I18n::Get(StringId::SystemPromptPresetLabel) &&
-                       Sp3bCtrlText(dlg, eb::kIdSpInheritHint) ==
-                           I18n::Get(StringId::SystemPromptInheritHint),
-                   "SP S5: Tab 1 panel labels and inheritance/Apply hint match I18n");
-
-        // Switch back to Tab 0: draft is preserved intact.
-        Sp5SelectTab(dlg, 0);
-        TEST_CHECK(!applied && TabCtrl_GetCurSel(tab) == 0 &&
-                       Sp3bCtrlText(dlg, eb::kIdSpEdit) == L"scope draft" &&
+        // 261229 W3 (CEO decision): the dialog is ONE editing window. The
+        // 2-tab strip and the Tab-1 status panels are not part of the
+        // template; the surface carries exactly the Keep set (summary row,
+        // mode selector, text label + counter, placeholder hint, one mode-hint
+        // line, edit, warning line, preset selector row, status row, OK/Cancel).
+        TEST_CHECK(!applied && Sp5RetiredControlsAbsent(dlg) &&
+                       ::GetDlgItem(dlg, eb::kIdSpTab) == nullptr,
+                   "SP S5/261229 W3: single editing surface - no tab strip, no Tab-1 status panels");
+        Sp5AssertChildrenFit(dlg);
+        const std::wstring summary_now = Sp3bCtrlText(dlg, eb::kIdSpSummary);
+        TEST_CHECK(summary_now.find(profile_winner) != std::wstring::npos &&
+                       summary_now.find(L"scope draft") == std::wstring::npos &&
+                       summary_now.find(L"\r\n") == std::wstring::npos &&
+                       Sp3bCtrlText(dlg, eb::kIdSpModeHint) ==
+                           I18n::Get(StringId::SystemPromptModeHintCustom) &&
+                       Sp3bCtrlText(dlg, eb::kIdSpWarning) ==
+                           I18n::Get(StringId::SystemPromptPlaintextWarning),
+                   "SP S5/261229 W3: the one summary line keeps the saved winner only "
+                   "(never the unsaved draft) and the concise mode hint + warning stay single-purpose");
+        TEST_CHECK(Sp3bCtrlText(dlg, eb::kIdSpEdit) == L"scope draft" &&
                        Sp3bCtrlText(dlg, eb::kIdSpDraftMarker) ==
-                           I18n::Get(StringId::SystemPromptUnsavedDraft),
-                   "SP S5: switching back to Tab 0 preserves the unsaved draft");
-        Sp5AssertChildrenFit(dlg, 0);
+                           I18n::Get(StringId::SystemPromptUnsavedDraft) &&
+                       !applied,
+                   "SP S5: the unsaved draft stays in the edit without an apply");
+        Sp5AssertChildrenFit(dlg);
 
         SystemPromptPresetEntry preset;
         preset.name = "Shared One";
@@ -4427,15 +4407,12 @@ static void TestOpenAiProfilePromptSp5() {
         TEST_CHECK(config.SetSystemPromptPreset(0, preset), "SP S5: preset slot 1 is seeded");
         TEST_CHECK(context.save_config(config), "SP S5: shared bank fixture is persisted once");
         save_calls = 0;
-        // Switching to Tab 1 refreshes Tab 1 preset inspection without saving or losing draft.
-        Sp5SelectTab(dlg, 1);
-        TEST_CHECK(Sp3bCtrlText(dlg, eb::kIdSpPresetInspect).find(L"Shared One") != std::wstring::npos &&
-                       Sp3bCtrlText(dlg, eb::kIdSpPresetInspect).find(L"Bank {target}") != std::wstring::npos,
-                   "SP S5: Tab 1 preset inspect panel refreshes with full name and text");
-        TEST_CHECK(save_calls == 0 && Sp3bCtrlText(dlg, eb::kIdSpDraftMarker) ==
-                       I18n::Get(StringId::SystemPromptUnsavedDraft),
+        // 261229 W3: the Tab-1 preset inspection panel is retired; a seeded
+        // bank slot only shows through the preset selector (no save, draft kept).
+        TEST_CHECK(save_calls == 0 && Sp5RetiredControlsAbsent(dlg) &&
+                       Sp3bCtrlText(dlg, eb::kIdSpDraftMarker) ==
+                           I18n::Get(StringId::SystemPromptUnsavedDraft),
                    "SP S5: bank inspection performs no save and keeps the scope draft");
-        Sp5SelectTab(dlg, 0);
         Sp5SelectPresetSlot(dlg, 0);
         TEST_CHECK(::IsWindowEnabled(::GetDlgItem(dlg, eb::kIdSpPresetLoad)),
                    "SP S5: selecting occupied valid slot enables Load");
@@ -4446,13 +4423,26 @@ static void TestOpenAiProfilePromptSp5() {
                        save_calls == 0 &&
                        config.system_prompt_presets[0].text == "Bank {target}",
                    "SP S5: Load copies text into a Custom draft without saving");
-        TEST_CHECK(Sp3bCtrlText(dlg, eb::kIdSpPresetProvenance) ==
-                       Sp5Token(StringId::SystemPromptPresetLoadedFrom, L"{n}", L"1"),
-                   "SP S5: exact preset provenance names slot 1");
+        // 261229 W3: [Load default] fills THIS scope's built-in default prompt
+        // text (the OpenAI built-in the removed Tab-1 built-in panel used to
+        // show) and stages it as a Custom draft: what you see is what is sent.
+        {
+            const std::wstring builtin_default = ToUtf16(BuildOpenAiSystemPrompt("KO", "EN"));
+            Sp5Command(dlg, eb::kIdSpLoadDefault);
+            TEST_CHECK(Sp3bCtrlText(dlg, eb::kIdSpEdit) == builtin_default &&
+                           Sp5SelectedMode(dlg) ==
+                               static_cast<int>(SystemPromptMode::Custom) &&
+                           Sp3bCtrlText(dlg, eb::kIdSpCounter) ==
+                               Sp5Token(StringId::SystemPromptCounter, L"{n}",
+                                        std::to_wstring(builtin_default.size())) &&
+                           Sp3bCtrlText(dlg, eb::kIdSpDraftMarker) ==
+                               I18n::Get(StringId::SystemPromptUnsavedDraft) &&
+                           save_calls == 0 &&
+                           config.system_prompt_presets[0].text == "Bank {target}",
+                       "SP S5/261229 W3: [Load default] fills the scope's built-in default as a "
+                       "Custom draft without saving or touching the preset bank");
+        }
         Sp5EditText(dlg, L"Bank edited");
-        TEST_CHECK(Sp3bCtrlText(dlg, eb::kIdSpPresetProvenance) ==
-                       Sp5Token(StringId::SystemPromptPresetModifiedFrom, L"{n}", L"1"),
-                   "SP S5: editing a loaded preset marks Modified from slot 1");
         const int before_declined_save = save_calls;
         confirm_result = false;
         Sp5Command(dlg, eb::kIdSpPresetSave);
@@ -4507,9 +4497,15 @@ static void TestOpenAiProfilePromptSp5() {
     dlg = eb::CreateOpenAiProfilePromptEditorForTest(
         L"S5", inherit_seed, &out, &applied, message_parent, context);
     if (dlg != nullptr) {
-        TEST_CHECK(Sp3bCtrlText(dlg, eb::kIdSpEffectivePanel).find(L"OpenAI global English") !=
-                       std::wstring::npos &&
-                   Sp3bCtrlText(dlg, eb::kIdSpEffectivePanel).find(L"S5 Profile") == std::wstring::npos,
+        // 261229 W3: the Tab-1 effective panel is retired; the surviving
+        // saved-state read-out is the summary line (its winner label names the
+        // scope that actually wins).
+        const std::wstring inherit_summary = Sp3bCtrlText(dlg, eb::kIdSpSummary);
+        TEST_CHECK(inherit_summary.find(I18n::Get(StringId::SystemPromptScopeOpenAi)) !=
+                           std::wstring::npos &&
+                       inherit_summary.find(Sp5Token(StringId::SystemPromptWinnerProfile,
+                                                     L"{n}", L"S5 Profile")) ==
+                           std::wstring::npos,
                    "SP S5: profile Inherit falls through to the OpenAI global winner");
         Sp5SelectMode(dlg, SystemPromptMode::Empty);
         TEST_CHECK(Sp3bCtrlText(dlg, eb::kIdSpModeHint) ==
@@ -4518,8 +4514,7 @@ static void TestOpenAiProfilePromptSp5() {
         Sp5SelectMode(dlg, SystemPromptMode::Builtin);
         TEST_CHECK(Sp3bCtrlText(dlg, eb::kIdSpModeHint) ==
                            I18n::Get(StringId::SystemPromptModeHintBuiltin) &&
-                       Sp3bCtrlText(dlg, eb::kIdSpEffectivePanel).find(L"OpenAI global English") !=
-                           std::wstring::npos &&
+                       Sp3bCtrlText(dlg, eb::kIdSpSummary) == inherit_summary &&
                        Sp3bCtrlText(dlg, eb::kIdSpDraftMarker) ==
                            I18n::Get(StringId::SystemPromptUnsavedDraft),
                    "SP S5: choosing Builtin remains a draft until Apply");
@@ -4528,18 +4523,23 @@ static void TestOpenAiProfilePromptSp5() {
     }
     eb::CloseOpenAiProfilePromptEditorForTest();
 
-    // Empty saved winner displays explicit no-system marker under system: role.
+    // Empty saved winner: the summary line names the saved Empty mode (the
+    // Tab-1 effective panel that used to spell out the no-system roles is
+    // retired on the single surface; the hub keeps that panel).
     SystemPromptScopeState empty_seed;
     empty_seed.mode = SystemPromptMode::Empty;
     empty_seed.touched = true;
     dlg = eb::CreateOpenAiProfilePromptEditorForTest(
         L"S5 empty", empty_seed, &out, &applied, message_parent, context);
     if (dlg != nullptr) {
-        const std::wstring eff = Sp3bCtrlText(dlg, eb::kIdSpEffectivePanel);
-        TEST_CHECK(eff.find(L"\r\nsystem:\r\n" +
-                            I18n::Get(StringId::SystemPromptNoSystemShort)) != std::wstring::npos &&
-                       eff.find(L"\r\nuser:\r\n<source>") != std::wstring::npos,
-                   "SP S5: Empty saved mode shows explicit no-system system: and <source> user: roles");
+        const std::wstring empty_summary = Sp3bCtrlText(dlg, eb::kIdSpSummary);
+        TEST_CHECK(empty_summary.find(I18n::Get(StringId::SystemPromptModeEmpty)) !=
+                           std::wstring::npos &&
+                       Sp5RetiredControlsAbsent(dlg) &&
+                       Sp5SelectedMode(dlg) == static_cast<int>(SystemPromptMode::Empty) &&
+                       (::GetWindowLongW(::GetDlgItem(dlg, eb::kIdSpEdit),
+                                         GWL_STYLE) & ES_READONLY) != 0,
+                   "SP S5: Empty saved mode is named on the summary line and keeps the edit read-only-locked");
         Sp5Command(dlg, eb::kIdSpCancel);
     }
     eb::CloseOpenAiProfilePromptEditorForTest();
@@ -4576,7 +4576,8 @@ static void TestOpenAiProfilePromptSp5() {
     eb::CloseOpenAiProfilePromptEditorForTest();
     fail_save = false;
 
-    // Unnamed occupied preset slot shows SystemPromptPresetUnnamed in selector and inspect.
+    // Unnamed occupied preset slot shows SystemPromptPresetUnnamed in the selector
+    // (the Tab-1 inspect panel that mirrored it is retired on the single surface).
     {
         SystemPromptPresetEntry unnamed;
         unnamed.text = "Unnamed slot text";
@@ -4590,10 +4591,9 @@ static void TestOpenAiProfilePromptSp5() {
                                I18n::Get(StringId::SystemPromptPresetUnnamed)) !=
                                std::wstring::npos &&
                            ::IsWindowEnabled(::GetDlgItem(unnamed_dlg, eb::kIdSpPresetLoad)) &&
-                           Sp3bCtrlText(unnamed_dlg, eb::kIdSpPresetInspect).find(
-                               I18n::Get(StringId::SystemPromptPresetUnnamed)) !=
-                               std::wstring::npos,
-                       "SP S5: unnamed non-empty slot renders Unnamed label and enables Load");
+                           Sp5RetiredControlsAbsent(unnamed_dlg),
+                       "SP S5: unnamed non-empty slot renders Unnamed label and enables Load "
+                       "(the retired Tab-1 inspect panel is absent)");
             Sp5Command(unnamed_dlg, eb::kIdSpCancel);
         }
         eb::CloseOpenAiProfilePromptEditorForTest();
@@ -4606,8 +4606,12 @@ static void TestOpenAiProfilePromptSp5() {
     dlg = eb::CreateOpenAiProfilePromptEditorForTest(
         L"S5", inherit_seed, &out, &applied, message_parent, context);
     if (dlg != nullptr) {
-        TEST_CHECK(Sp3bCtrlText(dlg, eb::kIdSpEffectivePanel).find(L"Common English") !=
-                       std::wstring::npos,
+        const std::wstring common_summary = Sp3bCtrlText(dlg, eb::kIdSpSummary);
+        TEST_CHECK(common_summary.find(I18n::Get(StringId::SystemPromptScopeCommon)) !=
+                           std::wstring::npos &&
+                       common_summary.find(Sp5Token(StringId::SystemPromptWinnerProfile,
+                                                     L"{n}", L"S5 Profile")) ==
+                           std::wstring::npos,
                    "SP S5: profile and OpenAI Inherit fall through to Common");
         Sp5SelectMode(dlg, SystemPromptMode::Inherit);
         Sp5Command(dlg, eb::kIdSpOk);
@@ -4621,9 +4625,19 @@ static void TestOpenAiProfilePromptSp5() {
     dlg = eb::CreateOpenAiProfilePromptEditorForTest(
         L"S5", inherit_seed, &out, &applied, message_parent, context);
     if (dlg != nullptr) {
-        TEST_CHECK(Sp3bCtrlText(dlg, eb::kIdSpEffectivePanel).find(
-                       ToUtf16(BuildOpenAiSystemPrompt("KO", "EN"))) != std::wstring::npos,
-                   "SP S5: all-Inherit reaches the exact built-in terminal");
+        // 261229 W3: the all-Inherit terminal is the built-in prompt; the
+        // summary names the Built-in winner and [Load default] fills that text.
+        const std::wstring builtin_summary = Sp3bCtrlText(dlg, eb::kIdSpSummary);
+        TEST_CHECK(builtin_summary.find(I18n::Get(StringId::SystemPromptModeBuiltin)) !=
+                           std::wstring::npos &&
+                       Sp5RetiredControlsAbsent(dlg),
+                   "SP S5: all-Inherit reaches the built-in terminal");
+        Sp5Command(dlg, eb::kIdSpLoadDefault);
+        TEST_CHECK(Sp3bCtrlText(dlg, eb::kIdSpEdit) ==
+                       ToUtf16(BuildOpenAiSystemPrompt("KO", "EN")) &&
+                       Sp5SelectedMode(dlg) == static_cast<int>(SystemPromptMode::Custom),
+                   "SP S5/261229 W3: [Load default] on the all-Inherit terminal fills the exact "
+                   "built-in OpenAI prompt as Custom");
     }
     eb::CloseOpenAiProfilePromptEditorForTest();
 
@@ -4640,12 +4654,12 @@ static void TestOpenAiProfilePromptSp5() {
         TEST_CHECK(Sp3bCtrlText(dlg, eb::kIdSpStatus) == I18n::Get(StringId::SystemPromptLoadTruncated) &&
                    ::GetWindowTextLengthW(::GetDlgItem(dlg, eb::kIdSpEdit)) == 4001,
                    "SP S5: over-cap stored text is shown verbatim with corrected copy");
-        Sp5SelectTab(dlg, 1);
         Sp5Command(dlg, eb::kIdSpOk);
         TEST_CHECK(!applied && ::IsWindow(dlg) &&
-                       TabCtrl_GetCurSel(::GetDlgItem(dlg, eb::kIdSpTab)) == 0 &&
+                       Sp5RetiredControlsAbsent(dlg) &&
                        Sp3bCtrlText(dlg, eb::kIdSpStatus) == I18n::Get(StringId::SystemPromptTooLong),
-                   "SP S5: over-cap Apply from Tab 1 switches back to Tab 0 and remains refused");
+                   "SP S5/261229 W3: over-cap Apply stays refused on the single surface and "
+                   "keeps the dialog open");
     }
     eb::CloseOpenAiProfilePromptEditorForTest();
 
@@ -4659,19 +4673,23 @@ static void TestOpenAiProfilePromptSp5() {
                            I18n::Get(StringId::SystemPromptModeHintInvalid) &&
                        Sp3bCtrlText(dlg, eb::kIdSpStatus) ==
                            I18n::Get(StringId::SystemPromptInvalidHint) &&
-                       Sp3bCtrlText(dlg, eb::kIdSpEffectivePanel).find(
+                       Sp3bCtrlText(dlg, eb::kIdSpSummary).find(
                            I18n::Get(StringId::SystemPromptInvalidShort)) != std::wstring::npos,
                    "SP S5: Invalid sets mode combo -1 and shows dedicated short/long copy");
-        Sp5SelectTab(dlg, 1);
         Sp5Command(dlg, eb::kIdSpOk);
         TEST_CHECK(!applied && ::IsWindow(dlg) &&
-                       TabCtrl_GetCurSel(::GetDlgItem(dlg, eb::kIdSpTab)) == 0,
-                   "SP S5: unrepaired Invalid Apply from Tab 1 reveals Tab 0 and refuses Apply");
+                       Sp5RetiredControlsAbsent(dlg) &&
+                       Sp5SelectedMode(dlg) == -1 &&
+                       Sp3bCtrlText(dlg, eb::kIdSpStatus) ==
+                           I18n::Get(StringId::SystemPromptInvalidHint),
+                   "SP S5/261229 W3: unrepaired Invalid Apply refuses on the single surface "
+                   "and keeps the Invalid state");
         Sp5SelectMode(dlg, SystemPromptMode::Custom);
         Sp5EditText(dlg, L"");
-        TEST_CHECK(Sp3bCtrlText(dlg, eb::kIdSpEffectivePanel).find(
+        TEST_CHECK(Sp3bCtrlText(dlg, eb::kIdSpSummary).find(
                        I18n::Get(StringId::SystemPromptInvalidShort)) != std::wstring::npos &&
-                   Sp3bCtrlText(dlg, eb::kIdSpEffectivePanel).find(L"Common English") == std::wstring::npos,
+                   Sp3bCtrlText(dlg, eb::kIdSpSummary).find(
+                       I18n::Get(StringId::SystemPromptScopeCommon)) == std::wstring::npos,
                    "SP S5: repairing Invalid remains a draft and never guesses a saved winner");
         Sp5Command(dlg, eb::kIdSpOk);
         TEST_CHECK(applied && out.mode == SystemPromptMode::Empty && out.text.empty(),
@@ -4684,11 +4702,9 @@ static void TestOpenAiProfilePromptSp5() {
     dlg = eb::CreateOpenAiProfilePromptEditorForTest(
         L"S5", profile_seed, &out, &applied, message_parent, context);
     if (dlg != nullptr) {
-        Sp5AssertChildrenFit(dlg, 0);
+        Sp5AssertChildrenFit(dlg);
         TEST_CHECK(Sp3bSavePng(dlg, L"docs/261205_0002_session_v01012-completion/sp5-profile-en.png"),
                    "SP S5: English profile editor rendered offscreen");
-        Sp5SelectTab(dlg, 1);
-        Sp5AssertChildrenFit(dlg, 1);
         Sp5Command(dlg, eb::kIdSpCancel);
     }
     eb::CloseOpenAiProfilePromptEditorForTest();
@@ -4754,6 +4770,7 @@ void Test261205FixR1Profile() {
         std::string main_src;
         std::string osw_src;
         std::string osh_src;
+        std::string hub_src;
         const bool main_read =
             !ResolveRepoFile(L"src\\main.cpp").empty() &&
             read_src(ResolveRepoFile(L"src\\main.cpp"), main_src);
@@ -4763,10 +4780,18 @@ void Test261205FixR1Profile() {
         const bool osh_read =
             !ResolveRepoFile(L"src\\ui\\openai_settings_window.hpp").empty() &&
             read_src(ResolveRepoFile(L"src\\ui\\openai_settings_window.hpp"), osh_src);
-        TEST_CHECK(main_read && osw_read && osh_read,
-                   "R1-01: main.cpp + openai_settings_window.cpp/.hpp resolve (the wiring "
-                   "pins never pass over zero assertions)");
-        if (main_read && osw_read && osh_read) {
+        // 261226_0001 D3: the profile prompt editor merged into the ONE unified
+        // SystemPromptDialogProc in settings_hub_window.cpp; its refresh/apply/
+        // persist bodies moved there (the profile adapter in openai_settings_window
+        // .cpp keeps only the request mapping).
+        const bool hub_read =
+            !ResolveRepoFile(L"src\\ui\\settings_hub_window.cpp").empty() &&
+            read_src(ResolveRepoFile(L"src\\ui\\settings_hub_window.cpp"), hub_src);
+        TEST_CHECK(main_read && osw_read && osh_read && hub_read,
+                   "R1-01: main.cpp + openai_settings_window.cpp/.hpp + "
+                   "settings_hub_window.cpp resolve (the wiring pins never pass over "
+                   "zero assertions)");
+        if (main_read && osw_read && osh_read && hub_read) {
             // main.cpp: the seam supplies the LIVE config + its single save writer.
             TEST_CHECK(main_src.find("g_openai_prompt_context = [&config]()") !=
                            std::string::npos &&
@@ -4787,16 +4812,19 @@ void Test261205FixR1Profile() {
             TEST_CHECK(osh_src.find("use_persisted_bank") == std::string::npos,
                        "R1-01: the persisted-bank opt-out flag is gone — persistence "
                        "requires an explicit writer");
-            const std::size_t refresh_at = osw_src.find("void SpEditorRefresh(");
-            const std::size_t refresh_end = osw_src.find("void SpEditorClose(", refresh_at);
+            // 261226_0001 D3: the refresh body lives in the unified editor's
+            // PromptRefresh (settings_hub_window.cpp); the pin follows it there
+            // (same invariant: a refresh never loads the user's persisted config).
+            const std::size_t refresh_at = hub_src.find("void PromptRefresh(HWND dlg)");
+            const std::size_t refresh_end = hub_src.find("void PromptReadCurrent(", refresh_at);
             TEST_CHECK(refresh_at != std::string::npos && refresh_end != std::string::npos &&
                            refresh_end > refresh_at,
-                       "R1-01: SpEditorRefresh is locatable");
+                       "R1-01: PromptRefresh (unified editor refresh) is locatable");
             if (refresh_at != std::string::npos && refresh_end != std::string::npos &&
                 refresh_end > refresh_at) {
-                TEST_CHECK(osw_src.substr(refresh_at, refresh_end - refresh_at)
+                TEST_CHECK(hub_src.substr(refresh_at, refresh_end - refresh_at)
                                    .find("LoadFromFile") == std::string::npos,
-                           "R1-01: SpEditorRefresh never loads the user's persisted config");
+                           "R1-01: PromptRefresh never loads the user's persisted config");
             }
             std::size_t create_at =
                 osw_src.find("HWND CreateOpenAiProfilePromptEditorImpl(");
@@ -4817,30 +4845,49 @@ void Test261205FixR1Profile() {
                            "R1-01: the editor create path installs an EMPTY in-memory bank, "
                            "never a LoadFromFile fallback");
             }
-            const std::size_t persist_at = osw_src.find("void SpPromptPresetPersist(");
-            const std::size_t persist_end = osw_src.find("void SpPromptPresetSave(", persist_at);
+            // 261226_0001 D3: the one shared persist step (PromptPersistConfig):
+            // the profile arm (`if (st.profile)`) is explicit-writer-only and
+            // precedes the hub surface's SaveToFile default arm.
+            const std::size_t persist_at =
+                hub_src.find("bool PromptPersistConfig(HWND dlg, bool changed) {");
+            const std::size_t persist_end =
+                hub_src.find("bool PromptPresetPersistOrRollBack(", persist_at);
             TEST_CHECK(persist_at != std::string::npos && persist_end != std::string::npos &&
                            persist_end > persist_at,
-                       "R1-01: SpPromptPresetPersist is locatable");
+                       "R1-01: PromptPersistConfig (unified bank persist) is locatable");
             if (persist_at != std::string::npos && persist_end != std::string::npos &&
                 persist_end > persist_at) {
                 const std::string persist_src =
-                    osw_src.substr(persist_at, persist_end - persist_at);
-                TEST_CHECK(persist_src.find("save_config != nullptr") != std::string::npos &&
-                               persist_src.find("config->SaveToFile()") == std::string::npos,
-                           "R1-01: bank persistence is explicit-writer-only (the shadow "
-                           "SaveToFile fallback is gone)");
+                    hub_src.substr(persist_at, persist_end - persist_at);
+                const std::size_t profile_arm = persist_src.find("if (st.profile) {");
+                const std::size_t save_to_file = persist_src.find("config->SaveToFile()");
+                TEST_CHECK(profile_arm != std::string::npos &&
+                               save_to_file != std::string::npos &&
+                               profile_arm < save_to_file &&
+                               persist_src.find("save_config != nullptr") != std::string::npos,
+                           "R1-01: the profile arm of bank persistence is explicit-writer-only "
+                           "(no shadow SaveToFile fallback before the hub arm)");
             }
-            // (E) R1-13: one builtin-panel write per refresh.
-            TEST_CHECK(count_of(osw_src, "::SetWindowTextW(::GetDlgItem(dlg, kIdSpBuiltinPanel),\n"
-                                         "                         SpPromptBuiltinSectionText().c_str());") == 1,
-                       "R1-13: SpEditorRefreshTruth writes the builtin panel exactly once");
-            // (D) R1-08 source: no raw parent-GWLP_USERDATA reinterpret.
-            const std::size_t pin_at = osw_src.find("spcore::ProfileInput SpPromptProfileInput(");
-            const std::size_t pin_end = osw_src.find("spcore::View SpPromptBuildView(", pin_at);
+            // (E) R1-13 (261229 W3): the Tab-1 builtin panel is retired - the
+            // unified truth refresh writes the single-surface summary line
+            // (PromptSummaryText) exactly once and never writes a builtin panel.
+            TEST_CHECK(count_of(hub_src, "PromptSetCtrlText(dlg, ids.summary, "
+                                         "PromptSummaryText(dlg));") == 1 &&
+                           count_of(hub_src, "ids.builtin_panel") == 0 &&
+                           count_of(hub_src, "PromptBuiltinPanel(") == 0,
+                       "R1-13: PromptRefreshTruth writes the summary line exactly once "
+                       "(the builtin-panel write is retired)");
+            // (D) R1-08 source: no raw parent-GWLP_USERDATA reinterpret. The
+            // lookup moved into the profile adapter's owner-name helper
+            // (261226_0001 D3); the unified TU uses GWLP_USERDATA only for its
+            // OWN dialog state (WM_INITDIALOG), never on the parent.
+            const std::size_t pin_at =
+                osw_src.find("std::string SpPromptOwnerProfileName(HWND parent) {");
+            const std::size_t pin_end =
+                osw_src.find("HWND CreateOpenAiProfilePromptEditorImpl(", pin_at);
             TEST_CHECK(pin_at != std::string::npos && pin_end != std::string::npos &&
                            pin_end > pin_at,
-                       "R1-08: SpPromptProfileInput is locatable");
+                       "R1-08: SpPromptOwnerProfileName is locatable");
             if (pin_at != std::string::npos && pin_end != std::string::npos &&
                 pin_end > pin_at) {
                 const std::string pin_src = osw_src.substr(pin_at, pin_end - pin_at);
@@ -4965,7 +5012,10 @@ void Test261205FixR1Profile() {
                    "R1-08: an invalid parent GWLP_USERDATA is never reinterpreted as a "
                    "typed struct (the editor survives)");
         if (editor != nullptr) {
-            TEST_CHECK(Sp3bCtrlText(editor, eb::kIdSpEffectivePanel)
+            // 261229 W3: the Tab-1 effective panel is retired; the summary line
+            // still names the winning profile ("Profile \"{n}\"") from the same
+            // resolver, so the profile-name provenance pin rides it now.
+            TEST_CHECK(Sp3bCtrlText(editor, eb::kIdSpSummary)
                                .find(Sp5Token(StringId::SystemPromptWinnerProfile, L"{n}",
                                               L"Owner Derived")) == std::wstring::npos,
                        "R1-08: an unregistered parent resolves no profile name");
@@ -4997,7 +5047,7 @@ void Test261205FixR1Profile() {
             HWND editor2 = eb::CreateOpenAiProfilePromptEditorForTest(
                 L"R1-08 owner", owner_seed, &owner_out, &owner_applied, dlg, owner_ctx);
             TEST_CHECK(editor2 != nullptr &&
-                           Sp3bCtrlText(editor2, eb::kIdSpEffectivePanel)
+                           Sp3bCtrlText(editor2, eb::kIdSpSummary)
                                .find(Sp5Token(StringId::SystemPromptWinnerProfile, L"{n}",
                                               L"Owner Derived")) != std::wstring::npos,
                        "R1-08: the REGISTERED owner parent resolves the profile name from "
@@ -5125,11 +5175,17 @@ void Test261205FixR2Profile() {
     const std::size_t r3_hub_end = r3_hub_src.find("INT_PTR CALLBACK SystemPromptDialogProc(",
                                                    r3_hub_save);
     const std::string r3_hub_verbs = r3_slice(r3_hub_src, r3_hub_save, r3_hub_end);
-    const std::size_t r3_profile_persist = r3_profile_src.find("void SpPromptPresetPersist(");
-    const std::size_t r3_profile_end = r3_profile_src.find(
-        "INT_PTR CALLBACK OpenAiProfilePromptEditorProc(", r3_profile_persist);
+    // 261226_0001 D3: the profile-side persist verbs merged into ONE shared
+    // implementation in settings_hub_window.cpp (PromptPersistConfig +
+    // PromptPresetPersistOrRollBack) — the locked-snapshot invariant now holds
+    // once for both surfaces. PromptPresetLoad (the raw-entry read, unchanged
+    // from the hub editor) sits AFTER this slice.
+    const std::size_t r3_profile_persist =
+        r3_hub_src.find("bool PromptPersistConfig(HWND dlg, bool changed) {");
+    const std::size_t r3_profile_end =
+        r3_hub_src.find("void PromptPresetLoad(", r3_profile_persist);
     const std::string r3_profile_verbs =
-        r3_slice(r3_profile_src, r3_profile_persist, r3_profile_end);
+        r3_slice(r3_hub_src, r3_profile_persist, r3_profile_end);
     TEST_CHECK(!r3_hub_verbs.empty() && !r3_profile_verbs.empty() &&
                        r3_hub_verbs.find("system_prompt_presets[") == std::string::npos &&
                        r3_profile_verbs.find("system_prompt_presets[") == std::string::npos &&
@@ -5141,6 +5197,16 @@ void Test261205FixR2Profile() {
                        r3_hub_verbs.find("SystemPromptPresetBankTouched()") == std::string::npos &&
                        r3_profile_verbs.find("SystemPromptPresetBankTouched()") == std::string::npos,
                    "R3-02: both editors use locked snapshots with no raw-array or separate-flag reads");
+    // 261226_0001 D3 (blueprint §6 defect 4): the duplicate profile editor was
+    // MERGED into the unified SystemPromptDialogProc — its proc, its refresh
+    // truth and its preset verbs must be gone from the OpenAI TU (no dead copy).
+    TEST_CHECK(r3_profile_src.find("OpenAiProfilePromptEditorProc") == std::string::npos &&
+                   r3_profile_src.find("void SpPromptPresetPersist(") == std::string::npos &&
+                   r3_profile_src.find("void SpEditorRefreshTruth(") == std::string::npos &&
+                   r3_profile_src.find("BuildOpenAiProfilePromptEditorTemplate") ==
+                       std::string::npos,
+               "R3-02/D3: the duplicate profile prompt editor proc/verbs are removed from "
+               "openai_settings_window.cpp (one unified editor)");
     TEST_CHECK(!r3_config_cpp.empty() && !r3_config_hpp.empty() && !r3_rollback_src.empty() &&
                        r3_config_cpp.find("RestoreSystemPromptPresetAbsence") == std::string::npos &&
                        r3_config_hpp.find("RestoreSystemPromptPresetAbsence") == std::string::npos &&

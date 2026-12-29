@@ -215,8 +215,9 @@ void TestP2FMainStructurePins() {
                        clear_pos < publish_pos,
                    "P2-F (5): ReadingJobBegin clears the stale token before publishing running");
         const std::string cancel_all = P2FRegion(main_src, "inline void CancelAllReadingJobs", "}");
-        TEST_CHECK(P2FCountOf(cancel_all, ".store(true") == 4,
-                   "P2-F (5): CancelAllReadingJobs latches exactly the four reading tokens");
+        // 261226_0001 Wave 2 Unit E: the Explain leg adds a fifth token.
+        TEST_CHECK(P2FCountOf(cancel_all, ".store(true") == 5,
+                   "P2-F (5): CancelAllReadingJobs latches exactly the five reading tokens");
     }
     {
         // The lease class: RAII retire backstop + the progress gate + the

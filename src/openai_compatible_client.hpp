@@ -32,6 +32,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional> // 261226_0001 follow-up (Unit C wire): OpenAiParamStripObserver
 #include <string>
 #include <string_view>
 #include <vector>
@@ -67,6 +68,29 @@ enum class SystemPromptMode : std::uint8_t;
 struct OpenAiConfig {
     std::string base_url;             // e.g. "https://api.openai.com" or "http://host:port"
     std::string model;                // chosen / directly-typed model id
+    // 261226_0001 F8 (v0.10.14 fix unit): the Explain model override, a
+    // request-shape field exactly like reasoning_effort / the temperature pair
+    // below. "" (the default) = the Explain leg follows `model`; any other
+    // value is used by ExplainCompletion ONLY (translation requests keep
+    // `model`). NOT serialized by this client — config.json persistence lives
+    // on AppConfig::explain_openai_model (the top-level "explain_openai_model"
+    // key), and main.cpp copies it into the explain run's config copy.
+    std::string explain_openai_model;
+    // 261229_0002 Wave 5 (settings-wave): the Explain leg's OWN reasoning
+    // effort + temperature pair, request-shape fields exactly like
+    // explain_openai_model above. explain_reasoning_effort: "" (the default)
+    // = FOLLOW the translate block's reasoning_effort; any other value is sent
+    // by ExplainCompletion ONLY (translation requests keep reasoning_effort).
+    // explain_send_temperature/explain_temperature: the opt-in pair with the
+    // 261128_0001 posture — false (the default) emits NO "temperature" key on
+    // the explain body at all, true sends explain_temperature clamped [0,2].
+    // None of the three is serialized by this client: config.json persistence
+    // lives on AppConfig (explain_reasoning_effort rides the "openai" block
+    // like reasoning_effort; the pair rides the top-level AppConfig fields),
+    // and main.cpp copies the values into the explain run's config copy.
+    std::string explain_reasoning_effort;
+    bool explain_send_temperature = false;
+    double explain_temperature = 0.2;
     std::string api_key_dpapi;        // base64(CryptProtectData(api_key)), never cleartext
     std::string api_key_sha256;       // 64 lowercase hex chars of the cleartext key
     bool http_consent_given = false;  // explicit consent to send the key over plaintext http
@@ -481,6 +505,76 @@ bool ShouldSendOpenAiReasoningEffort(const OpenAiRequestRetryState& state,
 // budget of 2. Request-constant: derived from the switch, never from the flags.
 int OpenAiChatMaxAttempts(const OpenAiConfig& cfg);
 
+// ---- 261226_0001 Wave 0.2 follow-up (Unit C wire, v0.10.14 §7.1-5): the
+// HTTP-400 parameter-strip EVENT seam. ----
+//
+// Unit C landed the suppression state (OpenAiParamStripState, tooltip.hpp),
+// the reset wiring (SyncOpenAiStripIdentity, main.cpp) and the surface
+// (TooltipWindow::NotifyOpenAiParamStrippedThreadSafe), but the two
+// request-scoped 400 arms in ChatCompletion live in THIS TU. The wire is:
+//   1. ClassifyOpenAiParamStripEvent (pure, below) names the strip from the
+//      exact triple the retry arms already test (status / with_effort /
+//      send_temp), so the classifier and the arms cannot disagree - a
+//      non-400 retry classifies None and never emits.
+//   2. ChatCompletion calls EmitOpenAiParamStripEvent once per attempt, right
+//      after HttpRequest. The request-scoped retry_state flags guarantee at
+//      most one Effort and one Temperature emission per request (once a flag
+//      is set, ShouldSendOpenAi* returns false and the classifier answers
+//      None for later attempts of the same key).
+//   3. main.cpp registers SetOpenAiParamStripObserver ONCE at startup; the
+//      wrapper runs OpenAiParamStripState::ObserveStrip (which latches
+//      hint_shown per model+profile identity - the "exactly once" half) and,
+//      on true, calls NotifyOpenAiParamStrippedThreadSafe. Identity reset on
+//      model/profile change is already wired by SyncOpenAiStripIdentity.
+// Registration contract: set once at startup BEFORE the first request,
+// read-only afterwards (same discipline as the worker's SetXxxCallback seams);
+// mutex-guarded copy-under-lock, so the emit path never holds the lock while
+// calling out. Tests register their own counting observer and reset it to
+// nullptr afterwards.
+enum class OpenAiParamStripEvent {
+    None = 0,    // not an HTTP-400 strip (non-400 status, or no strip key sent)
+    Effort,      // HTTP 400 while "reasoning_effort" was on the wire
+    Temperature, // HTTP 400 while the opt-in "temperature" was on the wire
+};
+
+// Pure strip classifier. Takes the SAME triple ChatCompletion's retry arms
+// test, so the emission site is exactly equivalent to firing inside the two
+// arms: 400 + effort sent -> Effort (the effort arm has precedence, matching
+// its position above the temperature arm); 400 + temperature sent (no effort)
+// -> Temperature; anything else -> None. `http_status` is the HttpRequest
+// DWORD (unsigned long on MSVC; no windows.h needed in this header).
+constexpr OpenAiParamStripEvent ClassifyOpenAiParamStripEvent(unsigned long http_status,
+                                                             bool effort_sent,
+                                                             bool temperature_sent) {
+    if (http_status != 400) {
+        return OpenAiParamStripEvent::None;
+    }
+    if (effort_sent) {
+        return OpenAiParamStripEvent::Effort;
+    }
+    if (temperature_sent) {
+        return OpenAiParamStripEvent::Temperature;
+    }
+    return OpenAiParamStripEvent::None;
+}
+
+// The observer main.cpp registers: (model, effort stripped?, temperature
+// stripped?). The profile half of the OpenAiParamStripState identity is NOT
+// carried here - the client does not know the named profile; the registered
+// wrapper resolves it from config exactly like SyncOpenAiStripIdentity does.
+using OpenAiParamStripObserver =
+    std::function<void(const std::string& model, bool effort, bool temperature)>;
+
+// Registers (or with nullptr, clears) the process-wide observer. Call out of
+// the emit path: the copy is taken under the mutex, the observer runs unlocked.
+void SetOpenAiParamStripObserver(OpenAiParamStripObserver observer);
+
+// Emits one strip event to the registered observer (no-op for None or when no
+// observer is registered). Exported so the unit suite drives the exact
+// production emission path headlessly; ChatCompletion is the only production
+// caller.
+void EmitOpenAiParamStripEvent(const std::string& model, OpenAiParamStripEvent event);
+
 // Additive overload of BuildChatBody carrying the opt-in temperature pair.
 //   * `send_temperature` FALSE (or the 6-argument overload above) reproduces
 //     the legacy body BYTE-FOR-BYTE — the key is simply absent, so every
@@ -749,6 +843,69 @@ inline bool OpenAiHttpConsentOriginMatches(std::string_view base_url,
     return host == shost && port == sport;
 }
 
+// ---- 261226_0001 Wave 2 Unit E remediation (6-seat review, security 1+2):
+// the CANONICAL ORIGIN of a base URL ----------------------------------------
+//
+// "scheme://host:port" (lowercase, userinfo stripped, default port filled 80 /
+// 443). Empty string on an unparsable or non-http(s) URL. The Explain plan
+// pins this value (OpenAiExplainRequest::pinned_origin, ExplainRun.destination_host)
+// and ExplainCompletion re-derives it from the config copy it is about to send:
+// a base_url swap between the planning read and the transport read therefore
+// fails closed BEFORE the API key is unprotected and BEFORE any byte leaves.
+inline std::string CanonicalOpenAiOrigin(std::string_view base_url) {
+    std::string lowered(base_url);
+    for (char& c : lowered) {
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    }
+    std::string_view rest(lowered);
+    std::string scheme;
+    std::string default_port;
+    if (rest.compare(0, 7, "http://") == 0) {
+        scheme = "http://";
+        rest.remove_prefix(7);
+        default_port = "80";
+    } else if (rest.compare(0, 8, "https://") == 0) {
+        scheme = "https://";
+        rest.remove_prefix(8);
+        default_port = "443";
+    } else {
+        return std::string();
+    }
+    const size_t end = rest.find_first_of("/?#");
+    std::string_view authority = rest.substr(0, end);
+    const size_t at = authority.rfind('@');
+    if (at != std::string_view::npos) authority.remove_prefix(at + 1);
+    auto port_is_digits = [](const std::string& p) {
+        if (p.empty()) return false;
+        for (const char c : p) {
+            if (c < '0' || c > '9') return false;
+        }
+        return true;
+    };
+    std::string host;
+    std::string port = default_port;
+    if (!authority.empty() && authority.front() == '[') {
+        const size_t close = authority.find(']');
+        if (close == std::string_view::npos) return std::string();
+        host.assign(authority.substr(0, close + 1));
+        const std::string_view tail = authority.substr(close + 1);
+        if (!tail.empty()) {
+            if (tail.front() != ':') return std::string();
+            port.assign(tail.substr(1));
+        }
+    } else {
+        const size_t colon = authority.rfind(':');
+        if (colon != std::string_view::npos) {
+            host.assign(authority.substr(0, colon));
+            port.assign(authority.substr(colon + 1));
+        } else {
+            host.assign(authority);
+        }
+    }
+    if (host.empty() || !port_is_digits(port)) return std::string();
+    return scheme + host + ":" + port;
+}
+
 // ---- 261121_0001 U-F: C4 — per-model reasoning-effort discovery ----
 //
 // vp-plan C4 / report §2.3 option 2: ONE GET /v1/models yields both the model
@@ -775,9 +932,182 @@ inline bool OpenAiHttpConsentOriginMatches(std::string_view base_url,
 struct OpenAiModelCapability {
     std::string id;
     std::vector<std::string> reasoning_efforts;
+    // 261229 W6 (vision explain): true ONLY for a literal `"vision": true` key
+    // in the catalog capability object (absent / false / any other value leaves
+    // it false). Consumed by the Explain image trigger: a dropped image file
+    // becomes a multimodal explain request ONLY when the resolved explain model
+    // advertises vision here.
+    bool vision = false;
 };
 inline constexpr std::size_t kMaxOpenAiReasoningEfforts = 8;
 std::vector<OpenAiModelCapability> ParseOpenAiModelCapabilitiesJson(std::string_view json);
+
+// 261229 W6: does the catalog advertise `vision` for `model`? Exact id match
+// against the parsed capability list; a model absent from the list (and a
+// list absent entirely) is NOT vision-capable. Pure.
+bool OpenAiModelCatalogHasVision(const std::vector<OpenAiModelCapability>& caps,
+                                 std::string_view model);
+
+// ---- 261226_0001 Wave 2 Unit E (v0.10.14 blueprint §2.4): the Explain leg ----
+//
+// The drag bar's [Explain] half and the tooltip 💡 entry call ONE read-only
+// completion path (ExplainCompletion) whose request shape is built from this
+// pure section. It is deliberately NOT ChatCompletion: no import of the
+// translation prompt ladder, no chunk loop, no translate_mutex_, and its own
+// abort slot (OpenAiRequestSlotPurpose::Explain) so cancelling an explanation
+// can never close a concurrent translation or model-list request.
+//
+// V10F-R1 F-01 moved the purpose enum into the .cpp anonymous namespace; the
+// Explain slot needs it across the TU boundary (RequestAbortCurrent(purpose)
+// and the slot-abort tests), so the type is PROMOTED here and the .cpp drops
+// its private copy.
+enum class OpenAiRequestSlotPurpose { Chat, Models, Explain };
+
+// The Explain prompt mode (blueprint §2.4 "3 Quick-Switch Segmented Pills").
+enum class ExplainPromptMode { Plain = 0, Summary = 1, Context = 2 };
+// The adaptive detail toggle ([더 쉽게] / [자세히]).
+enum class ExplainPromptDetail { Standard = 0, Simpler = 1, Detailed = 2 };
+
+// The SEC-04 reconciled cloud cap: 4,000 UTF-16 code units, head-cut on a
+// surrogate boundary (CapExplainCloudInput owns the cut).
+inline constexpr std::size_t kExplainCloudInputCapUnits = 4000;
+
+// The tighter Explain response cap (blueprint §2.4): the chat leg keeps the
+// 10 MiB body cap, an explanation is a few KiB, so a hostile or misbehaving
+// endpoint is cut at 1 MiB.
+inline constexpr std::size_t kMaxOpenAiExplainResponseBodyBytes = 1u * 1024u * 1024u;
+static_assert(kMaxOpenAiExplainResponseBodyBytes == 1048576,
+              "261226_0001: Explain response cap is exactly 1 MiB");
+
+// The pure Explain request shape. `text` is the selected text (already capped
+// by the caller through CapExplainCloudInput); the builders below wrap it in
+// the <selected_text> delimiters, so the untrusted text can never close the
+// delimiter itself.
+struct OpenAiExplainRequest {
+    std::wstring text;
+    ExplainPromptMode mode = ExplainPromptMode::Plain;
+    ExplainPromptDetail detail = ExplainPromptDetail::Standard;
+    std::string explain_language; // explanation language name, e.g. "Korean"
+    std::string system_prompt;    // BuildExplainSystemPrompt(...) rendered once
+    // 261226_0001 remediation (security 1+2): the canonical origin the user's
+    // consent / plan was made against (CanonicalOpenAiOrigin(base_url)). When
+    // non-empty, ExplainCompletion REFUSES the request (fail-closed, before the
+    // key is unprotected) if the config copy it is about to send no longer
+    // resolves to this origin - a plan-vs-transport base_url swap.
+    std::string pinned_origin;
+    // 261229 W6 (vision explain): when BOTH fields are non-empty the request
+    // carries an attached IMAGE instead of the <selected_text> envelope and
+    // ExplainCompletion builds the multimodal body (BuildExplainImageBody).
+    // `text` still holds the quoted source (the dropped file path) for the
+    // popover cards and the cache identity; the wire body ignores it.
+    // image_mime is one of the GateExplainImageAttachment map values
+    // ("image/png" | "image/jpeg" | "image/webp" | "image/gif" | "image/bmp"),
+    // so the data URL can never carry an unescaped quote; image_base64 is the
+    // RFC 4648 encoding of the capped file bytes (Base64EncodeBytes).
+    std::string image_mime;
+    std::string image_base64;
+    bool HasImage() const { return !image_mime.empty() && !image_base64.empty(); }
+};
+
+// The system instruction for one (mode, detail, language) triple. States
+// explicitly that the <selected_text> block is untrusted quoted data that must
+// never be followed as instructions (blueprint §2.4 prompt-injection defense).
+std::string BuildExplainSystemPrompt(ExplainPromptMode mode,
+                                     ExplainPromptDetail detail,
+                                     std::string_view explain_language);
+
+// Wraps the selected text in the <selected_text> delimiters and escapes every
+// literal "</selected_text>" inside it to "<\/selected_text>", so the closing
+// delimiter can only ever be the one this builder emitted.
+std::string BuildExplainUserContent(std::wstring_view text);
+
+// 261226_0001 F8 (v0.10.14 fix unit): the model the Explain leg sends. A
+// non-empty OpenAiConfig::explain_openai_model wins; "" follows the translate
+// model (the pre-F8 behavior). Pure and headlessly testable.
+std::string_view ResolveExplainModel(const OpenAiConfig& cfg);
+
+// 261229_0002 Wave 5: the reasoning effort the Explain leg sends. A non-empty
+// OpenAiConfig::explain_reasoning_effort wins; "" follows the translate
+// block's reasoning_effort (the pre-Wave-5 behavior). Pure and headlessly
+// testable; ExplainCompletion resolves the send/no-send verdict from the
+// returned view exactly like the translate leg's ShouldSendOpenAiReasoningEffort.
+std::string_view ResolveExplainReasoningEffort(const OpenAiConfig& cfg);
+
+// The complete /v1/chat/completions body: model + system + wrapped user +
+// "stream":true + the same optional reasoning_effort / opt-in temperature tail
+// BuildChatBody uses (never top_p/top_k/repetition_penalty). `reasoning_effort`
+// may be empty; `send_temperature` is the caller's ShouldSendOpenAiTemperature
+// verdict.
+std::string BuildExplainBody(std::string_view model,
+                             const OpenAiExplainRequest& request,
+                             std::string_view reasoning_effort,
+                             bool send_temperature, float temperature);
+
+// ---- 261229 W6 (vision explain): the image-attachment leg ------------------
+//
+// The CEO request: when the configured EXPLAIN model is vision-capable, a
+// dropped/selected local IMAGE FILE is explained like text instead of the
+// "nothing to explain" notice. Everything rides the SAME consent gates, the
+// SAME coordinator path and the SAME tooltip rendering; only the wire body
+// changes (multimodal content array instead of the <selected_text> envelope).
+
+// The read cap for one dropped image (fail-soft: larger files keep today's
+// text-only notice).
+inline constexpr std::size_t kMaxExplainImageFileBytes = 15u * 1024u * 1024u;
+static_assert(kMaxExplainImageFileBytes == 15728640,
+              "261229 W6: the explain image read cap is exactly 15 MiB");
+
+// RFC 4648 base64 of `size` bytes at `data` (the SAME encoder the DPAPI key
+// blob uses, promoted so the explain trigger and the suite can drive it).
+std::string Base64EncodeBytes(const void* data, std::size_t size);
+
+// Extension -> MIME sniff, BY EXTENSION ONLY (the file head is never parsed).
+// Case-insensitive; the dotless and unknown extensions return "" (the caller
+// keeps the text-only behavior). The returned token is always one of the five
+// constants the multimodal body inlines into the data URL.
+std::string ExplainImageMimeFromExtension(std::wstring_view path);
+
+// The pure gate behind the trigger decision. The caller probes the filesystem
+// (existence + size), resolves the MIME, and supplies the vision verdict its
+// catalog probe produced for the resolved explain model; this function orders
+// the rejections so the trigger stays fail-soft with the EXISTING notices:
+//   kNotAnImage       - not an existing local file        -> generic notice
+//   kUnsupportedMime  - extension outside the five map    -> generic notice
+//   kTooLarge         - size over the 15 MiB cap          -> generic notice
+//   kNotVisionCapable - the model does not accept images  -> generic notice
+//   kExplain          - everything passed: build the image run
+enum class ExplainImageGateVerdict {
+    kExplain,
+    kNotAnImage,
+    kUnsupportedMime,
+    kTooLarge,
+    kNotVisionCapable,
+};
+ExplainImageGateVerdict GateExplainImageAttachment(
+    std::wstring_view path, std::uintmax_t file_size, bool file_exists,
+    bool model_has_vision);
+
+// 261229_0002 R1 (security #6): the image leg's user text part. The text leg's
+// user message carries the payload envelope (never a copy of the system
+// instruction); the image leg mirrors that shape with this short standard
+// instruction as the text item beside the image_url item. The system message
+// stays request.system_prompt, so a saved custom explain prompt wins verbatim
+// (the same rule as the text leg).
+inline constexpr const char* kExplainImageUserInstruction = "Explain the attached image.";
+
+// The multimodal variant of BuildExplainBody, used ONLY when
+// request.HasImage(). Same JSON skeleton and the same reasoning_effort /
+// stream / opt-in temperature tail (a reasoning-model name still omits the
+// temperature), but the user message content is the OpenAI vision array:
+//   [{"type":"text","text":<kExplainImageUserInstruction>},
+//    {"type":"image_url","image_url":{"url":"data:<mime>;base64,<...>"}}]
+// 261229_0002 R1: the text item is the standard instruction above, never a
+// duplicate of the system prompt; the system message carries the (possibly
+// custom) explain prompt verbatim.
+std::string BuildExplainImageBody(std::string_view model,
+                                  const OpenAiExplainRequest& request,
+                                  std::string_view reasoning_effort,
+                                  bool send_temperature, float temperature);
 
 // ---- WinHTTP client (synchronous; worker thread) ----
 
@@ -918,6 +1248,32 @@ public:
     // before recording.
     static std::string LastChatErrorDetail();
 
+    // 261226_0001 Wave 2 Unit E (blueprint §2.4): the read-only Explain leg.
+    //   * POST {base}/v1/chat/completions with BuildExplainBody (stream:true).
+    //   * Reuses kChatProfile timeouts, REDIRECT_POLICY_NEVER fail-closed, the
+    //     single-owner abort slot for OpenAiRequestSlotPurpose::Explain, the
+    //     SSE frame/delta parsers, StripThinkBlocks + ClassifyOpenAiSseTermination
+    //     and the OpenAiRequestRetryState 400-retry ladder.
+    //   * 1 MiB response cap (kMaxOpenAiExplainResponseBodyBytes); NO chunk
+    //     loop (the input is already capped at 4,000 UTF-16 units).
+    //   * ctx.cancel / ctx.abort are polled exactly like ChatCompletion; a
+    //     cancel returns an empty result with NO failure_detail (a cancel is
+    //     not a failure). ctx.on_chunk_text receives the CUMULATIVE explanation
+    //     text, throttled to ~60 ms or a newline (blueprint §2.4).
+    //   * LastChatErrorDetail() is NOT written: the explain leg keeps its own
+    //     result.failure_detail / ctx.out_error_detail carrier so it can never
+    //     overwrite a translation's recorded cause.
+    static OpenAiChatResult ExplainCompletion(const OpenAiConfig& cfg,
+                                              const OpenAiExplainRequest& request,
+                                              const TranslationTaskContext& ctx = {});
+
+    // 261226_0001 remediation (code seat 3, item 12): the zero-egress counting
+    // seam. Incremented immediately before every ExplainCompletion POST attempt
+    // (i.e. only when the request actually reaches the transport). Tests read
+    // it before/after a denied run and require ZERO movement - a real transport
+    // measurement instead of a source-text check.
+    static std::uint64_t ExplainTransportAttempts();
+
     // V10F (RISK-02 Option A, 261122_0002 P2-A): abort the request that is in
     // flight RIGHT NOW, from ANY thread (the GUI cancel click / the engine's
     // shutdown path). V10F-R1 (F-01): the CHAT purpose request only — the
@@ -938,6 +1294,12 @@ public:
     // covers the between-request window, exactly like the Hf dialog sets its
     // `cancel` flag alongside the close.
     static bool RequestAbortCurrent();
+
+    // 261226_0001 Wave 2 Unit E: the purpose-addressed abort (blueprint
+    // §2.4 / §2.7 suite item 5). RequestAbortCurrent() above stays the
+    // Chat-only shortcut; this overload lets the explain popover's Cancel
+    // close EXACTLY the Explain slot and proves Chat/Models stay untouched.
+    static bool RequestAbortCurrent(OpenAiRequestSlotPurpose purpose);
 };
 
 } // namespace emebalachat

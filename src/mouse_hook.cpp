@@ -74,6 +74,18 @@ DoubleClickTolerance DoubleClickToleranceForPress(POINT press_pt) {
         [](int metric, UINT d) { return SystemMetricForDpiOrFallback(metric, d); }, dpi);
 }
 
+// 261227 FR-1 (R1 P2): private message + window class for the in-place mouse
+// hook cycle (see MouseHook::ReinstallHookOnly). Distinct names from the
+// keyboard hook's pair - a WNDCLASS is process-global, so the two hook threads
+// must never share a class name (the second RegisterClassW would fail and the
+// window would run the OTHER hook's proc). RegisterWindowMessageW returns the
+// same id to every caller.
+constexpr wchar_t kMouseReinstallWindowClassName[] = L"EmebalaChatMouseHookReinstallMsgWindow";
+UINT MouseReinstallCycleMessage() {
+    static const UINT msg = ::RegisterWindowMessageW(L"EmebalaChat.MouseHookReinstallCycle");
+    return msg;
+}
+
 } // namespace
 
 MouseHook* MouseHook::s_instance = nullptr;
@@ -95,6 +107,7 @@ MouseHook::~MouseHook() {
 }
 
 bool MouseHook::Start() {
+    desired_running_.store(true, std::memory_order_release);
     if (running_.exchange(true)) {
         return true;
     }
@@ -121,6 +134,15 @@ bool MouseHook::Start() {
     // KeyboardHook::Start).
     quit_requested_.store(false, std::memory_order_release);
     hHook_.store(nullptr, std::memory_order_release);
+
+    // 261227 FR-1 (R1 P2): the in-place cycle ack event must exist BEFORE the
+    // pump thread spawns (the pump's ReinstallWndProc SetEvents it); created
+    // once per object lifetime, closed in StopForReinstall().
+    if (!reinstall_ack_event_.load(std::memory_order_acquire)) {
+        reinstall_ack_event_.store(
+            ::CreateEventW(nullptr, /*manual*/ TRUE, /*nonsignaled*/ FALSE, nullptr),
+            std::memory_order_release);
+    }
 
     thread_ = std::thread(&MouseHook::HookThreadProc, this);
 
@@ -149,8 +171,21 @@ bool MouseHook::Start() {
     return false;
 }
 
-void MouseHook::Stop() {
+void MouseHook::StopForReinstall() {
+    // 261227 FR-1 (R1 P2): close the in-place cycle ack event on every
+    // teardown exit (Start() recreates it before the next spawn), mirroring
+    // KeyboardHook::StopForReinstall.
+    auto close_ack_event = [this]() {
+        if (HANDLE ack = reinstall_ack_event_.exchange(nullptr, std::memory_order_acq_rel)) {
+            ::CloseHandle(ack);
+        }
+    };
     if (!running_.exchange(false)) {
+        if (delayed_click_worker_.joinable()) {
+            delayed_click_worker_ = std::jthread{};
+        }
+        delayed_worker_live_.store(false, std::memory_order_release);
+        close_ack_event();
         return;
     }
 
@@ -173,6 +208,49 @@ void MouseHook::Stop() {
         delayed_click_worker_ = std::jthread{};
     }
     delayed_worker_live_.store(false, std::memory_order_release);
+    close_ack_event();
+}
+
+// 261227 FR-1 (R1 P2): see the declaration in mouse_hook.hpp for the full
+// contract. Post + bounded ack wait only; every failure path is fail-soft and
+// reports the current health state (identical shape to
+// KeyboardHook::ReinstallHookOnly).
+bool MouseHook::ReinstallHookOnly() {
+    if (!desired_running_.load(std::memory_order_acquire) ||
+        !running_.load(std::memory_order_acquire)) {
+        return IsHealthy(); // stopped hook: nothing to cycle, report as-is
+    }
+    const HWND hwnd = reinstall_hwnd_.load(std::memory_order_acquire);
+    HANDLE ack = reinstall_ack_event_.load(std::memory_order_acquire);
+    if (!hwnd || !::IsWindow(hwnd)) {
+        return IsHealthy(); // pump mid-start/mid-stop
+    }
+    if (ack) {
+        ::ResetEvent(ack);
+    }
+    // Scalar (0,0) post - SEC-ADJ/SEC-B5: no raw pointers cross in WPARAM/LPARAM.
+    if (!::PostMessageW(hwnd, MouseReinstallCycleMessage(), 0, 0)) {
+        return IsHealthy(); // pump gone between the IsWindow check and the post
+    }
+    if (ack) {
+        // Bounded (50 ms, R1 P3 budget): the cycle is two hook API calls on
+        // the pump thread; a timeout means a starved/dying pump, and the next
+        // watchdog tick retries. Never an unbounded wait on the GUI thread.
+        // 261228 P2 #2: a failed wait is reported as unhealthy instead of
+        // being discarded.
+        const DWORD wr = ::WaitForSingleObject(ack, kHookReinstallCycleAckWaitMs);
+        if (wr != WAIT_OBJECT_0) {
+            DIAG_F("MOUSE_HOOK/ReinstallOnly/002: in-place cycle ack wait failed (wr=%lu)\n",
+                   static_cast<unsigned long>(wr));
+            return false;
+        }
+    }
+    return IsHealthy(); // the new health state after the in-place cycle
+}
+
+void MouseHook::Stop() {
+    desired_running_.store(false, std::memory_order_release);
+    StopForReinstall();
 }
 
 void MouseHook::SetDragReleaseCallback(DragReleaseCallback cb) {
@@ -212,8 +290,66 @@ void MouseHook::HookThreadProc() {
     // and preserved invariants there). R1-15 (priority boost) and R1-14
     // (late-install takeover) live in that shared pump, so both hook threads
     // inherit them from one site.
+    //
+    // 261227 FR-1 (R1 P2): wrap the shared pump with a message-only window
+    // (this thread owns it), mirroring KeyboardHook::HookThreadProc. The pump
+    // loop hands every non-NULL-hwnd message to DispatchMessageW, so a
+    // ReinstallHookOnly request posted to this window runs the in-place
+    // WH_MOUSE_LL cycle on THIS thread - the only thread whose
+    // SetWindowsHookExW keeps the callback's delivery context. Published
+    // before the pump starts and torn down after it returns.
+    HINSTANCE hInst = ::GetModuleHandleW(nullptr);
+    WNDCLASSW wc = {};
+    wc.lpfnWndProc = &MouseHook::ReinstallWndProc;
+    wc.hInstance = hInst;
+    wc.lpszClassName = kMouseReinstallWindowClassName;
+    // A later pump thread reusing the still-registered class gets
+    // ERROR_CLASS_ALREADY_EXISTS - that is the expected path, not a failure.
+    ::RegisterClassW(&wc);
+    const HWND reinstall_hwnd =
+        ::CreateWindowExW(0, kMouseReinstallWindowClassName, nullptr, 0,
+                          0, 0, 0, 0, HWND_MESSAGE, nullptr, hInst, nullptr);
+    reinstall_hwnd_.store(reinstall_hwnd, std::memory_order_release);
     RunLowLevelHookPump(WH_MOUSE_LL, MouseHook::LowLevelMouseProc,
                         hReadyEvent_, running_, hHook_, hook_thread_id_, quit_requested_);
+    reinstall_hwnd_.store(nullptr, std::memory_order_release);
+    if (reinstall_hwnd && ::IsWindow(reinstall_hwnd)) {
+        ::DestroyWindow(reinstall_hwnd);
+    }
+}
+
+// 261227 FR-1 (R1 P2): pump-thread body of the in-place cycle. Same exchange
+// discipline as KeyboardHook::CycleHookHandleInPlace: whichever path takes a
+// handle out of hHook_ owns its UnhookWindowsHookEx, so the cycle and the
+// pump's WM_QUIT exit path can never double-unhook (both run on this thread).
+void MouseHook::CycleHookHandleInPlace() {
+    cycle_in_flight_.store(true, std::memory_order_release);
+    if (HHOOK old = hHook_.exchange(nullptr, std::memory_order_acq_rel)) {
+        ::UnhookWindowsHookEx(old);
+    }
+    HHOOK fresh = ::SetWindowsHookExW(WH_MOUSE_LL, &MouseHook::LowLevelMouseProc,
+                                      ::GetModuleHandleW(nullptr), 0);
+    hHook_.store(fresh, std::memory_order_release);
+    cycle_in_flight_.store(false, std::memory_order_release);
+    if (!fresh) {
+        DIAG_F("MOUSE_HOOK/ReinstallOnly/001: in-place SetWindowsHookExW failed (gle=%lu); "
+               "hHook_ left null for the watchdog to heal\n",
+               static_cast<unsigned long>(::GetLastError()));
+    }
+}
+
+LRESULT CALLBACK MouseHook::ReinstallWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    // 261227 FR-1 (R1 P2): runs on the mouse pump thread via the shared pump's
+    // DispatchMessageW. No hook-callback context, no SendMessage, no I/O: two
+    // hook API calls plus the ack. Everything else falls through untouched.
+    if (msg == MouseReinstallCycleMessage() && s_instance) {
+        s_instance->CycleHookHandleInPlace();
+        if (HANDLE ack = s_instance->reinstall_ack_event_.load(std::memory_order_acquire)) {
+            ::SetEvent(ack);
+        }
+        return 0;
+    }
+    return ::DefWindowProcW(hwnd, msg, wParam, lParam);
 }
 
 // ---- REQ-R09 (audit §3.3): delayed multi-click dispatch, hook-thread-safe ----

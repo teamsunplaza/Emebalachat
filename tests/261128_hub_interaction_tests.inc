@@ -257,9 +257,43 @@ void TestHubInteraction() {
                        hub_cpp.find("DrawCaptureAndDangerChrome") !=
                            std::string::npos,
                        "261128 hub-i: the swatch rail + chrome are parent-painted");
-            TEST_CHECK(hub_cpp.find("BS_OWNERDRAW") == std::string::npos &&
-                       hub_cpp.find("TCS_OWNERDRAWFIXED") == std::string::npos,
-                       "261128 hub-i: zero owner-draw styles in the hub");
+            // 261227 FR-2b: owner paint is limited to the prompt controls and
+            // now has an explicit HC system-color path.
+            const std::size_t draw_at = hub_cpp.find("case WM_DRAWITEM:");
+            const std::size_t draw_end = hub_cpp.find("case WM_SIZE:", draw_at);
+            const std::string draw_body = draw_at != std::string::npos &&
+                draw_end != std::string::npos
+                ? hub_cpp.substr(draw_at, draw_end - draw_at) : std::string();
+            TEST_CHECK(hub_cpp.find("constexpr DWORD kPromptOwnerDraw = 0x000B;") !=
+                           std::string::npos &&
+                       hub_cpp.find("static_assert(kPromptOwnerDraw == BS_OWNERDRAW);") !=
+                           std::string::npos &&
+                       hub_cpp.find("const DWORD SEG = WS_CHILD | WS_TABSTOP | kPromptOwnerDraw;") !=
+                           std::string::npos &&
+                       hub_cpp.find("const DWORD PAINT = WS_CHILD | kPromptOwnerDraw;") !=
+                           std::string::npos &&
+                       hub_cpp.find("tb.AddItem(SEG, 8, 34, 448, 27, kIdPromptFamily") !=
+                           std::string::npos &&
+                       hub_cpp.find("tb.AddItem(SEG, 0, 0, 500, 28, kIdPromptScopeBar") !=
+                           std::string::npos &&
+                       hub_cpp.find("tb.AddItem(SEG, 0, 82, 500, 32, kIdPromptModeBar") !=
+                           std::string::npos,
+                       "261227 FR-2b: the native 0x000B owner-paint style is pinned to family/scope/mode segments");
+            const std::size_t hc_branch = draw_body.find(
+                "if (ui::chrome::ShouldUseSystemHighContrastColors())");
+            const std::size_t hc_paint = draw_body.find("PromptHcPaintItem(dlg,");
+            const std::size_t themed_paint = draw_body.find("PromptDrawItem(dlg,");
+            TEST_CHECK(hc_branch != std::string::npos &&
+                       hc_branch < hc_paint && hc_paint != std::string::npos &&
+                       hc_paint < themed_paint && themed_paint != std::string::npos &&
+                       hub_cpp.find("::GetSysColorBrush(fill)") != std::string::npos &&
+                       draw_body.find("return TRUE;") != std::string::npos &&
+                       hub_cpp.find("case WM_PRINTCLIENT:") != std::string::npos &&
+                       hub_cpp.find("if (ui::chrome::ShouldUseSystemHighContrastColors()) return FALSE;") !=
+                           std::string::npos &&
+                       hub_cpp.find("return ::DefSubclassProc(hwnd, msg, wp, lp);") !=
+                           std::string::npos,
+                       "261227 FR-2b: WM_DRAWITEM dispatches HC to system-color paint and native print/subclass paths delegate");
             // Labels: the header carries the SHORT section title (fix-r1
             // R1-14; the long capture prompt is the EDIT's focus text), and
             // MenuCheatSheet lives only on the cheat-sheet button (now on the
@@ -268,7 +302,7 @@ void TestHubInteraction() {
                                     "StringId::SettingsHotkeySectionHeader, false}") !=
                            std::string::npos,
                        "261128 hub-i: the hotkey header carries the short section header");
-            TEST_CHECK(hub_cpp.find("tb.AddItem(BTN, 132, 208, 120, 14, "
+            TEST_CHECK(hub_cpp.find("tb.AddItem(BTN, 132, 226, 120, 14, "
                                     "kIdCheatSheet, BTN_CLS") != std::string::npos,
                        "261128 hub-i: the cheat-sheet button sits on the General "
                        "page under the hotkey rows (dead General row absorbed)");
@@ -363,12 +397,12 @@ void TestHubInteraction() {
         // and the item/page-control relationship.
         TEST_CHECK(sh::HubControlTab(sh::kIdHotkeyToggleMsg) == 0 &&
                        sh::HubControlTab(sh::kIdHotkeySelectionMsg) == 0 &&
-                       sh::HubControlTab(sh::kIdResetScopeLabel) == 3,
+                       sh::HubControlTab(sh::kIdResetScopeLabel) == 5,
                    "261128 hub-i: the message rows are General, the reset scope "
                    "label is Advanced");
         TEST_CHECK(sh::kHubItemCount == sh::kHubPageControlCount + 3 &&
-                       sh::kHubItemCount == 79,
-                   "261128 hub-i + SP-3a + 261205_0002 heart-links: 79 items = 76 page controls + OK + Cancel + heart");
+                       sh::kHubItemCount == 97,
+                   "261128 hub-i + SP-3a + 261205_0002 heart-links + Wave 3 Unit F + Wave 2.5: 91 items = 88 page controls + OK + Cancel + heart");
     }
 
     if (g_failed_count == failures_before) {

@@ -805,8 +805,9 @@ void TestR4ModelFetchOriginGate() {
                "R4 R2 F-28: the model-list GET is origin-gated like the chat leg");
     // The BUG-07 boolean gates stay EXACTLY two (p1_u4 owns that count); the
     // origin gate is an ADDITIVE arm, not a rewrite.
-    TEST_CHECK(R4CountOf(client_cpp, "OpenAiUrlSecurity::Http && !cfg.http_consent_given") == 2,
-               "R4 R2 F-28: both BUG-07 boolean gates are untouched");
+    // 261226_0001 Wave 2 Unit E: the Explain leg adds a third BUG-07 gate.
+    TEST_CHECK(R4CountOf(client_cpp, "OpenAiUrlSecurity::Http && !cfg.http_consent_given") == 3,
+               "R4 R2 F-28: the BUG-07 boolean gates are untouched (Chat + Fetch + Explain)");
     TEST_CHECK(osw_cpp.find("probe.http_consent_origin = st->http_consent_origin;") !=
                        std::string::npos &&
                    osw_cpp.find("probe.http_consent_given = st->cfg->http_consent_given;") !=
@@ -999,12 +1000,17 @@ void TestR4AbortScanPurposeScope() {
                "R4 R2 F-31: the post-hoc arm is the scoped call (not the both-slot scan)");
     // The zero-argument consult stays the mid-read authority (p2_a owns these
     // literals); the scope change is post-hoc only.
+    // 261226_0001 Wave 2 Unit E: HttpRequest now consults ONLY its own purpose
+    // slot mid-read (the zero-arg both-slot scan would let an aborted Explain
+    // request fail the next Chat request closed).
     TEST_CHECK(R4CountOf(client_cpp,
-                         "if (ChunkLoopAbortRequested(abort) || RequestSlotAborted()) {") == 2,
-               "R4 R2 F-31: the mid-read zero-arg consults are untouched");
+                         "if (ChunkLoopAbortRequested(abort) || RequestSlotAbortedFor(purpose)) {") == 2 &&
+                   R4CountOf(client_cpp,
+                             "if (ChunkLoopAbortRequested(abort) || RequestSlotAborted()) {") == 0,
+               "R4 R2 F-31: the mid-read consults are purpose-scoped");
     TEST_CHECK(client_cpp.find("if (!aborted && (ChunkLoopAbortRequested(abort) || "
-                               "RequestSlotAborted())) {") != std::string::npos,
-               "R4 R2 F-31: the post-loop re-poll keeps its zero-arg shape");
+                               "RequestSlotAbortedFor(purpose))) {") != std::string::npos,
+               "R4 R2 F-31: the post-loop re-poll keeps the purpose-scoped shape");
     TEST_CHECK(client_cpp.find("V10F-R2") != std::string::npos,
                "R4 R2 F-31: the hunks carry the V10F-R2 tag");
 

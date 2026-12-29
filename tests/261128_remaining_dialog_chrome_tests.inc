@@ -26,12 +26,14 @@
 //      manager's CRUD row, the editor's three RichEdit50W panes + buttons),
 //      so the DarkMode_Explorer tree walk covers them.
 //
-//   C. Security/state-machine pins — the model-download dialog's pinned red
-//      hash-mismatch notice (#B91C1C on IDC_MD_BODY under hash_failed) and
-//      its COLOR_BTNFACE fail-soft fallback survive; the V10F/BUG-10 cancel
-//      state machine, the engine-host warmup mapping, the add-dialog
-//      derivation, the manager's probe poll and the editor's paste
-//      single-flight/HWND-recycling guards are untouched.
+//   C. Security/state-machine pins — the model-download dialog's pinned
+//      hash-mismatch notice (theme danger_ink on IDC_MD_BODY under
+//      hash_failed, 261227 P1-15 replacing the legacy #B91C1C) and its
+//      COLOR_BTNFACE fail-soft fallback survive; the V10F/BUG-10 cancel
+//      state machine, the runtime msctls_progress32 (261227 P0-06), the
+//      Progress [Cancel] slot, the engine-host warmup mapping, the
+//      add-dialog derivation, the manager's probe poll and the editor's
+//      paste single-flight/HWND-recycling guards are untouched.
 //
 //   D. Live behavior — an UNSET DarkDialogBrushes holder reflects nullptr
 //      from HandleCtlColor on every message, so a proc whose chrome never
@@ -98,9 +100,6 @@ void TestRemainingDialogChrome() {
     const std::string ulm = RdcReadText(L"src\\ui\\user_language_manager_dialog.cpp");
     const std::string md = RdcReadText(L"src\\ui\\model_download_dialog.cpp");
     const std::string ed = RdcReadText(L"src\\ui\\translation_editor_window.cpp");
-    TEST_CHECK(!ehs.empty(),
-               "261128 rdc: engine_host_settings_window.cpp resolves via "
-               "ResolveRepoFile");
     TEST_CHECK(!uld.empty(),
                "261128 rdc: user_language_dialog.cpp resolves via "
                "ResolveRepoFile");
@@ -114,43 +113,14 @@ void TestRemainingDialogChrome() {
                "261128 rdc: translation_editor_window.cpp resolves via "
                "ResolveRepoFile");
 
-    // ---- A1. Engine-host settings (single REQ-060 modal) -------------------
-
-    TEST_CHECK(ehs.find("window_chrome.hpp") != std::string::npos,
-               "261128 rdc: the engine-host dialog includes window_chrome.hpp");
-    TEST_CHECK(ehs.find("EhsGdiColor(") != std::string::npos,
-               "261128 rdc: the engine-host dialog owns the RRGGBB->BBGGRR "
-               "GDI converter");
-    TEST_CHECK(ehs.find("static ui::chrome::DarkDialogBrushes brushes") !=
-                   std::string::npos,
-               "261128 rdc: the engine-host brush set lives in a "
-               "function-static holder");
-    {
-        const std::string region =
-            RdcRegion(ehs, "INT_PTR CALLBACK EngineHostSettingsProc(", "\n}\n");
-        TEST_CHECK(!region.empty(),
-                   "261128 rdc: EngineHostSettingsProc region located");
-        TEST_CHECK(region.find("ApplyEhsChrome(dlg);") != std::string::npos,
-                   "261128 rdc: the engine-host proc applies its own chrome");
-        TEST_CHECK(RdcAllCtlColorMessages(region),
-                   "261128 rdc: the engine-host dialog handles all five "
-                   "WM_CTLCOLOR* messages");
-        TEST_CHECK(region.find("EhsDarkBrushes().HandleCtlColor(msg, reinterpret_cast<HDC>(wp), reinterpret_cast<HWND>(lp))") !=
-                       std::string::npos,
-                   "261128 rdc: engine-host CTLCOLOR routes through its own "
-                   "HandleCtlColor holder");
-        TEST_CHECK(region.find("EhsDarkBrushes().Reset();") != std::string::npos,
-                   "261128 rdc: the engine-host brush set is released on "
-                   "WM_DESTROY");
-        // Ordering: chrome LAST in WM_INITDIALOG (after the combo strings +
-        // description sync exist).
-        const std::size_t sync = region.find("SyncModeDescription(dlg);");
-        const std::size_t chrome_at = region.find("ApplyEhsChrome(dlg);");
-        TEST_CHECK(sync != std::string::npos && chrome_at != std::string::npos &&
-                       chrome_at > sync,
-                   "261128 rdc: engine-host chrome runs AFTER "
-                   "SyncModeDescription (the combo joins the tree walk)");
-    }
+    // ---- A1. Engine-host settings: RETIRED (261226_0001 T1-IA) -------------
+    // The REQ-060 modal left the build, so its chrome assertions are gone with
+    // it. The retirement is pinned instead: the file must not resolve inside
+    // src/ any more, so a re-added includer cannot silently rejoin the count
+    // pins in the chrome-foundation suite.
+    TEST_CHECK(RdcReadText(L"src\\ui\\engine_host_settings_window.cpp").empty(),
+               "261128 rdc: the retired engine-host modal no longer exists under "
+               "src/ui (261226_0001 T1-IA)");
 
     // ---- A2. Add-user-language modal (single, nests under the manager) ----
 
@@ -243,12 +213,14 @@ void TestRemainingDialogChrome() {
         TEST_CHECK(region.find("MdDarkBrushes().Reset();") != std::string::npos,
                    "261128 rdc: the download brush set is released on "
                    "WM_DESTROY (every exit arm)");
-        // The pinned security/state slice survives verbatim.
+        // The pinned security/state slice survives (261227 P1-15: the legacy
+        // #B91C1C literal became the theme's AA danger_ink token).
         TEST_CHECK(region.find("IDC_MD_BODY") != std::string::npos &&
                        region.find("hash_failed") != std::string::npos &&
-                       region.find("RGB(0xB9, 0x1C, 0x1C)") != std::string::npos,
-                   "261128 rdc: the red #B91C1C hash-mismatch notice slice is "
-                   "preserved");
+                       region.find("MdGdiColor(ui::GetActiveTheme().danger_ink)") !=
+                           std::string::npos,
+                   "261128 rdc: the theme danger_ink hash-mismatch notice slice "
+                   "is preserved (261227 P1-15)");
         // Fail-soft: no brush -> the historical COLOR_BTNFACE default.
         TEST_CHECK(region.find("GetSysColorBrush(COLOR_BTNFACE)") != std::string::npos,
                    "261128 rdc: the download dialog keeps the COLOR_BTNFACE "
@@ -301,14 +273,9 @@ void TestRemainingDialogChrome() {
 
     // ---- C. Unchanged-behavior pins ---------------------------------------
 
-    // Engine-host: the warmup mapping + the frozen 5-item template.
-    for (const char* marker :
-         {"WarmupToComboIndex(", "ComboIndexToWarmup(", "SyncModeDescription(",
-          "tb.Begin(title, 240, 90, /*itemCount=*/5);"}) {
-        TEST_CHECK(ehs.find(marker) != std::string::npos,
-                   std::string("261128 rdc: engine-host logic/template marker "
-                               "unchanged: ") + marker);
-    }
+    // 261226_0001 T1-IA: the engine-host modal is retired, so its template and
+    // mapping markers are gone with the file. The warmup combo's own mapping is
+    // covered by the hub suites.
 
     // Add-language: the derivation + refusal fold + frozen template.
     for (const char* marker :
@@ -330,20 +297,75 @@ void TestRemainingDialogChrome() {
                        marker);
     }
 
-    // Download: the V10F/BUG-10 cancel state machine + the frozen 8-item
-    // template.
+    // Download: the V10F/BUG-10 cancel state machine + the frozen 7-item
+    // template (261227 P0-06: IDC_MD_PROGRESS left the template and is
+    // created at runtime as a real msctls_progress32).
     for (const char* marker :
          {"MdRequestCancel(", "AbortActiveModelDownload(", "kMdMsgProgress",
           "kMdMsgPhase", "kMdMsgDone", "MdPhase::Cancelling",
-          "st->worker.joinable()", "tb.Begin(title, 240, 92, /*itemCount=*/8);"}) {
+          "st->worker.joinable()", "tb.Begin(title, 240, 104, /*itemCount=*/7);"}) {
         TEST_CHECK(md.find(marker) != std::string::npos,
                    std::string("261128 rdc: download state-machine/template "
                                "marker unchanged: ") + marker);
     }
 
+    // 261227 P0-06: the progress bar is a real PROGRESS_CLASSW created at
+    // runtime through MapDialogRect (the template only emits predefined class
+    // ordinals; 0x0083 was LISTBOX, so PBM_* were silently ignored), created
+    // BEFORE ApplyMdChrome styles the tree.
+    {
+        const std::size_t map_at = md.find("MapDialogRect(dlg, &progress_rc)");
+        const std::size_t create_at = md.find("PROGRESS_CLASSW");
+        const std::size_t chrome_at = md.find("ApplyMdChrome(dlg);");
+        TEST_CHECK(map_at != std::string::npos && create_at != std::string::npos &&
+                       chrome_at != std::string::npos && map_at < create_at &&
+                       create_at < chrome_at,
+                   "261128 rdc: the real progress control is created via "
+                   "MapDialogRect + PROGRESS_CLASSW before ApplyMdChrome "
+                   "(261227 P0-06)");
+        TEST_CHECK(md.find("0x0083 /*msctls_progress32*/") == std::string::npos &&
+                       md.find("tb.AddItem(WS_CHILD") == std::string::npos,
+                   "261128 rdc: the template no longer emits the LISTBOX "
+                   "0x0083 ordinal (or any raw-style item) for the progress "
+                   "bar (261227 P0-06)");
+        TEST_CHECK(md.find("IDC_MD_PROGRESS") != std::string::npos &&
+                       md.find("PBM_SETPOS") != std::string::npos &&
+                       md.find("PBM_SETRANGE") != std::string::npos,
+                   "261128 rdc: IDC_MD_PROGRESS stays the id for every PBM_* "
+                   "sender (261227 P0-06)");
+    }
+
+    // 261227 P1-15: Progress exposes a visible [Cancel] action on the shared
+    // cancel route, and IDC_MD_DOWNLOAD cannot re-enter worker.join() while a
+    // transfer is live.
+    TEST_CHECK(md.find("MdApplyLaterLabel(") != std::string::npos &&
+                   md.find("StringId::UpdateDlCancel") != std::string::npos &&
+                   md.find("phase == MdPhase::Consent || phase == MdPhase::Progress") !=
+                       std::string::npos,
+               "261128 rdc: Progress keeps the secondary button visible as a "
+               "[Cancel] label on the single cancel route (261227 P1-15)");
+    {
+        const std::size_t download = md.find("if (id == IDC_MD_DOWNLOAD) {");
+        const std::size_t progress_guard =
+            download == std::string::npos
+                ? std::string::npos
+                : md.find("if (st->phase == MdPhase::Progress) {", download);
+        const std::size_t join =
+            download == std::string::npos
+                ? std::string::npos
+                : md.find("if (st->worker.joinable())", download);
+        TEST_CHECK(progress_guard != std::string::npos &&
+                       join != std::string::npos && progress_guard < join,
+                   "261128 rdc: IDC_MD_DOWNLOAD refuses re-entry during "
+                   "Progress before the worker join (261227 P1-15)");
+    }
+
     // Editor: the layout plan, the async delivery seam, the paste guards.
+    // 261228 FINAL-P0-02: the layout pipeline is now DIP-first — the client
+    // rect is converted via ClientPixelsToDips before PlanEditorCards, and
+    // MoveEditorControls applies ScalePlanRect uniformly.
     for (const char* marker :
-         {"PlanEditorLayout(", "kMsgResultReady", "PasteAndRestore(",
+         {"ClientPixelsToDips(", "PlanEditorCards(", "kMsgResultReady", "PasteAndRestore(",
           "apply_in_progress", "IsSameWindowForInjection(",
           "RestorerFallback", "CreateDialogIndirectParamW"}) {
         TEST_CHECK(ed.find(marker) != std::string::npos,

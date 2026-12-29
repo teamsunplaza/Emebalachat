@@ -86,11 +86,11 @@ This directory contains the Inno Setup script and assets for building the Emebal
 > behavior cannot be exercised on a build machine, so do not ship past a FAIL.
 > Exits non-zero on any violation.
 
-## Current v0.10.13 verification status
+## Current v0.10.14 verification status
 
-The r16 full NONLIVE suite measured **21,075 checks, 0 failures**, CTest
-**5/5**, and independent acceptance probes **134/134** (session 261209_0001,
-2026-12-10). CT14 trailing-orphan-context measured **79 checks, 0 failures**
+The final fix-program full NONLIVE suite measured **23,241 checks, 0 failures**, CTest
+**5/5**, and independent acceptance probes **134/134** (session 261226_0001,
+2026-12-26). CT14 trailing-orphan-context measured **79 checks, 0 failures**
 in NONLIVE mode. The earlier installed-live CT14 run measured **85 checks,
 0 failures**, including 6 live-only checks, but covered the older installed
 worker. Counts are environment-conditional; failures must always be 0.
@@ -156,7 +156,7 @@ iscc.exe setup.iss
 After a successful compile, the installer will be created at:
 
 ```
-output\Emebalachat_Setup_0.10.13.exe
+output\Emebalachat_Setup_0.10.14.exe
 ```
 
 ## Optional: Custom Icons and Images
@@ -191,7 +191,7 @@ output\Emebalachat_Setup_0.10.13.exe
    explains the decision. A running host is stopped best-effort (`taskkill`)
    only on the replace path so its exe is not locked. The bundled engine
    identity is `ENGINE_BUNDLED_VERSION` = `AppVersion` + `ENGINE_REVISION`
-   (currently `0.10.13.r22`; the revision advances whenever the engine
+   (currently `0.10.14.r22`; the revision advances whenever the engine
    binaries change inside one app version, here for the trailing-context
    and long-repetition output-gate fixes).
 5. Downloads the AI translation model `Hy-MT3-1.8B-Q8_0.gguf` (file size 1,908,528,448 bytes;

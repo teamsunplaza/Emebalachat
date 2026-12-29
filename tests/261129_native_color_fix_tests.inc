@@ -411,7 +411,6 @@ void TestNativeColorFix() {
     seam.change_drag_pair = [] {};
     seam.change_typing_target = [] {};
     seam.change_drag_target = [] {};
-    seam.set_badge_visible = [](bool) {};
     seam.apply_extra = [](const emebalachat::settings_hub::HubExtraSettings&) {};
     seam.after_apply = [](const emebalachat::settings_hub::HubApplyResult&) {};
     // R2-06 (the R5-06 convention every behavioral hub leg follows): the
@@ -457,8 +456,8 @@ void TestNativeColorFix() {
             {"radio", emebalachat::settings_hub::kIdThemeFluent, 0, true, false, false, false},
             {"checkbox", emebalachat::settings_hub::kIdAutoSend, 0, false, false, false, true},
             {"static", emebalachat::settings_hub::kIdUiLanguageValue, 0, false, false, false, true},
-            {"disabled_edit", emebalachat::settings_hub::kIdTopP, 3, false, true, false, false},
-            {"combo", emebalachat::settings_hub::kIdWarmupCombo, 1, false, false, true, false},
+            {"disabled_edit", emebalachat::settings_hub::kIdTopP, 5, false, true, false, false},
+            {"combo", emebalachat::settings_hub::kIdWarmupCombo, 2, false, false, true, false},
         };
         const WORD theme_radios[3] = {
             emebalachat::settings_hub::kIdThemeFluent,

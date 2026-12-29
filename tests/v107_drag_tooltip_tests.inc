@@ -128,6 +128,7 @@ int RunV107DragTooltipTests(int& failures) {
             std::cout << "[SKIP] V107-DT: TooltipWindow could not be created." << std::endl;
         } else {
             tooltip.ShowMessage(120, 120, L"v107", L"card A", TT::kGenNone);
+            ParkOffscreenForTest(tooltip.GetHwnd());
             TEST_CHECK(tooltip.IsVisible(), "V107-DT (a): fixture card A is visible");
             TEST_CHECK(tooltip.IsMessageMode(), "V107-DT (a): fixture card A is a message card");
 
@@ -160,6 +161,7 @@ int RunV107DragTooltipTests(int& failures) {
 
             // A fresh show SUPERSEDES a dismissal still queued behind it.
             tooltip.ShowMessage(130, 130, L"v107", L"card B", TT::kGenNone);
+            ParkOffscreenForTest(tooltip.GetHwnd());
             {
                 std::thread producer([&tooltip]() { tooltip.Dismiss(); });
                 producer.join();
@@ -167,6 +169,7 @@ int RunV107DragTooltipTests(int& failures) {
             TEST_CHECK(!tooltip.IsVisible(),
                        "V107-DT (a): second off-thread Dismiss() again clears visible_ at once");
             tooltip.ShowMessage(140, 140, L"fresh", L"card C", TT::kGenNone);
+            ParkOffscreenForTest(tooltip.GetHwnd());
             TEST_CHECK(tooltip.IsVisible() && tooltip.GetMessageHeader() == L"fresh",
                        "V107-DT (a): a fresh card replaces the dismissed one before the pump");
             PumpThreadMessagesOnce(); // the stale kDismissMessage must be dropped
@@ -182,6 +185,7 @@ int RunV107DragTooltipTests(int& failures) {
 
             // (a-2) DismissThreadSafe carries the same immediate-clear contract.
             tooltip.ShowMessage(150, 150, L"v107", L"card D", TT::kGenNone);
+            ParkOffscreenForTest(tooltip.GetHwnd());
             {
                 std::thread producer([&tooltip]() { tooltip.DismissThreadSafe(); });
                 producer.join();
@@ -292,6 +296,7 @@ int RunV107DragTooltipTests(int& failures) {
                       << std::endl;
         } else {
             tooltip.ShowMessage(160, 160, L"v107", L"g06 card A", TT::kGenNone);
+            ParkOffscreenForTest(tooltip.GetHwnd());
             {
                 std::thread producer([&tooltip]() { tooltip.Dismiss(); });
                 producer.join();
@@ -299,6 +304,7 @@ int RunV107DragTooltipTests(int& failures) {
             TEST_CHECK(!tooltip.IsVisible(),
                        "V107-DT (G-06 live): the off-thread dismissal hid card A at once");
             tooltip.ShowMessage(170, 170, L"fresh", L"g06 card B", TT::kGenNone);
+            ParkOffscreenForTest(tooltip.GetHwnd());
             TEST_CHECK(tooltip.IsVisible() && tooltip.GetMessageHeader() == L"fresh",
                        "V107-DT (G-06 live): card B is published before the pump");
             PumpThreadMessagesOnce(); // the stale kDismissMessage must be refused
@@ -362,6 +368,7 @@ int RunV107DragTooltipTests(int& failures) {
             PumpThreadMessagesOnce();
             TEST_CHECK(icon.IsVisible(),
                        "V107-DT (e): a fresh show applies after the hide");
+            ParkOffscreenForTest(icon.GetHwnd());
 
             // Two rapid shows coalesce latest-wins: the older stamp is dropped,
             // the newer one renders.
@@ -379,6 +386,7 @@ int RunV107DragTooltipTests(int& failures) {
             ::GetWindowRect(icon.GetHwnd(), &r);
             TEST_CHECK(r.left == 560 && r.top == 460,
                        "V107-DT (e): the newest of two rapid shows owns the position");
+            ParkOffscreenForTest(icon.GetHwnd());
 
             icon.Hide();
             TEST_CHECK(!icon.IsVisible(), "V107-DT (e): Hide() still hides the icon");
@@ -465,6 +473,7 @@ int RunV107DragTooltipTests(int& failures) {
                         ::GetWindowRect(icon.GetHwnd(), &r);
                         TEST_CHECK(r.left == px && r.top == py,
                                    "V107-DT (f): concurrent show/Hide never leaves torn or stale coords");
+                        ParkOffscreenForTest(icon.GetHwnd());
                     }
                     icon.Hide();
                     PumpThreadMessagesOnce();
@@ -518,6 +527,7 @@ int RunV107DragTooltipTests(int& failures) {
                 ::GetWindowRect(icon.GetHwnd(), &r);
                 TEST_CHECK(r.left == 580 && r.top == 480,
                            "V107-DT (f/G-10 live): the surviving show owns its own position");
+                ParkOffscreenForTest(icon.GetHwnd());
                 icon.Hide();
                 PumpThreadMessagesOnce();
                 TEST_CHECK(!icon.IsVisible(),
@@ -564,6 +574,7 @@ int RunV107DragTooltipTests(int& failures) {
                 ::GetWindowRect(icon.GetHwnd(), &r);
                 TEST_CHECK(r.left == 600 && r.top == 470,
                            "V107-DT (f/F-2): the surviving icon keeps the newer show's position");
+                ParkOffscreenForTest(icon.GetHwnd());
                 icon.Hide();
                 PumpThreadMessagesOnce();
                 TEST_CHECK(!icon.IsVisible(),
@@ -687,13 +698,24 @@ int RunV107DragTooltipTests(int& failures) {
             // ShowMessageThreadSafe after the bypass gate references
             // TooltipNoSelection within 300 chars (this path's notice, not a
             // later failure notice).
+            // 261226_0001 Wave 0.2 Unit C (§7.1-2): the bypass block now calls the
+            // Smart-Bypass pulse helper (reason-specific ~1.2 s micro-reason), which
+            // itself falls back to StringId::TooltipNoSelection when the additive
+            // `smart_bypass_pulse` switch is off. Pin both halves.
             const size_t bypass = drag_body.find("drag_bypass path=icon");
-            const size_t notice_call = drag_body.find("ShowMessageThreadSafe", bypass);
-            const size_t notice_sel = drag_body.find("TooltipNoSelection", notice_call);
-            TEST_CHECK(bypass != std::string::npos && notice_call != std::string::npos &&
-                           notice_sel != std::string::npos && notice_call < notice_sel &&
-                           (notice_sel - notice_call) < 300,
-                       "V107-DT pin (d): the smart-bypass drop surfaces a user-visible notice");
+            const size_t pulse_call = drag_body.find(
+                "show_smart_bypass_pulse(click_x, click_y, selected, tgt_lang, gen);", bypass);
+            const size_t ret_after_bypass = drag_body.find("return;", bypass);
+            TEST_CHECK(bypass != std::string::npos && pulse_call != std::string::npos &&
+                           ret_after_bypass != std::string::npos &&
+                           pulse_call > bypass && pulse_call < ret_after_bypass,
+                       "V107-DT pin (d): the smart-bypass drop surfaces the Smart-Bypass pulse notice");
+            const size_t pulse_helper = main_cpp.find("auto show_smart_bypass_pulse = ");
+            const size_t fallback_sel =
+                main_cpp.find("StringId::TooltipNoSelection", pulse_helper);
+            TEST_CHECK(pulse_helper != std::string::npos && fallback_sel != std::string::npos &&
+                           fallback_sel - pulse_helper < 2000,
+                       "V107-DT pin (d2): the pulse helper keeps the pre-v0.10.14 generic notice fallback");
 
             // (e)/(f) pins: the pure decision exists, the single arbiter
             // serializes the publication, and the handler applies atomically.

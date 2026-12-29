@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -11,6 +12,9 @@
 
 #include "layered_renderer.hpp"
 #include "theme.hpp"
+#include "anim_scheduler.hpp"  // 261227 2A: one coalesced 15 ms choreography tick
+#include "d2d_context.hpp"     // 261227 2A: CardBrushCache (zero-COM-alloc paints)
+#include "motion.hpp"          // 261227 2A: Spring1D / Tween / easings
 
 namespace emebalachat {
 
@@ -18,6 +22,25 @@ enum class BadgeStatus {
     Active,       // Emerald #10B981
     Translating,  // Amber #F59E0B
     Disabled      // Gray #6B7280
+};
+
+// 261226_0001 Wave 0 Unit A (RC-1/RC-2): one derived truth table for every
+// badge writer. Inactive always wins over in-flight work.
+constexpr BadgeStatus EffectiveBadgeStatus(bool effective_active,
+                                           int translating_count) noexcept {
+    if (!effective_active) return BadgeStatus::Disabled;
+    if (translating_count > 0) return BadgeStatus::Translating;
+    return BadgeStatus::Active;
+};
+
+// 261227 2A (design-animation audit §3.3-A, transient-feedback row): one-shot
+// badge feedback beats delivered through WM_BADGE_FEEDBACK (WM_USER + 207).
+// Orthogonal to EffectiveBadgeStatus: a feedback beat never rewrites status_,
+// and a new BeginTranslating()/pause cancels a beat that is still running.
+enum class BadgeFeedback : int {
+    Success = 0,  // 380 ms emerald ripple + checkmark crossfade
+    Error = 1,    // 320 ms damped shake applied to the window origin
+    Bypass = 2    // 260 ms alpha dip 217 -> 150 -> 217
 };
 
 // 261122_0001 A4 (F9): the badge's {c}/{t} token fill for the localized
@@ -169,11 +192,27 @@ public:
     // Closes and destroys the badge window
     void Destroy();
 
-    // Updates status and triggers immediate redraw (thread-safe)
-    void SetStatus(BadgeStatus status);
+    // 261226_0001 Wave 0 Unit A: effective active state comes only from
+    // KeyboardHook::EffectiveActive(). Translating scopes are counted so
+    // overlapping worker paths cannot overwrite a pause.
+    void SetEffectiveActive(bool effective_active);
+
+    class BadgeTranslatingScope {
+    public:
+        explicit BadgeTranslatingScope(FloatingBadge& badge);
+        ~BadgeTranslatingScope();
+        BadgeTranslatingScope(const BadgeTranslatingScope&) = delete;
+        BadgeTranslatingScope& operator=(const BadgeTranslatingScope&) = delete;
+        BadgeTranslatingScope(BadgeTranslatingScope&&) = delete;
+        BadgeTranslatingScope& operator=(BadgeTranslatingScope&&) = delete;
+    private:
+        FloatingBadge& badge_;
+    };
+
+    BadgeStatus StatusForTest() const;
 
     // 261121_0002 (T4 badge progress): multi-chunk translation progress.
-    // Both marshal to the GUI thread exactly like SetStatus above. SetProgress
+    // Both marshal to the GUI thread like the effective-state setters. SetProgress
     // stores (index, total); a (0,0) payload clears the numbers so the next
     // render falls back to the plain "Translating" label. SetCancellingThreadSafe
     // drives the "Cancelling…" overlay shown while a cancel is being honored.
@@ -242,6 +281,9 @@ public:
     // re-lock it performs is render_mutex_ — hence the recursive mutex below.
     void Render(bool reentry_allowed = true);
 
+    // 261226_0001 Wave 0 Unit A: SET_STATUS is a value-free wake-up. The
+    // setter stores effective_active_/translating_count_ under data_mutex_
+    // before posting, so a reordered message can only trigger a re-render.
     static constexpr UINT WM_BADGE_SET_STATUS = WM_USER + 201;
     static constexpr UINT WM_BADGE_SET_LANGS  = WM_USER + 202;
     // 261121_0002 (T4 badge progress): WM_USER+203/204 verified free across
@@ -259,6 +301,15 @@ public:
     // value.
     static constexpr UINT WM_BADGE_SET_TAG      = WM_USER + 205;
     static constexpr UINT WM_BADGE_SET_AUTOSEND = WM_USER + 206;
+
+    // 261227 2A (audit §3.3-A transient-feedback row): WM_USER + 207 verified
+    // free across src/ (201-206 are the only claimed ids above). The payload
+    // is the BadgeFeedback enum in wParam; the arm starts the beat on the GUI
+    // thread exactly like the other marshaled setters.
+    static constexpr UINT WM_BADGE_FEEDBACK = WM_USER + 207;
+    // Thread-safe feedback trigger (the SetLanguages marshal discipline): the
+    // GUI thread runs the beat inline, every other thread posts the message.
+    void ShowFeedbackThreadSafe(BadgeFeedback feedback);
 
     // V10F P3-C2 (UX-3 Option A): the 5 s idle fade floor moves 20% -> 45%.
     // At 51/255 the pill was barely legible over a dark editor, which made the
@@ -297,6 +348,64 @@ private:
     // zone. GUI thread only (called from WndProc / WM_TIMER), like the state
     // fields below.
     void DispatchZoneClick(BadgeZone zone);
+    void BeginTranslating();
+    void EndTranslating();
+    // 261227 2A: GUI-side status-change hook - cancels a feedback beat on a
+    // new BeginTranslating/pause and restarts the orbital clock on the
+    // Translating edge (called from the three setters' GUI fast paths and the
+    // WM_BADGE_SET_STATUS arm; never holds data_mutex_ while it cancels).
+    void OnStatusChangedGui();
+
+    // ---- 261227 2A wave-2 overlay choreography (audit §3.3-A) --------------
+    // Every method below runs on the GUI thread (the WndProc / timer thread);
+    // the cross-thread entry points marshal through PostMessage like the
+    // existing Set* setters. New paint lives here or in DrawBusyOverlay /
+    // DrawFeedbackOverlay - the pinned Render()/WndProc lines stay untouched.
+    bool OnGuiThread() const;
+    // Registers the single AnimationScheduler callback on demand. Auto-kill:
+    // OnAnimTick unregisters when every channel has settled, so the scheduler
+    // owns 0 timers (and 0% CPU) outside an active beat.
+    void EnsureAnimRunning();
+    void OnAnimTick(float dt);
+    // Entrance (200 ms EaseOutQuart) / exit (130 ms EaseInCubic -> SW_HIDE).
+    void BeginEntrance();
+    void BeginExit();
+    void FinishExit();
+    // Idle dim (420 ms EaseInOutCubic 217->115) / wake (140 ms EaseOutCubic).
+    // Dim/wake are compositor-only: UpdateAlpha + UpdateLayeredWindow, no D2D.
+    void BeginIdleDim();
+    void BeginWake();
+    // Zone hover wash: 110 ms in / 150 ms out (0 -> 0.55 surface_hover),
+    // resolved from hovered_zone_ (a wash zone eases in, anything else out).
+    void BeginWashForHoveredZone();
+    // Transient feedback (GUI side of WM_BADGE_FEEDBACK).
+    void StartFeedback(BadgeFeedback feedback);
+    void CancelFeedback();
+    // Deferred shrink: the one window/DIB reallocation after the width spring
+    // settles (expand allocates immediately, at max(cur, target)).
+    void FinishWidthShrink();
+    // Spring-driven drawn-card width, clamped to the live DIB.
+    float DrawWidthDip() const;
+    // P0-09 right-edge anchor decision, shared by the morph paint and the
+    // deferred shrink resize.
+    bool ShouldRightAnchor() const;
+    // Locale-accurate DWrite formats (CloneFormatWithLocale, active UI locale).
+    void SyncFormatLocale();
+    // Lazily baked, factory-lifetime path geometries (zero per-frame alloc).
+    void EnsureOverlayGeometries();
+    void DrawBusyOverlay(const ui::ThemeTokens& theme,
+                         float center_x, float center_y, float medal_radius,
+                         const D2D1_RECT_F& card);
+    void DrawFeedbackOverlay(const ui::ThemeTokens& theme,
+                             const D2D1_COLOR_F& medal_fill,
+                             float center_x, float center_y, float medal_radius,
+                             const D2D1_RECT_F& card);
+    // Error shake: compositor-only PresentAt at base_origin + dx(t).
+    void PresentErrorShake(float t_seconds);
+    void PresentErrorRest();
+    // 261227 FR-W2-A: re-anchors the shake's rest origin on the LIVE window
+    // rect so a move made by another path mid-beat survives the restore.
+    void RebaseFeedbackOrigin();
 
     mutable std::mutex data_mutex_;
     // 260922_0001 A4: std::mutex -> std::recursive_mutex. The one-shot
@@ -304,14 +413,16 @@ private:
     // Render() body; a NON-recursive lock_guard would self-deadlock on that
     // re-entry (std::mutex is UB/deadlock when locked by its owning thread).
     // Cross-thread semantics are unchanged: only the GUI message thread ever
-    // calls Render (worker-side SetStatus/SetLanguages marshal via
-    // PostMessage — see the REQ-R10 seam comments), and the recursion is
-    // depth-capped at 1 by reentry_allowed.
+    // calls Render (worker-side state setters marshal via PostMessage, see the
+    // REQ-R10 seam comments), and the recursion is depth-capped at 1 by
+    // reentry_allowed.
     mutable std::recursive_mutex render_mutex_;
 
     HWND hwnd_ = nullptr;
     HINSTANCE hInstance_ = nullptr;
     BadgeStatus status_ = BadgeStatus::Active;
+    bool effective_active_ = true;
+    int translating_count_ = 0;
     // 261121_0002 (T4 badge progress): chunk progress numbers + cancel
     // overlay flag. Guarded by data_mutex_ like status_/src_code_/tgt_code_;
     // read by Render() for the Translating arm only. (0,0) means "no progress
@@ -326,7 +437,7 @@ private:
     // engine/worker threads and marshal exactly like SetLanguages).
     std::wstring engine_tag_;
     bool auto_send_indicator_ = false;
-    bool visible_ = true;
+    std::atomic<bool> visible_{true};
     BYTE current_alpha_ = kFullAlpha; // 85% opacity default
     bool is_hovered_ = false;
     // V10F P3-C2: zone interaction state. GUI-thread-only, the same ownership
@@ -400,6 +511,11 @@ private:
     static constexpr UINT_PTR kTimerDisplayChange = 1003;
     static constexpr DWORD kDisplayChangeDebounceMs = 250;
     static constexpr DWORD kIdleTimeoutMs = 5000;
+    // 261227 2A: one-shot cleanup for the reduced-motion static feedback tint
+    // (300 ms border tint; the AnimationScheduler runs 0 timers under reduced
+    // motion, so the tint needs its own plain WM_TIMER).
+    static constexpr UINT_PTR kTimerFeedbackStatic = 1005;
+    static constexpr DWORD kFeedbackStaticTintMs = 300;
 
     bool is_mouse_down_ = false;
     // REQ-052 P3: single-click timer delay, captured once at Create() from
@@ -410,6 +526,71 @@ private:
     bool is_dragging_ = false;
     POINT drag_start_cursor_ = {};
     POINT drag_start_window_ = {};
+
+    // ---- 261227 2A choreography state (GUI-thread only) --------------------
+    // ONE scheduler instance owned by the badge; the callback id is 0 whenever
+    // no beat is registered (auto-kill = 0 idle CPU).
+    ui::AnimationScheduler anim_scheduler_;
+    int anim_cb_id_ = 0;
+
+    // Entrance / exit: alpha 0->217, y +6->0, scale 0.94->1.0 (200 ms
+    // EaseOutQuart); exit 130 ms EaseInCubic (alpha->0, scale->0.96) then
+    // SW_HIDE. The frame transform is applied INSIDE the 8 DIP halo, so the
+    // DIB size never changes.
+    ui::motion::Tween enter_alpha_;
+    ui::motion::Tween enter_y_;
+    ui::motion::Tween enter_scale_;
+    bool entrance_running_ = false;
+    bool exit_running_ = false;
+    float frame_scale_ = 1.0f;
+    float frame_y_dip_ = 0.0f;
+
+    // Idle dim / wake (alpha-only fast path).
+    ui::motion::Tween idle_alpha_;
+    bool idle_running_ = false;
+
+    // Zone hover wash amount, 0..1 (Render multiplies by 0.55 surface_hover).
+    ui::motion::Tween wash_;
+    bool wash_running_ = false;
+
+    // Pill width morph: Spring1D (k=380, zeta=0.92) on the drawn card width.
+    // current_width_ (layout/window truth) jumps to the target immediately;
+    // the DIB allocates once at max(cur, target) and the shrink happens once
+    // on settle (width_shrink_pending_ -> FinishWidthShrink).
+    ui::motion::Spring1D width_spring_{380.0f, 0.92f};
+    bool width_morphing_ = false;
+    bool width_shrink_pending_ = false;
+    bool layout_committed_ = false;
+    int buffer_px_w_ = 0;  // live DIB width in physical px (>= PhysW() while
+                           // a shrink morph is pending; == PhysW() at rest)
+
+    // Translating Active overlay phases (seconds, loop where noted).
+    float busy_arc_t_ = 0.0f;      // 1100 ms orbital loop
+    float busy_halo_t_ = 0.0f;     // 1600 ms breathing loop
+    float busy_shimmer_t_ = 0.0f;  // 1800 ms diagonal shimmer loop
+    bool busy_armed_ = false;      // phases reset on each entry into Translating
+
+    // Transient feedback beat (orthogonal to status_).
+    BadgeFeedback feedback_kind_ = BadgeFeedback::Success;
+    float feedback_t_ = 0.0f;
+    bool feedback_active_ = false;
+    // 261227 FR-W2-A: rest origin of the CURRENT shake frame (re-based off the
+    // live rect by RebaseFeedbackOrigin), never the stale capture from beat
+    // start; feedback_dx_px_ is the x offset this beat last applied, so the
+    // final commit lands on the real origin with no residual displacement.
+    POINT feedback_origin_ = {};
+    int feedback_dx_px_ = 0;
+    bool feedback_origin_valid_ = false;
+
+    // Locale tag the live text formats were last cloned under.
+    std::wstring format_locale_tag_;
+
+    // Zero-COM-allocation brush cache for the animated overlays.
+    ui::CardBrushCache brushes_;
+    // Factory-lifetime path geometry (device-independent; released in Destroy).
+    ID2D1PathGeometry* busy_arc_geo_ = nullptr;   // 240 deg sweep, r = 11.2
+    ID2D1PathGeometry* swap_icon_geo_ = nullptr;  // icons::AddSwap glyph
+    ID2D1PathGeometry* check_icon_geo_ = nullptr; // icons::Check glyph
 };
 
 } // namespace emebalachat

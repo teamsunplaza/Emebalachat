@@ -848,74 +848,39 @@ void TestP6UiLanguagePicker() {
         TEST_CHECK(tray_hdr.find("Auto + 37 locales") == std::string::npos,
                    "P6-U4 (C): tray.hpp no longer documents the flat Auto + 37 layout");
 
-        // ---- (b) the new row id and BOTH re-pinned static_asserts --------
+        // ---- (b) the ids survive; the SUBMENU does not -------------------
+        // 261226_0001 T1-IA: the UI-language row set moved into the settings
+        // hub (blueprint §6.2 Tier 2). The fixed ids and their adjacency
+        // assertions are the frozen part and stay; the tray-side submenu, its
+        // build block and its typed launcher rows are gone.
         TEST_CHECK(tray_src.find("ID_TRAY_UILANG_SEARCH = 2301") != std::string::npos,
-                   "P6-U4 (C): ID_TRAY_UILANG_SEARCH owns the retired band's first slot "
-                   "(2301), directly above Auto");
+                   "P6-U4 (C): ID_TRAY_UILANG_SEARCH keeps its slot (2301)");
         TEST_CHECK(tray_src.find("ID_TRAY_UILANG_SEARCH == ID_TRAY_UILANG_AUTO + 1") !=
                            std::string::npos &&
                        tray_src.find("ID_TRAY_UILANG_SEARCH + 1 <= "
                                      "SystemTray::kCmdThemeFluent") != std::string::npos,
-                   "P6-U4 (C): the adjacency assert binds the searched row to the theme band "
-                   "2381..2383 (the real neighbour, not the far drag band)");
-        TEST_CHECK(tray_src.find("append_typed_fixed(hUiLangMenu, MF_STRING, ID_TRAY_UILANG_SEARCH,") !=
+                   "P6-U4 (C): the adjacency assert still binds the searched row to the theme "
+                   "band 2381..2383");
+        TEST_CHECK(tray_src.find("HMENU hUiLangMenu") == std::string::npos &&
+                       tray_src.find("ID_TRAY_UILANG_SEARCH,") == std::string::npos &&
+                       tray_src.find("ui_search.kind = TrayCommand::Kind::OpenPicker") ==
                            std::string::npos,
-                   "P6-U4 (C): UI Search is issued by the typed table with its fixed id");
-
-        // ---- (c) the build block: Auto + separator + 검색… ---------------
-        const std::size_t build_pos = tray_src.find("HMENU hUiLangMenu = menu_handles.Create();");
-        const std::size_t build_end = tray_src.find("menu_handles.AppendPopup(hSettingsMenu, hUiLangMenu,", build_pos);
-        const std::string build_block =
-            (build_pos == std::string::npos || build_end == std::string::npos)
-                ? std::string()
-                : tray_src.substr(build_pos, build_end - build_pos);
-        TEST_CHECK(!build_block.empty() &&
-                       build_block.find("ID_TRAY_UILANG_AUTO") != std::string::npos &&
-                       build_block.find("StringId::MenuUiLanguageAuto") != std::string::npos &&
-                       build_block.find("autoChecked ? MF_CHECKED : MF_UNCHECKED") !=
-                           std::string::npos,
-                   "P6-U4 (C): the Auto row and its persisted-value check mark survive in the "
-                   "build block");
-        TEST_CHECK(build_block.find("MF_SEPARATOR, 0, nullptr") != std::string::npos &&
-                       build_block.find("ID_TRAY_UILANG_SEARCH") != std::string::npos &&
-                       build_block.find("StringId::MenuSearchLangs") != std::string::npos,
-                   "P6-U4 (C): the build block appends separator + the MenuSearchLangs '검색…' "
-                   "row (the four translation search rows' label idiom)");
-        TEST_CHECK(build_block.find("static_cast<UINT>(i)") == std::string::npos,
-                   "P6-U4 (C): the flat per-row ID loop is gone from the build block");
-        TEST_CHECK(build_block.find(
-                       "std::wstring uiLangTitle = I18n::Get(StringId::MenuUiLanguage);") !=
-                           std::string::npos &&
-                       build_block.find("I18n::LocaleToString(entry.locale)") !=
-                           std::string::npos &&
-                       build_block.find("uiLangTitle += entry.native_name;") != std::string::npos,
-                   "P6-U4 (C): the submenu title stays plain for auto and gains the active "
-                   "locale's endonym from the selector data when a concrete one is active");
-
-        // ---- (d) the UI-language picker request is latched at build ------
-        TEST_CHECK(tray_src.find("PickerSurface::TrayUiLanguage") != std::string::npos &&
-                       tray_src.find("ui_lang_req.engine = LanguageEngine::Auto;") !=
-                           std::string::npos &&
-                       tray_src.find("I18n::LocaleToString(I18n::StringToLocale("
-                                     "autoChecked ? \"auto\" : ui_language_))") !=
-                           std::string::npos,
-                   "P6-U4 (C): the UI-language PickerInit is latched at build time with the "
-                   "canonical config-code spelling, the menu's own auto predicate (empty == "
-                   "auto) and the inert Auto engine");
-
-        // ---- (e) typed command payloads preserve the UI actions ----------
-        TEST_CHECK(tray_src.find("ui_auto.kind = TrayCommand::Kind::SetUiLanguage") !=
-                           std::string::npos &&
-                       tray_src.find("ui_auto.payload = \"auto\"") != std::string::npos,
-                   "P6-U4 (C): Auto is a typed SetUiLanguage payload, not a range");
-        TEST_CHECK(tray_src.find("ui_search.kind = TrayCommand::Kind::OpenPicker") !=
-                           std::string::npos &&
-                       tray_src.find("ui_search.picker = ui_lang_req") != std::string::npos &&
+                   "261226 t1-ia (C): the tray's UI-language submenu is retired (no "
+                   "build block, no launcher rows)");
+        TEST_CHECK(tray_src.find("case TrayCommand::Kind::SetUiLanguage:") != std::string::npos &&
                        tray_src.find("case TrayCommand::Kind::OpenPicker:") != std::string::npos,
-                   "P6-U4 (C): Search is a typed picker request dispatched by exact id");
-        TEST_CHECK(tray_hdr.find("title's endonym suffix") != std::string::npos,
-                   "P6-U4 (C): tray.hpp documents the title suffix as the current-locale "
-                   "signal that replaced the retired checkmarked rows");
+                   "261226 t1-ia (C): the typed dispatch arms stay live for the hub's "
+                   "picker/persist path and the language submenus");
+
+        // ---- (c) the hub owns the surface ---------------------------------
+        {
+            auto hub_src = read_repo_text(L"src\\ui\\settings_hub_window.cpp");
+            TEST_CHECK(!hub_src.empty() &&
+                           hub_src.find("kIdUiLanguageSearch") != std::string::npos &&
+                           hub_src.find("open_ui_language_picker") != std::string::npos,
+                       "261226 t1-ia (C): Hub > General owns the UI-language row and its "
+                       "shared picker");
+        }
     }
 
     // ===================================================================

@@ -922,6 +922,11 @@ enum class StringId {
     SystemPromptModeCustom,
     SystemPromptModeEmpty,
     SystemPromptModeBuiltin,
+    // 261229 deliberate mid-enum insert (breaks the append-at-tail convention
+    // for the first time): kept beside the mode-label family it belongs to.
+    // Every cross-id pin is relative, so the +1 shift of the 178 later ids
+    // breaks nothing — absolute ordinal pins would be wrong here by design.
+    SystemPromptLoadDefault,
     SystemPromptTextLabel,
     SystemPromptPlaceholderHint,
     SystemPromptPlaintextWarning,
@@ -1056,6 +1061,233 @@ enum class StringId {
     SystemPromptOfficialRefHeader,
     SystemPromptUserGgufNoTemplate,
     SystemPromptCloseBtn,
+
+    // 261226_0001 Wave 0.2 Unit C (v0.10.14 P0 flagship polish, blueprint
+    // §7.1-2..5): the 8 new user-facing strings - Smart-Bypass pulse micro-
+    // reasons (3), the tooltip provenance chip's local tag, the Shift+click
+    // bilingual-copy hint, the first-run "Try it here" sandbox title +
+    // prompt, and the OpenAI HTTP-400 parameter-strip hint. Appended at the
+    // enum tail immediately before EnumCount so every landed StringId keeps
+    // its numeric value and EnumCount absorbs +8 (353 -> 361; the P5
+    // sentinel moves from EnumCount - 141 to EnumCount - 149). The STRUCT
+    // slots are trailing defaults in src/i18n.cpp ahead of
+    // language_search_auto_chip (the AUTO chip stays the struct-tail closer
+    // per the P9b-3 U5 pin); Korean and English are authored, the other 87
+    // designated tables take the English trailing defaults.
+    BypassPulseAlreadyTarget,
+    BypassPulseLinkNumber,
+    BypassPulseScriptMismatch,
+    TooltipChipLocal,
+    TooltipBilingualCopyHint,
+    SandboxTitle,
+    SandboxPlaceholder,
+    OpenAiParamStrippedHint,
+
+    // 261226_0001 Wave 1 follow-up Unit D2: the two new hub tab captions and
+    // the tray's Auto engine row. Appended at the enum tail so every landed
+    // StringId keeps its numeric value and EnumCount absorbs +3 (361 -> 364;
+    // the P5 sentinel moves from EnumCount - 149 to EnumCount - 152). The
+    // STRUCT slots are trailing defaults in src/i18n.cpp ahead of
+    // language_search_auto_chip, which stays the struct-tail closer. Korean
+    // and English are authored; the other 87 tables take the English defaults.
+    HubTabFeatures,
+    HubTabAccount,
+    TrayEngineAuto,
+
+    // 261226_0001 Wave 2 Unit E (v0.10.14 blueprint §2.7): the 24 Explain
+    // StringIds - the settings toggle label, the two drag-bar hover tooltips,
+    // the popover chrome (title / source heading / loading / simpler /
+    // detailed / view-translation / cancel / cancelled / failed), the honest
+    // capability + fallback + consent + privacy + secret-warning copy, the
+    // restricted-markdown mode pills, and the 4,000-unit truncation /
+    // user-GGUF caveat strips. Appended at the enum tail immediately before
+    // EnumCount so every landed StringId keeps its numeric value and EnumCount
+    // absorbs +24 (364 -> 388; the P5 sentinel moves from EnumCount - 152 to
+    // EnumCount - 176). The STRUCT slots are trailing defaults in src/i18n.cpp
+    // ahead of language_search_auto_chip (the AUTO chip stays the struct-tail
+    // closer); Korean and English are authored, the other 87 designated tables
+    // take the English trailing defaults.
+    SettingsExplainOnDrag,
+    DragActionTranslate,
+    DragActionExplain,
+    ExplainTitle,
+    ExplainSourceSection,
+    ExplainLoading,
+    ExplainSimpler,
+    ExplainDetailed,
+    ExplainViewTranslation,
+    ExplainCancel,
+    ExplainCancelled,
+    ExplainFailed,
+    ExplainNotSupportedEngine,
+    ExplainConfigureOpenAi,
+    ExplainUseOpenAiOnce,
+    ExplainUserGgufCaveat,
+    ExplainInputTruncated,
+    ExplainNothingToExplain,
+    ExplainPrivacyCloudNotice,
+    ExplainCloudConsentPrompt,
+    ExplainSecretWarning,
+    ExplainModePlain,
+    ExplainModeSummary,
+    ExplainModeContext,
+
+    // 261226_0001 Wave 3 Unit F (T3-Auth, blueprint §3): the 29 Account &
+    // Gmail-login StringIds — the Hub Tab 4 account section (disabled card /
+    // signed-in line / sign-in+sign-out entries / Reader helper notice), the
+    // four-mode auth dialog chrome and form, and the user-facing auth error /
+    // status lines. Appended at the enum tail immediately before EnumCount so
+    // every landed StringId keeps its numeric value and EnumCount absorbs
+    // +29 (388 -> 417; the P5 sentinel moves from EnumCount - 176 to
+    // EnumCount - 205). The STRUCT slots are trailing defaults in src/i18n.cpp
+    // ahead of language_search_auto_chip (the AUTO chip stays the struct-tail
+    // closer); Korean and English are authored, the other 87 designated tables
+    // take the English trailing defaults. The flag OFF state uses
+    // AccountAuthDisabled (never a hard-coded English sentence).
+    AccountAuthDisabled,
+    AccountSignedIn,
+    AccountSignInBtn,
+    AccountSignOutBtn,
+    AccountReaderNotice,
+    AuthDialogTitle,
+    AuthModeSignIn,
+    AuthModeCreate,
+    AuthModeForgot,
+    AuthWaitingGoogle,
+    AuthEmailLabel,
+    AuthPasswordLabel,
+    AuthShowPassword,
+    AuthCodeCounter,
+    AuthAgeAttest,
+    AuthTermsAccepted,
+    AuthPrivacyAccepted,
+    AuthPasswordRule,
+    AuthGoogleBtn,
+    AuthSubmitBtn,
+    AuthCheckEmail,
+    AuthErrCredentials,
+    AuthErrEmailInUse,
+    AuthErrRateLimited,
+    AuthErrNetwork,
+    AuthErrConsentRequired,
+    AuthErrLinkRequired,
+    AuthErrLocked,
+    AuthErrGeneric,
+    // 6-seat remediation #9: the password-reset success line names the
+    // 30-minute link validity (the ONE new StringId of this remediation;
+    // EnumCount 417 -> 418, sentinel -205 -> -206).
+    AuthResetSentExpiry,
+
+    // 261226_0001 Wave 4a Unit G (T4a telemetry, blueprint §4.5 + decisions.md
+    // 2026-12-26 D1): the 17 telemetry StringIds - the one-time neutral
+    // consent modal (title / body / preview link / source link / privacy link
+    // / equal-weight buttons / legal disclosure / fine print), the Hub Tab 4
+    // section (header / share + don't-share radios / description / preview
+    // button / last-sent never + date rows), and the preview dialog title.
+    // Appended at the enum tail immediately before EnumCount so every landed
+    // StringId keeps its numeric value and EnumCount absorbs +17 (418 -> 435;
+    // the P5 sentinel moves from EnumCount - 206 to EnumCount - 223). The
+    // STRUCT slots are trailing defaults in src/i18n.cpp ahead of
+    // language_search_auto_chip (the AUTO chip stays the struct-tail closer);
+    // Korean and English are authored, the other 87 designated tables take
+    // the English trailing defaults. {d} is the runtime UTC-date token.
+    TelemetryConsentTitle,
+    TelemetryConsentBody,
+    TelemetryConsentPreviewLink,
+    TelemetryConsentSourceLink,
+    TelemetryConsentPrivacyLink,
+    TelemetryConsentAccept,
+    TelemetryConsentDecline,
+    TelemetryConsentLegal,
+    TelemetryConsentFinePrint,
+    TelemetrySection,
+    TelemetryShareLabel,
+    TelemetryDontShareLabel,
+    TelemetryDescription,
+    TelemetryPreviewButton,
+    TelemetryLastSentNever,
+    TelemetryLastSentDate,
+    TelemetryPreviewTitle,
+
+    // 261226_0001 FIX-1 F1 (v0.10.14 fix unit): the supporter trial-login
+    // notice card in the auth dialog's Sign In mode - the card title and the
+    // two-line credential body ("ID: {id}" / "PW: {pw}"; the tokens are
+    // substituted at runtime from account_constants.hpp, Reader parity -
+    // lib/core/constants/account_server.dart). Appended at the enum tail
+    // immediately before EnumCount so every landed StringId keeps its numeric
+    // value and EnumCount absorbs +2 (435 -> 437; the P5 sentinel moves from
+    // EnumCount - 223 to EnumCount - 225). The STRUCT slots are trailing
+    // defaults in src/i18n.cpp ahead of language_search_auto_chip (the AUTO
+    // chip stays the struct-tail closer); Korean and English are authored,
+    // the other 87 designated tables take the English trailing defaults.
+    SupporterNoticeTitle,
+    SupporterNoticeBody,
+
+    // 261226_0001 F8 (v0.10.14 fix unit): the OpenAI settings window's section
+    // map — one title per section (Connection / Translate model / Explain
+    // model / Parameters) plus the Explain model's note row. Appended at the
+    // enum tail immediately before EnumCount so every landed StringId keeps its
+    // numeric value and EnumCount absorbs +7 (437 -> 444; the P5 sentinel moves
+    // from EnumCount - 225 to EnumCount - 232). The STRUCT slots are trailing
+    // defaults in src/i18n.cpp ahead of language_search_auto_chip (the AUTO chip
+    // stays the struct-tail closer); Korean and English are authored, the other
+    // 87 designated tables take the English trailing defaults.
+    OpenAiSectionConnection,     // "연결" / "Connection"
+    OpenAiSectionTranslateModel, // "번역 모델" / "Translate model"
+    OpenAiSectionExplainModel,   // "설명 모델" / "Explain model"
+    OpenAiExplainModelLabel,     // the row label ("설명 모델" / "Explain model")
+    OpenAiExplainModelSameAsTranslate, // the combo cue ("번역 모델과 동일")
+    OpenAiExplainModelHint,      // empty = same model; Explain never uses Google/built-in
+    OpenAiSectionParameters,     // "매개변수" / "Parameters"
+
+    // 261226_0001 F4: two-family prompt editor. Appended so landed ids stay
+    // stable; EnumCount 444 -> 465 and the P5 sentinel becomes EnumCount - 253.
+    PromptFamilyTranslation,
+    PromptFamilyExplain,
+    PromptPurposeTranslation,
+    PromptPurposeExplain,
+    PromptLadderHeading,
+    PromptSourceLine,
+    PromptExplainBanner,
+    PromptExplainOneLiner,
+    PromptExplainBuiltinPreview,
+    PromptExplainCustomHint,
+    PromptInspectAll,
+    PromptScopeCommonShort,
+    PromptScopeOpenAiShort,
+    PromptScopeLocalShort,
+    PromptScopeUserGgufShort,
+    PromptScopeProfileShort,
+    PromptScopeCommonLine,
+    PromptScopeOpenAiLine,
+    PromptScopeLocalLine,
+    PromptScopeUserGgufLine,
+    PromptScopeProfileLine,
+
+    // 261226_0001 fix5b (v0.10.14): the About card's tutorial-rewatch row —
+    // the visible label plus its hover-hint. Appended at the enum tail
+    // immediately before EnumCount so every landed StringId keeps its numeric
+    // value and EnumCount absorbs +2 (465 -> 467; the P5 sentinel moves from
+    // EnumCount - 253 to EnumCount - 255). The STRUCT slots are trailing
+    // defaults in src/i18n.cpp ahead of language_search_auto_chip (the AUTO
+    // chip stays the struct-tail closer); Korean and English are authored,
+    // the other 87 designated tables take the English trailing defaults.
+    AboutTutorialRow,     // "인터랙티브 시작 튜토리얼 다시 보기" / "Replay the interactive tutorial"
+    AboutTutorialRowHint, // "글자 없이, 애니메이션으로 배우는 36초" / "A 36-second, wordless animated tour"
+
+    // 261227 5B (v0.10.14 Wave 5, audit §2.3 P2-12): the 3 remaining
+    // hardcoded non-StringId labels - the About card's account row caption
+    // and the settings hub's Explain hotkey / OpenAI-fallback captions.
+    // Appended at the enum tail immediately before EnumCount so every landed
+    // StringId keeps its numeric value and EnumCount absorbs +3 (467 -> 470;
+    // the P5 sentinel moves from EnumCount - 255 to EnumCount - 258). The
+    // STRUCT slots are trailing defaults in src/i18n.cpp ahead of
+    // language_search_auto_chip (the AUTO chip stays the struct-tail closer);
+    // Korean and English are authored, the other 87 designated tables take
+    // the English trailing defaults.
+    AboutFreeAccountSync,      // "무료 계정 · 동기화" / "Free account · Sync"
+    HubExplainFallbackCaption, // "OpenAI 폴백 허용" / "Allow OpenAI fallback"
+    HubExplainHotkeyCaption,   // "선택한 텍스트 설명" / "Explain selection"
 
     // R6 Phase 5: sentinel for the table-completeness unit test
     // (every StringId below it must return a non-empty value in all locales

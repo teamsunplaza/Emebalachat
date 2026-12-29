@@ -381,9 +381,12 @@ void TestP2AStructuralPins() {
             TEST_CHECK(cpp.find("bool OpenAiCompatibleClient::RequestAbortCurrent() {") !=
                                std::string::npos,
                        "RISK-02 pin: the exported abort is defined");
-            TEST_CHECK(cpp.find("if (ChunkLoopAbortRequested(abort) || RequestSlotAborted()) {") !=
+            // 261226_0001 Wave 2 Unit E: the loop consults its OWN purpose slot
+            // (RequestSlotAbortedFor(purpose)) so an aborted Explain request can
+            // never fail a later Chat request (or vice versa) closed.
+            TEST_CHECK(cpp.find("if (ChunkLoopAbortRequested(abort) || RequestSlotAbortedFor(purpose)) {") !=
                                std::string::npos,
-                       "RISK-02 pin: the body read loop fails closed on the caller token OR a "
+                       "RISK-02 pin: the body read loop fails closed on the caller token OR its own "
                        "cross-thread close");
             // RISK-03: the per-request carrier mirrors the global record.
             TEST_CHECK(cpp.find("*ctx.out_error_detail = detail;") != std::string::npos &&
@@ -611,13 +614,17 @@ void TestP2AR1FixStructuralPins() {
         TEST_CHECK(!cpp.empty(), "V10F-R1 pin: openai_compatible_client.cpp resolvable");
         if (!cpp.empty()) {
             // F-01: per-purpose slots (chat vs model-list fetch).
-            TEST_CHECK(cpp.find("enum class OpenAiRequestSlotPurpose { Chat, Models };") !=
-                               std::string::npos &&
-                           cpp.find("RequestAbortSlot g_request_slot_chat;") !=
+            // 261226_0001 Wave 2 Unit E: the purpose enum is promoted to the
+            // header (with Explain appended) and the .cpp keeps THREE slots.
+            TEST_CHECK(cpp.find("RequestAbortSlot g_request_slot_chat;") !=
                                std::string::npos &&
                            cpp.find("RequestAbortSlot g_request_slot_models;") !=
+                               std::string::npos &&
+                           cpp.find("RequestAbortSlot g_request_slot_explain;") !=
+                               std::string::npos &&
+                           cpp.find("case OpenAiRequestSlotPurpose::Explain:") !=
                                std::string::npos,
-                       "F-01 pin: the process-wide slot is split into chat and models slots");
+                       "F-01 pin: the process-wide slot is split into chat, models and explain slots");
             // F-01: the exported abort names the CHAT slot only.
             TEST_CHECK(cpp.find("return AbortRequestSlot(g_request_slot_chat);") !=
                                std::string::npos,
@@ -645,7 +652,7 @@ void TestP2AR1FixStructuralPins() {
             // cross-thread close re-polls the verdict so a partial 200 body is
             // discarded, never parsed.
             TEST_CHECK(cpp.find("if (!aborted && (ChunkLoopAbortRequested(abort) || "
-                                "RequestSlotAborted())) {") != std::string::npos,
+                                "RequestSlotAbortedFor(purpose))) {") != std::string::npos,
                        "F-01 pin: the reader re-polls after the read loop so an aborted "
                        "mid-read body fails closed (no 200+partial overclaim)");
             // F-10: the classifier decides the no-[DONE] arm, and the arm's

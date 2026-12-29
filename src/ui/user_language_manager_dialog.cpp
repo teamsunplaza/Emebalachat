@@ -10,6 +10,7 @@
 #include "settings_hub_window.hpp"   // V10F UX-4: PlanUserLanguageRemoval (shared guard)
 #include "user_language_dialog.hpp"  // V10F UX-4: the [추가…] entry point main.cpp uses
 #include "theme.hpp"                 // 261128_0001 (remaining-dialog chrome): active theme tokens
+#include "dialog_chrome_kit.hpp"     // 261227 4E: shared secondary-dialog chrome
 #include "window_chrome.hpp"         // 261128_0001: shared fail-soft dark dialog chrome
 
 #include <string>
@@ -213,9 +214,13 @@ namespace {
 // header's control run (4700-4707) and the WM_TIMER id (4710), so no control
 // and no timer can ever alias.
 enum : WORD {
-    kIdAdd = 4711,    // "파일에서 추가…" copy (GgufManagerAddFile) -> U2's dialog
+    kIdAdd = 4711,    // "추가" copy (UserLangAdd) -> U2's dialog (261227 P2-10)
     kIdDelete = 4712, // "삭제…" copy (GgufManagerDelete) -> RemoveUserLanguage
+    kIdNotice = 4713, // 261227 4E: inline validation / transient status toast
 };
+inline constexpr UINT_PTR kStatusTimerId = 4714; // 261227 4E: toast lifetime only
+// 261227 4E: the frozen template remains 300 DLU; runtime layout adds one row.
+inline constexpr short kRuntimeDialogHeightDlu = 338;
 // DLU rects for the runtime row, left of the template's [닫기] button.
 inline constexpr RECT kAddButtonRectDlu{8, 278, 98, 292};
 inline constexpr RECT kDeleteButtonRectDlu{104, 278, 194, 292};
@@ -231,6 +236,22 @@ struct ManagerDialogState {
     bool any_applied = false;  // any locked verb APPLIED (-> kChanged)
     bool writes_allowed = true;
     UINT_PTR timer = 0;
+    // 261227 4E: persistent explanation and transient success/refusal toast.
+    std::wstring notice_text;
+    ui::dialogchrome::StatusPillKind notice_kind =
+        ui::dialogchrome::StatusPillKind::Neutral;
+    std::wstring toast_text;
+    ui::dialogchrome::StatusPillKind toast_kind =
+        ui::dialogchrome::StatusPillKind::Neutral;
+    ULONGLONG toast_deadline = 0;
+    UINT_PTR toast_timer = 0;
+    int hover_index = -1;
+    bool painters_installed = false;
+    // 261227 FR-W4-3: the shell font is the scale source for MapDialogRect.
+    HFONT original_font = nullptr;
+    HFONT dialog_font = nullptr;
+    UINT creation_dpi = 96;
+    UINT dpi = 96;
 };
 
 void SetCtrlText(HWND dlg, int id, std::wstring_view text) {
@@ -244,6 +265,183 @@ void SetCtrlEnabled(HWND dlg, int id, bool enabled) {
     if (HWND c = ::GetDlgItem(dlg, id)) {
         ::EnableWindow(c, enabled ? TRUE : FALSE);
     }
+}
+
+BOOL CALLBACK UlmApplyFontProc(HWND child, LPARAM font) {
+    ::SendMessageW(child, WM_SETFONT, font, TRUE);
+    return TRUE;
+}
+
+// 261227 FR-W4-3: recreate the shell font from its borrowed creation metrics,
+// then broadcast that face before any MapDialogRect call.
+void UlmRefreshDialogFont(HWND dlg, ManagerDialogState* st, UINT dpi) {
+    if (st == nullptr || dpi < 96) return;
+    if (st->original_font == nullptr) {
+        st->original_font = reinterpret_cast<HFONT>(
+            ::SendMessageW(dlg, WM_GETFONT, 0, 0));
+        st->creation_dpi = dpi;
+    }
+    if (st->dialog_font != nullptr && st->dpi == dpi) return;
+    LOGFONTW lf{};
+    if (st->original_font == nullptr ||
+        ::GetObjectW(st->original_font, sizeof(lf), &lf) == 0) return;
+    lf.lfHeight = ::MulDiv(lf.lfHeight, static_cast<int>(dpi),
+                           static_cast<int>(st->creation_dpi));
+    HFONT scaled = ::CreateFontIndirectW(&lf);
+    if (scaled == nullptr) return;
+    HFONT previous = st->dialog_font;
+    st->dialog_font = scaled;
+    st->dpi = dpi;
+    ::SendMessageW(dlg, WM_SETFONT, reinterpret_cast<WPARAM>(scaled), TRUE);
+    ::EnumChildWindows(dlg, UlmApplyFontProc, reinterpret_cast<LPARAM>(scaled));
+    ::SetWindowPos(dlg, nullptr, 0, 0, 0, 0,
+                   SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE |
+                       SWP_FRAMECHANGED);
+    if (previous != nullptr) ::DeleteObject(previous);
+}
+
+// 261227 4E: manager-specific copy stays local to the assigned surface. Korean
+// is authored; other locales use the English fallback until an i18n slot lands.
+// 261227 5E (RW4-2 i18n): no new StringIds here (unit 5B owns the tail append,
+// and the p9b3 U4b (e) whitelist pins the exact id set in this module), so the
+// manager toasts keep this local copy; the override toast below reuses the
+// landed UserLangOverrideActive id, the 89-locale UserLangAddTitle heading the
+// empty state, and the landed close/delete/add ids already wired here.
+std::wstring ManagerCopy(const wchar_t* ko, const wchar_t* en) {
+    return I18n::GetCurrentLocale() == UiLocale::Korean ? ko : en;
+}
+
+ui::dialogchrome::StatusPillKind PillKindForRow(
+    const UserLanguageManagerRow& row) {
+    if (!row.badge_shown) return ui::dialogchrome::StatusPillKind::Neutral;
+    if (row.in_flight) return ui::dialogchrome::StatusPillKind::Warning;
+    if (row.override_active) return ui::dialogchrome::StatusPillKind::Neutral;
+    return row.badge_id == StringId::UserLangProbeSupported
+               ? ui::dialogchrome::StatusPillKind::Ready
+               : ui::dialogchrome::StatusPillKind::Danger;
+}
+
+// 261227 4E: native STATIC remains accessible; only its pixels are themed.
+constexpr UINT_PTR kSubclassStatusPill = 0x4E01;
+LRESULT CALLBACK StatusPillPainterProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
+                                        UINT_PTR sub, DWORD_PTR ref) {
+    if (msg == WM_NCDESTROY) {
+        ::RemoveWindowSubclass(hwnd, StatusPillPainterProc, sub);
+        return ::DefSubclassProc(hwnd, msg, wp, lp);
+    }
+    if (ui::chrome::ShouldUseSystemHighContrastColors()) {
+        return ::DefSubclassProc(hwnd, msg, wp, lp);
+    }
+    if (msg != WM_PAINT && msg != WM_ERASEBKGND && msg != WM_PRINTCLIENT) {
+        return ::DefSubclassProc(hwnd, msg, wp, lp);
+    }
+    ui::dialogchrome::DialogChromeState& state = ui::dialogchrome::EnsureState(hwnd);
+    if (!state.resources.Acquire(state.tokens, state.dpi)) {
+        return ::DefSubclassProc(hwnd, msg, wp, lp);
+    }
+    RECT rc{};
+    ::GetClientRect(hwnd, &rc);
+    HDC dc = nullptr;
+    PAINTSTRUCT ps{};
+    if (msg == WM_PAINT) dc = ::BeginPaint(hwnd, &ps);
+    else if (msg == WM_PRINTCLIENT) dc = reinterpret_cast<HDC>(wp);
+    else dc = reinterpret_cast<HDC>(wp);
+    if (dc == nullptr) return ::DefSubclassProc(hwnd, msg, wp, lp);
+    if (HBRUSH brush = state.resources.Brush(state.plate_rgb)) {
+        ::FillRect(dc, &rc, brush);
+    }
+    wchar_t text[512] = {};
+    ::GetWindowTextW(hwnd, text, 511);
+    RECT pill = rc;
+    ::InflateRect(&pill, -1, -1);
+    ui::dialogchrome::DrawStatusPill(
+        dc, pill, static_cast<ui::dialogchrome::StatusPillKind>(ref), text,
+        state.tokens, state.dpi);
+    if (msg == WM_PAINT) ::EndPaint(hwnd, &ps);
+    return msg == WM_ERASEBKGND ? 1 : 0;
+}
+
+void SetStatusPillKind(HWND dlg, int id,
+                       ui::dialogchrome::StatusPillKind kind) {
+    if (HWND c = ::GetDlgItem(dlg, id)) {
+        ::SetWindowSubclass(c, StatusPillPainterProc, kSubclassStatusPill,
+                            static_cast<DWORD_PTR>(kind));
+        ::InvalidateRect(c, nullptr, TRUE);
+    }
+}
+
+std::wstring ManagerExplanation(const ManagerDialogState* st) {
+    if (!st->writes_allowed) {
+        return ManagerCopy(
+            L"새 버전의 언어 설정이 저장되어 있어 변경할 수 없습니다.",
+            L"This config contains newer language settings. Changes are unavailable.");
+    }
+    if (st->rows.size() >= static_cast<std::size_t>(kMaxUserLanguages)) {
+        return ManagerCopy(
+            L"언어 등록 한도에 도달했습니다. 언어를 삭제한 뒤 추가하세요.",
+            L"Language limit reached. Remove a language before adding another.");
+    }
+    if (!st->rows.empty() && !st->rows.front().engine_judges) {
+        return ManagerCopy(
+            L"이 엔진은 언어 지원 여부를 자동으로 검사하지 않습니다.",
+            L"This engine does not test language support automatically.");
+    }
+    return {};
+}
+
+void RefreshInlineStatus(HWND dlg, ManagerDialogState* st) {
+    const bool toast_active = !st->toast_text.empty() &&
+                              ::GetTickCount64() < st->toast_deadline;
+    const std::wstring& text = toast_active ? st->toast_text : st->notice_text;
+    const ui::dialogchrome::StatusPillKind kind =
+        toast_active ? st->toast_kind : st->notice_kind;
+    SetCtrlText(dlg, kIdNotice, text);
+    if (HWND notice = ::GetDlgItem(dlg, kIdNotice)) {
+        ::ShowWindow(notice, text.empty() ? SW_HIDE : SW_SHOW);
+    }
+    if (st->painters_installed) SetStatusPillKind(dlg, kIdNotice, kind);
+}
+
+void StopStatusToast(HWND dlg, ManagerDialogState* st);
+
+void ShowStatusToast(HWND dlg, ManagerDialogState* st, std::wstring text,
+                     ui::dialogchrome::StatusPillKind kind) {
+    if (text.empty()) {
+        StopStatusToast(dlg, st);
+        return;
+    }
+    st->toast_text = std::move(text);
+    st->toast_kind = kind;
+    st->toast_deadline = ::GetTickCount64() + 2600;
+    if (st->toast_timer == 0) {
+        st->toast_timer = ::SetTimer(dlg, kStatusTimerId, 120, nullptr);
+    }
+    RefreshInlineStatus(dlg, st);
+}
+
+void StopStatusToast(HWND dlg, ManagerDialogState* st) {
+    if (st->toast_timer != 0) {
+        ::KillTimer(dlg, st->toast_timer);
+        st->toast_timer = 0;
+    }
+    st->toast_text.clear();
+    st->toast_deadline = 0;
+    if (::IsWindow(dlg)) RefreshInlineStatus(dlg, st);
+}
+
+void UpdateManagerNotice(HWND dlg, ManagerDialogState* st) {
+    st->notice_text = ManagerExplanation(st);
+    if (!st->writes_allowed) {
+        st->notice_kind = ui::dialogchrome::StatusPillKind::Warning;
+    } else if (st->rows.size() >=
+               static_cast<std::size_t>(kMaxUserLanguages)) {
+        st->notice_kind = ui::dialogchrome::StatusPillKind::Warning;
+    } else if (!st->rows.empty() && !st->rows.front().engine_judges) {
+        st->notice_kind = ui::dialogchrome::StatusPillKind::Neutral;
+    } else {
+        st->notice_kind = ui::dialogchrome::StatusPillKind::Neutral;
+    }
+    RefreshInlineStatus(dlg, st);
 }
 
 // V10F UX-4: one runtime push button in a DLU rect (MapDialogRect first -
@@ -275,22 +473,44 @@ HWND EnsureRuntimeButton(HWND dlg, WORD id, const RECT& dlu_rect,
 // V10F UX-4: the [추가…] / [삭제] pair. The captions are the landed gguf-manager
 // add/delete labels (no new StringId): adding reuses U2's dialog, deleting reuses
 // AppConfig::RemoveUserLanguage.
+// 261227 P2-10: the add caption is the landed P9b-1 UserLangAdd copy ("추가" /
+// "Add"). The pre-fix caption was the GGUF manager's file-picker label
+// (StringId::GgufManagerAddFile, "파일에서 추가…" / "Add from file…"), which is
+// wrong here: this verb opens U2's name-entry dialog, not a file picker. No new
+// StringId is invented.
 void CreateCrudButtons(HWND dlg) {
+    // 261227 4E: the frozen ten-item template stays intact; the inline status
+    // surface is created at runtime and included in the DPI relayout.
+    RECT notice_rc{8, 180, 412, 204};
+    ::MapDialogRect(dlg, &notice_rc);
+    HWND notice = ::CreateWindowExW(
+        0, L"STATIC", nullptr, WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS,
+        notice_rc.left, notice_rc.top, notice_rc.right - notice_rc.left,
+        notice_rc.bottom - notice_rc.top, dlg,
+        reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdNotice)),
+        ::GetModuleHandleW(nullptr), nullptr);
+    if (notice != nullptr) {
+        if (HFONT font = reinterpret_cast<HFONT>(
+                ::SendMessageW(dlg, WM_GETFONT, 0, 0))) {
+            ::SendMessageW(notice, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
+        }
+    }
     HWND add = EnsureRuntimeButton(dlg, kIdAdd, kAddButtonRectDlu,
-                                   I18n::Get(StringId::GgufManagerAddFile));
+                                   I18n::Get(StringId::UserLangAdd));
     HWND del = EnsureRuntimeButton(dlg, kIdDelete, kDeleteButtonRectDlu,
                                    I18n::Get(StringId::GgufManagerDelete));
-    if (add == nullptr || del == nullptr) {
+    if (add == nullptr || del == nullptr || notice == nullptr) {
         DIAG_F("UI/UserLanguageManager/012: CRUD button creation failed "
-               "(add=%p delete=%p)\n",
-               static_cast<void*>(add), static_cast<void*>(del));
+               "(add=%p delete=%p notice=%p)\n",
+               static_cast<void*>(add), static_cast<void*>(del),
+               static_cast<void*>(notice));
     }
 }
 
-// ---- 261128_0001 (remaining-dialog chrome): shared fail-soft dark dialog
-// chrome (window_chrome.hpp). The manager modal owns ONE brush holder
-// released on WM_DESTROY; the add dialog it nests (user_language_dialog) has
-// its own holder in its own TU, so a nested destroy never resets this set.
+// 261128_0001 (remaining-dialog chrome): shared fail-soft dark dialog chrome.
+// The manager modal owns ONE brush holder released on WM_DESTROY; the add
+// dialog it nests (user_language_dialog) has its own holder in its own TU, so a
+// nested destroy never resets this set.
 // ThemeTokens carry 0xRRGGBB; GDI wants 0xBBGGRR.
 COLORREF UlmGdiColor(UINT32 rgb) {
     return static_cast<COLORREF>(((rgb & 0xFF0000) >> 16) |
@@ -303,11 +523,416 @@ ui::chrome::DarkDialogBrushes& UlmDarkBrushes() {
     return brushes;
 }
 
-// Applied at the END of WM_INITDIALOG, after CreateCrudButtons: the two
-// runtime buttons (V10F UX-4) must exist before the DarkMode_Explorer tree
-// walk so they join it.
+// 261227 4E: runtime layout preserves the frozen template bytes while making
+// room for a full-width inline status row above the selected verdict.
+void MoveDluItem(HWND dlg, WORD id, const RECT& dlu) {
+    if (HWND c = ::GetDlgItem(dlg, id)) {
+        RECT rc = dlu;
+        ::MapDialogRect(dlg, &rc);
+        ::SetWindowPos(c, nullptr, rc.left, rc.top, rc.right - rc.left,
+                       rc.bottom - rc.top, SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+}
+
+// 261228 FINAL-P0-04: resolve DPI-aware frame sizing at runtime so older
+// Windows 10 builds retain the system-DPI AdjustWindowRectEx fallback.
+void AdjustWindowRectExDpi(RECT* rc, DWORD style, BOOL menu, DWORD exstyle,
+                           UINT dpi) {
+    using AdjustWindowRectExForDpiFn =
+        BOOL(WINAPI*)(LPRECT, DWORD, BOOL, DWORD, UINT);
+    static const AdjustWindowRectExForDpiFn fn =
+        []() -> AdjustWindowRectExForDpiFn {
+        HMODULE user32 = ::GetModuleHandleW(L"user32.dll");
+        if (user32 == nullptr) return nullptr;
+        return reinterpret_cast<AdjustWindowRectExForDpiFn>(
+            ::GetProcAddress(user32, "AdjustWindowRectExForDpi"));
+    }();
+    if (rc != nullptr && fn != nullptr &&
+        fn(rc, style, menu, exstyle, dpi) != FALSE) {
+        return;
+    }
+    if (rc != nullptr) {
+        ::AdjustWindowRectEx(rc, style, menu, exstyle);
+    }
+}
+
+void ResizeManagerDialog(HWND dlg) {
+    RECT dialog_rc{0, 0, kDialogWidthDlu, kRuntimeDialogHeightDlu};
+    ::MapDialogRect(dlg, &dialog_rc);
+    const DWORD style = static_cast<DWORD>(::GetWindowLongPtrW(dlg, GWL_STYLE));
+    const DWORD exstyle =
+        static_cast<DWORD>(::GetWindowLongPtrW(dlg, GWL_EXSTYLE));
+    AdjustWindowRectExDpi(&dialog_rc, style, FALSE, exstyle,
+                          ui::dialogchrome::DpiOfWindow(dlg));
+    ::SetWindowPos(dlg, nullptr, 0, 0, dialog_rc.right - dialog_rc.left,
+                    dialog_rc.bottom - dialog_rc.top,
+                    SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+void RelayoutManagerDialog(HWND dlg, int cx, int cy, UINT dpi) {
+    (void)cx;
+    (void)cy;
+    auto* st = reinterpret_cast<ManagerDialogState*>(
+        ::GetWindowLongPtrW(dlg, GWLP_USERDATA));
+    UlmRefreshDialogFont(dlg, st, dpi);
+    MoveDluItem(dlg, kIdList, {8, 6, 412, 176});
+    MoveDluItem(dlg, kIdNotice, {8, 180, 412, 204});
+    MoveDluItem(dlg, kIdBadge, {8, 208, 412, 224});
+    MoveDluItem(dlg, kIdEvidenceLabel, {8, 228, 72, 240});
+    MoveDluItem(dlg, kIdEvidence, {76, 228, 412, 256});
+    MoveDluItem(dlg, kIdRetest, {8, 260, 100, 274});
+    MoveDluItem(dlg, kIdOverrideSupported, {104, 260, 236, 274});
+    MoveDluItem(dlg, kIdOverrideUnsupported, {240, 260, 372, 274});
+    MoveDluItem(dlg, kIdOverrideMarker, {8, 280, 240, 292});
+    MoveDluItem(dlg, kIdDisclaimer, {8, 298, 412, 308});
+    MoveDluItem(dlg, kIdAdd, {8, 316, 98, 330});
+    MoveDluItem(dlg, kIdDelete, {104, 316, 194, 330});
+    MoveDluItem(dlg, IDCANCEL, {348, 316, 412, 330});
+    if (HWND list = ::GetDlgItem(dlg, kIdList)) {
+        // 261228 FINAL-P1-13: LB_SETITEMHEIGHT is (index, height) — the
+        // height goes in lParam with the index in wParam; the swapped order
+        // always failed with LB_ERR and left the rows at the default 16px.
+        ::SendMessageW(list, LB_SETITEMHEIGHT, 0,
+                       static_cast<LPARAM>(ui::dialogchrome::ScaleDip(
+                           kManagerRowHeightDip, dpi)));
+        ::InvalidateRect(list, nullptr, TRUE);
+    }
+}
+
+void UlmRunDpiFallbackRelayout(HWND dlg, UINT dpi) {
+    const auto kit = ui::dialogchrome::StateMap().find(dlg);
+    if (!ui::chrome::ShouldUseSystemHighContrastColors() &&
+        kit != ui::dialogchrome::StateMap().end() && kit->second.installed) {
+        return; // the kit already ran the one normal relayout entry
+    }
+    auto* st = reinterpret_cast<ManagerDialogState*>(
+        ::GetWindowLongPtrW(dlg, GWLP_USERDATA));
+    UlmRefreshDialogFont(dlg, st, dpi);
+    ResizeManagerDialog(dlg);
+    RECT rc{};
+    ::GetClientRect(dlg, &rc);
+    if (ui::dialogchrome::RelayoutMap().find(dlg) ==
+        ui::dialogchrome::RelayoutMap().end()) {
+        RelayoutManagerDialog(dlg, static_cast<int>(rc.right),
+                              static_cast<int>(rc.bottom), dpi);
+        return;
+    }
+    ui::dialogchrome::RunRelayoutHook(
+        dlg, static_cast<int>(rc.right), static_cast<int>(rc.bottom), dpi);
+}
+
+void ClampManagerOrigin(HWND dlg) {
+    RECT frame{};
+    if (::GetWindowRect(dlg, &frame) == FALSE) return;
+    MONITORINFO mi{};
+    mi.cbSize = sizeof(mi);
+    const HMONITOR monitor = ::MonitorFromWindow(dlg, MONITOR_DEFAULTTONEAREST);
+    if (monitor == nullptr || ::GetMonitorInfoW(monitor, &mi) == FALSE) return;
+    const int margin = ui::dialogchrome::ScaleDip(
+        8, ui::dialogchrome::DpiOfWindow(dlg));
+    const POINT clamped = ui::dialogchrome::ClampOriginToWorkArea(
+        frame.left, frame.top, frame.right - frame.left,
+        frame.bottom - frame.top, margin, mi.rcWork);
+    if (clamped.x != frame.left || clamped.y != frame.top) {
+        ::SetWindowPos(dlg, nullptr, clamped.x, clamped.y, 0, 0,
+                       SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSIZE);
+    }
+}
+
+int ManagerListIndexAtPoint(HWND list, POINT pt) {
+    const int count = static_cast<int>(::SendMessageW(list, LB_GETCOUNT, 0, 0));
+    for (int i = 0; i < count; ++i) {
+        RECT rc{};
+        if (::SendMessageW(list, LB_GETITEMRECT, static_cast<WPARAM>(i),
+                           reinterpret_cast<LPARAM>(&rc)) != FALSE &&
+            ::PtInRect(&rc, pt)) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+bool PaintManagerList(HWND list, HDC out) {
+    ui::dialogchrome::ControlPaintScope scope(out);
+    if (!scope.Begin(list)) return false;
+    ui::dialogchrome::ChromePaint& p = scope.paint;
+    const ui::ThemeTokens& t = *p.t;
+    auto* st = reinterpret_cast<ManagerDialogState*>(
+        ::GetWindowLongPtrW(::GetParent(list), GWLP_USERDATA));
+    const int count = static_cast<int>(::SendMessageW(list, LB_GETCOUNT, 0, 0));
+    const int selected = static_cast<int>(::SendMessageW(list, LB_GETCURSEL, 0, 0));
+    const int gap = ui::dialogchrome::ScaleDip(8, p.dpi);
+    const int row_height = ui::dialogchrome::ScaleDip(kManagerRowHeightDip, p.dpi);
+
+    struct TextRow {
+        RECT row{};
+        RECT pill{};
+        RECT label{};
+        std::wstring pill_text;
+        const UserLanguageManagerRow* item = nullptr;
+        int index = -1;
+        bool selected = false;
+        bool rtl = false;
+    };
+    std::vector<TextRow> text_rows;
+    const int top = count > 0 ? static_cast<int>(::SendMessageW(list, LB_GETTOPINDEX, 0, 0)) : 0;
+    for (int i = top; i < count; ++i) {
+        TextRow rendered;
+        if (::SendMessageW(list, LB_GETITEMRECT, static_cast<WPARAM>(i),
+                           reinterpret_cast<LPARAM>(&rendered.row)) == FALSE) {
+            continue;
+        }
+        if (rendered.row.bottom <= 0 || rendered.row.top >= p.client.bottom) break;
+        const LPARAM data = ::SendMessageW(list, LB_GETITEMDATA,
+                                           static_cast<WPARAM>(i), 0);
+        if (st == nullptr || data < 0 ||
+            static_cast<std::size_t>(data) >= st->rows.size()) {
+            continue;
+        }
+        rendered.item = &st->rows[static_cast<std::size_t>(data)];
+        rendered.index = i;
+        rendered.selected = i == selected;
+        rendered.rtl = ui::dialogchrome::IsRtl(list);
+        rendered.pill_text = rendered.item->override_active
+                                 ? I18n::Get(StringId::UserLangOverrideActive)
+                                 : rendered.item->badge_text;
+        rendered.label = rendered.row;
+        int pill_width = 0;
+        if (rendered.item->badge_shown && p.res->ui_font() != nullptr) {
+            HGDIOBJ old_font = ::SelectObject(p.dc, p.res->ui_font());
+            SIZE measured{};
+            if (::GetTextExtentPoint32W(
+                    p.dc, rendered.pill_text.c_str(),
+                    static_cast<int>(rendered.pill_text.size()), &measured)) {
+                pill_width = measured.cx + ui::dialogchrome::ScaleDip(16, p.dpi);
+            }
+            if (old_font != nullptr) ::SelectObject(p.dc, old_font);
+        }
+        const int max_pill = (rendered.row.right - rendered.row.left) / 2;
+        if (pill_width > max_pill) pill_width = max_pill;
+        if (pill_width > 0) {
+            rendered.pill.top = rendered.row.top +
+                (row_height - ui::dialogchrome::ScaleDip(22, p.dpi)) / 2;
+            rendered.pill.bottom = rendered.pill.top +
+                                   ui::dialogchrome::ScaleDip(22, p.dpi);
+            if (rendered.rtl) {
+                rendered.pill.left = rendered.row.left + gap;
+                rendered.pill.right = rendered.pill.left + pill_width;
+                rendered.label.left = rendered.pill.right + gap;
+            } else {
+                rendered.pill.right = rendered.row.right - gap;
+                rendered.pill.left = rendered.pill.right - pill_width;
+                rendered.label.right = rendered.pill.left - gap;
+            }
+        } else {
+            ::InflateRect(&rendered.label, -gap, 0);
+        }
+        text_rows.push_back(rendered);
+    }
+
+    p.FillRectRgb(p.client, t.surface_card);
+    if (count > 0) {
+        for (const TextRow& rendered : text_rows) {
+            const bool is_hover = st != nullptr && rendered.index == st->hover_index;
+            const UINT32 fill = rendered.selected ? t.accent_subtle
+                                                  : (is_hover ? t.surface_hover
+                                                              : t.surface_card);
+            p.FillRectRgb(rendered.row, fill);
+        }
+    }
+    p.BeginDraw();
+    if (count <= 0) {
+        RECT panel{p.client.left + gap, p.client.top + gap,
+                   p.client.right - gap, p.client.bottom - gap};
+        p.FillRound(panel, ui::dialogchrome::ScaleDip(8, p.dpi),
+                    t.surface_elevated);
+        p.StrokeRound(panel, ui::dialogchrome::ScaleDip(8, p.dpi),
+                      t.border_subtle, 1);
+        const int dot = ui::dialogchrome::ScaleDip(14, p.dpi);
+        RECT glyph{(panel.left + panel.right) / 2 - dot,
+                   panel.top + ui::dialogchrome::ScaleDip(24, p.dpi),
+                   (panel.left + panel.right) / 2 + dot,
+                   panel.top + ui::dialogchrome::ScaleDip(24, p.dpi) + dot * 2};
+        p.FillEllipse(glyph, t.accent_subtle);
+        p.Line((glyph.left + glyph.right) / 2 - dot / 2,
+               (glyph.top + glyph.bottom) / 2,
+               (glyph.left + glyph.right) / 2 + dot / 2,
+               (glyph.top + glyph.bottom) / 2, t.accent_primary,
+               ui::dialogchrome::ScaleDip(2, p.dpi));
+        p.Line((glyph.left + glyph.right) / 2,
+               (glyph.top + glyph.bottom) / 2 - dot / 2,
+               (glyph.left + glyph.right) / 2,
+               (glyph.top + glyph.bottom) / 2 + dot / 2, t.accent_primary,
+               ui::dialogchrome::ScaleDip(2, p.dpi));
+    } else {
+        for (const TextRow& rendered : text_rows) {
+            if (rendered.selected) {
+                const int accent_width = ui::dialogchrome::ScaleDip(3, p.dpi);
+                RECT accent = rendered.rtl
+                                  ? RECT{rendered.row.right - accent_width,
+                                         rendered.row.top, rendered.row.right,
+                                         rendered.row.bottom}
+                                  : RECT{rendered.row.left, rendered.row.top,
+                                         rendered.row.left + accent_width,
+                                         rendered.row.bottom};
+                p.FillRound(accent, 0, t.accent_primary);
+            }
+        }
+    }
+    if (::GetFocus() == list && !ui::dialogchrome::FocusVisualHidden(list)) {
+        p.StrokeRound(p.client, 0, t.focus_ring,
+                      ui::dialogchrome::ScaleDip(1, p.dpi));
+    }
+    p.EndDraw();
+    for (const TextRow& rendered : text_rows) {
+        if (rendered.pill.right > rendered.pill.left) {
+            ui::dialogchrome::DrawStatusPill(
+                p.dc, rendered.pill, PillKindForRow(*rendered.item),
+                rendered.pill_text.c_str(), t, p.dpi);
+        }
+        p.Text(rendered.item->label.c_str(), rendered.label,
+               rendered.selected ? t.text_primary : t.text_secondary,
+               DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX |
+                   (rendered.rtl ? DT_RIGHT | DT_RTLREADING : DT_LEFT));
+    }
+    if (count <= 0) {
+        RECT text{p.client.left + gap * 2, p.client.top + row_height * 2,
+                  p.client.right - gap * 2, p.client.bottom - gap};
+        p.Text(I18n::Get(StringId::UserLangAddTitle).c_str(), text,
+               t.text_primary, DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_NOPREFIX);
+        RECT body = text;
+        body.top += ui::dialogchrome::ScaleDip(24, p.dpi);
+        p.Text(ManagerCopy(L"등록된 언어가 없습니다. 추가를 눌러 내 언어를 등록하세요.",
+                           L"No languages added yet. Select Add to register a language.")
+                   .c_str(),
+               body, t.text_secondary,
+               DT_WORDBREAK | DT_CENTER | DT_TOP | DT_NOPREFIX);
+    }
+    return true;
+}
+
+constexpr UINT_PTR kSubclassManagerList = 0x4E02;
+LRESULT CALLBACK ManagerListPainterProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
+                                        UINT_PTR sub, DWORD_PTR /*ref*/) {
+    if (msg == WM_NCDESTROY) {
+        ::RemoveWindowSubclass(hwnd, ManagerListPainterProc, sub);
+        return ::DefSubclassProc(hwnd, msg, wp, lp);
+    }
+    if (ui::chrome::ShouldUseSystemHighContrastColors()) {
+        return ::DefSubclassProc(hwnd, msg, wp, lp);
+    }
+    switch (msg) {
+    case WM_ERASEBKGND: {
+        ui::dialogchrome::DialogChromeState& state =
+            ui::dialogchrome::EnsureState(hwnd);
+        if (!state.resources.Acquire(state.tokens, state.dpi)) break;
+        RECT rc{};
+        ::GetClientRect(hwnd, &rc);
+        if (HBRUSH brush = state.resources.Brush(state.tokens.surface_card)) {
+            ::FillRect(reinterpret_cast<HDC>(wp), &rc, brush);
+            return 1;
+        }
+        break;
+    }
+    case WM_PAINT: {
+        PAINTSTRUCT ps{};
+        HDC dc = ::BeginPaint(hwnd, &ps);
+        const bool painted = PaintManagerList(hwnd, dc);
+        ::EndPaint(hwnd, &ps);
+        if (painted) return 0;
+        break;
+    }
+    case WM_PRINTCLIENT:
+        if (PaintManagerList(hwnd, reinterpret_cast<HDC>(wp))) return 0;
+        break;
+    case WM_MOUSEMOVE: {
+        auto* st = reinterpret_cast<ManagerDialogState*>(
+            ::GetWindowLongPtrW(::GetParent(hwnd), GWLP_USERDATA));
+        if (st != nullptr) {
+            POINT pt{static_cast<int>(static_cast<short>(LOWORD(lp))),
+                     static_cast<int>(static_cast<short>(HIWORD(lp)))};
+            const int index = ManagerListIndexAtPoint(hwnd, pt);
+            if (index != st->hover_index) {
+                st->hover_index = index;
+                ::InvalidateRect(hwnd, nullptr, FALSE);
+            }
+        }
+        ui::dialogchrome::TrackHover(hwnd);
+        break;
+    }
+    case WM_MOUSELEAVE: {
+        auto* st = reinterpret_cast<ManagerDialogState*>(
+            ::GetWindowLongPtrW(::GetParent(hwnd), GWLP_USERDATA));
+        if (st != nullptr && st->hover_index != -1) {
+            st->hover_index = -1;
+            ::InvalidateRect(hwnd, nullptr, FALSE);
+        }
+        break;
+    }
+    case WM_SETFOCUS:
+    case WM_KILLFOCUS:
+    case WM_ENABLE:
+        ::InvalidateRect(hwnd, nullptr, FALSE);
+        break;
+    default:
+        break;
+    }
+    return ::DefSubclassProc(hwnd, msg, wp, lp);
+}
+
+void SyncSelection(HWND dlg, ManagerDialogState* st);
+
+void InstallManagerPainters(HWND dlg, ManagerDialogState* st) {
+    if (ui::chrome::ShouldUseSystemHighContrastColors()) return;
+    if (HWND list = ::GetDlgItem(dlg, kIdList)) {
+        ::SetWindowSubclass(list, ManagerListPainterProc, kSubclassManagerList, 0);
+    }
+    if (HWND add = ::GetDlgItem(dlg, kIdAdd)) {
+        ui::dialogchrome::SubclassPushButton(
+            add, ui::dialogchrome::PushKind::Primary);
+    }
+    if (HWND del = ::GetDlgItem(dlg, kIdDelete)) {
+        ui::dialogchrome::SubclassPushButton(
+            del, ui::dialogchrome::PushKind::Danger);
+    }
+    const WORD button_ids[] = {kIdRetest, kIdOverrideSupported,
+                               kIdOverrideUnsupported, IDCANCEL};
+    for (WORD id : button_ids) {
+        if (HWND button = ::GetDlgItem(dlg, id)) {
+            ui::dialogchrome::SubclassPushButton(
+                button, ui::dialogchrome::PushKind::Normal);
+        }
+    }
+    if (HWND marker = ::GetDlgItem(dlg, kIdOverrideMarker)) {
+        ui::dialogchrome::SubclassToggle(
+            marker, ui::dialogchrome::ToggleKind::Checkbox);
+    }
+    st->painters_installed = true;
+    RefreshInlineStatus(dlg, st);
+    SyncSelection(dlg, st);
+}
+
+// Applied at the END of WM_INITDIALOG, after CreateCrudButtons: every runtime
+// control exists before the shared kit walks the tree.
 void ApplyUlmChrome(HWND dlg) {
+    auto* st = reinterpret_cast<ManagerDialogState*>(
+        ::GetWindowLongPtrW(dlg, GWLP_USERDATA));
+    const UINT dpi = ui::dialogchrome::DpiOfWindow(dlg);
+    ResizeManagerDialog(dlg);
+    RelayoutManagerDialog(dlg, 0, 0, dpi);
+    ClampManagerOrigin(dlg);
+    if (ui::chrome::ShouldUseSystemHighContrastColors()) return;
     const ui::ThemeTokens& t = ui::GetActiveTheme();
+    if (ui::dialogchrome::ApplyDialogChrome(
+            dlg, t, t.chrome.dwm_corner_preference)) {
+        if (st != nullptr) {
+            ui::dialogchrome::SetDialogRelayoutHook(dlg, RelayoutManagerDialog);
+            InstallManagerPainters(dlg, st);
+        }
+        return;
+    }
+    // 261227 4E: retain the historical fail-soft path when the shared kit cannot
+    // allocate its resources; normal startup always takes the kit branch above.
     UlmDarkBrushes().SetColors(UlmGdiColor(t.surface_card),
                                UlmGdiColor(t.surface_elevated),
                                UlmGdiColor(t.text_primary),
@@ -315,6 +940,7 @@ void ApplyUlmChrome(HWND dlg) {
     ui::chrome::ApplyDialogDarkChrome(dlg, UlmGdiColor(t.surface_canvas),
                                       UlmGdiColor(t.border_outer));
     ui::chrome::ApplyDarkExplorerThemeTree(dlg);
+    if (st != nullptr) InstallManagerPainters(dlg, st);
 }
 
 // The selected row (index through LB_SETITEMDATA, so a sort/refresh can never
@@ -339,7 +965,20 @@ const UserLanguageManagerRow* SelectedRow(HWND dlg, const ManagerDialogState* st
 void SyncSelection(HWND dlg, ManagerDialogState* st) {
     const UserLanguageManagerRow* row = SelectedRow(dlg, st);
     SetCtrlText(dlg, kIdBadge, row ? row->badge_text : std::wstring());
-    SetCtrlText(dlg, kIdEvidence, row ? row->evidence_line : std::wstring());
+    if (HWND badge = ::GetDlgItem(dlg, kIdBadge)) {
+        ::ShowWindow(badge, row != nullptr && row->badge_shown ? SW_SHOW : SW_HIDE);
+    }
+    if (st->painters_installed) {
+        SetStatusPillKind(dlg, kIdBadge,
+                          row ? PillKindForRow(*row)
+                              : ui::dialogchrome::StatusPillKind::Neutral);
+    }
+    // 261227 P2-10: kIdEvidence sits to the RIGHT of the kIdEvidenceLabel
+    // static, which already carries the localized "Evidence" caption, so this
+    // cell takes the VERBATIM evidence only. The composed evidence_line (label
+    // + ": " + evidence) belongs to single-cell layouts; here it rendered the
+    // label twice, "Evidence  Evidence: nonempty=1 ...".
+    SetCtrlText(dlg, kIdEvidence, row ? row->evidence : std::wstring());
     SetCtrlText(dlg, kIdEvidenceLabel,
                 I18n::Get(StringId::UserLangProbeEvidenceLabel));
 
@@ -366,7 +1005,10 @@ void SyncSelection(HWND dlg, ManagerDialogState* st) {
     // [삭제] additionally needs a resolvable selection (PlanUserLanguageRemoval
     // is the ONE guard, so the button can never delete a row the user is not
     // looking at).
-    SetCtrlEnabled(dlg, kIdAdd, st->writes_allowed);
+    // 261227 4E: capacity is explained inline and Add cannot open a refused loop.
+    SetCtrlEnabled(dlg, kIdAdd, st->writes_allowed &&
+                                       st->rows.size() <
+                                           static_cast<std::size_t>(kMaxUserLanguages));
     bool delete_enabled = false;
     if (st->config != nullptr) {
         const settings_hub::UserLanguageRemovalPlan removal =
@@ -377,6 +1019,10 @@ void SyncSelection(HWND dlg, ManagerDialogState* st) {
     }
     SetCtrlEnabled(dlg, kIdDelete, delete_enabled);
     st->selected_name = row ? row->stored_name : std::string();
+    UpdateManagerNotice(dlg, st);
+    if (HWND list = ::GetDlgItem(dlg, kIdList)) {
+        ::InvalidateRect(list, nullptr, FALSE);
+    }
 }
 
 // Rebuilds the list from the LIVE config (GUI-thread read, config.hpp:999-1003),
@@ -467,9 +1113,24 @@ void PollInFlight(HWND dlg, ManagerDialogState* st) {
     }
 }
 
-// One override-direction application through U1's LOCKED verb. Returns nothing:
-// the caller only needs the state flag, and the row refresh repaints from the
-// config (a refusal therefore shows as "nothing happened", never as a lie).
+// 261227 4E: write refusals stay in the dialog and name the actual gate.
+std::wstring ManagerWriteRefusal(UserLanguageWriteResult result) {
+    if (result == UserLanguageWriteResult::RejectedCapacity) {
+        return ManagerCopy(
+            L"언어 등록 한도에 도달했습니다. 언어를 삭제한 뒤 다시 시도하세요.",
+            L"Language limit reached. Remove a language and try again.");
+    }
+    if (result == UserLanguageWriteResult::RefusedForwardCompatCarrier) {
+        return ManagerCopy(
+            L"새 버전의 언어 설정이 저장되어 있어 변경할 수 없습니다.",
+            L"This config contains newer language settings. Changes are unavailable.");
+    }
+    return ManagerCopy(L"변경을 적용하지 못했습니다.",
+                       L"The change could not be applied.");
+}
+
+// One override-direction application through U1's LOCKED verb. The row refresh
+// repaints from config, and the inline toast reports success or the exact gate.
 void ApplyOverrideDirection(HWND dlg, ManagerDialogState* st,
                             std::string stored_name, bool supported) {
     // `stored_name` is passed BY VALUE: RefreshRows below replaces st->rows, so a
@@ -484,6 +1145,16 @@ void ApplyOverrideDirection(HWND dlg, ManagerDialogState* st,
         FoldUserLanguageManagerVerbResult(result);
     if (action.changed) {
         st->any_applied = true;
+        // 261227 5E (RW4-2 i18n): the landed UserLangOverrideActive id
+        // ("직접 설정함" / "Set by you") already names this state in 89
+        // locales; the toast reuses it instead of a KO/EN-only literal.
+        ShowStatusToast(dlg, st, I18n::Get(StringId::UserLangOverrideActive),
+                        ui::dialogchrome::StatusPillKind::Ready);
+    } else {
+        ShowStatusToast(dlg, st, ManagerWriteRefusal(result),
+                        result == UserLanguageWriteResult::RejectedCapacity
+                            ? ui::dialogchrome::StatusPillKind::Warning
+                            : ui::dialogchrome::StatusPillKind::Danger);
     }
     // Shape-only: the write result only (no name, no model).
     DIAG_F("UI/UserLanguageManager/003: override direction=%d write=%u\n",
@@ -508,6 +1179,11 @@ INT_PTR CALLBACK UserLanguageManagerDialogProc(HWND dlg, UINT msg, WPARAM wp,
         if (!::GetDlgItem(dlg, kIdBadge) || !::GetDlgItem(dlg, kIdEvidence)) {
             DIAG_F("UI/UserLanguageManager/005: detail rows missing after dialog init\n");
         }
+        // 261227 FR-W4-3: initialize the owned shell font before runtime
+        // controls are created and measured through MapDialogRect.
+        st->creation_dpi = ui::dialogchrome::DpiOfWindow(dlg);
+        st->dpi = st->creation_dpi;
+        UlmRefreshDialogFont(dlg, st, st->dpi);
         // V10F UX-4: the runtime CRUD row (the template stays byte-identical).
         CreateCrudButtons(dlg);
         RefreshRows(dlg, st);
@@ -559,7 +1235,14 @@ INT_PTR CALLBACK UserLanguageManagerDialogProc(HWND dlg, UINT msg, WPARAM wp,
                    launched ? 1 : 0, action.refused ? 1 : 0);
             if (launched) {
                 StartInFlightPoll(dlg, st);
+                ShowStatusToast(dlg, st, I18n::Get(StringId::UserLangProbeChecking),
+                                ui::dialogchrome::StatusPillKind::Warning);
                 RefreshRows(dlg, st); // repaints the row as 확인 중
+            } else {
+                ShowStatusToast(dlg, st,
+                                ManagerCopy(L"지원 검사를 다시 시작하지 못했습니다.",
+                                            L"The support check could not be restarted."),
+                                ui::dialogchrome::StatusPillKind::Danger);
             }
             return TRUE;
         }
@@ -590,6 +1273,13 @@ INT_PTR CALLBACK UserLanguageManagerDialogProc(HWND dlg, UINT msg, WPARAM wp,
                 FoldUserLanguageManagerVerbResult(result);
             if (action.changed) {
                 st->any_applied = true;
+                ShowStatusToast(dlg, st,
+                                ManagerCopy(L"직접 설정을 해제했습니다.",
+                                            L"Manual setting cleared."),
+                                ui::dialogchrome::StatusPillKind::Ready);
+            } else {
+                ShowStatusToast(dlg, st, ManagerWriteRefusal(result),
+                                ui::dialogchrome::StatusPillKind::Danger);
             }
             DIAG_F("UI/UserLanguageManager/008: clear override write=%u\n",
                    static_cast<unsigned>(result));
@@ -601,7 +1291,12 @@ INT_PTR CALLBACK UserLanguageManagerDialogProc(HWND dlg, UINT msg, WPARAM wp,
             // (U2's ShowUserLanguageDialogEx), on THIS dialog as the owner. U2
             // writes in memory through the locked mutator and performs no file
             // I/O, so the kChanged outcome is what makes the caller persist.
-            if (code != BN_CLICKED || !st->writes_allowed || st->config == nullptr) {
+            if (code != BN_CLICKED || !st->writes_allowed || st->config == nullptr ||
+                st->rows.size() >= static_cast<std::size_t>(kMaxUserLanguages)) {
+                if (code == BN_CLICKED) {
+                    ShowStatusToast(dlg, st, ManagerExplanation(st),
+                                    ui::dialogchrome::StatusPillKind::Warning);
+                }
                 return TRUE;
             }
             const UserLanguageDialogOutcome outcome =
@@ -610,7 +1305,16 @@ INT_PTR CALLBACK UserLanguageManagerDialogProc(HWND dlg, UINT msg, WPARAM wp,
                    static_cast<int>(outcome));
             if (outcome == UserLanguageDialogOutcome::kAdded) {
                 st->any_applied = true; // -> kChanged: the caller persists
+                ShowStatusToast(dlg, st,
+                                ManagerCopy(L"언어를 추가했습니다.",
+                                            L"Language added."),
+                                ui::dialogchrome::StatusPillKind::Ready);
                 RefreshRows(dlg, st);   // the new row appears immediately
+            } else if (!st->writes_allowed ||
+                       st->rows.size() >=
+                           static_cast<std::size_t>(kMaxUserLanguages)) {
+                ShowStatusToast(dlg, st, ManagerExplanation(st),
+                                ui::dialogchrome::StatusPillKind::Warning);
             }
             return TRUE;
         }
@@ -663,6 +1367,13 @@ INT_PTR CALLBACK UserLanguageManagerDialogProc(HWND dlg, UINT msg, WPARAM wp,
                 FoldUserLanguageManagerVerbResult(result);
             if (action.changed) {
                 st->any_applied = true;
+                ShowStatusToast(dlg, st,
+                                ManagerCopy(L"언어를 삭제했습니다.",
+                                            L"Language deleted."),
+                                ui::dialogchrome::StatusPillKind::Ready);
+            } else {
+                ShowStatusToast(dlg, st, ManagerWriteRefusal(result),
+                                ui::dialogchrome::StatusPillKind::Danger);
             }
             DIAG_F("UI/UserLanguageManager/015: delete write=%u\n",
                    static_cast<unsigned>(result));
@@ -673,6 +1384,7 @@ INT_PTR CALLBACK UserLanguageManagerDialogProc(HWND dlg, UINT msg, WPARAM wp,
         }
         case IDCANCEL:
             StopInFlightPoll(dlg, st);
+            StopStatusToast(dlg, st); // 261227 4E: no toast timer survives close.
             ::EndDialog(dlg, IDCANCEL);
             return TRUE;
         default:
@@ -685,17 +1397,51 @@ INT_PTR CALLBACK UserLanguageManagerDialogProc(HWND dlg, UINT msg, WPARAM wp,
             PollInFlight(dlg, st);
             return TRUE;
         }
+        if (st != nullptr && wp == kStatusTimerId) {
+            if (::GetTickCount64() >= st->toast_deadline) {
+                StopStatusToast(dlg, st);
+            }
+            return TRUE;
+        }
         return FALSE;
+    case WM_SETTINGCHANGE:
+        if (wp == SPI_SETHIGHCONTRAST) {
+            if (ui::chrome::ShouldUseSystemHighContrastColors()) {
+                ui::dialogchrome::RevertDialogThemes(dlg);
+            } else {
+                const auto kit = ui::dialogchrome::StateMap().find(dlg);
+                if (kit == ui::dialogchrome::StateMap().end() ||
+                    !kit->second.installed) {
+                    ApplyUlmChrome(dlg);
+                } else {
+                    ui::dialogchrome::ApplyDialogThemesForCurrentAccessibility(dlg);
+                    ui::dialogchrome::ApplyCornerPreference(
+                        dlg, kit->second.corner_pref);
+                }
+            }
+            ::RedrawWindow(dlg, nullptr, nullptr,
+                           RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_ERASE);
+        }
+        return FALSE;
+    case WM_DPICHANGED: {
+        // 261227 FR-W4-3: normal chrome owns the single relayout; the fallback
+        // also covers High Contrast, where the kit subclass is bypassed.
+        UlmRunDpiFallbackRelayout(dlg, HIWORD(wp));
+        ClampManagerOrigin(dlg);
+        return FALSE;
+    }
     case WM_CTLCOLORDLG:
     case WM_CTLCOLORSTATIC:
     case WM_CTLCOLORBTN:
     case WM_CTLCOLOREDIT:
     case WM_CTLCOLORLISTBOX: {
-        // 261128_0001 (remaining-dialog chrome): the shared dark brush set
-        // (surface_card face, surface_elevated fields, theme text colors)
-        // layered on DarkMode_Explorer — zero owner draw, the controls stay
-        // native (v6 IME/UIA preserved; the in-flight badge stays a plain
-        // static the SyncSelection text writes repaint).
+        // 261227 4E: the shared kit owns colors after a successful install.
+        if (ui::chrome::ShouldUseSystemHighContrastColors()) return FALSE;
+        const auto kit = ui::dialogchrome::StateMap().find(dlg);
+        if (kit != ui::dialogchrome::StateMap().end() && kit->second.installed) {
+            return FALSE;
+        }
+        // 261128_0001 (remaining-dialog chrome): historical fail-soft brush set.
         HBRUSH brush =
             UlmDarkBrushes().HandleCtlColor(msg, reinterpret_cast<HDC>(wp), reinterpret_cast<HWND>(lp));
         if (brush == nullptr) {
@@ -707,11 +1453,30 @@ INT_PTR CALLBACK UserLanguageManagerDialogProc(HWND dlg, UINT msg, WPARAM wp,
         // 261128_0001 (remaining-dialog chrome): release the dark brush set
         // with the window (independent holder; the timer is already stopped
         // by the IDCANCEL/WM_CLOSE arms above).
+        if (st != nullptr) {
+            StopInFlightPoll(dlg, st);
+            if (st->toast_timer != 0) {
+                ::KillTimer(dlg, st->toast_timer);
+                st->toast_timer = 0;
+            }
+            st->toast_text.clear();
+            st->toast_deadline = 0;
+            ui::dialogchrome::SetDialogRelayoutHook(dlg, nullptr);
+            if (st->original_font != nullptr) {
+                ::SendMessageW(dlg, WM_SETFONT,
+                               reinterpret_cast<WPARAM>(st->original_font), FALSE);
+            }
+            ::EnumChildWindows(dlg, UlmApplyFontProc,
+                               reinterpret_cast<LPARAM>(st->original_font));
+            if (st->dialog_font != nullptr) ::DeleteObject(st->dialog_font);
+            st->dialog_font = nullptr;
+        }
         UlmDarkBrushes().Reset();
         return FALSE;
     case WM_CLOSE:
         if (st != nullptr) {
             StopInFlightPoll(dlg, st);
+            StopStatusToast(dlg, st);
         }
         ::EndDialog(dlg, IDCANCEL);
         return TRUE;

@@ -198,9 +198,16 @@ struct Req048R2LstrMirror {
     // caption, inserted ahead of the AUTO chip).
     // 261204 SP1-09: 303 -> 304 (the 1 legacy-host system-prompt notice body,
     // inserted ahead of the AUTO chip).
-    // 261206_0001 Wave 1C: 333 -> 353 (the 20 model-identity & prompt-editor-v3
+    // 261206_0001 Wave 1C: 333 -> 361 (the 20 model-identity & prompt-editor-v3
     // strings, inserted ahead of the AUTO chip).
-    const wchar_t* f[353];
+    // 261226_0001 FIX-1 F1: the 2 supporter-notice strings, inserted
+    // ahead of the AUTO chip; 261226_0001 fix5b: 465 -> 467 (the 2 About
+    // tutorial-rewatch strings, appended at the enum tail before
+    // EnumCount); 261227 5B: 467 -> 470 (the 3 Wave 5 labels).
+    // 261227 FR-5: replaced the stale 435 -> 444 stop.
+    // 261229 W1: 470 -> 471 (the SystemPromptLoadDefault string, inserted
+    // after SystemPromptModeBuiltin).
+    const wchar_t* f[471];
 };
 
 } // namespace req048_r2d_detail
@@ -214,19 +221,24 @@ void TestReq048R2GgufManager() {
     static_assert(sizeof(req048_r2d_detail::Req048R2LstrMirror) % sizeof(const wchar_t*) == 0,
                   "REQ-048 R2-D: Req048R2LstrMirror must be an array of uniform pointers");
     constexpr std::size_t kR2dFieldCount =
-        sizeof(req048_r2d_detail::Req048R2LstrMirror) / sizeof(const wchar_t*); // == 353
-    static_assert(kR2dFieldCount == 353,
-                  "REQ-048 R2-D/REQ-050/REQ-051/UC/MD/REQ-060/v0.10.5-theme/261108_0002-WS3/261111_0001-U6/261116_0003-P5/261116_0003-P6a/261116_0003-P7/261116_0003-P9b-1/261116_0003-P9b3U5/261116_0003-P9c1b/261121_0001-U-C/261121_0002/261122_0001-BU2/261122_0002-P2/261122_0002-P3/261122_0002-P3MP/261123_0001/261123_0001-Ctx/261124_0001/261128_0001-sampling-i18n/261128_0001-fix-r1/261128_0001-fix-r1-remaining/261204-SP1-09/261206_0001-Wave1C: LocalizedStrings field count is 353 "
+        sizeof(req048_r2d_detail::Req048R2LstrMirror) / sizeof(const wchar_t*); // == 471
+    // 261227 FR-5: the message below said "field count is 364"; the
+    // asserted value was 467 before the 3 261227 5B ids and 470 before the
+    // 261229 SystemPromptLoadDefault string.
+    static_assert(kR2dFieldCount == 471,
+                  "REQ-048 R2-D/REQ-050/REQ-051/UC/MD/REQ-060/v0.10.5-theme/261108_0002-WS3/261111_0001-U6/261116_0003-P5/261116_0003-P6a/261116_0003-P7/261116_0003-P9b-1/261116_0003-P9b3U5/261116_0003-P9c1b/261121_0001-U-C/261121_0002/261122_0001-BU2/261122_0002-P2/261122_0002-P3/261122_0002-P3MP/261123_0001/261123_0001-Ctx/261124_0001/261128_0001-sampling-i18n/261128_0001-fix-r1/261128_0001-fix-r1-remaining/261204-SP1-09/261206_0001-Wave1C/261229-W1: LocalizedStrings field count is 471 "
                   "(78 + 17 + 2 + 2 + 8 + 2 + 1 + 25 + 9 + 13 + 4 theme + 5 back-translation + 4 v0.10.9 U-C reasoning/back-trans section strings + 3 user-model + 2 language-picker + 1 P6a menu-search row + 1 P7 count phrase + 23 P9b-1 user-language strings + 1 P9b-3 U5 picker AUTO chip string + 2 P9c-1b OpenAI declaration checklist strings - 1 dead 261121_0002 SEC-M1 translate_truncated_notice string + 5 261121_0002 progress/cancel strings + 6 261122_0001-BU2 OpenAI profile strings + 8 261122_0002 Phase-2 translation-card editor strings + 7 261122_0002 Phase-3 settings-window redesign strings + 19 261122_0002 Phase-3 micro-pass strings + 1 261123_0001 user-model load-failure hint string + 1 261123_0001 Unit-C local-context checkbox string + 2 261124_0001 model-load-failed strings + 18 261128_0001 sampling-i18n strings + the 1 261128_0001 fix-r1 hotkey section-header string + the 4 261128_0001 fix-r1-remaining strings + the 1 261128_0001 final-completion save-failure string + the 1 261204 SP1-09 host-unsupported string + the 1 261205_0002 support string + the 27 261205_0002 prompt-editor-v2 strings + the 1 261205_0002 S6 model-identity string + the 20 261206_0001 Wave 1C strings) - update the i18n.cpp X-macro, "
                   "all 89 locale tables, AND this mirror");
     // Runtime record through a volatile (avoids C4127 under /W4), matching
     // the TestReq044I18nFieldOrder discipline.
     volatile std::size_t observed_field_count = kR2dFieldCount;
     volatile int observed_enum_count = static_cast<int>(StringId::EnumCount);
-    TEST_CHECK(observed_field_count == 353,
-               "REQ-048 R2-D/REQ-050/REQ-051 (a): LocalizedStrings field count is 353");
-    TEST_CHECK(observed_enum_count == 353,
-               "REQ-048 R2-D/REQ-050/REQ-051 (a): StringId::EnumCount is 353 (struct fields == "
+    // 261227 FR-5: both failure descriptions below said "364"; they now
+    // report the live 470 (conditions unchanged).
+    TEST_CHECK(observed_field_count == 471,
+               "REQ-048 R2-D/REQ-050/REQ-051 (a): LocalizedStrings field count is 471");
+    TEST_CHECK(observed_enum_count == 471,
+               "REQ-048 R2-D/REQ-050/REQ-051 (a): StringId::EnumCount is 471 (struct fields == "
                "switch cases, through the REQ-060 load-mode/policy block, the v0.10.5 theme "
                "strings, the 261108_0002 WS3 back-translation ids, the 4 261121_0001 v0.10.9 "
                "U-C reasoning/back-trans section ids, the 261111_0001 U6 user-model ids, "
@@ -345,6 +357,9 @@ void TestReq048R2GgufManager() {
     // dialog 284x112. The byte-walk pins the exact ids/geometry/titles the
     // Windows DLGITEMTEMPLATE parser consumes (the req048_detail readers from
     // req048_template_tests.inc, included earlier in this TU).
+    // 261227 P1-17: the top-row pair is 131 DLU wide each (8+131 / 145+131 =
+    // the 276 DLU right margin) and the list + empty placeholder carry cx=268,
+    // so the widened 284-DLU shell no longer leaves a 50-DLU dead right band.
     {
         const UiLocale tpl_locale = I18n::GetCurrentLocale();
         I18n::SetLocale(UiLocale::Korean); // add-button + manager labels
@@ -365,10 +380,10 @@ void TestReq048R2GgufManager() {
             const WORD kMgrListCls = 0x0083;
             struct Exp { WORD id; WORD cls; short x, y, cx, cy; std::wstring title; };
             const Exp kExp[] = {
-                {4104, kMgrBtnCls,    8,   5, 110, 13, L"파일에서 추가…"},
-                {4105, kMgrBtnCls,    124, 5, 110, 13, L"Hugging Face에서 추가…"},
-                {4100, kMgrListCls,   8,   22, 226, 58, L""},
-                {4101, kMgrStaticCls, 8,   22, 226, 58,
+                {4104, kMgrBtnCls,    8,   5, 131, 13, L"파일에서 추가…"},
+                {4105, kMgrBtnCls,    145, 5, 131, 13, L"Hugging Face에서 추가…"},
+                {4100, kMgrListCls,   8,   22, 268, 58, L""},
+                {4101, kMgrStaticCls, 8,   22, 268, 58,
                  I18n::Get(StringId::GgufManagerEmpty)},
                 {4102, kMgrBtnCls,    8,   86, 60, 13,
                  I18n::Get(StringId::GgufManagerRename)},
@@ -540,13 +555,18 @@ void TestReq048R2GgufManager() {
         // defined so the frozen 2010~2014 band numbering is untouched).
         TEST_CHECK(src.find("MF_STRING, ID_TRAY_BROWSE_GGUF") == std::string::npos,
                    "REQ-050 (e): the standalone browse row is gone from the menu");
-        TEST_CHECK(src.find("MF_STRING, ID_TRAY_MANAGE_GGUF") != std::string::npos,
-                   "REQ-050 (e): the single merged manager row renders as a plain MF_STRING item");
+        // 261226_0001 T1-IA: the manager row LEFT the tray with every other
+        // engine-management entry; the single manager surface is Hub > Engines
+        // & Models, and the deferred WM_APP+0x501 open stays (the worker's
+        // LocalModelMissing path still needs it).
+        TEST_CHECK(src.find("MF_STRING, ID_TRAY_MANAGE_GGUF") == std::string::npos,
+                   "261226 t1-ia (e): the tray no longer renders a model-manager row");
         // The new row is a PLAIN item (no radio) with its own ID below 2020.
         TEST_CHECK(src.find("ID_TRAY_MANAGE_GGUF = 2015") != std::string::npos,
                    "REQ-048 R2-D (e): tray manage-models row uses its own ID (2015)");
-        TEST_CHECK(src.find("StringId::MenuManageGgufModels") != std::string::npos,
-                   "REQ-048 R2-D (e): tray row renders the localized MenuManageGgufModels");
+        TEST_CHECK(src.find("StringId::MenuManageGgufModels") == std::string::npos,
+                   "261226 t1-ia (e): the tray label for the manager is retired with "
+                   "its row (the hub button owns the caption)");
         // REQ-050: the menu wires no on_browse_gguf callback anymore (the
         // file-picker pipeline reaches the manager through the add_from_file
         // argument; see the main.cpp pins below).
@@ -568,7 +588,7 @@ void TestReq048R2GgufManager() {
         // label regardless of the checked engine (the old pref==3 gate and
         // the "(미등록)" placeholder are gone). REQ-056: the guard reads the
         // menu-build-time local the resolver just derived (no cached member).
-        TEST_CHECK(src.find("if (!user_model_stem.empty())") != std::string::npos,
+        TEST_CHECK(src.find("if (!view.user_model_stem.empty())") != std::string::npos,
                    "REQ-050 (e) 3-1: the user-gguf append is gated on a registered model");
         TEST_CHECK(src.find("if (pref == 3)") == std::string::npos &&
                    src.find("StringId::MenuEngineUserGgufEmpty") == std::string::npos,
@@ -579,7 +599,7 @@ void TestReq048R2GgufManager() {
         // built INSIDE the guard (frozen radio ID, conditional append). Fix
         // R14-10: the join separator is the hyphen form (em-dash banned in
         // user-facing output); the pin tracks the code's literal.
-        const size_t guard_pos = src.find("if (!user_model_stem.empty())");
+        const size_t guard_pos = src.find("if (!view.user_model_stem.empty())");
         const size_t join_pos = src.find("user_gguf_label += L\" - \"");
         const size_t append_pos = src.find("ID_TRAY_ENGINE_USER_GGUF, user_gguf_label.c_str()");
         TEST_CHECK(guard_pos != std::string::npos && join_pos != std::string::npos &&

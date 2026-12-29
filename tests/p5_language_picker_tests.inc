@@ -785,14 +785,22 @@ void TestP5LanguagePicker() {
         // because the same session's MT3 block added two ids before it. The
         // support id, 27 prompt-editor-v2 ids and the model-identity id move
         // the pin to EnumCount - 121. 261206_0001 Wave 1C added 20 ids at the
-        // tail, moving the pin to EnumCount - 141.
+        // tail, moving the pin to EnumCount - 176; the 261226_0001 Wave 3
+        // Unit F +29 account ids move it to EnumCount - 223; the 261226_0001
+        // FIX-1 F1 +2 supporter-notice ids move it to EnumCount - 232; the
+        // 261226_0001 F4 +21 Explain prompt ids move it to EnumCount - 253;
+        // the 261226_0001 fix5b +2 About tutorial-rewatch ids move it to
+        // EnumCount - 255; the 261227 5B +3 ids move it to EnumCount - 258;
+        // the 261229 SystemPromptLoadDefault id (inserted mid-enum after
+        // SystemPromptModeBuiltin) shifts every later id, so the pin reads
+        // EnumCount - 259.
         volatile int theme_tail = static_cast<int>(StringId::ThemeMonolith);
         volatile int first_new = static_cast<int>(StringId::LanguageSearchCue);
         volatile int last_new = static_cast<int>(StringId::LanguageSearchNoMatch);
         volatile int phase2_first = static_cast<int>(StringId::PinTooltipCard);
         volatile int sentinel = static_cast<int>(StringId::EnumCount);
         TEST_CHECK(first_new > theme_tail && last_new > first_new && last_new < sentinel &&
-                       phase2_first == last_new + 1 && sentinel - 141 == last_new,
+                       phase2_first == last_new + 1 && sentinel - 259 == last_new,
                    "P5 (11): the two ids are contiguous; the 8 261122_0002 Phase-2 ids "
                    "and the 7 261122_0002 Phase-3 ids and the 19 261122_0002 Phase-3 "
                    "micro-pass ids and the 1 261123_0001 hint id and the 1 261123_0001 "
@@ -803,8 +811,9 @@ void TestP5LanguagePicker() {
                    "261129_0200 unit-4 S5/S7 ids and the 1 261204 SP1-09 "
                    "host-unsupported id, the 261205_0002 support id, the 27 261205_0002 "
                    "prompt-editor-v2 ids, the 1 261205_0002 S6 model-identity id, "
-                   "and the 20 261206_0001 Wave 1C ids close the enum tail "
-                   "(EnumCount - 141 == LanguageSearchNoMatch)");
+                   "the 20 261206_0001 Wave 1C ids and the 2 FIX-1 F1 supporter-notice "
+                   "ids close the enum tail "
+                   "(EnumCount - 259 == LanguageSearchNoMatch)");
     }
 
     if (g_failed_count == failures_before) {

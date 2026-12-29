@@ -52,7 +52,10 @@ struct ThemeTokens {
     // hover), so cards stay identifiable without a hairline; the edge is
     // carried by step + shadow + top specular.)
     UINT32 surface_canvas;        // A: 0x1C1D21, B: 0x191614, C: 0x0D0D0E
-    float  surface_canvas_alpha;  // A: 0.96f,    B: 0.98f,    C: 0.97f
+    // 261229 (CEO design feedback): 1.0f in every theme - content surfaces
+    // stay fully opaque so text never sits on a translucent layer over the
+    // desktop (or a Mica backdrop) beneath.
+    float  surface_canvas_alpha;  // A/B/C: 1.00f
     UINT32 surface_elevated;      // A: 0x292D36, B: 0x2B2521, C: 0x1F1F22
     UINT32 surface_card;          // A: 0x22252B, B: 0x221E1B, C: 0x151517
     UINT32 surface_hover;         // A: 0x333843, B: 0x362E29, C: 0x2A2A2E
@@ -113,6 +116,23 @@ struct ThemeTokens {
     UINT32 accent_ink;            // A: 0x0B141A, B: 0x18100B, C: 0x11100C (ink ON accent_primary)
     UINT32 focus_ring;            // A: 0x7AD7FF, B: 0xF29F70, C: 0xE2C88E (>= 3:1 on card/elevated)
     ThemeChromeStyle chrome;      // hub-only radii / indicator / header style
+
+    // 261227_0001 T2-1G (audit §4.3 item 1): tail extension #2 — semantic
+    // states, amber warning family and spacing scale, appended AFTER the
+    // frozen chrome tail so every existing positional field keeps its index
+    // (tests/theme_contrast_tests.inc gates the frozen prefix by name).
+    // state_info / state_bypass are foreground state inks (>= 4.5:1 on card,
+    // elevated AND hover in every theme); warning_fill is a container with
+    // warning_ink on it (>= 4.5:1); warning_stroke is the >= 3:1 boundary.
+    UINT32 state_info;            // A: 0x7FB8FF, B: 0x8CB4DE, C: 0x8FB0D4 (blue)
+    UINT32 state_bypass;          // A: 0xA0A7B3, B: 0xA49D92, C: 0x96979F (neutral gray)
+    UINT32 warning_fill;          // A: 0x33270F, B: 0x33250F, C: 0x2A200E (amber container)
+    UINT32 warning_stroke;        // A: 0xE3A73A, B: 0xD99A35, C: 0xC99A45 (>= 3:1 on card/elevated)
+    UINT32 warning_ink;           // A: 0xFFE7A0, B: 0xFBE2B4, C: 0xF4DFB2 (ink ON warning_fill)
+    float spacing_xs;             // 4.0f DIP
+    float spacing_sm;             // 8.0f DIP
+    float spacing_md;             // 12.0f DIP
+    float spacing_lg;             // 16.0f DIP
 };
 
 inline D2D1_COLOR_F ColorFromHex(UINT32 hex, float alpha = 1.0f) noexcept {
@@ -186,8 +206,8 @@ inline const ThemeTokens& GetThemeTokens(ThemeId id) noexcept {
         ThemeId::Fluent,
         "fluent",
         L"Fluent Craft",
-        // Surfaces (261129_0200 unit 1, v3 §2.2)
-        0x1C1D21, 0.96f,
+        // Surfaces (261129_0200 unit 1, v3 §2.2; 261229 opaque canvas alpha)
+        0x1C1D21, 1.00f,
         0x292D36,
         0x22252B,
         0x333843,
@@ -222,15 +242,18 @@ inline const ThemeTokens& GetThemeTokens(ThemeId id) noexcept {
         0x747C8C,
         0x0B141A,
         0x7AD7FF,
-        {10.0f, 5.0f, 4.0f, 2, 0, false, 9.5f, 600}
+        {10.0f, 5.0f, 4.0f, 2, 0, false, 9.5f, 600},
+        // T2-1G tail: state_info, state_bypass, warning_fill/stroke/ink, spacings
+        0x7FB8FF, 0xA0A7B3, 0x33270F, 0xE3A73A, 0xFFE7A0,
+        4.0f, 8.0f, 12.0f, 16.0f
     };
 
     static constexpr ThemeTokens kEditorial = {
         ThemeId::Editorial,
         "editorial",
         L"Warm Editorial",
-        // Surfaces (261129_0200 unit 1, v3 §2.2)
-        0x191614, 0.98f,
+        // Surfaces (261129_0200 unit 1, v3 §2.2; 261229 opaque canvas alpha)
+        0x191614, 1.00f,
         0x2B2521,
         0x221E1B,
         0x362E29,
@@ -265,15 +288,19 @@ inline const ThemeTokens& GetThemeTokens(ThemeId id) noexcept {
         0x827468,
         0x18100B,
         0xF29F70,
-        {6.0f, 2.0f, 2.0f, 3, 1, true, 10.0f, 600}
+        {6.0f, 2.0f, 2.0f, 3, 1, true, 10.0f, 600},
+        // T2-1G tail: state_info, state_bypass, warning_fill/stroke/ink, spacings
+        0x8CB4DE, 0xA49D92, 0x33250F, 0xD99A35, 0xFBE2B4,
+        4.0f, 8.0f, 12.0f, 16.0f
     };
 
     static constexpr ThemeTokens kMonolith = {
         ThemeId::Monolith,
         "monolith",
         L"Refined Monolith",
-        // Surfaces (261129_0200 unit 1, v3 §2.2 — the lapis navy is gone)
-        0x0D0D0E, 0.97f,
+        // Surfaces (261129_0200 unit 1, v3 §2.2 — the lapis navy is gone;
+        // 261229 opaque canvas alpha)
+        0x0D0D0E, 1.00f,
         0x1F1F22,
         0x151517,
         0x2A2A2E,
@@ -308,7 +335,10 @@ inline const ThemeTokens& GetThemeTokens(ThemeId id) noexcept {
         0x76767E,
         0x11100C,
         0xE2C88E,
-        {0.0f, 0.0f, 0.0f, 1, 2, true, 8.5f, 600}
+        {0.0f, 0.0f, 0.0f, 1, 2, true, 8.5f, 600},
+        // T2-1G tail: state_info, state_bypass, warning_fill/stroke/ink, spacings
+        0x8FB0D4, 0x96979F, 0x2A200E, 0xC99A45, 0xF4DFB2,
+        4.0f, 8.0f, 12.0f, 16.0f
     };
 
     switch (id) {
@@ -349,6 +379,22 @@ inline void SetActiveTheme(std::string_view key) noexcept {
     SetActiveTheme(ParseThemeId(key));
 }
 
+// 261227_0001 T2-1G (audit §4.3 item 1 / P2-08): snaps a stroke's half-width
+// onto the physical pixel grid: offset = 0.5 * round(dip * dpi / 96) / (dpi / 96),
+// where `dip` is the stroke width in DIP (1.0 for the card border) and the
+// result is the snapped half-width in DIP. In device pixels the half-width is
+// 0.5 * round(width_dip * dpi / 96), i.e. half of the rounded physical stroke
+// width: a 1 DIP border becomes 1 / 1 / 2 / 2 / 2 px at 100 / 125 / 150 / 175 /
+// 200% DPI, and with the outer edge on an integer pixel boundary the stroke
+// centre lands on a pixel centre (odd width) or a pixel boundary (even width),
+// so the stroke covers whole pixel rows and stays razor-sharp. A non-positive
+// or NaN dpi falls back to 96 DPI; NaN dip propagates (callers reject it).
+inline float SnapStrokeHalfDip(float dip, float dpi) noexcept {
+    const float scale = (dpi > 0.0f) ? (dpi / 96.0f) : 1.0f;
+    if (!(scale > 0.0f)) return dip;
+    return 0.5f * std::round(dip * scale) / scale;
+}
+
 inline void DrawElevatedCard(ID2D1RenderTarget* rt,
                              const D2D1_RECT_F& card_rect,
                              float radius_dip,
@@ -366,7 +412,12 @@ inline void DrawElevatedCard(ID2D1RenderTarget* rt,
         return;
     }
 
-    // Optional multi-pass soft outer shadow when shadow_pad_dip > 0.0f.
+    // Optional two-family outer shadow when shadow_pad_dip > 0.0f. 261227_0001
+    // T2-1G (audit §4.3 item 1): the wide soft key drop shadow (expand =
+    // 0.85 * pad, offset_y = 2.0 DIP) is separated from the tight ambient
+    // occlusion pass (expand = 0.18 * pad, offset_y = 0.5 DIP) so the contact
+    // edge reads darker than the cast shadow. `oy` stays clamped to the
+    // reserved pad so the halo never clips at the layered-window edge.
     if (shadow_pad_dip > 0.0f) {
         const float max_expand = shadow_pad_dip * s;
         struct ShadowLayer {
@@ -374,10 +425,9 @@ inline void DrawElevatedCard(ID2D1RenderTarget* rt,
             float offset_y_dip;
             float alpha;
         };
-        constexpr ShadowLayer kLayers[3] = {
-            { 0.90f, 1.2f, 0.06f },
-            { 0.55f, 0.8f, 0.11f },
-            { 0.25f, 0.4f, 0.16f },
+        constexpr ShadowLayer kLayers[2] = {
+            { 0.85f, 2.0f, 0.10f },  // key drop shadow (soft)
+            { 0.18f, 0.5f, 0.16f },  // ambient occlusion (tight)
         };
         for (const auto& layer : kLayers) {
             const float exp = max_expand * layer.expand_ratio;
@@ -395,7 +445,9 @@ inline void DrawElevatedCard(ID2D1RenderTarget* rt,
 
     // 1. Fill card_rect with surface_canvas. 261128_0001 (designer-report.md §3):
     //    subtle vertical micro-gradient, top at +3% luminance -> base at bottom,
-    //    flat-fill fallback when the gradient brush cannot be created.
+    //    flat-fill fallback when the gradient brush cannot be created. 261229:
+    //    the base fill is opaque in every theme (surface_canvas_alpha == 1.0),
+    //    so card text never blends over the desktop beneath.
     const D2D1_ROUNDED_RECT rr = D2D1::RoundedRect(card_rect, r, r);
     const D2D1_COLOR_F base_fill = ColorFromHex(t.surface_canvas, t.surface_canvas_alpha * master_alpha);
     bool filled = false;
@@ -437,21 +489,72 @@ inline void DrawElevatedCard(ID2D1RenderTarget* rt,
         brush->SetColor(ColorFromHex(t.border_inner, t.border_inner_alpha * master_alpha));
         rt->DrawRoundedRectangle(D2D1::RoundedRect(inner_rect, inner_r, inner_r), brush.Get(), inset);
 
-        // 2b. 261128_0001 (designer-report.md §3): 1px top specular over the
-        //     bezel top edge — border_inner at border_inner_alpha + 0.02
-        //     (Fluent lands on the specced 0.10, others lift by the same step).
-        const float y_spec = card_rect.top + inset;
-        const float x0 = card_rect.left  + inset + inner_r;
-        const float x1 = card_rect.right - inset - inner_r;
-        if (x1 > x0) {
-            brush->SetColor(ColorFromHex(t.border_inner, (t.border_inner_alpha + 0.02f) * master_alpha));
-            rt->DrawLine(D2D1::Point2F(x0, y_spec), D2D1::Point2F(x1, y_spec), brush.Get(), inset);
+        // 2b. 261227_0001 T2-1G (audit §4.3 item 1): the 261128_0001 top
+        //     specular was a 1px DrawLine laid on the bezel's own top stroke
+        //     (border_inner_alpha + 0.02 over border_inner_alpha -> double
+        //     blend). Replaced by a soft top-centre elliptical highlight:
+        //     peak border_inner_alpha + 0.02 (Fluent lands on the specced
+        //     0.10) at the bezel's lower edge, fading to zero over 1.5 DIP
+        //     downward and horizontally at 0.8x the straight top half-width
+        //     (zero well before the corner arcs), and clipped at the bezel's
+        //     lower edge so it never paints over the bezel stroke.
+        const float mid_x = (card_rect.left + card_rect.right) * 0.5f;
+        const float bezel_bottom = inner_rect.top + inset * 0.5f;
+        const float straight_half =
+            (std::max)(0.0f, (inner_rect.right - inner_rect.left) * 0.5f - inner_r);
+        const float glow_rx = straight_half * 0.80f;
+        const float glow_ry = inset * 1.5f;
+        if (glow_rx > 0.0f && glow_ry > 0.0f) {
+            const D2D1_GRADIENT_STOP glow_stops[2] = {
+                { 0.0f, ColorFromHex(t.border_inner, (t.border_inner_alpha + 0.02f) * master_alpha) },
+                { 1.0f, ColorFromHex(t.border_inner, 0.0f) },
+            };
+            Microsoft::WRL::ComPtr<ID2D1GradientStopCollection> glow_collection;
+            Microsoft::WRL::ComPtr<ID2D1RadialGradientBrush> glow_brush;
+            if (SUCCEEDED(rt->CreateGradientStopCollection(glow_stops, 2, &glow_collection)) &&
+                glow_collection &&
+                SUCCEEDED(rt->CreateRadialGradientBrush(
+                    D2D1::RadialGradientBrushProperties(
+                        D2D1::Point2F(mid_x, bezel_bottom),
+                        D2D1::Point2F(0.0f, 0.0f),
+                        glow_rx, glow_ry),
+                    glow_collection.Get(), &glow_brush)) && glow_brush) {
+                rt->PushAxisAlignedClip(
+                    D2D1::RectF(card_rect.left, bezel_bottom, card_rect.right, card_rect.bottom),
+                    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+                rt->FillRoundedRectangle(rr, glow_brush.Get());
+                rt->PopAxisAlignedClip();
+            }
         }
     }
 
-    // 3. Stroke card_rect with border_outer.
+    // 3. Stroke card_rect with border_outer. 261227_0001 T2-1G (audit §4.3
+    //    item 1): the borders are snapped to the physical pixel grid with
+    //    SnapStrokeHalfDip (stroke width 1.0 * scale DIP -> 1 / 1 / 2 / 2 / 2
+    //    px at 100 / 125 / 150 / 175 / 200% DPI), so the stroke covers whole
+    //    pixel rows instead of being subpixel-blurred across two columns. The
+    //    outer edge stays where the caller authored it: border_grow shifts the
+    //    stroke rect by the difference between the old 0.5*scale half-width
+    //    and the snapped one (0 at 96 DPI, so the 100% render is unchanged).
+    float dpi_x = 96.0f;
+    float dpi_y = 96.0f;
+    rt->GetDpi(&dpi_x, &dpi_y);
+    const float dpi = (dpi_x > 0.0f) ? dpi_x : 96.0f;
+    const float px_per_dip = dpi / 96.0f;
+    float border_half = SnapStrokeHalfDip(1.0f * s, dpi);
+    const float hairline_half = 0.5f / px_per_dip;
+    if (!(border_half >= hairline_half)) border_half = hairline_half;
+    const float border_w = border_half * 2.0f;
+    const float border_grow = 0.5f * s - border_half;
+    const D2D1_RECT_F border_rect = D2D1::RectF(
+        card_rect.left   - border_grow,
+        card_rect.top    - border_grow,
+        card_rect.right  + border_grow,
+        card_rect.bottom + border_grow
+    );
+    const float border_r = (std::max)(0.0f, r + border_grow);
     brush->SetColor(ColorFromHex(t.border_outer, t.border_outer_alpha * master_alpha));
-    rt->DrawRoundedRectangle(rr, brush.Get(), 1.0f * s);
+    rt->DrawRoundedRectangle(D2D1::RoundedRect(border_rect, border_r, border_r), brush.Get(), border_w);
 }
 
 inline void DrawCopyIcon(ID2D1RenderTarget* rt,
@@ -656,6 +759,7 @@ using ::ui::GetThemeTokens;
 using ::ui::GetActiveThemeId;
 using ::ui::GetActiveTheme;
 using ::ui::SetActiveTheme;
+using ::ui::SnapStrokeHalfDip;
 using ::ui::DrawElevatedCard;
 using ::ui::DrawCopyIcon;
 using ::ui::DrawCheckIcon;

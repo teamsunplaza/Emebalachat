@@ -1210,6 +1210,16 @@ std::string ResolveModelPath(std::string_view raw_path,
 // pinned headlessly (a modal MessageBox cannot run in the test binary).
 bool PrivacyNoticeOutstanding(bool privacy_notice_shown);
 
+// 261226_0001 F8 (v0.10.14 fix unit): the OpenAI model-history cap and the ONE
+// normalization the load path, the locked verb and the settings dialog all
+// apply, so a stored history survives a save/load round trip unchanged: at
+// most `kOpenAiModelHistoryCap` entries, each trimmed of surrounding ASCII
+// whitespace, empty entries dropped, first occurrence kept (model ids are
+// case-sensitive, so the dedupe compares exactly). Pure and headlessly
+// testable.
+inline constexpr std::size_t kOpenAiModelHistoryCap = 32;
+std::vector<std::string> NormalizeOpenAiModelHistory(std::vector<std::string> models);
+
 // Application configuration backed by JSON with zero external dependencies.
 //
 // I4 (data-race fix): this object is shared by reference between the UI (main)
@@ -1286,6 +1296,28 @@ struct AppConfig {
     // thread writes it, hence std::atomic like auto_send/sound_enabled.
     std::atomic<bool> back_translation_enabled{false};
     bool drag_to_translate = true;
+    // 261226_0001 Wave 0.2 Unit C (v0.10.14 §7.1-2): Smart-Bypass pulse master
+    // switch (the quiet ~1.2 s micro-reason notice when the Smart Bypass filter
+    // skips a drag/Ctrl+C gesture). Default TRUE - the pulse is the shipped
+    // "why didn't it translate?" answer; a pre-261226 config.json lacks the key
+    // and keeps this compile-time default true. Read by the drag worker and the
+    // double-Ctrl+C worker through GetSnapshot() (I4: locked write verb
+    // SetSmartBypassPulse + Snapshot copy, the local_context_enabled pattern).
+    bool smart_bypass_pulse = true;
+    // 261226_0001 Wave 1 follow-up Unit D2: persisted floating-badge visibility.
+    // Absent-key-safe default true; GUI writers use SetBadgeVisible and readers
+    // use GetSnapshot().badge_visible.
+    bool badge_visible = true;
+    // 261229 W5 (UI simplification): shared reading-text zoom for the
+    // translation tooltip (and the Explain popover, via src/ui/text_zoom.cpp).
+    // One scale multiplies the READING text only; chrome (header pills,
+    // buttons, the footer chip, section labels) keeps its own size. Persisted
+    // as the top-level "tooltip_font_scale" key (default 1.0). The load path
+    // stores any FINITE parsed value raw and src/ui/text_zoom.hpp's
+    // TextZoomScale() clamps it into [kTextZoomMin, kTextZoomMax] on read;
+    // GUI-thread only: TextZoomScale()/SetTextZoomScale() read and write this
+    // field through GetAppConfig() and persist with SaveToFile().
+    float tooltip_font_scale = 1.0f;
     // Privacy-first consent gate (H2 fix): when false, typed text is NEVER sent to
     // the Google Translate cloud — neither as a fallback after a local-LLM failure
     // nor as the auto engine when no local model is installed. Translation returns
@@ -1413,6 +1445,23 @@ struct AppConfig {
     bool openai_send_temperature = false;
     float openai_temperature = 0.2f;
 
+    // ---- 261229_0002 Wave 5: the Explain leg's own effort + temperature pair
+    // (the per-purpose split the CEO asked for). explain_reasoning_effort: ""
+    // (the default) = FOLLOW the translate block's reasoning_effort; any other
+    // value overrides the ExplainCompletion body ONLY. The pair below mirrors
+    // openai_send_temperature/openai_temperature one story up: false (the
+    // default) emits NO "temperature" key on the explain body at all — the
+    // translate pair never leaks into the explain leg — and true sends
+    // explain_temperature (clamped [0,2] by the shared choke). ALL THREE ride
+    // the "openai" block ("explain_reasoning_effort" in-block like
+    // reasoning_effort; the pair in-block like the translate pair) and are
+    // ALWAYS serialized. Runtime writes go through the locked verbs below
+    // (the SetExplainOpenAiModel discipline); main.cpp copies the values into
+    // the explain run's request-shape config copy.
+    std::string explain_reasoning_effort;
+    bool explain_send_temperature = false;
+    float explain_temperature = 0.2f;
+
     // ---- 261203_0001 SP-1: the Option 2 system-prompt scope states --------
     // (grammar + helpers documented above the SystemPromptMode enum.)
     //
@@ -1475,6 +1524,25 @@ struct AppConfig {
     // Reads on the GUI thread are direct (the settings dialog and the menus live
     // there), exactly like the openai block it sits next to.
     std::vector<std::string> openai_declared_languages;
+
+    // 261226_0001 F8 (v0.10.14 fix unit): the OpenAI model-id history the
+    // unified settings dialog offers in its translate/explain model combos —
+    // the CEO's "the models I already saved are there". Sources merged into
+    // it by the dialog: the active openai.model, every stored
+    // openai_profiles[].model, every server /v1/models list a fetch returned,
+    // and the on-screen translate/explain picks. Persisted as the optional
+    // top-level "openai_model_history" array; emitted only while non-empty
+    // (the openai_declared_languages posture: absent == no history, so every
+    // pre-F8 config.json stays byte-identical). The load path and the locked
+    // verb apply the SAME cap/trim/dedupe so a stored value survives the round
+    // trip unchanged: at most kOpenAiModelHistoryCap entries, each trimmed of
+    // surrounding whitespace, empty entries dropped, first occurrence kept.
+    //
+    // WRITE RULE (the openai_PROFILES / I4 discipline): every runtime write
+    // goes through SetOpenAiModelHistory() below. Direct assignment stays legal
+    // only before threads exist (startup seeding, unit tests) and in the
+    // FromJsonString load path (already under mutex_).
+    std::vector<std::string> openai_model_history;
 
     // 261122_0001 B-U1 (design-pick §1): the OpenAI-compatible profile library,
     // persisted as the optional top-level "openai_profiles" array (schema and
@@ -1572,6 +1640,110 @@ struct AppConfig {
     // threads exist), like cloud_fallback_enabled: no mutex_ or Snapshot
     // entry needed.
     bool privacy_notice_shown = false;
+    // 261226_0001 Wave 0.2 Unit C (v0.10.14 §7.1-4): one-shot first-run "Try it
+    // here" sandbox card record. Default FALSE - the key is absent on every
+    // pre-261226 config.json, so the card is eligible on the first run whose
+    // privacy notice just fired; main.cpp records TRUE and SaveToFile()s
+    // BEFORE creating the card (the privacy_notice_shown record-then-show
+    // rationale: a crash while the card is open can never re-show it). A
+    // dismissal therefore persists through the same key; startup-only write
+    // before worker/hook threads exist, so no mutex_/Snapshot entry is needed.
+    bool sandbox_shown = false;
+    // 261226_0001 F6 (v0.10.14): one-shot first-run interactive tutorial record.
+    // Default FALSE — the key is absent on every pre-261226 config.json, so the
+    // language-free tutorial is eligible once after the blocking privacy notice
+    // has been dismissed. Persisted through the locked verb SetTutorialShown
+    // ONLY at completion or skip (record-then-show is forbidden: a restart
+    // mid-tutorial replays it). Completion also records sandbox_shown=true —
+    // the tutorial supersedes the W0.2 "Try it here" practice card.
+    bool tutorial_shown = false;
+    // 261226_0001 Wave 2 Unit E (v0.10.14 blueprint §2.7, decisions.md
+    // 2026-12-26): the adjacent Explain toggle on the drag bar. ADDITIVE and
+    // absent-key-safe: a config.json that has NO "explain_on_drag" key seeds
+    // the value from drag_to_translate AT LOAD (and LoadFromFile persists the
+    // seeded value immediately), so a user who disabled the drag bar is never
+    // resurrected into a bar by the upgrade, and a downgrade -> upgrade
+    // round-trip converges on the same value. Default true (locked decision).
+    bool explain_on_drag = true;
+    // 261226_0001 Wave 2 Unit E: allow the Setup/Fallback engines to route an
+    // Explain request to a configured OpenAI profile WITHOUT asking (still
+    // requires the dedicated explain_cloud_consent below). Default false.
+    bool explain_allow_openai_fallback = false;
+    // 261226_0001 Wave 2 Unit E (SEC-04 §1): the DEDICATED cloud consent for
+    // generative explanation. Default false; NEVER piggybacked on
+    // cloud_fallback_enabled or engine_type == "auto".
+    bool explain_cloud_consent = false;
+    // 261229: the origin companion of the dedicated consent. Records the
+    // canonical origin (CanonicalOpenAiOrigin of the base_url the consent
+    // card displayed) the persisted grant was given FOR, so a restart keeps
+    // the grant scoped to that host. "" (every pre-261229 config.json) =
+    // legacy grant with no recorded host; the egress gate treats it exactly
+    // like the pre-261229 behavior (origin-unbound, valid while the bool is
+    // true). A recorded origin differing from the current request's canonical
+    // origin INVALIDATES the grant: consent does not follow a host change.
+    //
+    // WRITE RULE (same I4 discipline as the sibling explain verbs): runtime
+    // writes go through SetExplainCloudConsentOrigin() under mutex_; off-
+    // thread readers use GetSnapshot().explain_cloud_consent_origin.
+    std::string explain_cloud_consent_origin;
+    // 261226_0001 F8 (v0.10.14 fix unit): the OpenAI model the Explain leg
+    // sends to. "" (the default) = FOLLOW the active translate model
+    // (OpenAiConfig::model), which is the pre-F8 behavior; any other value
+    // overrides the model for ExplainCompletion ONLY and never touches a
+    // translation request. ADDITIVE and absent-key-safe; ALWAYS serialized as
+    // the top-level "explain_openai_model" key so the round trip preserves the
+    // user's pick. Persistence lives here (not in OpenAiConfig, whose shape is
+    // owned by src/openai_compatible_client.hpp); main.cpp copies the value
+    // into the explain run's request-shape config field of the same name.
+    //
+    // WRITE RULE (the explain_on_drag / I4 discipline): runtime writes go
+    // through SetExplainOpenAiModel() under mutex_; off-thread readers use
+    // GetSnapshot().explain_openai_model.
+    std::string explain_openai_model;
+    // 261226_0001 F4: one plain-text Explain system instruction. Empty selects
+    // the built-in mode prompts; nonempty replaces that instruction verbatim.
+    // It has no translation-scope inheritance or override state.
+    std::string explain_system_prompt;
+    // 261226_0001 Wave 3 Unit F (T3-Auth): readiness flag for the Emebala
+    // Family ID / Gmail login surface. DEFAULT TRUE since v0.10.14 FIX-1 F1
+    // (email/password sign-in is the working path; Google OAuth stays in
+    // Testing mode), absent-key-safe: with the key absent every entry point
+    // (About link path, Hub Tab 4 section, WM_APP+0x507) reads the default ON
+    // - a legacy config without the key still opens the account surface.
+    // Setting false restores the full zero-surface gate (no network, no
+    // loopback listener, no auth dialog).
+    bool account_auth_enabled = true;
+    // 261226_0001 Wave 3 Unit F (decisions.md D5): optional Family-news
+    // opt-in, persisted now, default false (server default verified OFF).
+    // The Hub Tab 4 UI for this toggle is Wave 4b's; the key ships additive
+    // and absent-safe here.
+    bool account_news_optin = false;
+    // 261226_0001 Wave 4a Unit G (T4a telemetry, blueprint §4.2 + decisions.md
+    // 2026-12-26 D1): the anonymous usage-stats consent keys. ALL SIX are
+    // additive and absent-key-safe. telemetry_consent is a string token, NEVER
+    // a bool: "unset" (default - the one-time modal is still due) |
+    // "granted" | "declined" (dismissal = declined forever; a schema-version
+    // change resets it to "unset" at load so a widened schema re-prompts).
+    // telemetry_schema_version gates that reset; telemetry_last_sent_utc_date
+    // ("YYYY-MM-DD", "" = never) is the client-side max-1-ping/UTC-day cap.
+    // The last three are the D1 local consent record (GDPR Art. 7(1)
+    // demonstration): decision timestamp, policy version, schema hash.
+    // Runtime readers use the locked verbs/Snapshot (string + int fields).
+    std::string telemetry_consent = "unset";
+    int telemetry_schema_version = 1;
+    std::string telemetry_last_sent_utc_date;
+    std::string telemetry_consent_at_utc;
+    std::string telemetry_policy_version;
+    std::string telemetry_schema_hash;
+    // 261226_0001 Wave 4a remediation P1-1: the one-time modal prompt latch.
+    // Persisted BEFORE the modal is displayed so a restart mid-modal never
+    // nags again; consent stays "unset" until an explicit click. A schema/
+    // policy/hash reset clears the latch so the re-prompt appears.
+    bool telemetry_prompt_shown = false;
+    // 261226_0001 Wave 4a remediation P1-3: the ATTEMPT-day cap, separate from
+    // the confirmed 2xx send date (telemetry_last_sent_utc_date). "" or
+    // "YYYY-MM-DD"; max one attempt per UTC day client-side.
+    std::string telemetry_last_attempt_utc_date;
     // REQ-022 (Phase 6): gesture-pattern selector. Only "double_ctrl_c" is supported; other values fall back with a DIAG warning (hook.cpp Start()).
     std::string drag_hotkey = "double_ctrl_c";
     int badge_x = -1;
@@ -1604,6 +1776,12 @@ struct AppConfig {
     // value verbatim (a user who rebound the combo keeps it; only fresh
     // installs and absent/malformed keys see the new default).
     std::string hotkey_selection_translate = "Ctrl+Alt+T";
+    // 261226_0001 Wave 2 Unit E (blueprint §2.7; decisions.md 2026-12-26): the
+    // optional "explain my selection" global hotkey. Default "" (UNSET) on
+    // purpose: zero existing app chords collide with browsers/IDEs until the
+    // user binds one. Stored verbatim like every other hotkey_* field; an
+    // empty or unparsable value simply leaves the hotkey unregistered.
+    std::string hotkey_explain_selection;
     // Task 2 (translation tuning) → Batch 2 empirical grid (150 runs, session
     // 260913_0002 CPO scoring 165411 §7): default lowered 0.7 → 0.0. Greedy
     // decoding (engine.cpp temp<=0.001 branch) measured highest source↔target
@@ -1643,6 +1821,74 @@ struct AppConfig {
         // back-translation card (worker.cpp reads snap.back_translation_enabled).
         bool back_translation_enabled = false;
         bool drag_to_translate = true;
+        // 261226_0001 Wave 2 Unit E: the Explain toggle + its dedicated cloud
+        // consent + the fallback switch, copied under mutex_ like the rest.
+        bool explain_on_drag = true;
+        bool explain_allow_openai_fallback = false;
+        bool explain_cloud_consent = false;
+        // 261229: the persisted grant's canonical origin ("" = legacy grant,
+        // no recorded host). Copied under mutex_ like the rest; the explain
+        // worker's egress gate reads it when no in-process origin exists.
+        std::string explain_cloud_consent_origin;
+        // 261226_0001 F8 (v0.10.14 fix unit): the OpenAI model the Explain leg
+        // sends to ("" = follow the translate model). Copied under mutex_ like
+        // the rest; the explain worker reads it to patch the request-shape
+        // config copy it hands to ExplainCompletion.
+        std::string explain_openai_model;
+        // 261229_0002 Wave 5: the Explain leg's own effort + temperature pair,
+        // copied under mutex_ like the rest; the explain worker reads them to
+        // patch the request-shape config copy it hands to ExplainCompletion.
+        std::string explain_reasoning_effort;
+        bool explain_send_temperature = false;
+        float explain_temperature = 0.2f;
+        std::string explain_system_prompt;
+        // 261226_0001 Wave 3 Unit F: the account readiness flag + the Family
+        // news opt-in, copied under mutex_ like the rest (the Hub Tab 4
+        // section and every entry-point gate read them here). The flag's
+        // default follows the AppConfig member (true since v0.10.14 FIX-1 F1);
+        // GetSnapshot always overwrites it from the loaded member.
+        bool account_auth_enabled = true;
+        bool account_news_optin = false;
+        // 261226_0001 Wave 4a Unit G: the telemetry consent keys, copied under
+        // mutex_ like the rest. The Hub re-seeds the radios from the runtime
+        // gate (R2-16 parity), but the persisted mirrors and the last-sent
+        // row read these.
+        std::string telemetry_consent = "unset";
+        int telemetry_schema_version = 1;
+        std::string telemetry_last_sent_utc_date;
+        std::string telemetry_consent_at_utc;
+        std::string telemetry_policy_version;
+        std::string telemetry_schema_hash;
+        bool telemetry_prompt_shown = false;
+        std::string telemetry_last_attempt_utc_date;
+        // 261226_0001 Wave 0.2 Unit C: the Smart-Bypass pulse switch copied
+        // under mutex_ like the rest (the drag / double-Ctrl+C workers' gate).
+        bool smart_bypass_pulse = true;
+        // 261226_0001 Wave 1 follow-up Unit D2: persisted badge visibility.
+        bool badge_visible = true;
+        // 261226_0001 Wave 0.2 Unit C review remediation: the first-run
+        // sandbox record, copied under mutex_ like the rest (window-thread
+        // readers gate on it through GetSnapshot()).
+        bool sandbox_shown = false;
+        // 261226_0001 F6: the first-run interactive tutorial record, copied
+        // under mutex_ like the rest (startup readers gate on it through
+        // GetSnapshot()).
+        bool tutorial_shown = false;
+        // 261226_0001 Wave 0.2 Unit C review remediation (P1-2/P2-8/P2-9):
+        // the active OpenAI block's model id and matched named-profile name,
+        // copied from `openai` / `openai_profiles` under the SAME mutex_ those
+        // members' locked verbs (SetOpenAiConfig / SetOpenAiProfiles) and the
+        // save path hold. Worker-thread readers (tooltip provenance chip,
+        // HTTP-400 strip identity) use these instead of touching the plain
+        // members unlocked. Empty string = no model configured / no profile.
+        std::string openai_model;
+        std::string openai_profile;
+        // 261226_0001 Wave 2 Unit E remediation (6-seat review, security 1+2):
+        // the active OpenAI block's base_url, copied under the SAME mutex_ —
+        // the Explain plan pins the canonical origin derived from a SINGLE
+        // locked read so a base_url swap between plan and transport cannot
+        // redirect consented text + key to another host.
+        std::string openai_base_url;
         // 261123_0001 (Bug A): the pinned user-.gguf registry id, copied under
         // mutex_ like the rest. The worker-thread LocalModelMissing offer
         // routing (RequestModelMissingOfferOrModal) classifies file-missing vs
@@ -1702,6 +1948,13 @@ struct AppConfig {
     // generous set). Returns the stored canonical set.
     std::vector<std::string> SetOpenAiDeclaredLanguages(std::vector<std::string> declared);
 
+    // 261226_0001 F8: locked write of the model-id history (same discipline as
+    // SetOpenAiDeclaredLanguages). The input is normalized inside the lock
+    // (NormalizeOpenAiModelHistory: cap / trim / dedupe), so the stored vector
+    // is exactly what the next save emits and the next load reconstructs. An
+    // empty vector clears the history (the writer then omits the key).
+    void SetOpenAiModelHistory(std::vector<std::string> models);
+
     // 261122_0001 fix-A1 (R1-02): locked write of the profile library (same
     // discipline as SetOpenAiDeclaredLanguages - takes mutex_, so a save that
     // is serialising the config cannot observe a half-applied vector). An
@@ -1717,6 +1970,10 @@ struct AppConfig {
     // torn out of the GUI-thread settings-dialog write that has raced it
     // since REQ-045/047/051).
     void SetOpenAiConfig(OpenAiConfig block);
+    // 261226_0001 Wave 2 Unit E: the locked READ for an off-GUI-thread
+    // consumer (the Explain worker's request shape). Takes mutex_, so the copy
+    // can never observe a half-applied hub write.
+    OpenAiConfig GetOpenAiConfig() const;
 
     // V10F-R1 F-17: locked write/read of the persisted openai-block
     // "http_consent_origin" scope (member contract next to the member — the
@@ -1791,6 +2048,65 @@ struct AppConfig {
     void SetHotkeyLang(std::string value);
     void SetHotkeyMode(std::string value);
     void SetHotkeySelectionTranslate(std::string value);
+    // 261226_0001 Wave 2 Unit E: the Explain locked verbs (same F-02/I4
+    // discipline as the sibling setters: take mutex_, so a GUI-thread write can
+    // never interleave with an off-thread SaveToFile iteration). Off-thread
+    // readers use GetSnapshot().explain_on_drag / explain_allow_openai_fallback
+    // / explain_cloud_consent.
+    void SetExplainOnDrag(bool enabled);
+    void SetExplainAllowOpenAiFallback(bool enabled);
+    void SetExplainCloudConsent(bool consent);
+    // 261229: locked write of the consent's origin companion (same F-02/I4
+    // discipline; off-thread readers use
+    // GetSnapshot().explain_cloud_consent_origin). "" clears the binding.
+    void SetExplainCloudConsentOrigin(std::string origin);
+    // 261226_0001 F8: locked write/read of the Explain model override (member
+    // contract next to the member — the same mutex_ the serialiser holds while
+    // it emits the top-level "explain_openai_model" key). "" = follow the
+    // translate model. Off-thread readers use GetSnapshot().
+    void SetExplainOpenAiModel(std::string model);
+    std::string GetExplainOpenAiModel() const;
+    // 261229_0002 Wave 5: the Explain leg's own reasoning effort + temperature
+    // pair (the per-purpose split). The effort is a free string capped at the
+    // shared 64-char clamp (the reasoning_effort rule: a gateway may advertise
+    // values this client does not know). The temperature verb clamps through
+    // the SAME ClampOpenAiTemperature choke as the translate pair, so a
+    // verb-written value survives save/load unchanged. The effort rides the
+    // "openai" block through OpenAiConfig (ApplyOpenAiConfigPair), so the verb
+    // writes the nested member under mutex_.
+    void SetExplainReasoningEffort(std::string effort);
+    std::string GetExplainReasoningEffort() const;
+    void SetExplainSendTemperature(bool enabled);
+    bool GetExplainSendTemperature() const;
+    void SetExplainTemperature(float value);
+    float GetExplainTemperature() const;
+    void SetExplainSystemPrompt(std::string text);
+    std::string GetExplainSystemPrompt() const;
+    // 261226_0001 Wave 3 Unit F: locked verbs for the additive account keys
+    // (readers use GetSnapshot().account_auth_enabled / account_news_optin).
+    void SetAccountAuthEnabled(bool enabled);
+    void SetAccountNewsOptin(bool optin);
+    // 261226_0001 Wave 4a Unit G (T4a telemetry): locked verbs for the six
+    // additive telemetry keys (same F-02/I4 discipline as the account verbs:
+    // the same mutex_ ToJsonStringLocked()/SaveToFile() hold, so a GUI write
+    // can never interleave with an off-thread save iteration). Off-thread
+    // readers use GetSnapshot(). SetTelemetryConsentRecord writes the four
+    // consent-record fields + schema version in ONE lock (the modal / Hub
+    // click). The consent/schema version string is stored as passed; the
+    // token normalization happens at the JSON choke point.
+    void SetTelemetryConsent(std::string consent);
+    void SetTelemetrySchemaVersion(int version);
+    void SetTelemetryLastSentUtcDate(std::string date);
+    void SetTelemetryConsentAtUtc(std::string at_utc);
+    void SetTelemetryPolicyVersion(std::string policy_version);
+    void SetTelemetrySchemaHash(std::string schema_hash);
+    void SetTelemetryPromptShown(bool shown);
+    void SetTelemetryLastAttemptUtcDate(std::string date);
+    void SetTelemetryConsentRecord(std::string consent, int schema_version,
+                                   std::string consent_at_utc,
+                                   std::string policy_version,
+                                   std::string schema_hash);
+    void SetHotkeyExplainSelection(std::string value);
     void SetSamplingParams(float temperature, float top_p, int top_k,
                            float repetition_penalty);
     void SetDiagLogEnabled(bool enabled);
@@ -1802,6 +2118,26 @@ struct AppConfig {
     // off-thread save iteration). Off-thread readers use
     // GetSnapshot().local_context_enabled.
     void SetLocalContextEnabled(bool enabled);
+    // 261226_0001 Wave 0.2 Unit C: locked write of the Smart-Bypass pulse
+    // switch (same F-02/I4 discipline as SetLocalContextEnabled above).
+    // Off-thread readers use GetSnapshot().smart_bypass_pulse.
+    void SetSmartBypassPulse(bool enabled);
+    // 261226_0001 Wave 1 follow-up Unit D2: locked write of the persisted
+    // floating-badge visibility (same F-02/I4 discipline as the pulse switch).
+    // Off-thread readers use GetSnapshot().badge_visible.
+    void SetBadgeVisible(bool visible);
+    // 261226_0001 Wave 0.2 Unit C review remediation (P1-2): locked write of
+    // the first-run sandbox record — the SAME locked-verb + Snapshot convention
+    // as SetSmartBypassPulse (review finding: the raw `config.sandbox_shown =`
+    // write bypassed the I4 discipline). Off-thread readers use
+    // GetSnapshot().sandbox_shown. Persisted only after the card window was
+    // created successfully (wWinMain), never before.
+    void SetSandboxShown(bool shown);
+    // 261226_0001 F6: locked write of the first-run interactive tutorial record
+    // (the SAME locked-verb + Snapshot convention as SetSandboxShown above).
+    // wWinMain calls this ONLY at completion or skip — never before the
+    // tutorial shows. Off-thread readers use GetSnapshot().tutorial_shown.
+    void SetTutorialShown(bool shown);
 
     // V10F (BUG-08, 261122_0002 P1-U4): locked write/read of the "engine_host"
     // block (same I4 discipline as SetOpenAiConfig — see the member contract).
@@ -1937,7 +2273,28 @@ private:
     // newer block as v1. False when the carrier holds a parsed integer version
     // (or no carrier at all).
     bool user_languages_forward_compat_version_text_ = false;
+    // 261226_0001 Wave 2 Unit E: true when the last FromJsonString found NO
+    // "explain_on_drag" key and seeded the value from drag_to_translate.
+    // LoadFromFile persists the seeded value immediately (the absent-key
+    // seeding contract); the flag is never serialized.
+    mutable bool explain_on_drag_seeded_ = false;
+    // 261226_0001 Wave 4a Unit G: true when the last FromJsonString saw a
+    // telemetry_schema_version different from the current schema and reset
+    // telemetry_consent to "unset" (re-prompt). LoadFromFile persists the
+    // reset immediately; the flag is never serialized.
+    mutable bool telemetry_schema_reset_seeded_ = false;
 };
+
+// 261229 W5: process-wide AppConfig binding for GUI helpers that never receive
+// an AppConfig& (src/ui/text_zoom.cpp's TextZoomScale / SetTextZoomScale read
+// and write GetAppConfig()). wWinMain owns the ONE live AppConfig and binds it
+// once after LoadFromFile() with SetAppConfigInstance(&config); it may unbind
+// with nullptr on exit. Unbound (unit tests, a tool), GetAppConfig() returns a
+// memory-only fallback whose SaveToFile() refuses: that instance never loaded
+// the user's file, so its save must not rewrite config.json with compile-time
+// defaults. GUI-thread use only, like the zoom helpers that call it.
+void SetAppConfigInstance(AppConfig* instance) noexcept;
+AppConfig& GetAppConfig();
 
 using Config = AppConfig;
 

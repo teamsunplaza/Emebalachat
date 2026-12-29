@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint> // 261227 2G: uint32_t in the icon cache's decoded pixels
 #include <functional>
 #include <mutex>
 #include <optional>
@@ -23,10 +24,18 @@ namespace emebalachat {
 // hook paths passed a legacy bool "(type != local)" as this index, mapping
 // user_gguf -> Local (the "F9 reverts my engine" report: the menu tick, not
 // routing).
+//
+// 261226_0001 T1-IA: "auto" owns index 4 now. Until v0.10.14 both "auto" and
+// "google" answered 0, so the tray's single Google row silently represented two
+// different routing tokens and a user could not see (or return to) Auto. The
+// four landed indexes keep their meaning; the fifth is appended, and every
+// consumer that only cares about the language VIEW maps 4 onto Google
+// (TrayLanguageEngineFor) because both tokens offer the same registry view.
 inline int TrayPreferredEngineIndex(std::string_view engine_type) {
     return (engine_type == "local") ? 1
          : (engine_type == "openai") ? 2
          : (engine_type == "user_gguf") ? 3
+         : (engine_type == "auto") ? 4
          : 0;
 }
 
@@ -43,12 +52,13 @@ inline int TrayPreferredEngineIndex(std::string_view engine_type) {
 // Google row), and engine.hpp has no user_gguf value at all (that route is a
 // config-string read inside engine.cpp; its view is LanguageEngine::UserGguf).
 //
-// Index 0 covers BOTH persisted engine_type "google" AND "auto" (the engine
-// submenu's single Google row is the checked state for both, REQ-054), so the
-// language menus show the GOOGLE view for both. Deliberate: the checked engine
-// row and the language list must never disagree. The view choice is exact for
-// PICKS: every Google-view pick is also servable under auto (the revived D7
-// router serves local-capable pairs from the local engine regardless; verified
+// 261226_0001 T1-IA: the "auto" token owns index 4 (its own radio row), so the
+// collapse this paragraph used to describe is GONE for the check state. The
+// LANGUAGE VIEW still maps both 0 and 4 onto the Google set, because the view
+// answers which languages a route can serve and auto adds the local leg on top
+// of the same registry rows. The view choice is exact for PICKS: every
+// Google-view pick is also servable under auto (the revived D7 router serves
+// local-capable pairs from the local engine regardless; verified
 // engine.cpp:379-399).
 //
 // The pinned-absent ghost (261116_0003 P6a fix round, PR6-01) is deliberately
@@ -144,7 +154,10 @@ inline LanguageEngine TrayLanguageEngineFor(int preferred_engine) {
         case 1: return LanguageEngine::HyMt2;    // "local"
         case 2: return LanguageEngine::OpenAi;   // "openai"
         case 3: return LanguageEngine::UserGguf; // "user_gguf"
-        default: return LanguageEngine::Google;  // 0 = "google" / "auto" row
+        // 4 = "auto" and 0 = "google" share the registry view on purpose: the
+        // view answers WHICH languages a route can serve, and both tokens serve
+        // the Google set (auto adds the local leg on top, never a new row).
+        default: return LanguageEngine::Google;
     }
 }
 
@@ -457,7 +470,8 @@ public:
         // REQ-045 P4-3 + REQ-046 P4-2 (Rev2 §B-3): engine_idx 0 = Google
         // Translate, 1 = Local LLM, 2 = OpenAI Compatible, 3 = 사용자 선택
         // (.gguf). Appended (not renumbered) so existing main.cpp call sites
-        // keep their meaning.
+        // keep their meaning. 261226_0001 adds 4 = Auto (the separate radio row
+        // the audit's defect 2 asked for).
         std::function<void(int engine_idx)> on_select_engine;
         std::function<void(std::string_view code)> on_select_source_lang;
         std::function<void(std::string_view code)> on_select_target_lang;
@@ -542,6 +556,10 @@ public:
 
     // Removes icon from system notification area
     void Destroy();
+
+    // GUI-thread badge-visibility toggle shared by menu dispatch and the
+    // controller's double-click arm. main.cpp owns persistence in the callback.
+    void ToggleBadgeVisibility();
 
     // Updates tray icon tooltip, status color, and checked state.
     // REQ-025: src/tgt are the TYPE pair (tip text + type submenu checks);
@@ -675,12 +693,34 @@ public:
     void SetOnThemeSelectCallback(ThemeSelectCallback cb);
     void SetUiTheme(std::string_view theme_key);
     void RefreshTheme();
+    // 261227 2G (audit §2.3 P2-03): drops the WHOLE notification-area icon
+    // cache - the FindAppIconPath probe result (up to 30 filesystem::exists
+    // candidates), the WIC-decoded base pixels, and the composed active/paused
+    // HICON pair. RefreshTheme and the owner-window WM_DPICHANGED hook call it
+    // internally; it is public for the audit's model-registry-change
+    // invalidation contract (tray.cpp itself probes no model paths - the
+    // F9-path probes this cache removes are the icon-asset candidate list - so
+    // there is no production caller for that trigger today). GUI thread only:
+    // it may destroy the handle hCurrentIcon_ aliases, so the caller must
+    // re-run the StatusIconFor rebuild + NIM_MODIFY before any shell use.
+    void InvalidateIconCache();
     // 261108_0002 (WS3, v0.10.6): mirrors AppConfig::back_translation_enabled
     // for the "역번역 플로팅 표시" check mark. The context menu rebuilds on
     // every ShowContextMenu, so this only has to store the state (same
     // discipline as SetUiLanguage); main.cpp calls it at startup and from the
     // toggle callback's refresh.
     void SetBackTranslationEnabled(bool enabled);
+
+    // 261226_0001 Wave 0 Unit A (RC-4): resolves the latest effective keyboard
+    // state when a queued tray snapshot is applied on the GUI thread. Install
+    // once before worker threads start; the resolver must not re-enter SystemTray.
+    void SetActiveStateResolver(std::function<bool()> resolver) {
+        active_state_resolver_ = std::move(resolver);
+    }
+    bool ActiveForTest() const {
+        std::lock_guard<std::mutex> lock(display_mu_);
+        return is_active_;
+    }
 
     // V10F (261122_0002 P3-C1, UX-1 Option B): the settings container's first
     // row ("일반…", StringId::MenuSettings) opens the settings hub.
@@ -708,6 +748,12 @@ public:
     // Displays popup context menu at current cursor coordinates
     void ShowContextMenu();
 
+    // 261226_0001 T1-IA (blueprint §6.2): the BADGE chip's compact switcher -
+    // exactly the five engine radio rows the Engine submenu carries, nothing
+    // else. The chip used to summon the whole context menu, which made an
+    // engine pick a two-step hunt inside a surface the user did not point at.
+    void ShowEngineSwitcherMenu();
+
     static constexpr UINT WM_TRAYICON = WM_USER + 100;
 
     // 261209_0001 U8: the value-free wake-up UpdateStatus posts to the owner
@@ -722,6 +768,16 @@ public:
 private:
     HICON CreateStatusIcon(bool active);
 
+    // 261227 2G (audit §2.3 P2-03 + §4.3 item 3): icon cache plumbing.
+    // GUI-thread only (same ownership rule as nid_/hCurrentIcon_).
+    HICON StatusIconFor(bool active);   // get-or-build for (theme, taskbar DPI)
+    UINT NotificationAreaDpi() const;   // Shell_TrayWnd DPI, not primary monitor
+    void OnNotificationAreaDpiChanged(); // WM_DPICHANGED consumer: rebuild + modify
+    static LRESULT CALLBACK OwnerDpiSubclassProc(HWND hwnd, UINT msg,
+                                                 WPARAM wParam, LPARAM lParam,
+                                                 UINT_PTR uIdSubclass,
+                                                 DWORD_PTR dwRefData);
+
     // 261209_0001 U8: builds a TrayDisplaySnapshot from the committed display
     // members. Callers must hold display_mu_.
     TrayDisplaySnapshot CurrentDisplaySnapshotLocked() const;
@@ -729,6 +785,10 @@ private:
     HWND hOwner_ = nullptr;
     HINSTANCE hInstance_ = nullptr;
     NOTIFYICONDATAW nid_ = {};
+    // 261227 2G (P2-03): NON-OWNING alias into icon_cache_'s composed pair
+    // (StatusIconFor is the only writer). Never DestroyIcon'd directly - the
+    // cache owns every handle this points at; InvalidateIconCache destroys the
+    // pair and the callers re-assign this member before the next NIM_MODIFY.
     HICON hCurrentIcon_ = nullptr;
     Callbacks callbacks_;
     ThemeSelectCallback on_theme_select_;
@@ -757,6 +817,7 @@ private:
     // (check index + user-model stem) are resolved from main.cpp at menu
     // build time; nothing is cached here.
     std::function<EngineMenuView()> resolver_;
+    std::function<bool()> active_state_resolver_;
     std::string src_code_ = "AUTO";
     std::string tgt_code_ = "EN";
     // REQ-025: drag-pair check-mark state for the "번역툴팁" submenus.
@@ -779,6 +840,33 @@ private:
     // dispatch and startup wiring).
     std::function<void()> open_settings_hub_;
     std::vector<std::string> recent_languages_;
+
+    // 261227 2G (audit §2.3 P2-03): the notification-area icon cache.
+    // The F9 toggle path used to run FindAppIconPath's up-to-30
+    // filesystem::exists probes (5 candidate names x 6 base dirs,
+    // asset_loader.cpp FindAssetPath) PLUS a fresh WIC decode on EVERY
+    // active-state flip; all three layers are now keyed and reused:
+    //   probe   icon_path, valid while path_probed (cleared on invalidation)
+    //   decode  base_pixels at base_size, valid while decode_state == Ok
+    //           (Failed caches a persistent miss too, so a missing asset is
+    //           not re-decoded every toggle; retried on the next invalidation)
+    //   compose active_icon/paused_icon for (theme, dpi), rebuilt on theme
+    //           switch (RefreshTheme) and taskbar-DPI change (WM_DPICHANGED).
+    // GUI-thread only: same ownership boundary as nid_/hCurrentIcon_.
+    struct IconCache {
+        bool path_probed = false;
+        std::wstring icon_path; // FindAppIconPath result ("" = asset absent)
+        enum class DecodeState : unsigned char { None = 0, Ok = 1, Failed = 2 };
+        DecodeState decode_state = DecodeState::None;
+        UINT base_size = 0;             // pixel size base_pixels was decoded at
+        std::vector<uint32_t> base_pixels;
+        ui::ThemeId theme = ui::ThemeId::Fluent; // key of the composed pair
+        UINT dpi = 0;                   // taskbar DPI the pair was built at
+        HICON active_icon = nullptr;    // composed pair, owned by this cache
+        HICON paused_icon = nullptr;
+    };
+    IconCache icon_cache_;
+    bool owner_subclassed_ = false; // OwnerDpiSubclassProc installed on hOwner_
 };
 
 } // namespace emebalachat

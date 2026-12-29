@@ -166,9 +166,9 @@ struct UserLanguageRefusal {
 UserLanguageRefusal BuildUserLanguageNameRefusal(UserLanguageNameVerdict verdict,
                                                 std::string_view cleaned_native_name);
 
-// Why the Add button did not commit. NameTaken is the ONLY block with landed
-// copy (UserLangNameReserved); the other three keep the dialog open silently
-// (P9b-1 landed no copy for them — recorded in the U2 report as a copy gap).
+// 261227 4D: every add refusal now has inline copy. NameTaken uses the
+// localized UserLangNameReserved fold; the window supplies the capacity,
+// forward-compatibility and empty-name explanations.
 enum class UserLanguageAddBlock : std::uint8_t {
     None = 0,                  // the write applied
     EmptyName = 1,             // RejectedEmptyName: the Add button is inert

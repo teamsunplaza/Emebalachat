@@ -23,7 +23,6 @@
 // pin, and the OK/Cancel pair.
 // ---------------------------------------------------------------------------
 
-#include "../src/ui/engine_host_settings_window.hpp" // REQ-060: BuildEngineHostSettingsTemplate
 
 namespace req048_detail {
 
@@ -52,7 +51,7 @@ constexpr WORD kListboxCls = 0x0083;
 // GDI pin). Geometry summary (B-U6fix values): label column x=8 w=114; edit
 // column x=130 (w=354 for the full-width edits/reasoning combo); content right
 // edge 484; masked label + declaration section span x=8 w=476; the profile-row
-// and model-row buttons are right-aligned; the action row sits at y=186.
+// and action-row buttons are right-aligned; the action row sits at y=336.
 //
 // 261122_0001 B-U6fix (design items 1 + 4a/4c): the U6 89-locale hidden-window
 // probe found the closed profile picker (108 DLU = 189 px) could not show a
@@ -63,10 +62,14 @@ constexpr WORD kListboxCls = 0x0083;
 // content right edge (484): the edit column grew 258 -> 354, the full-width
 // items 380 -> 476, the fetch/OK/Cancel buttons moved right.
 constexpr short kOpenAiShellW = 492;
-// 261128_0001: grew 208 -> 236 for the OpenAI temperature row (label +
-// Auto/Custom mode combo + value edit + reasoning warning) above the
-// declaration section; every y below the temperature row shifted +28.
-constexpr short kOpenAiShellH = 236;
+// 261226_0001 F8 (v0.10.14 fix unit): grew 236 -> 354 for the unified window's
+// section map — Connection / Translate model / Explain model / Parameters — plus
+// the Explain hint. The prompt strip moved INSIDE this height, so no runtime
+// shell growth remains.
+// 261229_0002 W8: 354 -> 390 for the Explain leg's own 추론 강도 + 온도 rows
+// (the per-purpose split); the standalone 매개변수 header dissolved into the
+// two model sections and the prompt strip rides at 352.
+constexpr short kOpenAiShellH = 390;
 constexpr short kOpenAiLabelX = 8;
 constexpr short kOpenAiLabelW = 114;
 constexpr short kOpenAiEditX  = 130;
@@ -90,57 +93,83 @@ constexpr short kOpenAiProfileDelW = 68;
 // REQ-050-era geometry note (kept for history): the dialog was 262 wide
 // (labels w=56, edits x=68 w=186) before the 261122_0001 B-U3 rebuild.
 
-// 261122_0001 B-U3 (design-pick.md item 5): the binding B1 creation order —
-// profile row -> 기본 URL -> API 키 -> masked 라벨 -> 모델 + 가져오기 ->
-// 추론강도 -> 언어 선언 섹션 (타이틀/리스트/힌트) -> 액션 행. The profile
-// ids are NEW (appended after the existing 100..113; the REQ-048 byte pin
-// never renumbers): 114 = IDC_PROFILE_LABEL, 115 = IDC_PROFILE_COMBO,
-// 116 = IDC_PROFILE_SAVE_BTN, 117 = IDC_PROFILE_DEL_BTN.
+// 261229_0002 W8 (settings-wave one-surface restructure): the production
+// creation order — profile row -> 연결 -> 번역 모델 (모델 + 이 다리의 추론강도 +
+// 온도) -> 설명 모델 (모델 + 자체 추론강도 + 온도 + 안내) -> 언어 선언 -> 액션
+// 행. The parameter rows moved down from the dissolved 매개변수 section; the
+// Wave-5 explain ids are NEW, appended after the existing 100..129 (and the
+// strip's 130/131): 132 = IDC_EXPLAIN_REASONING_LABEL,
+// 133 = IDC_EXPLAIN_REASONING_COMBO, 134 = IDC_EXPLAIN_TEMP_LABEL,
+// 135 = IDC_EXPLAIN_TEMP_MODE, 136 = IDC_EXPLAIN_TEMP_VALUE,
+// 137 = IDC_EXPLAIN_TEMP_WARN.
 constexpr WORD kB1Order[] = {
-    114, 115, 116, 117,                    // B1 row 1: 프로필 (label/combo/저장/삭제)
-    100, 101,                              // B1 row 2: 기본 URL (label + edit)
-    102, 103,                              // B1 row 3: API 키 (label + edit)
-    107,                                   // B1 row 4: masked 라벨
-    104, 105, 106,                         // B1 row 5: 모델 + [모델 목록 가져오기]
-    112, 113,                              // B1 row 6: 추론강도 (label + closed combo)
-    118, 119, 120, 121,                    // B1 row 6b: 온도 전송 (label + mode + value + warning)
-    109, 110, 111,                         // B1 row 7: 언어 선언 섹션 (타이틀/리스트/힌트)
-    108, IDOK, IDCANCEL,                   // B1 row 8: 액션 행
+    114, 115, 116, 117,                    // profile row (label/combo/저장/삭제)
+    122,                                   // F8 section: 연결
+    100, 101, 106,                         // 기본 URL + [모델 목록 가져오기]
+    102, 103,                              // API 키 (label + edit)
+    107,                                   // masked 라벨
+    129,                                   // F8 inline status
+    123,                                   // F8 section: 번역 모델
+    104, 105,                              // 모델 (label + editable combo)
+    112, 113,                              // 번역 추론강도 (label + closed combo)
+    118, 119, 120, 121,                    // 번역 온도 전송 (label + mode + value + warning)
+    124,                                   // F8 section: 설명 모델
+    125, 126,                              // F8 설명 모델 (label/combo)
+    132, 133,                              // W8 설명 추론강도 (label + closed combo)
+    134, 135, 136, 137,                    // W8 설명 온도 전송 (label + mode + value + warning)
+    127,                                   // F8 explain hint
+    109, 110, 111,                         // 언어 선언 섹션 (타이틀/리스트/힌트)
+    108, IDOK, IDCANCEL,                   // 액션 행
 };
 
-// 261122_0001 B-U3: the expected production item set in B1 order. Captions on
-// the i18n labels/buttons are locale-dependent, so only the compile-time
-// captions (OK/Cancel) pin a title; the rest are checked for non-empty by
+// 261226_0001 F8: the unified window's expected production item set in the
+// section order above. 261229_0002 W8: the Explain leg's own 추론강도 + 온도
+// rows joined (38 items), every parameter row moved into its model section,
+// and the action row sits at y=372 in the 390-DLU shell. Captions on the
+// i18n labels/buttons are locale-dependent, so only the compile-time captions
+// (OK/Cancel) pin a title; the rest are checked for non-empty by
 // TestOpenAiLabelFits in every locale.
 const ItemExpectation kExpected[] = {
-    {114, kStaticCls, false, L"",   8,   6, 114, 9},  // B-U3 IDC_PROFILE_LABEL (i18n)
-    // B-U6fix: the combo that carries the profile name (108 -> 204 DLU).
+    {114, kStaticCls, false, L"",   8,   6, 114, 9},  // IDC_PROFILE_LABEL (i18n)
     {115, kComboCls,  true,  L"",   130, 5, kOpenAiProfileComboW, 64},
     {116, kBtnCls,    false, L"",   338, 5, kOpenAiProfileSaveW, 12},
     {117, kBtnCls,    false, L"",   416, 5, kOpenAiProfileDelW, 12},
-    {100, kStaticCls, false, L"",   8,   22, 114, 9},  // IDC_STATIC_BASE
-    {101, kEditCls,   true,  L"",   130, 21, kOpenAiEditW, 12}, // IDC_BASE_URL
-    {102, kStaticCls, false, L"",   8,   38, 114, 9},  // IDC_STATIC_KEY
-    {103, kEditCls,   true,  L"",   130, 37, kOpenAiEditW, 12}, // IDC_API_KEY
-    {107, kStaticCls, true,  L"",   8,   54, kOpenAiFullW, 9},  // IDC_MASKED_LABEL (INITDIALOG text)
-    {104, kStaticCls, false, L"",   8,   70, 114, 9},  // IDC_STATIC_MODEL
-    {105, kComboCls,  true,  L"",   130, 69, 224, 64}, // IDC_MODEL_COMBO
-    {106, kBtnCls,    false, L"",   358, 69, 126, 12}, // IDC_FETCH_BTN (i18n title)
-    {112, kStaticCls, false, L"",   8,   86, 114, 9},  // U-H IDC_REASONING_LABEL (i18n title)
-    {113, kComboCls,  true,  L"",   130, 85, kOpenAiEditW, 64}, // U-H IDC_REASONING_COMBO
-    // 261128_0001: the OpenAI temperature row (label + Auto/Custom mode combo
-    // + value edit + reasoning-model warning). The declaration section and the
-    // action row shifted down 28 DLU; shell 208 -> 236.
-    {118, kStaticCls, false, L"",   8,   101, kOpenAiLabelW, 9},  // IDC_TEMP_LABEL (i18n)
-    {119, kComboCls,  true,  L"",   130, 99, 160, 64}, // IDC_TEMP_MODE (Auto/Custom)
-    {120, kEditCls,   true,  L"",   296, 98, 60, 12},  // IDC_TEMP_VALUE
-    {121, kStaticCls, false, L"",   8,   113, kOpenAiFullW, 9},  // IDC_TEMP_WARN (i18n)
-    {109, kStaticCls, false, L"",   8,   126, kOpenAiFullW, 9},  // P9c-1b IDC_DECLARE_TITLE (i18n title)
-    {110, kListboxCls,true,  L"",   8,   137, kOpenAiFullW, 52},// P9c-1b IDC_DECLARE_LIST
-    {111, kStaticCls, false, L"",   8,   192, kOpenAiFullW, 18},// P9c-1b IDC_DECLARE_HINT (i18n title)
-    {108, kBtnCls,    false, L"",   8,   214, 142, 13},// REQ-051 IDC_DELETE_BTN (i18n title)
-    {IDOK,     kBtnCls, true, L"OK",     346, 214, 64, 13},
-    {IDCANCEL, kBtnCls, true, L"Cancel", 414, 214, 70, 13},
+    {122, kStaticCls, false, L"",   8,   26, kOpenAiFullW, 9}, // F8 연결 header
+    {100, kStaticCls, false, L"",   8,   37, 114, 9},  // IDC_STATIC_BASE
+    {101, kEditCls,   true,  L"",   130, 36, 224, 12}, // IDC_BASE_URL (scrolls)
+    {106, kBtnCls,    false, L"",   358, 36, 126, 12}, // IDC_FETCH_BTN
+    {102, kStaticCls, false, L"",   8,   53, 114, 9},  // IDC_STATIC_KEY
+    {103, kEditCls,   true,  L"",   130, 52, kOpenAiEditW, 12}, // IDC_API_KEY
+    {107, kStaticCls, true,  L"",   8,   68, kOpenAiFullW, 9},  // IDC_MASKED_LABEL
+    {129, kStaticCls, true,  L"",   8,   84, kOpenAiFullW, 18}, // F8 inline status
+    {123, kStaticCls, false, L"",   8,   112, kOpenAiFullW, 9}, // F8 번역 모델 header
+    {104, kStaticCls, false, L"",   8,   123, 114, 9}, // IDC_STATIC_MODEL
+    {105, kComboCls,  true,  L"",   130, 122, kOpenAiEditW, 64}, // editable combo
+    {112, kStaticCls, false, L"",   8,   136, 114, 9},  // IDC_REASONING_LABEL
+    {113, kComboCls,  true,  L"",   130, 135, kOpenAiEditW, 64}, // IDC_REASONING_COMBO
+    {118, kStaticCls, false, L"",   8,   150, kOpenAiLabelW, 9},  // IDC_TEMP_LABEL
+    {119, kComboCls,  true,  L"",   130, 148, 160, 64}, // IDC_TEMP_MODE
+    {120, kEditCls,   true,  L"",   296, 147, 60, 12},  // IDC_TEMP_VALUE
+    {121, kStaticCls, false, L"",   8,   164, kOpenAiFullW, 9},  // IDC_TEMP_WARN
+    {124, kStaticCls, false, L"",   8,   176, kOpenAiFullW, 9}, // F8 설명 모델 header
+    {125, kStaticCls, false, L"",   8,   187, 114, 9}, // F8 explain row label
+    {126, kComboCls,  true,  L"",   130, 186, kOpenAiEditW, 64}, // F8 explain combo
+    {132, kStaticCls, false, L"",   8,   200, 114, 9}, // W8 explain reasoning label
+    {133, kComboCls,  true,  L"",   130, 198, kOpenAiEditW, 64}, // W8 explain combo
+    {134, kStaticCls, false, L"",   8,   212, kOpenAiLabelW, 9},  // W8 explain temp label
+    {135, kComboCls,  true,  L"",   130, 210, 160, 64}, // W8 explain temp mode
+    {136, kEditCls,   true,  L"",   296, 209, 60, 12},  // W8 explain temp value
+    {137, kStaticCls, false, L"",   8,   226, kOpenAiFullW, 9},  // W8 explain temp warn
+    // 261229_0002 R1 (code-review F-01): the hint card moved 230 -> 238 so it
+    // no longer overlaps the warn pill (bottom 235); 3-DLU gap, the translate
+    // leg's warn->next-row pattern.
+    {127, kStaticCls, false, L"",   8,   238, kOpenAiFullW, 18}, // F8 explain hint
+    {109, kStaticCls, false, L"",   8,   258, kOpenAiFullW, 9},  // IDC_DECLARE_TITLE
+    {110, kListboxCls,true,  L"",   8,   269, kOpenAiFullW, 52}, // IDC_DECLARE_LIST
+    {111, kStaticCls, false, L"",   8,   326, kOpenAiFullW, 18}, // IDC_DECLARE_HINT
+    {108, kBtnCls,    false, L"",   8,   372, 142, 13},// IDC_DELETE_BTN
+    {IDOK,     kBtnCls, true, L"OK",     346, 372, 64, 13},
+    {IDCANCEL, kBtnCls, true, L"Cancel", 414, 372, 70, 13},
 };
 
 // Little-endian WORD/DWORD readers over the raw template buffer.
@@ -215,9 +244,9 @@ void TestReq048OpenAiTemplateSerialization() {
             TEST_CHECK(req048_detail::ReadWord(base, 12) == 0,
                        "REQ-048 P2 (a): byte offset 12 == y (0)");
             TEST_CHECK(req048_detail::ReadWord(base, 14) == req048_detail::kOpenAiShellW,
-                       "REQ-048 P2 (a): byte offset 14 == cx (492, B-U6fix shell width)");
+                       "REQ-048 P2 (a): byte offset 14 == cx (492, the unified window width)");
             TEST_CHECK(req048_detail::ReadWord(base, 16) == req048_detail::kOpenAiShellH,
-                       "REQ-048 P2 (a): byte offset 16 == cy (236, shell height after the 261128_0001 temperature row)");
+                       "REQ-048 P2 (a): byte offset 16 == cy (390, the F8/W8 section map + prompt strip height)");
         }
     }
 
@@ -249,7 +278,7 @@ void TestReq048OpenAiTemplateSerialization() {
         // rebuilt the template in the B1 row order with the 4-control profile
         // row on top: 16 -> 20 items, shell 262x190 -> 396x208 DLU (the
         // OFFLINE-measured 89-locale geometry, design-pick.md items 5 + 8a).
-        tb.Begin(L"production", kOpenAiShellW, kOpenAiShellH, /*itemCount=*/24);
+        tb.Begin(L"production", kOpenAiShellW, kOpenAiShellH, /*itemCount=*/37);
         BuildOpenAiTemplate(tb);
         const BYTE* base = reinterpret_cast<const BYTE*>(tb.Get());
         const size_t tpl_base = 0; // buffer origin == template origin for a fresh builder
@@ -278,10 +307,11 @@ void TestReq048OpenAiTemplateSerialization() {
         // Header: style, exstyle, cdit, x, y, cx, cy (18 bytes).
         size_t off = 18;
         const WORD cdit = ReadWord(base, 8);
-        TEST_CHECK(cdit == 24,
-                   "REQ-048 P2 (b): header cdit == 24 (4 profile-row controls + "
-                   "9 app controls + 2 reasoning controls + 4 temperature "
-                   "controls + 3 declaration checklist controls + OK + Cancel)");
+        TEST_CHECK(cdit == 37,
+                   "REQ-048 P2 (b): header cdit == 37 (profile row + the F8/W8 "
+                   "section map: connection, the two model sections with their own "
+                   "reasoning + temperature rows, declaration checklist, prompt "
+                   "strip, action row)");
         // menu (WORD 0), windowClass (WORD 0), title string, pointsize, font.
         TEST_CHECK(ReadWord(base, off) == 0, "REQ-048 P2 (b): menu == 0 (none)");
         off += 2;
@@ -310,8 +340,8 @@ void TestReq048OpenAiTemplateSerialization() {
                        "REQ-048 P2 (b): item start is 4-byte aligned");
             // Fixed part: style(4) exstyle(4) x(2) y(2) cx(2) cy(2) id(2) = 18.
             const WORD id = ReadWord(base, off + 16);
-            TEST_CHECK(i < 24, "REQ-048 P2 (b): item index within expectation table");
-            if (i >= 24) break;
+            TEST_CHECK(i < 37, "REQ-048 P2 (b): item index within expectation table");
+            if (i >= 37) break;
             const ItemExpectation& exp = kExpected[i];
             TEST_CHECK(id == exp.id, "REQ-048 P2 (b): item id matches production constant");
             // REQ-050-era geometry pin (coordinates refreshed by 261122_0001
@@ -333,11 +363,11 @@ void TestReq048OpenAiTemplateSerialization() {
             // HF add dialog's URL edit, same latent hazard here). Styles:
             // WS_CHILD|WS_VISIBLE|WS_BORDER|WS_TABSTOP = 0x50810000, +0x0080 =
             // 0x50810080, +ES_PASSWORD (0x0020) = 0x508100A0.
-            if (exp.id == 101 || exp.id == 103 || exp.id == 120) {
+            if (exp.id == 101 || exp.id == 103 || exp.id == 120 || exp.id == 136) {
                 TEST_CHECK(ReadDword(base, off) ==
                                (exp.id == 103 ? 0x508100A0u : 0x50810080u),
-                           exp.id == 120
-                               ? "T14: the temperature value edit carries "
+                           exp.id == 120 || exp.id == 136
+                               ? "T14/W8: the temperature value edits carry "
                                  "ES_AUTOHSCROLL (single-line idiom)"
                                : "REQ-050: single-line edits carry ES_AUTOHSCROLL "
                                  "(IDC_BASE_URL/IDC_API_KEY)");
@@ -359,13 +389,14 @@ void TestReq048OpenAiTemplateSerialization() {
             // (HTTP 400). Styles:
             // WS_CHILD|WS_VISIBLE|WS_BORDER|WS_TABSTOP = 0x50810000,
             // +CBS_DROPDOWNLIST (0x0003) = 0x50810003 (CBS_DROPDOWN absent).
-            if (exp.id == 113 || exp.id == 115 || exp.id == 119) {
+            if (exp.id == 113 || exp.id == 115 || exp.id == 119 ||
+                exp.id == 133 || exp.id == 135) {
                 TEST_CHECK(ReadDword(base, off) == 0x50810003u,
-                           exp.id == 113
-                               ? "U-H: the reasoning combo carries CBS_DROPDOWNLIST "
+                           exp.id == 113 || exp.id == 133
+                               ? "U-H/W8: the reasoning combos carry CBS_DROPDOWNLIST "
                                  "(closed pick list, no free-text leg)"
-                               : exp.id == 119
-                                     ? "T14: the temperature mode combo carries "
+                               : exp.id == 119 || exp.id == 135
+                                     ? "T14/W8: the temperature mode combos carry "
                                        "CBS_DROPDOWNLIST (Auto/Custom pick, never typed)"
                                      : "B-U3: the profile combo carries CBS_DROPDOWNLIST "
                                        "(a profile is picked from the library, never typed)");
@@ -395,80 +426,11 @@ void TestReq048OpenAiTemplateSerialization() {
         TEST_CHECK(off == tb.size(),
                    "REQ-048 P2 (b): parser consumed exactly cdit items and ends at size()");
     }
-    // ---- REQ-060: engine-host load-mode settings dialog template ----------
-    // Same parser-contract walk as (b) for the translation-model load-mode
-    // dialog: 5 items (title label + mode combo + description static + OK +
-    // Cancel) on the 240x90 shell, with the CBS_DROPDOWNLIST style pin (a
-    // fixed two-option list — no free-text leg, unlike the OpenAI model
-    // combo's CBS_DROPDOWN).
-    {
-        const UiLocale req060_initial_locale = I18n::GetCurrentLocale();
-        I18n::SetLocale(UiLocale::Korean); // title/combo labels
-        using namespace req048_detail;
-        TemplateBuilder tb;
-        tb.Begin(L"production", 240, 90, /*itemCount=*/5);
-        BuildEngineHostSettingsTemplate(tb);
-        const BYTE* base = reinterpret_cast<const BYTE*>(tb.Get());
-        TEST_CHECK(base != nullptr,
-                   "REQ-060: engine-host settings template buffer non-null");
-        if (base) {
-            const WORD cdit = ReadWord(base, 8);
-            TEST_CHECK(cdit == 5,
-                       "REQ-060: template emits 5 items (title + combo + desc + OK + Cancel)");
-            TEST_CHECK(ReadWord(base, 14) == 240 && ReadWord(base, 16) == 90,
-                       "REQ-060: dialog geometry 240x90 DLU");
-            struct Exp060 { WORD id; WORD cls; short x, y, cx, cy; std::wstring title; };
-            const Exp060 kExp060[] = {
-                {4400, kStaticCls, 8, 6, 224, 9,
-                 I18n::Get(StringId::EngineLoadSettingsTitle)},
-                {4401, kComboCls, 8, 20, 224, 64, L""},
-                {4402, kStaticCls, 8, 40, 224, 22, L""},
-                {IDOK, kBtnCls, 104, 72, 60, 13, I18n::Get(StringId::DialogOk)},
-                {IDCANCEL, kBtnCls, 172, 72, 60, 13,
-                 I18n::Get(StringId::DialogCancel)},
-            };
-            size_t off = 18; // header
-            off += 2;        // menu
-            off += 2;        // windowClass
-            off += 2 * (1 + std::wstring(L"production").size()); // title + NUL
-            off += 2;        // pointsize
-            off += 2 * (1 + std::wstring(L"Segoe UI").size());   // font + NUL
-            bool walk060_ok = true;
-            for (WORD iItem = 0; iItem < cdit && iItem < 5; ++iItem) {
-                off += (4 - off % 4) % 4; // DWORD-align relative to the template
-                const Exp060& e = kExp060[iItem];
-                const WORD id = ReadWord(base, off + 16);
-                const WORD cls = ReadWord(base, off + 20);
-                const short x = static_cast<short>(ReadWord(base, off + 8));
-                const short y = static_cast<short>(ReadWord(base, off + 10));
-                const short cx = static_cast<short>(ReadWord(base, off + 12));
-                const short cy = static_cast<short>(ReadWord(base, off + 14));
-                size_t toff = off + 22; // fixed part 18 + class array 4
-                const std::wstring title = ReadString(base, &toff);
-                if (id != e.id || cls != e.cls || x != e.x || y != e.y ||
-                    cx != e.cx || cy != e.cy || title != e.title) {
-                    walk060_ok = false;
-                    break;
-                }
-                // REQ-060: the mode combo must be CBS_DROPDOWNLIST — the two
-                // load-mode options are a fixed pick list. Styles:
-                // WS_CHILD|WS_VISIBLE|WS_BORDER|WS_TABSTOP = 0x50810000,
-                // +CBS_DROPDOWNLIST (0x0003) = 0x50810003.
-                if (e.id == 4401) {
-                    TEST_CHECK(ReadDword(base, off) == 0x50810003u,
-                               "REQ-060: mode combo carries CBS_DROPDOWNLIST "
-                               "(fixed option list, no free-text leg)");
-                }
-                off = toff + 2; // creation-data count WORD
-            }
-            TEST_CHECK(walk060_ok,
-                       "REQ-060: engine-host settings template items 1:1 — "
-                       "title/combo/desc geometry + i18n captions");
-            TEST_CHECK(off == tb.size(),
-                       "REQ-060: engine-host settings template walk consumed exactly size() bytes");
-        }
-        I18n::SetLocale(req060_initial_locale); // suite-state hygiene
-    }
+    // ---- REQ-060: RETIRED (261226_0001 T1-IA) -----------------------------
+    // The translation-model load-mode dialog left the build (blueprint §6.1
+    // defect 1: its single control, engine_host.warmup, is the hub's
+    // kIdWarmupCombo). The template walk that pinned its five items is gone with
+    // it; the setting itself stays covered by the hub suites.
     // ---- 261116_0003 P9c-1b: the OpenAI declaration checklist --------------
     // Pinned here, headlessly (no window is created - AGENTS.md §10; the modal
     // loop stays a manual-QA badge item, the same split P9b-3 U2 recorded):
@@ -623,7 +585,11 @@ void TestReq048OpenAiTemplateSerialization() {
             // 261123 hint literal and the AUTO chip line, with its own
             // provenance comment in between; the chip still stays the LAST
             // initializer.
-            TEST_CHECK(i18n_src.find(
+            // 261226_0001 Wave 4a Unit G: the expression lives in a local bool
+            // (TEST_CHECK stringizes #expr, and the literal chain outgrew the
+            // MSVC string-literal limit once the telemetry tail joined it).
+            const bool en_tail_ok =
+                i18n_src.find(
                            "    L\"Languages this model supports\",\n"
                            "    L\"Only the languages you select are shown in the language "
                            "menus. When none are selected, all languages are shown.\",\n") !=
@@ -742,7 +708,9 @@ void TestReq048OpenAiTemplateSerialization() {
                                "    // (positional, same MSVC C7556 rule as every other tail block; the AUTO\n"
                                "    // chip stays this table's LAST initializer per the P9b-3 U5 tail pin).\n"
                                "    L\"Replace the installed built-in model {o} with {n}? (about {s} network download)\",\n"
-                               "    L\"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.\",\n"
+                               "    L\"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.\",\n") !=
+                               std::string::npos &&
+                           i18n_src.find(
                                "    // 261203_0001 SP-3a: slots 302..323, before the AUTO chip closer.\n"
                                "    L\"System prompt\",\n"
                                "    L\"System prompt…\",\n"
@@ -752,15 +720,16 @@ void TestReq048OpenAiTemplateSerialization() {
                                "    L\"Local (Hy-MT)\",\n"
                                "    L\"User .gguf\",\n"
                                "    L\"Mode\",\n"
-                               "    L\"Inherit\",\n"
+                               "    L\"Apply\",\n"
                                "    L\"Custom\",\n"
                                "    L\"Empty (send none)\",\n"
                                "    L\"Built-in default\",\n"
+                               "    L\"Load default\",\n"
                                "    L\"Custom prompt\",\n"
                                "    L\"Use {source} and {target} for the language names.\",\n"
                                "    L\"This text and preset text are stored in plain text in config.json and, once applied, are sent to the selected engine/provider with every request. Do not enter passwords, API keys, or other secrets.\",\n"
                                "    L\"{n} / 4000\",\n"
-                               "    L\"Reset to inherit\",\n"
+                               "    L\"Reset to auto-apply\",\n"
                                "    L\"Apply\",\n"
                                "    L\"Effective source: {s}\",\n"
                                "    L\"The prompt exceeds 4000 characters. Shorten it before applying.\",\n"
@@ -788,7 +757,7 @@ void TestReq048OpenAiTemplateSerialization() {
             "    L\"* Unsaved draft - press Apply to save\",\n"
             "    L\"This setting does not apply to Google Translate.\",\n"
             "    L\"Built-in default (no system prompt)\",\n"
-            "    L\"Inherit: this scope uses the next prompt in order - OpenAI: profile -> OpenAI -> common -> built-in / Local & user GGUF: this scope -> common -> none. To repair a broken saved value, pick this mode and press Apply.\",\n"
+            "    L\"Apply: leave this field blank to use the prompt order shown here (OpenAI: profile → OpenAI → common → built-in / Local & GGUF: this scope → common → none).\",\n"
             "    L\"The saved system-prompt value in the config file is invalid. Choose a mode to repair it.\",\n"
             "    L\"Config error\",\n"
             "    L\"An empty prompt was saved as 'Empty (send none)'.\",\n"
@@ -826,19 +795,179 @@ void TestReq048OpenAiTemplateSerialization() {
             "    L\"Clear\",\n"
             "    L\"(Unnamed)\",\n"
             "    L\"Save/Clear writes immediately; Load stages a Custom draft until Apply.\",\n"
-            "    L\"Follows the parent scope or built-in default.\",\n"
-            "    L\"Sends your custom instruction on every request ({source}/{target} language names expand).\",\n"
-            "    L\"Sends no system prompt, overriding any parent scope.\",\n"
-            "    L\"Uses the built-in default for this engine.\",\n"
+            "    L\"Apply: uses the next prompt in the scope order.\",\n"
+            "    L\"Sends your custom instruction on every request, with {source}/{target} expanded.\",\n"
+            "    L\"Sends no system prompt and overrides parent scopes.\",\n"
+            "    L\"Uses this engine's built-in default.\",\n"
             "    L\"Saved override is invalid. Choose a valid mode above to repair before saving.\",\n"
             "    L\"Built-in schematic, official reference & rules\",\n"
             "    L\"[Explanatory schematic - not a stored custom prompt or literal wire text]\",\n"
             "    L\"Official Hy-MT3 reference (user-message instruction, not a default system prompt):\",\n"
             "    L\"User GGUF follows each model's chat template or raw completion format (no universal Hy-MT default). Models without a system role or in raw completion mode may ignore a custom system prompt even on a current host.\",\n"
-            "    L\"Close\",\n"
+            "    L\"Close\",\n") != std::string::npos &&
+                           i18n_src.find(
+                               "    // 261226_0001 Wave 0.2 Unit C: slots 353..360, before the AUTO chip closer\n"
+                               "    // (positional, same MSVC C7556 rule as every other tail block; the AUTO\n"
+                               "    // chip stays this table's LAST initializer per the P9b-3 U5 tail pin).\n"
+                               "    L\"Already in the target language\",\n"
+                               "    L\"Link or number skipped\",\n"
+                               "    L\"Script mismatch\",\n"
+                               "    L\"Local\",\n"
+                               "    L\"Shift+click: copy original + translation\",\n"
+                               "    L\"Try it here\",\n"
+                               "    L\"Type Korean here and press Enter\",\n"
+                               "    L\"Some parameters were excluded for this model\",\n"
+                               "    L\"Features & Prompts\",\n"
+                               "    L\"Account & Privacy\",\n"
+                               "    L\"Auto (local first, cloud fallback)\",\n"
+                       "    // 261226_0001 Wave 2 Unit E: slots 364..387, before the AUTO chip closer\n"
+                       "    // (positional, same MSVC C7556 rule as every other tail block; the AUTO\n"
+                       "    // chip stays this table's LAST initializer per the P9b-3 U5 tail pin).\n"
+                       "    L\"Show the Explain button on the drag bar\",\n"
+                       "    L\"Translate\",\n"
+                       "    L\"Explain\",\n"
+                       "    L\"Explain\",\n"
+                       "    L\"Selected text\",\n"
+                       "    L\"Generating an explanation...\",\n"
+                       "    L\"Simpler\",\n"
+                       "    L\"Detailed\",\n"
+                       "    L\"View translation\",\n"
+                       "    L\"Cancel\",\n"
+                       "    L\"Explanation cancelled.\",\n"
+                       "    L\"Could not create an explanation.\",\n"
+                       "    L\"The current engine cannot explain text.\",\n"
+                       "    L\"OpenAI-compatible settings...\",\n"
+                       "    L\"Explain with {p}\",\n"
+                       "    L\"This explanation depends on the host's explain_v1 support.\",\n"
+                       "    L\"The input was trimmed to 4,000 characters.\",\n"
+                       "    L\"There is nothing to explain.\",\n"
+                       "    L\"The selected text will be sent to the configured OpenAI-compatible endpoint.\",\n"
+                       "    L\"Explain sends the selected text to {p}. Continue?\",\n"
+                       "    L\"The selected text may contain a secret, key, or password.\",\n"
+                       "    L\"Plain\",\n"
+                       "    L\"Summary\",\n"
+                       "    L\"Context\",\n") != std::string::npos &&
+                           i18n_src.find(
+                               "    // 261226_0001 Wave 3 Unit F (T3-Auth): slots 389..417, before the AUTO\n"
+                               "    // chip closer (positional, same MSVC C7556 rule as every other tail\n"
+                               "    // block; the AUTO chip stays this table's LAST initializer).\n"
+                               "    L\"Account sign-in is not available yet.\",\n"
+                               "    L\"Signed in as {e}\",\n"
+                               "    L\"Sign in / Create account…\",\n"
+                               "    L\"Sign out\",\n"
+                               "    L\"Edit profile or delete your account in Emebala Reader.\",\n"
+                               "    L\"Emebala Account\",\n"
+                               "    L\"Sign in\",\n"
+                               "    L\"Create account\",\n"
+                               "    L\"Forgot password?\",\n"
+                               "    L\"Waiting for Google…\",\n"
+                               "    L\"Email\",\n"
+                               "    L\"Password\",\n"
+                               "    L\"Show password\",\n"
+                               "    L\"{n}/256\",\n"
+                               "    L\"I am 16 or older\",\n"
+                               "    L\"I accept the Terms of Service\",\n"
+                               "    L\"I accept the Privacy Policy\",\n"
+                               "    L\"15–256 characters (up to 1024 bytes)\",\n"
+                               "    L\"Continue with Google\",\n"
+                               "    L\"Continue\",\n"
+                               "    L\"If the address is valid, we sent an email. Check your inbox.\",\n"
+                               "    L\"Email or password is incorrect.\",\n"
+                               "    L\"That email is already registered.\",\n"
+                               "    L\"Too many attempts. Wait a moment and try again.\",\n"
+                               "    L\"Could not reach the account service. Check your connection and try again.\",\n"
+                               "    L\"Your consent is required to create the account. Please try again.\",\n"
+                               "    L\"An unverified account already exists for this email. Sign in with email to verify it.\",\n"
+                               "    L\"This account has been locked.\",\n"
+                               "    L\"Something went wrong. Please try again.\",\n"
+                               "    L\"If the address is valid, we sent a reset link. It is valid for 30 minutes.\",\n") !=
+                               std::string::npos &&
+                           i18n_src.find(
+                               "    // 261226_0001 Wave 4a Unit G (T4a telemetry): slots 418..434, before the\n"
+                               "    // AUTO chip closer (positional, same MSVC C7556 rule as every other tail\n"
+                               "    // block; the AUTO chip stays this table's LAST initializer).\n"
+                               "    L\"Optional anonymous usage statistics\",\n"
+                               "    L\"This app can optionally send one anonymous usage summary once per UTC day. It is off by default, and nothing is sent unless you enable it.\\n\"\n"
+                               "    L\"\\n\"\n"
+                               "    L\"The summary contains only app version, OS family (Win10/11), engine mode, provider class, official model or GGUF size tier, GPU mode, and UTC date. It never includes translation text or personal information.\\n\"\n"
+                               "    L\"\\n\"\n"
+                               "    L\"Why this data is collected:\\n\"\n"
+                               "    L\"- We prioritize fixes and prompt tuning for the engines and model families people actually use.\\n\"\n"
+                               "    L\"- We improve GPU/CPU acceleration heuristics for real-world hardware.\\n\"\n"
+                               "    L\"\\n\"\n"
+                               "    L\"What is never collected or stored:\\n\"\n"
+                               "    L\"- Typed or translated text, clipboard content, window titles, prompts, or presets\\n\"\n"
+                               "    L\"- API keys, personal .gguf filenames/paths, private server URLs, or custom model names\\n\"\n"
+                               "    L\"- Name, email, Emebala account ID, device ID, or language pairs\\n\"\n"
+                               "    L\"- Your IP address is never logged, hashed, or stored (used transiently by Cloudflare only for HTTPS delivery and rate limiting)\\n\"\n"
+                               "    L\"\\n\"\n"
+                               "    L\"Saying no changes nothing - every feature stays 100% identical and free forever. We will not ask again unless the data schema changes, and you can inspect the exact JSON or change this anytime under Settings -> Account & Privacy.\",\n"
+                               "    L\"Preview exact JSON packet\\u2026\",\n"
+                               "    L\"Inspect source on GitHub\",\n"
+                               "    L\"Privacy Policy\",\n"
+                               "    L\"Share Anonymous Stats\",\n"
+                               "    L\"Don't Share\",\n"
+                               "    L\"Processor & transfer: Cloudflare, Inc. (US/global edge) \\u00B7 Timing/method: max 1 HTTPS POST per UTC day after opt-in \\u00B7 Retention: Workers Analytics Engine records an event timestamp, automatically purged after 3 months (no IP, User-Agent, or identifier stored) \\u00B7 Withdraw: choose Don't share anytime under Settings -> Account & Privacy \\u00B7 Contact: teamsunplaza@gmail.com\",\n"
+                               "    L\"Sent at most once per UTC day to a separate unauthenticated endpoint - never linked to any Emebala account.\",\n"
+                               "    L\"Anonymous usage stats\",\n"
+                               "    L\"Share anonymous usage stats (optional \\u00B7 off by default)\",\n"
+                               "    L\"Don't share\",\n"
+                               "    L\"Sends only app version, OS family (Win10/11), engine mode, provider class, official model/GGUF size tier, GPU mode, and UTC date once per day; never text, keys, filenames, account IDs, or stored IPs. Processor & cross-border transfer: Cloudflare, Inc. (US/global edge). Retention: Workers Analytics Engine records an event timestamp, automatically purged after 3 months. Contact: teamsunplaza@gmail.com. Withdraw: choose Don't share anytime here; turning it off cancels an in-flight request immediately.\",\n"
+                               "    L\"Preview Exact JSON\\u2026\",\n"
+                               "    L\"Last sent: Never\",\n"
+                               "    L\"Last sent: {d} (UTC)\",\n"
+                               "    L\"Exact JSON to be sent\",\n"
+                               "    // 261226_0001 FIX-1 F1 (v0.10.14): slots 435..436, before the AUTO chip\n"
+                               "    // closer (positional, same MSVC C7556 rule as every other tail block; the\n"
+                               "    // AUTO chip stays this table's LAST initializer).\n"
+                               "    L\"Try every feature without signing up\",\n"
+                               "    L\"ID: {id}\\nPW: {pw}\",\n"
+                               "    // 261226_0001 F8 (v0.10.14): slots 437..443, before the AUTO chip closer\n"
+                               "    // (positional, same MSVC C7556 rule as every other tail block; the AUTO\n"
+                               "    // chip stays this table's LAST initializer).\n"
+                               "    L\"Connection\",\n"
+                               "    L\"Translate model\",\n"
+                               "    L\"Explain model\",\n"
+                               "    L\"Explain model\",\n"
+                               "    L\"Same as the translate model\",\n"
+                               "    L\"Leave empty to use the translate model. Explain only runs on this OpenAI endpoint.\",\n"
+                               "    L\"Parameters\",\n"
+                               "    L\"Translation prompts\",\n"
+                               "    L\"Explain prompts\",\n"
+                               "    L\"Choose the instruction that wins for translation. The preview shows what the active request sends.\",\n"
+                               "    L\"One instruction for every drag Explain request. It replaces the built-in mode prompt when nonempty.\",\n"
+                               "    L\"Resolution ladder\",\n"
+                               "    L\"Sent from: {s}\",\n"
+                               "    L\"Explain feature, single scope · sent with drag Explain\",\n"
+                               "    L\"Sends this instruction with every Explain request.\",\n"
+                               "    L\"Use the built-in mode instruction\",\n"
+                               "    L\"Plain text replaces the built-in instruction entirely. {source} and {target} stay literal.\",\n"
+                               "    L\"Inspect all presets\",\n"
+                               "    L\"Common\",\n"
+                               "    L\"OpenAI\",\n"
+                               "    L\"Local\",\n"
+                               "    L\"User GGUF\",\n"
+                               "    L\"Profile\",\n"
+                               "    L\"Common — the base instruction for every engine\",\n"
+                               "    L\"OpenAI — the system prompt for OpenAI requests\",\n"
+                               "    L\"Local — used for Hy-MT local translation\",\n"
+                               "    L\"User GGUF — carried in the model chat template\",\n"
+                               "    L\"Profile — takes priority for this OpenAI profile\",\n"
+                               "    // 261226_0001 fix5b: slots for the About tutorial-rewatch row label +\n"
+                               "    // hover hint (positional, ahead of the AUTO chip so it stays this\n"
+                               "    // table's LAST initializer — the P9b-3 U5 tail pin).\n"
+                               "    L\"Replay the interactive tutorial\",\n"
+                               "    L\"A 36-second, wordless animated tour\",\n"
+                               "    // 261227 5B: the About account-row caption + the hub Explain hotkey and\n"
+                               "    // fallback captions (positional, ahead of the AUTO chip so it stays this\n"
+                               "    // table's LAST initializer).\n"
+                               "    L\"Free account · Sync\",\n"
+                               "    L\"Allow OpenAI fallback\",\n"
+                               "    L\"Explain selection\",\n"
                                "    L\"Auto - local for supported languages, cloud for the "
                                "rest\",\n"
-                               "};") != std::string::npos,
+                               "};") != std::string::npos;
+            TEST_CHECK(en_tail_ok,
                        "P9c-1b (ii): the English positional table carries the two literals "
                        "immediately before the 261122_0002 Phase-2 block, the 7 Phase-3 "
                        "literals and the 19 Phase-3 micro-pass literals and the 1 "
@@ -978,8 +1107,12 @@ void TestReq048OpenAiTemplateSerialization() {
                                    std::string::npos,
                            "P9c-1b (iv) + P9c-1c: IDOK folds the listbox selection through the "
                            "shared helper and flags the fold for the declaration-aware entry");
-                TEST_CHECK(ok_window.find("AppConfig") == std::string::npos &&
-                               ok_window.find("LoadFromFile()") == std::string::npos &&
+                // 261226_0001 F8: IDOK now names the OWNING AppConfig (threaded
+                // through the prompt context) for the two additive F8 keys —
+                // verb-only writes that the caller's single save persists. The
+                // declaration contract itself is unchanged: still zero file I/O
+                // and still zero declaration-verb calls.
+                TEST_CHECK(ok_window.find("LoadFromFile()") == std::string::npos &&
                                ok_window.find("SaveToFile()") == std::string::npos &&
                                ok_window.find("SetOpenAiDeclaredLanguages(") ==
                                    std::string::npos,
@@ -1282,8 +1415,10 @@ void TestReq048OpenAiTemplateSerialization() {
     //         the [삭제] clear.
     {
         using emebalachat::PlanReasoningEffortItems;
+        // 261229_0002 Wave 5: the fallback ladder carries the OpenRouter
+        // extensions (xhigh, max) behind the OpenAI-documented five.
         const std::vector<std::string> standard = {"none", "minimal", "low",
-                                                   "medium", "high"};
+                                                   "medium", "high", "xhigh", "max"};
         const auto with_default = [](const std::vector<std::string>& tail) {
             std::vector<std::string> items{std::string{}};
             items.insert(items.end(), tail.begin(), tail.end());
@@ -1305,7 +1440,7 @@ void TestReq048OpenAiTemplateSerialization() {
         const std::vector<std::string> standard_expect = with_default(standard);
         TEST_CHECK(no_capability == standard_expect,
                    "U-H (i): no advertised efforts -> the server-default item plus the "
-                   "standard none/minimal/low/medium/high fallback, in that order");
+                   "standard none/minimal/low/medium/high/xhigh/max fallback, in that order");
 
         // (i-b) A server that DOES advertise keeps its OWN order — the server's
         // ranking is the only information available and the standard list must
@@ -1517,7 +1652,8 @@ void TestReq048OpenAiTemplateSerialization() {
 // buttons: width - 8 DLU), the reasoning combo's widest ITEM (the localized
 // server-default label) must fit the combo, the declaration hint must
 // greedily wrap to at most the two lines cy=18 holds, and every control
-// rect must lie inside the 492x236 shell (261128_0001 temperature row). Headless: a memory DC +
+// rect must lie inside the 492x390 shell (261128_0001 temperature row;
+// 261229_0002 W8 grew the height for the explain rows). Headless: a memory DC +
 // font are created and released; no window ever exists (AGENTS.md §10).
 //
 // This is the RUNTIME side of the offline measurement that fixed the
@@ -1621,6 +1757,23 @@ void TestOpenAiLabelFits() {
          "OpenAiApiKeyLabel"},
         {StringId::OpenAiModelLabel, req048_detail::kOpenAiLabelW, 4,
          "OpenAiModelLabel"},
+        // 261226_0001 F8: the section headers span the full content width and
+        // the Explain row label shares the label column; the cue banner is a
+        // text inside the combo's edit leg, so it is measured against it too.
+        {StringId::OpenAiSectionConnection, req048_detail::kOpenAiFullW, 4,
+         "OpenAiSectionConnection"},
+        {StringId::OpenAiSectionTranslateModel, req048_detail::kOpenAiFullW, 4,
+         "OpenAiSectionTranslateModel"},
+        {StringId::OpenAiSectionExplainModel, req048_detail::kOpenAiFullW, 4,
+         "OpenAiSectionExplainModel"},
+        {StringId::OpenAiSectionParameters, req048_detail::kOpenAiFullW, 4,
+         "OpenAiSectionParameters"},
+        {StringId::OpenAiExplainModelLabel, req048_detail::kOpenAiLabelW, 4,
+         "OpenAiExplainModelLabel"},
+        {StringId::OpenAiExplainModelSameAsTranslate, req048_detail::kOpenAiEditW, 4,
+         "OpenAiExplainModelSameAsTranslate (cue)"},
+        {StringId::OpenAiFetchFailed, req048_detail::kOpenAiFullW, 4,
+         "OpenAiFetchFailed (inline status, 2 lines)"},
         {StringId::OpenAiReasoningLabel, req048_detail::kOpenAiLabelW, 4,
          "OpenAiReasoningLabel"},
         {StringId::OpenAiKeyMasked, req048_detail::kOpenAiFullW, 4, "OpenAiKeyMasked"},
@@ -1665,8 +1818,9 @@ void TestOpenAiLabelFits() {
         // word-wrap at the pin margin must need at most 2 lines (cy=18 holds
         // two 8-DLU-vertical lines) and no single word may exceed the usable
         // width.
-        {
-            const std::wstring hint = I18n::Get(StringId::OpenAiDeclaredHint);
+        for (const StringId wrap_id :
+             {StringId::OpenAiDeclaredHint, StringId::OpenAiExplainModelHint}) {
+            const std::wstring hint = I18n::Get(wrap_id);
             const int usable = req048_detail::kOpenAiFullW - 4;
             int lines = 1;
             int line_w = 0;
@@ -1693,8 +1847,11 @@ void TestOpenAiLabelFits() {
                 }
             }
             flush_word();
-            const std::string what = "B-U3 hint wrap: " + code + " (" +
-                                     std::to_string(lines) + " lines)";
+            const std::string what =
+                std::string(wrap_id == StringId::OpenAiDeclaredHint
+                                ? "B-U3 hint wrap: "
+                                : "F8 explain-hint wrap: ") +
+                code + " (" + std::to_string(lines) + " lines)";
             TEST_CHECK(!hint.empty() && !word_overflow && lines <= 2, what.c_str());
         }
     }

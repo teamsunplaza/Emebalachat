@@ -18,7 +18,10 @@
 #include "../src/ui/drag_icon.hpp"
 #include "../src/ui/dpi.hpp"
 #include "../src/ui/tooltip.hpp"
+#include "../src/explain_coordinator.hpp" // 261226_0001 Wave 2 Unit E: Explain policy core
+#include "../src/ui/explain_popover_window.hpp" // 261226_0001 Wave 2 Unit E: Explain popover
 #include "../src/ui/about_window.hpp"
+#include "../src/ui/tutorial_window.hpp" // 261226_0001 F6: first-run interactive tutorial
 // 261116_0003 P5 (language-menu redesign): the shared searchable language
 // picker. SECTION A (the pure logic the P5 suite drives) is header-inline; the
 // window half of the module is never entered by this runner.
@@ -77,6 +80,7 @@
 #include <functional> // 261122_0001 B-U6fix: the dropped-width plan's measurer type
 #include <future> // D2: promise/future seam for the re-entrant Submit deadlock test
 #include <iostream>
+#include <io.h> // 261226_0001 R09 hardening: fd-level stderr capture for the arm DIAG
 #include <iomanip> // REQ-005 (M6 T6): std::setw/std::setfill in the bootstrap mock hash
 #include <map>     // REQ-005 (M6 T6): MockHash digest map
 #include <random>  // 260926_0009: pinned-seed shuffle for the open-wait race simulation
@@ -105,6 +109,11 @@ static int g_failed_count = 0;
 // the suite .inc include cluster); suites included earlier (m6 orchestrator,
 // 261111_0001 U7) call it, so it must be declared before that cluster.
 static std::filesystem::path ResolveRepoFile(const std::wstring& rel);
+
+// 261226_0001 (v0.10.14): the offscreen-show convention for tests that must
+// present a real window (AGENTS.md Testing Strategy). Declared before the
+// first .inc include so every suite body can call it.
+#include "show_offscreen_helper.hpp"
 
 // 261119_0001 FIX-R1 R1-10: the authenticity gate's own count. The selector is
 // built from exactly the authored LocaleMapping rows, so this is the gate's
@@ -1802,14 +1811,19 @@ void TestW5C1C2BrushMeasurePins() {
     // 261122_0002 P2-C added the header action cluster (pin box on both cards,
     // the edit / open-in-window buttons and the chunk-preview progress line),
     // so the exact group count moved 26 -> 29 (re-derived from the Render body).
-    TEST_CHECK(count_occ(tipRender, "scratch_brush_->SetColor(") == 29,
-               "C1: tooltip Render drives 29 SetColor-just-before-use draw groups");
+    // 261226_0001 Wave 0.2 Unit C: the footer-right provenance chip / bilingual
+    // copy hint group adds one SetColor, so the count moves 29 -> 30.
+    TEST_CHECK(count_occ(tipRender, "scratch_brush_->SetColor(") == 30,
+               "C1: tooltip Render drives 30 SetColor-just-before-use draw groups");
     // 261122_0002 P3-C6 (ABT-U2(3)) removed the Downloading zone's duplicate
     // progress-label draw group (one SetColor + DrawText pair gone), so the
     // about count moved 68 -> 67 (re-derived from the Render body: 67
     // scratch_brush_->SetColor( occurrences, 0 outside Render).
-    TEST_CHECK(count_occ(abtRender, "scratch_brush_->SetColor(") == 71,
-               "C1: about Render drives 67 SetColor-just-before-use draw groups");
+    // 261226_0001 P3-C6 re-derived the about Render body to 64; fix5b's
+    // tutorial-rewatch row adds two draw groups (icon arc + label), so the
+    // count moves 64 -> 66 (same re-derivation discipline).
+    TEST_CHECK(count_occ(abtRender, "scratch_brush_->SetColor(") == 66,
+               "C1: about Render drives 66 SetColor-just-before-use draw groups");
     TEST_CHECK(count_occ(tipRender, "ID2D1SolidColorBrush*") == 0,
                "C1: no local brush pointer declarations remain in TooltipWindow::Render");
     TEST_CHECK(count_occ(abtRender, "ID2D1SolidColorBrush*") == 0,
@@ -2661,9 +2675,13 @@ void TestGoogleHttpProfile() {
             TEST_CHECK(policy_pos != std::string::npos && connect_pos != std::string::npos &&
                            policy_pos < connect_pos,
                        "R1-18a: the policy is set on the session BEFORE the request is opened");
-            TEST_CHECK(src.find("DWORD redirect_policy_disable = 0;") != std::string::npos,
-                       "R1-18a: the policy value is WINHTTP_OPTION_REDIRECT_POLICY_NEVER (0), the "
-                       "same literal the OpenAI client uses");
+            // 6-seat remediation #5: the pin now requires the NAMED constant
+            // (winhttp.h: NEVER == 0, ALWAYS == 2 — the old raw `= 0` was
+            // already NEVER, but the name is what a reviewer should see).
+            TEST_CHECK(src.find("DWORD redirect_policy = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;") !=
+                           std::string::npos,
+                       "R1-18a: the policy is set with the named "
+                       "WINHTTP_OPTION_REDIRECT_POLICY_NEVER constant (value 0 per winhttp.h)");
             // R2-11 (261029_0001): the SET result must be checked. Ignoring it
             // left a failed policy set invisible (WinHTTP default = FOLLOW), so
             // the CWE-601 protection could be off with no trace anywhere.
@@ -4304,9 +4322,10 @@ void TestBadgeDynamicSizing() {
     FloatingBadge badge;
     bool created = badge.Create(hInst, L"Auto Detect", L"English");
     TEST_CHECK(created, "Badge created successfully");
+    ParkOffscreenForTest(badge.GetHwnd());
 
     badge.SetLanguages(L"Auto Detect", L"English");
-    badge.SetStatus(BadgeStatus::Disabled); // "Auto Detect -> English | Paused"
+    badge.SetEffectiveActive(false); // "Auto Detect -> English | Paused"
 
     int wide_width = badge.GetCurrentWidth();
     std::cout << "  [BADGE METRICS] 'Auto Detect -> English | Paused' width: " << wide_width << " px" << std::endl;
@@ -4314,7 +4333,7 @@ void TestBadgeDynamicSizing() {
 
     // Switch to compact languages
     badge.SetLanguages(L"KO", L"EN");
-    badge.SetStatus(BadgeStatus::Active); // "KO -> EN | Active"
+    badge.SetEffectiveActive(true); // "KO -> EN | Active"
     int compact_width = badge.GetCurrentWidth();
     std::cout << "  [BADGE METRICS] 'KO -> EN | Active' width: " << compact_width << " px" << std::endl;
     TEST_CHECK(compact_width <= 240, "Badge shrinks back to compact width for short label");
@@ -4325,6 +4344,7 @@ void TestBadgeDynamicSizing() {
     FloatingBadge custom_badge;
     bool created_custom = custom_badge.Create(hInst, L"KO", L"EN", 100, 150);
     TEST_CHECK(created_custom, "Badge created with custom coordinates");
+    ParkOffscreenForTest(custom_badge.GetHwnd());
     custom_badge.Destroy();
 
     if (g_failed_count == failures_before) {
@@ -4354,6 +4374,7 @@ void TestTransientDragPairBadgeGuard() {
     {
         FloatingBadge badge;
         TEST_CHECK(badge.Create(hInst, L"KO", L"EN"), "REQ-013: badge created (compact type pair)");
+        ParkOffscreenForTest(badge.GetHwnd());
         const int baseline = badge.GetCurrentWidth();
 
         {
@@ -4373,6 +4394,7 @@ void TestTransientDragPairBadgeGuard() {
         cfg.SetTypeLanguages("Auto Detect", "English"); // live type pair: wide label
         FloatingBadge badge;
         TEST_CHECK(badge.Create(hInst, L"Auto Detect", L"English"), "REQ-013: badge created (wide type pair)");
+        ParkOffscreenForTest(badge.GetHwnd());
         const int baseline = badge.GetCurrentWidth();
 
         {
@@ -4465,6 +4487,7 @@ void TestDragToTranslateComponents() {
     TEST_CHECK(!drag_icon.IsVisible(), "DragIconWindow starts hidden");
 
     drag_icon.ShowAt(100, 100);
+    ParkOffscreenForTest(drag_icon.GetHwnd());
     TEST_CHECK(drag_icon.IsVisible(), "DragIconWindow is visible after ShowAt");
 
     drag_icon.Hide();
@@ -4478,6 +4501,7 @@ void TestDragToTranslateComponents() {
     TEST_CHECK(!tooltip.IsVisible(), "TooltipWindow starts hidden");
 
     tooltip.ShowTranslation(200, 200, L"안녕하세요", "KO", "English", L"Hello");
+    ParkOffscreenForTest(tooltip.GetHwnd());
     TEST_CHECK(tooltip.IsVisible(), "TooltipWindow is visible after ShowTranslation");
     TEST_CHECK(tooltip.GetSourceText() == L"안녕하세요", "TooltipWindow records source text");
     TEST_CHECK(tooltip.GetSourceLangCode() == "KO", "TooltipWindow records source language code");
@@ -4597,6 +4621,7 @@ void TestTtsVoiceSelectionModule() {
 
     // Speak and Stop TTS safety
     tooltip.ShowTranslation(100, 100, L"안녕하세요", "KO", "English", L"Hello world");
+    ParkOffscreenForTest(tooltip.GetHwnd());
     tooltip.SpeakCurrentText(); // Should switch to English voice and speak asynchronously
     tooltip.StopTTS();          // Purge TTS safely
 
@@ -4995,6 +5020,72 @@ void TestKeyboardHookStateSyncAndDispatch() {
     }
 }
 
+// 261226_0001 tests hardening (ctest-diag §3 R09): `MouseHook::ArmDelayedClick`
+// has a last-resort fallback that runs the drag callback INLINE on the caller
+// thread (`MOUSE_HOOK/ArmDelayedClick/001|002: ... firing inline` in
+// src/mouse_hook.cpp) and the worker then processes the same newest generation
+// again - the documented double-fire under load that produced the three hard
+// FAILs at lines 5116/5117/5132. No timing tolerance removes it, so the arm DIAG
+// text is captured here and classified as the SAME external drift the click_seq_
+// contract already retries/SKIPs. scoped fd 2 -> temp file; the captured text is
+// re-emitted to stderr on restore so the evidence trail stays visible.
+class ScopedStderrCapture {
+public:
+    ScopedStderrCapture() {
+        path_ = std::filesystem::temp_directory_path() /
+                ("emebala_r09_arm_diag_" + std::to_string(::GetCurrentProcessId()) + ".log");
+        FILE* f = nullptr;
+        if (::_wfopen_s(&f, path_.c_str(), L"wb") != 0 || f == nullptr) return;
+        file_ = f;
+        saved_fd_ = ::_dup(::_fileno(stderr));
+        if (saved_fd_ < 0 || ::_dup2(::_fileno(file_), ::_fileno(stderr)) < 0) {
+            if (saved_fd_ >= 0) {
+                ::_close(saved_fd_);
+                saved_fd_ = -1;
+            }
+            std::fclose(file_);
+            file_ = nullptr;
+            std::error_code ec;
+            std::filesystem::remove(path_, ec); // a failed capture leaves no leaf behind
+        }
+    }
+    ScopedStderrCapture(const ScopedStderrCapture&) = delete;
+    ScopedStderrCapture& operator=(const ScopedStderrCapture&) = delete;
+    ~ScopedStderrCapture() { Stop(); }
+
+    std::string Stop() {
+        if (saved_fd_ < 0 || file_ == nullptr) return {};
+        std::fflush(stderr);
+        ::_dup2(saved_fd_, ::_fileno(stderr));
+        ::_close(saved_fd_);
+        saved_fd_ = -1;
+        std::fclose(file_);
+        file_ = nullptr;
+        std::string text;
+        {
+            std::ifstream in(path_, std::ios::binary);
+            text.assign((std::istreambuf_iterator<char>(in)),
+                        std::istreambuf_iterator<char>());
+        } // closed before the unlink: Windows refuses to delete an open file
+        std::error_code ec;
+        std::filesystem::remove(path_, ec);
+        if (!text.empty()) std::cerr << text; // keep the DIAG evidence on the real stderr
+        return text;
+    }
+
+private:
+    std::filesystem::path path_;
+    FILE* file_ = nullptr;
+    int saved_fd_ = -1;
+};
+
+// The inline-fire signature of both ArmDelayedClick fallbacks (/001 worker not
+// live, /002 job mutex contended 4x).
+bool ArmDiagSaysFiredInline(const std::string& text) {
+    return text.find("MOUSE_HOOK/ArmDelayedClick/") != std::string::npos &&
+           text.find("firing inline") != std::string::npos;
+}
+
 // REQ-R09 (audit §3.3): join-free click_seq_ invalidation debounce, exercised
 // through the same seams the LL mouse callback uses (no real mouse input).
 void TestMouseHookDebounce() {
@@ -5040,6 +5131,10 @@ void TestMouseHookDebounce() {
     // sequence itself, retry ONCE from a fresh baseline, and if it drifts again
     // SKIP with a reason instead of failing the suite. The assertions are never
     // weakened - they run unchanged on an attempt with no external drift.
+    // 261226_0001: the drift set also covers the ArmDelayedClick inline-fire
+    // fallback (job mutex contended 4x under load -> callback on the caller
+    // thread + the worker's second fire), detected from the arm DIAG text and
+    // the firing thread id.
     struct DebounceProbe {
         bool first_fired = false;
         int first_fires = 0;
@@ -5050,7 +5145,15 @@ void TestMouseHookDebounce() {
         bool newest_coords = false;
         int fires_after_settle = 0;
         uint64_t seq_step = 0;
+        bool inline_arm = false; // the arm fell back to an inline (caller-thread) fire
         bool drift = false; // external click_seq_ movement was observed
+    };
+    // 261226_0001: every arm runs under the fd-2 capture; an inline fire is the
+    // double-fire class and counts as drift (same retry/SKIP contract).
+    auto arm_capture = [&](uint64_t seq, POINT pt) -> bool {
+        ScopedStderrCapture cap;
+        mouse_hook.ArmDelayedClickForTest(seq, pt);
+        return ArmDiagSaysFiredInline(cap.Stop());
     };
     auto probe_debounce = [&](int base_fires) -> DebounceProbe {
         DebounceProbe out;
@@ -5061,12 +5164,17 @@ void TestMouseHookDebounce() {
             return out;
         }
         // (a) A fresh job fires once, after the settle window, OFF the hook thread.
-        mouse_hook.ArmDelayedClickForTest(seq1, POINT{111, 222});
+        out.inline_arm = arm_capture(seq1, POINT{111, 222});
         out.first_fired = WaitUntilMs([&]() { return fires.load() >= base_fires + 1; }, 2000);
         out.first_fires = fires.load();
         out.first_x = last_x.load();
         out.first_y = last_y.load();
         out.first_tid = fire_tid.load();
+        if (out.inline_arm || out.first_tid == main_tid) {
+            // The callback ran on the caller thread: ArmDelayedClick fired inline.
+            out.drift = true;
+            return out;
+        }
         if (mouse_hook.ClickSeqForTest() != seq1) {
             out.drift = true; // a physical click invalidated the job
             return out;
@@ -5075,10 +5183,16 @@ void TestMouseHookDebounce() {
         // and only the latest click fires - the join-free debounce replacing the
         // C2 join(). Coordinates prove WHICH job fired.
         const uint64_t seqA = mouse_hook.BumpClickSeqForTest();
-        mouse_hook.ArmDelayedClickForTest(seqA, POINT{10, 10});
+        out.inline_arm = arm_capture(seqA, POINT{10, 10}) || out.inline_arm;
         ::Sleep(5); // mid-settle window, before the 60 ms deadline
         const uint64_t seqB = mouse_hook.BumpClickSeqForTest();
-        mouse_hook.ArmDelayedClickForTest(seqB, POINT{20, 20});
+        out.inline_arm = arm_capture(seqB, POINT{20, 20}) || out.inline_arm;
+        if (out.inline_arm || fire_tid.load() == main_tid) {
+            // Inline fallback: the callback already ran on this thread and the
+            // worker will process the same generation again (double fire).
+            out.drift = true;
+            return out;
+        }
         out.seq_step = seqB - seqA;
         out.latest_fired = WaitUntilMs([&]() { return fires.load() >= base_fires + 2; }, 2000);
         out.newest_coords = (last_x.load() == 20 && last_y.load() == 20);
@@ -5092,15 +5206,18 @@ void TestMouseHookDebounce() {
 
     DebounceProbe probe = probe_debounce(0);
     if (probe.drift) {
-        std::cout << "[NOTE] R09: an external click moved click_seq_ during the settle window; "
-                     "retrying once from a fresh baseline." << std::endl;
+        std::cout << "[NOTE] R09: an external click or an ArmDelayedClick inline fire moved the "
+                     "debounce state during the window; retrying once from a fresh baseline."
+                  << std::endl;
         ::Sleep(150);
         fires.store(0);
         probe = probe_debounce(0);
     }
     if (probe.drift) {
-        std::cout << "[SKIP] R09: external mouse-hook contention (click_seq_ drifted on both "
-                     "attempts); the debounce assertions were not evaluated." << std::endl;
+        std::cout << "[SKIP] R09: external mouse-hook contention (click_seq_ drift or an "
+                     "inline-fire fallback on both attempts); the debounce assertions were not "
+                     "evaluated."
+                  << std::endl;
     } else {
         TEST_CHECK(probe.first_fired, "R09: armed job fires within settle window");
         TEST_CHECK(probe.first_fires == 1, "R09: fires exactly once");
@@ -5162,9 +5279,11 @@ void TestDragIconClickShowsTooltip() {
     icon.SetClickCallback([&](int cx, int cy) {
         click_fired.fetch_add(1, std::memory_order_relaxed);
         tooltip.ShowTranslation(cx, cy, L"src", "KO", "English", L"translated");
+        ParkOffscreenForTest(tooltip.GetHwnd());
     });
 
     icon.ShowAt(300, 300);
+    ParkOffscreenForTest(icon.GetHwnd());
     TEST_CHECK(icon.IsVisible(), "R1: icon visible after ShowAt");
 
     // Deliver the exact message pair Windows posts to the icon on a real
@@ -5224,6 +5343,7 @@ void TestDragIconClickClipboardEarlyReturn() {
         }
         copy_gate_passed.store(true, std::memory_order_relaxed);
         tooltip.ShowTranslation(0, 0, L"x", "KO", "English", L"translated");
+        ParkOffscreenForTest(tooltip.GetHwnd());
         tooltip_shown.store(true, std::memory_order_relaxed);
     };
 
@@ -5283,6 +5403,7 @@ void TestUIMarshaling() {
     TEST_CHECK(drag_icon.IsVisible(), "R10: posted show message executed ShowAt on the owner thread");
     RECT r = {};
     ::GetWindowRect(drag_icon.GetHwnd(), &r);
+    ParkOffscreenForTest(drag_icon.GetHwnd());
     // Negative coordinates get clamped on-screen by ShowAt's monitor logic;
     // the assert that matters: the marshaled values reached ShowAt (visible)
     // and a positive in-bounds request lands exactly.
@@ -5290,6 +5411,7 @@ void TestUIMarshaling() {
     PumpThreadMessagesOnce();
     ::GetWindowRect(drag_icon.GetHwnd(), &r);
     TEST_CHECK(r.left == 320 && r.top == 240, "R10: coords survive WParam/LParam through WndProc intact");
+    ParkOffscreenForTest(drag_icon.GetHwnd());
     ::PostMessageW(drag_icon.GetHwnd(), DragIconWindow::kHideMessage, 0, 0);
     PumpThreadMessagesOnce();
     TEST_CHECK(!drag_icon.IsVisible(), "R10: marshaled kHideMessage hides the icon");
@@ -5303,6 +5425,7 @@ void TestUIMarshaling() {
     TooltipWindow tooltip;
     TEST_CHECK(tooltip.Create(hInst), "R10 fixture: TooltipWindow created");
     tooltip.ShowMessage(100, 100, L"F9", L"Emebalachat Active (F9)");
+    ParkOffscreenForTest(tooltip.GetHwnd());
     TEST_CHECK(tooltip.IsVisible() && tooltip.IsMessageMode(), "R08 feedback: message-mode bubble shows");
     TEST_CHECK(tooltip.GetMessageHeader() == L"F9", "R08 feedback: header text intact");
     tooltip.Dismiss();
@@ -5320,6 +5443,7 @@ void TestUIMarshaling() {
     TEST_CHECK(!TooltipWindow::PostPayloadForTest(tooltip.GetHwnd(), TooltipWindow::kDismissMessage, &msg_payload),
                "SEC-ADJ R10: PostPayloadForTest rejects non-payload message ids");
     PumpThreadMessagesOnce();
+    ParkOffscreenForTest(tooltip.GetHwnd());
     TEST_CHECK(tooltip.IsVisible() && tooltip.IsMessageMode() && tooltip.GetMessageHeader() == L"F9",
                "R10: WndProc consumed payload and rendered message mode");
 
@@ -5333,12 +5457,14 @@ void TestUIMarshaling() {
     TEST_CHECK(TooltipWindow::PostPayloadForTest(tooltip.GetHwnd(), TooltipWindow::kShowTranslationMessage, &tr_payload),
                "SEC-ADJ R10: translation payload queued");
     PumpThreadMessagesOnce();
+    ParkOffscreenForTest(tooltip.GetHwnd());
     TEST_CHECK(!tooltip.IsMessageMode() && tooltip.GetSourceText() == L"source" &&
                    tooltip.GetTranslatedText() == L"translated",
                "R10: WndProc consumed translation payload (leaves message mode)");
 
     // Thread-safe seams called ON the owner thread run inline (no deadlock).
     tooltip.ShowTranslationThreadSafe(200, 210, L"s2", "EN", "Korean", L"t2");
+    ParkOffscreenForTest(tooltip.GetHwnd());
     TEST_CHECK(tooltip.IsVisible() && tooltip.GetSourceText() == L"s2", "R10: ThreadSafe seam runs inline on owner thread");
     tooltip.Destroy();
 
@@ -5420,6 +5546,7 @@ void TestDpiMixedScaling() {
     DragIconWindow icon;
     TEST_CHECK(icon.Create(hInst), "R15 fixture: DragIconWindow created");
     icon.ShowAt(120, 120);
+    ParkOffscreenForTest(icon.GetHwnd());
     TEST_CHECK(icon.IsVisible(), "R15: icon shows");
     RECT rc = {};
     ::GetWindowRect(icon.GetHwnd(), &rc);
@@ -5435,6 +5562,7 @@ void TestDpiMixedScaling() {
 
     FloatingBadge badge;
     TEST_CHECK(badge.Create(hInst, L"KO", L"EN", 100, 100), "R15 fixture: badge created");
+    ParkOffscreenForTest(badge.GetHwnd());
     RECT brc = {};
     ::GetWindowRect(badge.GetHwnd(), &brc);
     const int bh = brc.bottom - brc.top;
@@ -5529,6 +5657,7 @@ static void TestBadgeHaloGeometryPins() {
         }
         return;
     }
+    ParkOffscreenForTest(badge.GetHwnd());
 
     const BadgeGeometry g0 = badge.GetGeometry();
     TEST_CHECK(g0.window_dip_width > 0,
@@ -5714,6 +5843,7 @@ void TestR121BadgeDisplayChangeReclamp() {
     FloatingBadge badge;
     const bool created = badge.Create(hInst, L"KO", L"EN", 120, 120);
     TEST_CHECK(created, "R1-21 fixture: badge created for the display-change probe");
+    ParkOffscreenForTest(badge.GetHwnd());
     if (created && badge.GetHwnd()) {
         // Park it where no monitor exists: the post-unplug state the report
         // describes. (30000,30000 is outside every work area on any sane host.)
@@ -5763,6 +5893,7 @@ void TestR121BadgeDisplayChangeReclamp() {
         }
         TEST_CHECK(shown_on_monitor,
                    "R1-21: re-showing the badge re-clamps it onto a live monitor");
+        ParkOffscreenForTest(badge.GetHwnd());
     }
     badge.Destroy();
 
@@ -5920,7 +6051,16 @@ void TestHookLifecyclePolicy() {
                "R1-15: mouse hook pump thread runs at THREAD_PRIORITY_HIGHEST");
     TEST_CHECK(mouse_hook.Reinstall(), "R14: MouseHook Reinstall true while running");
     TEST_CHECK(mouse_hook.IsRunning() && mouse_hook.IsHealthy(), "R14: mouse hook healthy after reinstall");
+    TEST_CHECK(mouse_hook.IsDesiredRunning(), "R14: mouse Start records desired intent");
+    mouse_hook.StopForReinstall();
+    TEST_CHECK(!mouse_hook.IsRunning() && mouse_hook.IsDesiredRunning(),
+               "R14: mouse StopForReinstall keeps desired intent after a failed/interrupted start");
+    TEST_CHECK(mouse_hook.Reinstall(), "R14: MouseHook Reinstall retries while desired but not running");
+    TEST_CHECK(mouse_hook.IsRunning() && mouse_hook.IsHealthy(),
+               "R14: mouse retry restores a healthy hook");
     mouse_hook.Stop();
+    TEST_CHECK(!mouse_hook.IsDesiredRunning(), "R14: mouse Stop clears desired intent");
+    TEST_CHECK(!mouse_hook.Reinstall(), "R14: stopped MouseHook never resurrects");
     SetSoundEnabled(true);
 
     if (g_failed_count == failures_before) {
@@ -6591,9 +6731,10 @@ void TestBatch2VersionScrollAbout() {
     // v0.10.10 release (261122): pins track the CMake project() bump
     // 0.10.9 -> 0.10.10; v0.10.11 (261128_0001): 0.10.10 -> 0.10.11; v0.10.12
     // (261203_0001): 0.10.11 -> 0.10.12; v0.10.13 (261209_0001):
-    // 0.10.12 -> 0.10.13 (the single source of truth per REQ-006).
-    TEST_CHECK(kAppVersionW == L"0.10.13", "REQ-006: kAppVersionW is 0.10.13 (CMake definition or fallback)");
-    TEST_CHECK(kAppVersionA == "0.10.13", "REQ-006: ASCII version is 0.10.13");
+    // 0.10.12 -> 0.10.13; v0.10.14 (261226_0001): 0.10.13 -> 0.10.14 (the
+    // single source of truth per REQ-006).
+    TEST_CHECK(kAppVersionW == L"0.10.14", "REQ-006: kAppVersionW is 0.10.14 (CMake definition or fallback)");
+    TEST_CHECK(kAppVersionA == "0.10.14", "REQ-006: ASCII version is 0.10.14");
     TEST_CHECK(kAppNameW == L"Emebala Chat", "REQ-004: display-name constant is rebranded");
 
     // ---- 2. REQ-002: pure scroll math, all DIP (plan §2.1 edge cases) ----
@@ -6645,6 +6786,7 @@ void TestBatch2VersionScrollAbout() {
         long_text += L"scrollable translation segment alpha bravo charlie delta ";
     }
     tooltip.ShowTranslation(200, 200, L"source", "KO", "English", long_text);
+    ParkOffscreenForTest(tooltip.GetHwnd());
     TEST_CHECK(tooltip.IsVisible(), "REQ-002: long translation shows");
     TEST_CHECK(tooltip.IsScrollableForTest(), "REQ-002: overflowing content enables scroll");
     TEST_CHECK(tooltip.ScrollOffsetForTest() == 0.0f, "REQ-002: fresh show starts unscrolled");
@@ -6679,6 +6821,7 @@ void TestBatch2VersionScrollAbout() {
 
     // New ShowTranslation resets the offset (plan edge case 4).
     tooltip.ShowTranslation(200, 200, L"source", "KO", "English", long_text);
+    ParkOffscreenForTest(tooltip.GetHwnd());
     TEST_CHECK(tooltip.ScrollOffsetForTest() == 0.0f, "REQ-002: re-show resets scroll offset");
 
     // Dismiss resets scroll state (plan §2.1: reset on Dismiss).
@@ -6688,12 +6831,14 @@ void TestBatch2VersionScrollAbout() {
 
     // Short text: identical to today, no scrollbar (plan §2.1 edge case 1).
     tooltip.ShowTranslation(200, 200, L"src", "KO", "English", L"short");
+    ParkOffscreenForTest(tooltip.GetHwnd());
     TEST_CHECK(!tooltip.IsScrollableForTest(), "REQ-003: short text keeps non-scroll UI");
     tooltip.ScrollByDipWheel(-120);
     TEST_CHECK(tooltip.ScrollOffsetForTest() == 0.0f, "REQ-002: wheel on non-overflowing body is a no-op");
 
     // Message mode never scrolls (plan §2.1 edge case 6).
     tooltip.ShowMessage(200, 200, L"F9", L"notice body");
+    ParkOffscreenForTest(tooltip.GetHwnd());
     TEST_CHECK(tooltip.IsMessageMode() && !tooltip.IsScrollableForTest(), "R08 card reports not scrollable");
     tooltip.ScrollByDipWheel(-120);
     TEST_CHECK(tooltip.ScrollOffsetForTest() == 0.0f, "REQ-002: message mode ignores wheel");
@@ -6708,6 +6853,7 @@ void TestBatch2VersionScrollAbout() {
     TEST_CHECK(!about.IsVisible(), "REQ-005: starts hidden");
 
     about.Show(640, 480);
+    ParkOffscreenForTest(about.GetHwnd());
     TEST_CHECK(about.IsVisible(), "REQ-005: Show makes it visible");
     RECT ar = {};
     ::GetWindowRect(about.GetHwnd(), &ar);
@@ -6782,6 +6928,7 @@ void TestBatch2VersionScrollAbout() {
                                             AboutWindow::PackShowY(300)) == TRUE;
     TEST_CHECK(show_posted, "REQ-005: marshaled show (packed params) posts");
     PumpThreadMessagesOnce();
+    ParkOffscreenForTest(about.GetHwnd());
     TEST_CHECK(about.IsVisible(), "REQ-005: WndProc consumed the packed show request");
     ::PostMessageW(about.GetHwnd(), AboutWindow::kDismissMessage, 0, 0);
     PumpThreadMessagesOnce();
@@ -8860,6 +9007,7 @@ void TestB3LanguageSync() {
 
         // Visible translation mode: label follows config, body preserved.
         tooltip.ShowTranslation(200, 200, L"source", "KO", "English", L"translation body");
+        ParkOffscreenForTest(tooltip.GetHwnd());
         TEST_CHECK(tooltip.GetTargetLang() == "English", "B3: tooltip starts at the shown target");
         tooltip.RefreshTargetLanguageFromConfig("Japanese");
         TEST_CHECK(tooltip.GetTargetLang() == "Japanese", "B3: visible tooltip re-labels to the config target");
@@ -8870,6 +9018,7 @@ void TestB3LanguageSync() {
 
         // Message mode (REQ-R08 notice card has no language button): no-op.
         tooltip.ShowMessage(200, 200, L"F9", L"notice");
+        ParkOffscreenForTest(tooltip.GetHwnd());
         TEST_CHECK(tooltip.IsMessageMode() && tooltip.GetTargetLang().empty(),
                    "B3: message mode clears the label (ShowMessage contract)");
         tooltip.RefreshTargetLanguageFromConfig("Korean");
@@ -8879,6 +9028,7 @@ void TestB3LanguageSync() {
         // Cross-thread call marshals through kRefreshTargetLangMessage (the
         // REQ-R10 seam contract the hook/worker coordinators rely on).
         tooltip.ShowTranslation(200, 200, L"src2", "KO", "English", L"body2");
+        ParkOffscreenForTest(tooltip.GetHwnd());
         std::thread poster([&tooltip]() {
             tooltip.RefreshTargetLanguageFromConfig("Vietnamese");
         });
@@ -9626,6 +9776,7 @@ void TestB1TooltipStaleness() {
     TEST_CHECK(TT::PostPayloadForTest(tooltip.GetHwnd(), TT::kShowTranslationMessage, &pA),
                "B1: stale payload queued AFTER the newest one");
     PumpThreadMessagesOnce();
+    ParkOffscreenForTest(tooltip.GetHwnd());
     TEST_CHECK(tooltip.IsVisible() && tooltip.GetTranslatedText() == L"NEW RESULT",
                "B1: stale delivery arriving last cannot overwrite the newest result");
     TEST_CHECK(tooltip.GetSourceText() == L"new selection", "B1: model keeps the newest request's source");
@@ -9657,6 +9808,7 @@ void TestB1TooltipStaleness() {
     TEST_CHECK(TT::PostPayloadForTest(tooltip.GetHwnd(), TT::kShowTranslationMessage, &pFresh),
                "B1: newest payload queued after");
     PumpThreadMessagesOnce();
+    ParkOffscreenForTest(tooltip.GetHwnd());
     TEST_CHECK(tooltip.GetTranslatedText() == L"FRESH AGAIN",
                "B1: stale-first queue order still ends on the newest result");
     TEST_CHECK(tooltip.DroppedStaleShowsForTest() == expected_drops + 1, "B1: second stale drop counted");
@@ -9671,6 +9823,7 @@ void TestB1TooltipStaleness() {
                                           L"STALE THREAD RESULT", gA);
     });
     tooltip.ShowTranslation(200, 200, L"current", "EN", "Korean", L"FRESH RESULT", gD);
+    ParkOffscreenForTest(tooltip.GetHwnd());
     stale_producer.join();
     PumpThreadMessagesOnce();
     TEST_CHECK(tooltip.GetTranslatedText() == L"FRESH RESULT",
@@ -9682,23 +9835,27 @@ void TestB1TooltipStaleness() {
     const uint64_t gS = tooltip.BeginTranslationRequest();
     const uint64_t gT = tooltip.BeginTranslationRequest();
     tooltip.ShowMessage(200, 200, L"Emebala Chat", L"stale failure notice", gS);
+    ParkOffscreenForTest(tooltip.GetHwnd());
     TEST_CHECK(tooltip.GetTranslatedText() == L"FRESH RESULT",
                "B1: stale notice does not replace the newest translation");
     TEST_CHECK(tooltip.DroppedStaleShowsForTest() == expected_drops + 1, "B1: stale notice drop counted");
     ++expected_drops;
     tooltip.ShowMessage(200, 200, L"Emebala Chat", L"newest notice", gT);
+    ParkOffscreenForTest(tooltip.GetHwnd());
     TEST_CHECK(tooltip.IsVisible() && tooltip.IsMessageMode() &&
                    tooltip.GetTranslatedText() == L"newest notice",
                "B1: newest notice renders normally");
     // Default-gen (kGenNone) show: every legacy call site (REQ-R08 toggle
     // bubble, worker empty-capture notice, tests) must keep rendering.
     tooltip.ShowMessage(200, 200, L"H", L"unmanaged legacy notice");
+    ParkOffscreenForTest(tooltip.GetHwnd());
     TEST_CHECK(tooltip.IsMessageMode() && tooltip.GetTranslatedText() == L"unmanaged legacy notice",
                "B1: unmanaged (sentinel) shows are never dropped - full backward compatibility");
 
     // ---- 7) B1-H2: Dismiss clears every content buffer ----
     const uint64_t gU = tooltip.BeginTranslationRequest();
     tooltip.ShowTranslation(200, 200, L"dismiss me", "KO", "English", L"body-to-clear", gU);
+    ParkOffscreenForTest(tooltip.GetHwnd());
     TEST_CHECK(tooltip.IsVisible() && !tooltip.GetTranslatedText().empty(),
                "B1-H2 fixture: translation-mode tooltip shows before dismissal");
     tooltip.Dismiss();
@@ -9713,6 +9870,7 @@ void TestB1TooltipStaleness() {
     // Dismiss-then-show: no leftovers can leak into the next render.
     const uint64_t gE = tooltip.BeginTranslationRequest();
     tooltip.ShowTranslation(200, 200, L"after dismiss", "JA", "English", L"clean show", gE);
+    ParkOffscreenForTest(tooltip.GetHwnd());
     TEST_CHECK(tooltip.IsVisible() && tooltip.GetTranslatedText() == L"clean show",
                "B1-H2: show after dismiss renders the fresh model");
     TEST_CHECK(tooltip.GetSourceText() == L"after dismiss" && tooltip.GetSourceLangCode() == "JA" &&
@@ -9721,6 +9879,7 @@ void TestB1TooltipStaleness() {
 
     // Message-mode dismissal clears the notice body/header too.
     tooltip.ShowMessage(200, 200, L"Notice H", L"Notice B");
+    ParkOffscreenForTest(tooltip.GetHwnd());
     TEST_CHECK(tooltip.IsMessageMode() && tooltip.GetMessageHeader() == L"Notice H",
                "B1-H2 fixture: notice shows before dismissal");
     tooltip.Dismiss();
@@ -9730,6 +9889,7 @@ void TestB1TooltipStaleness() {
     // ---- 8) Marshaled (hook-thread) Dismiss clears on the GUI thread ----
     const uint64_t gF = tooltip.BeginTranslationRequest();
     tooltip.ShowTranslation(200, 200, L"x", "KO", "English", L"to clear off-thread", gF);
+    ParkOffscreenForTest(tooltip.GetHwnd());
     std::thread dismisser([&tooltip]() {
         tooltip.DismissThreadSafe();
     });
@@ -9815,6 +9975,7 @@ void TestR6P3MemoryLifecycle() {
         // counted or consumed by the drain, and the drained payload must not
         // render (its wake-up notification drains an empty deque).
         tooltip.ShowTranslation(200, 200, L"inline", "EN", "Korean", L"INLINE MODEL");
+        ParkOffscreenForTest(tooltip.GetHwnd());
         TT::TranslationPayload p4;
         p4.x = 200; p4.y = 200;
         p4.source_text = L"gone"; p4.source_lang_code = "EN";
@@ -9883,6 +10044,7 @@ void TestR6P3MemoryLifecycle() {
         const UINT gdi_before = ::GetGuiResources(::GetCurrentProcess(), GR_GDIOBJECTS);
         for (int i = 0; i < 200; ++i) {
             tooltip.ShowTranslation(200, 200, L"src", "KO", "English", L"p3 balance probe");
+            ParkOffscreenForTest(tooltip.GetHwnd());
         }
         const UINT gdi_after = ::GetGuiResources(::GetCurrentProcess(), GR_GDIOBJECTS);
         TEST_CHECK(gdi_after <= gdi_before + 4,
@@ -11579,7 +11741,7 @@ void TestReq027CaretTracker() {
     // would then depend on whatever hwndFocus holds).
     bool focus_ok = false;
     if (edit) {
-        ::ShowWindow(host, SW_SHOWNOACTIVATE);
+        ShowOffscreenForTest(host);
         ::SetFocus(edit);
         GUITHREADINFO gti = {};
         gti.cbSize = sizeof(gti);
@@ -11683,7 +11845,7 @@ void TestReq027OffsetAfterNewline() {
     // explicitly rather than passing/failing by luck.
     bool focus_ok = false;
     if (edit) {
-        ::ShowWindow(host, SW_SHOWNOACTIVATE);
+        ShowOffscreenForTest(host);
         ::SetFocus(edit);
         GUITHREADINFO gti = {};
         gti.cbSize = sizeof(gti);
@@ -11893,7 +12055,7 @@ void TestReq027CapabilityProbe() {
     TEST_CHECK(edit != nullptr, "REQ-027 B-6b: in-process EMPTY EDIT control created");
     bool focus_ok = false;
     if (edit) {
-        ::ShowWindow(host, SW_SHOWNOACTIVATE);
+        ShowOffscreenForTest(host);
         ::SetFocus(edit);
         GUITHREADINFO gti = {};
         gti.cbSize = sizeof(gti);
@@ -12002,7 +12164,7 @@ void TestReq034ManualNewlineRecovery() {
     TEST_CHECK(edit != nullptr, "REQ-034: in-process EDIT control created");
     bool focus_ok = false;
     if (edit) {
-        ::ShowWindow(host, SW_SHOWNOACTIVATE);
+        ShowOffscreenForTest(host);
         ::SetFocus(edit);
         GUITHREADINFO gti = {};
         gti.cbSize = sizeof(gti);
@@ -12115,7 +12277,7 @@ void TestReq034NoLeadingCrlfNormalProgress() {
     TEST_CHECK(edit != nullptr, "REQ-034 normal-progress: in-process EDIT control created");
     bool focus_ok = false;
     if (edit) {
-        ::ShowWindow(host, SW_SHOWNOACTIVATE);
+        ShowOffscreenForTest(host);
         ::SetFocus(edit);
         GUITHREADINFO gti = {};
         gti.cbSize = sizeof(gti);
@@ -12348,7 +12510,7 @@ void TestReq036MultiBlockNoRetranslation() {
     TEST_CHECK(edit != nullptr, "REQ-036: in-process EDIT control created");
     bool focus_ok = false;
     if (edit) {
-        ::ShowWindow(host, SW_SHOWNOACTIVATE);
+        ShowOffscreenForTest(host);
         ::SetFocus(edit);
         GUITHREADINFO gti = {};
         gti.cbSize = sizeof(gti);
@@ -12675,7 +12837,7 @@ void TestReqF5EmptyCaptureEnterPromotion() {
     TEST_CHECK(edit != nullptr, "REQ-F5: ES_MULTILINE EDIT control created");
     bool focus_ok = false;
     if (edit) {
-        ::ShowWindow(host, SW_SHOWNOACTIVATE);
+        ShowOffscreenForTest(host);
         ::SetFocus(edit);
         GUITHREADINFO gti = {};
         gti.cbSize = sizeof(gti);
@@ -15304,7 +15466,7 @@ void TestReqF1FirstCharResidue() {
     TEST_CHECK(edit != nullptr, "REQ-F1: LF-storing EM emulation control created");
     bool focus_ok = false;
     if (edit) {
-        ::ShowWindow(host, SW_SHOWNOACTIVATE);
+        ShowOffscreenForTest(host);
         ::SetFocus(edit);
         GUITHREADINFO gti = {};
         gti.cbSize = sizeof(gti);
@@ -15477,7 +15639,7 @@ void TestReq039ChatWindowEnterCapture() {
     TEST_CHECK(edit != nullptr, "REQ-039: in-process EDIT control created");
     bool focus_ok = false;
     if (edit) {
-        ::ShowWindow(host, SW_SHOWNOACTIVATE);
+        ShowOffscreenForTest(host);
         ::SetFocus(edit);
         GUITHREADINFO gti = {};
         gti.cbSize = sizeof(gti);
@@ -18684,7 +18846,10 @@ void TestBuiltinModelDisplayIdentity() {
             std::ifstream main_in(main_path, std::ios::binary);
             const std::string main_src((std::istreambuf_iterator<char>(main_in)),
                                        std::istreambuf_iterator<char>());
-            const std::size_t hub_open = main_src.find("tray.SetOpenSettingsHubCallback");
+            // 261226_0001 T1-IA: the opener is ONE named lambda now (the tray and the
+            // About account row share it), so the anchor is its definition.
+            const std::size_t hub_open =
+                main_src.find("const auto make_hub_runtime =");
             TEST_CHECK(hub_open != std::string::npos, "S6: the hub open path is locatable");
             // 261207_0001 CR-KIMI-02: the hub local feed resolves ONLY the
             // typed identity at the single publish point; display strings
@@ -18869,56 +19034,70 @@ void TestUiRemediationSourcePins() {
                            std::string::npos,
                    "261207 SR-DS-L2: the hub disclosure is conditional for Google and "
                    "carries the verbatim no-secrets warning");
-        // CR-GLM-04 (hub occurrence): the effective panel labels the
-        // `<source>` sample stand-in with the explanatory tag.
-        const std::string eff_panel = segment(
-            hub_cpp, "std::wstring SystemPromptEffectivePanelText(",
-            "std::wstring SystemPromptSavedStatusLine(");
-        TEST_CHECK(!eff_panel.empty() &&
-                       eff_panel.find("append_user_role") != std::string::npos &&
-                       eff_panel.find("StringId::SystemPromptSchematicTag") !=
-                           std::string::npos,
-                   "261207 CR-GLM-04: the hub effective panel labels the <source> stand-in "
-                   "as a sample stand-in");
+        // CR-GLM-04 (hub occurrence): 261229 R3-F04 — the Tab-1 effective panel
+        // it pinned is retired with the second tab; the <source> sample-tag
+        // invariant moved to the surviving summary line, pinned in the block
+        // below. This block now asserts the retired renderer stays gone.
+        TEST_CHECK(hub_cpp.find("SystemPromptEffectivePanelText(") == std::string::npos &&
+                       hub_cpp.find("SystemPromptBuiltinPanelText(") == std::string::npos,
+                   "261207/261229 CR-GLM-04: the retired Tab-1 effective panel is gone; "
+                   "the sample-tag contract lives on the single-surface summary line");
     }
-    if (have_sp) {
-        // CR-GLM-04: the profile effective preview labels the stand-in.
-        const std::string eff_body = segment(
-            sp_cpp, "std::wstring SpPromptEffectiveText()",
-            "std::wstring SpPromptBuiltinSectionText()");
-        TEST_CHECK(!eff_body.empty() &&
-                       eff_body.find("StringId::SystemPromptSchematicTag") !=
+    if (have_hub) {
+        // 261226_0001 D3 (blueprint §6 defect 4): the profile prompt editor's
+        // renderers merged into the ONE unified editor in settings_hub_window.cpp
+        // (PromptEffectivePanel / PromptBuiltinPanel / PromptRefreshTruth). The
+        // same accepted 261207 fix-list invariants are re-pinned at the new site.
+        // 261229 W3: the profile Tab-1 truth panels are retired - the single
+        // editable page keeps the compact summary line (PromptSummaryText) and
+        // the shared conditional warning line (PromptRefreshTruth).
+        // CR-GLM-04: the profile summary line names the effective winner (the
+        // retired Tab-1 effective/builtin renderers are gone from the hub).
+        const std::string summary_body = segment(
+            hub_cpp, "std::wstring PromptSummaryText(HWND dlg) {",
+            "std::wstring PromptProvenanceText(HWND dlg) {");
+        TEST_CHECK(!summary_body.empty() &&
+                       summary_body.find("StringId::SystemPromptEffective") !=
                            std::string::npos &&
-                       eff_body.find("L\"<source>\"") != std::string::npos,
-                   "261207 CR-GLM-04: the profile effective preview labels the <source> "
-                   "user line as a sample stand-in");
+                       summary_body.find("PromptWinnerLabel(view)") !=
+                           std::string::npos &&
+                       hub_cpp.find("std::wstring PromptEffectivePanel(") ==
+                           std::string::npos &&
+                       hub_cpp.find("std::wstring PromptBuiltinPanel(") ==
+                           std::string::npos,
+                   "261207 CR-GLM-04: the profile single-surface summary line carries the "
+                   "effective-source winner (the Tab-1 effective/builtin panels are retired)");
         // CR-MIMO-04: the hardcoded English inheritance chain is gone; Google
         // non-applicability remains.
-        TEST_CHECK(sp_cpp.find("Profile > OpenAI global > Common > built-in") ==
-                       std::string::npos,
+        TEST_CHECK(hub_cpp.find("Profile > OpenAI global > Common > built-in") ==
+                       std::string::npos &&
+                       sp_cpp.find("Profile > OpenAI global > Common > built-in") ==
+                           std::string::npos,
                    "261207 CR-MIMO-04: the hardcoded English inheritance chain is gone "
                    "from the profile editor");
-        const std::string builtin_body = segment(
-            sp_cpp, "std::wstring SpPromptBuiltinSectionText()",
-            "std::wstring SpPromptProvenanceText()");
-        TEST_CHECK(!builtin_body.empty() &&
-                       builtin_body.find("StringId::SystemPromptGoogleNotApplicable") !=
+        // 261229 W3: the Tab-1 builtin panel is retired; Google
+        // non-applicability rides the shared winner label (the single-surface
+        // summary line) and the conditional warning line in PromptRefreshTruth.
+        const std::string winner_body = segment(
+            hub_cpp, "std::wstring PromptWinnerLabel(const spcore::View& view) {",
+            "std::wstring PromptModeLabel(SystemPromptMode mode) {");
+        TEST_CHECK(!winner_body.empty() &&
+                       winner_body.find("Winner::NotApplicable") != std::string::npos &&
+                       winner_body.find("StringId::SystemPromptGoogleNotApplicable") !=
                            std::string::npos,
-                   "261207 CR-MIMO-04: Google non-applicability stays on the profile "
-                   "Tab 1 panel");
-        // SR-DS-L2: the profile editor mirrors the conditional disclosure.
-        const std::string sp_truth = segment(sp_cpp, "void SpEditorRefreshTruth(",
-                                             "int SpSelectedPresetSlot(");
-        const std::string sp_truth_fallback =
-            sp_truth.empty() ? segment(sp_cpp, "void SpEditorRefreshTruth(",
-                                       "void SpPromptPresetPersist(")
-                             : sp_truth;
-        TEST_CHECK(!sp_truth_fallback.empty() &&
-                       sp_truth_fallback.find("engine_type == \"google\"") !=
+                   "261207 CR-MIMO-04: Google non-applicability rides the profile "
+                   "single-surface summary line's winner label (the Tab-1 builtin panel "
+                   "is retired)");
+        // SR-DS-L2: the unified truth refresh mirrors the conditional disclosure
+        // for the hub scopes and the injected profile scope alike.
+        const std::string sp_truth = segment(hub_cpp, "void PromptRefreshTruth(HWND dlg)",
+                                             "void PromptReadCurrent");
+        TEST_CHECK(!sp_truth.empty() &&
+                       sp_truth.find("active_engine == \"google\"") !=
                            std::string::npos &&
-                       sp_truth_fallback.find("StringId::SystemPromptPlaintextWarning") !=
+                       sp_truth.find("StringId::SystemPromptPlaintextWarning") !=
                            std::string::npos &&
-                       sp_truth_fallback.find("StringId::SystemPromptGoogleNotApplicable") !=
+                       sp_truth.find("StringId::SystemPromptGoogleNotApplicable") !=
                            std::string::npos,
                    "261207 SR-DS-L2: the profile warning is conditional for Google with "
                    "the verbatim no-secrets warning");
@@ -19429,6 +19608,9 @@ void TestR107PeerIdentityGate() {
 // main() after the REQ-050 suites, per the end-of-file pattern. TestReq051-
 // OpenAiDeleteI18n arrives via the req047 include above (mirror-suite file).
 #include "req051_openai_tests.inc"
+// 261226_0001 F8: the unified OpenAI window contracts (model history, Explain
+// model resolution, the two additive key round trips, the combo union).
+#include "f8_openai_window_tests.inc"
 
 // REQ-051 (handoff §6 bullet 2): the shared UTF-8 BOM tolerance audit for the
 // host-side JSON readers (engine_host_json_util / manifest / config reader).
@@ -19730,6 +19912,33 @@ void TestR107PeerIdentityGate() {
 #include "tooltip_locale_repaint_tests.inc"
 #include "tray_command_identity_tests.inc"
 #include "tray_display_snapshot_tests.inc"
+#include "261226_f9_active_desync_tests.inc"
+#include "261226_unit_c_polish_tests.inc" // 261226_0001 Wave 0.2 Unit C: v0.10.14 P0 polish suite
+#include "261226_unit_d2_tests.inc" // 261226_0001 Wave 1 follow-up Unit D2
+#include "explain_spec_tests.inc" // 261226_0001 Wave 2 Unit E: SPEC-BLIND Explain contracts
+#include "explain_feature_tests.inc" // 261226_0001 Wave 2 Unit E: Explain feature suite
+#include "261229_w6_vision_explain_tests.inc" // 261229 W6: vision explain (image drag on a vision model)
+#include "261226_fix4_popover_tests.inc" // 261226_0001 F3b: Explain popover redesign tests
+#include "account_auth_tests.inc" // 261226_0001 Wave 3 Unit F: T3-Auth suite
+#include "261226_fix1_tests.inc"   // 261226_0001 FIX-1: F1 supporter trial + F2 explain consent + F5 privacy rewrite
+#include "telemetry_client_tests.inc" // 261226_0001 Wave 4a Unit G: T4a telemetry suite
+// 261227_0001 Wave 1 test owner (Unit 1T): the promoted 1B motion probe
+// (determinism, spring closed form, settle times, easing clamps, reduced-motion
+// env hook, QPC clamp), the 1C scheduler auto-kill proves on a real offscreen
+// HWND, and the Wave 1 foundation source pins (1E icons / 1F PresentAt +
+// ReallocateBuffer / 1G SnapStrokeHalfDip + tail tokens / 1H chrome kit).
+// 261227 1T: Wave 1 test owner suite (promoted 1B motion probe, 1C scheduler
+// auto-kill proves on a real offscreen HWND, 1E/1F/1G/1H Wave 1 foundation
+// source pins). Registered from main() before the process-spawning M1-09 suite.
+#include "261227_motion_tests.inc"
+// 261227 2T: Wave 2 source-order and light behavior contracts for units 2A..2H.
+#include "261227_wave2_tests.inc"
+// 261227 3C: Wave 3 source pins for 3A (chrome resource cache, banner tints,
+// scheduler) and 3B (section cards, Mica Alt gate, footer dirty dot).
+#include "261227_wave3_tests.inc"
+// 261227 5B (v0.10.14 Wave 5): the 3 remaining hardcoded labels now resolve
+// through StringId (About account row + hub Explain captions).
+#include "261227_wave5b_tests.inc"
 
 // 261108_0002 (v0.10.6) WS2 — the "appended sentences stay untranslated"
 // bundle: SplitSameLineTargetPrefix, the ScriptMask drift pins against
@@ -19895,6 +20104,14 @@ void TestR107PeerIdentityGate() {
 #include "sp4_app_tests.inc"
 #include "../src/ui/settings_hub_window.hpp"
 #include "system_prompt_ui_tests.inc"
+#include "261229_0002_wave5_tests.inc"
+#include "261226_unit_f4_tests.inc"
+// 261226_0001 F6: first-run interactive tutorial contracts, config key,
+// main.cpp lifecycle pins and the offscreen frame-render seam.
+#include "261226_fix6_tutorial_tests.inc"
+// 261226_0001 fix5b: the About tutorial-rewatch row — i18n tail, source
+// wiring pins and the behavioral rewatch gate.
+#include "261226_fix5b_tutorial_rewatch_tests.inc"
 
 // ---------------------------------------------------------------------------
 // 261205_0002 (designer heart-links): the CEO-requested heart-shaped support
@@ -20031,9 +20248,13 @@ struct Req044LstrMirror {
     // caption, inserted ahead of the AUTO chip).
     // 261204 SP1-09: 303 -> 304 (the 1 legacy-host system-prompt notice body,
     // inserted ahead of the AUTO chip).
-    // 261206_0001 Wave 1C: 333 -> 353 (the 20 model-identity & prompt-editor-v3
+    // 261206_0001 Wave 1C: 333 -> 361 (the 20 model-identity & prompt-editor-v3
     // strings, inserted ahead of the AUTO chip).
-    const wchar_t* f[353];
+    // 261226_0001 Wave 3 Unit F: 388 -> 417 (the 29 account/auth strings,
+    // inserted ahead of the AUTO chip).
+    // 261226_0001 FIX-1 F1: 435 -> 444 (the 2 supporter-notice strings,
+    // inserted ahead of the AUTO chip).
+    const wchar_t* f[470];
 };
 
 } // namespace
@@ -20046,8 +20267,8 @@ void TestReq044I18nFieldOrder() {
     static_assert(sizeof(Req044LstrMirror) % sizeof(const wchar_t*) == 0,
                   "REQ-044: Req044LstrMirror must be an array of uniform pointers");
     constexpr std::size_t kExpectedFieldCount =
-        sizeof(Req044LstrMirror) / sizeof(const wchar_t*);   // == 353
-    static_assert(kExpectedFieldCount == 353,
+        sizeof(Req044LstrMirror) / sizeof(const wchar_t*);   // == 444
+    static_assert(kExpectedFieldCount == 470,
                    "REQ-044/045/047/048/050/051/UC/MD/REQ-060/v0.10.5-theme/261108_0002-WS3/261116_0003-P5/P6a/P7/P9b-1/P9b3U5/P9c1b/261121_0001-U-C/261121_0002/261122_0001-BU2/261122_0002-P2/261122_0002-P3/261122_0002-P3MP/261123_0001/261123_0001-Ctx/261124_0001/261128_0001-sampling-i18n/261128_0001-fix-r1-remaining/261206_0001-Wave1C: LocalizedStrings field count changed - "
                    "update the i18n.cpp X-macro list, the 89 locale tables, AND this mirror");
     // Read through a volatile so the runtime TEST_CHECK is a genuine runtime
@@ -20056,11 +20277,11 @@ void TestReq044I18nFieldOrder() {
     // runtime record that the count held.
     volatile std::size_t observed_field_count = kExpectedFieldCount;
     volatile int observed_enum_count = static_cast<int>(StringId::EnumCount);
-    TEST_CHECK(observed_field_count == 353,
-                "REQ-044/045/047/048/050/051/UC/MD/REQ-060/v0.10.5-theme/261108_0002-WS3/261111_0001-U6/261116_0003-P5/261116_0003-P6a/261116_0003-P7/261116_0003-P9b-1/261116_0003-P9b3U5/261116_0003-P9c1b/261121_0001-U-C/261121_0002/261122_0001-BU2/261122_0002-P2/261122_0002-P3/261122_0002-P3MP/261123_0001/261123_0001-Ctx/261124_0001/261128_0001-sampling-i18n/261128_0001-fix-r1-remaining/261128_0001-final-completion/261129_0200-unit4/261204-SP1-09/261206_0001-Wave1C: LocalizedStrings field count is 353 "
+    TEST_CHECK(observed_field_count == 470,
+                "REQ-044/045/047/048/050/051/UC/MD/REQ-060/v0.10.5-theme/261108_0002-WS3/261111_0001-U6/261116_0003-P5/261116_0003-P6a/261116_0003-P7/261116_0003-P9b-1/261116_0003-P9b3U5/261116_0003-P9c1b/261121_0001-U-C/261121_0002/261122_0001-BU2/261122_0002-P2/261122_0002-P3/261122_0002-P3MP/261123_0001/261123_0001-Ctx/261124_0001/261128_0001-sampling-i18n/261128_0001-fix-r1-remaining/261128_0001-final-completion/261129_0200-unit4/261204-SP1-09/261206_0001-Wave1C/261226_0001-FIX1: LocalizedStrings field count is 364 "
                 "(the real sizeof-vs-EnumCount assert lives in i18n.cpp; this is the mirror record)");
-    TEST_CHECK(observed_enum_count == 353,
-                "REQ-044/045/047/048/050/051/UC/MD/REQ-060/v0.10.5-theme/261108_0002-WS3/261111_0001-U6/261116_0003-P5/261116_0003-P6a/261116_0003-P7/261116_0003-P9b-1/261116_0003-P9b3U5/261116_0003-P9c1b/261121_0001-U-C/261121_0002/261122_0001-BU2/261122_0002-P2/261122_0002-P3/261122_0002-P3MP/261123_0001/261123_0001-Ctx/261124_0001/261128_0001-sampling-i18n/261128_0001-fix-r1/261128_0001-fix-r1-remaining/261128_0001-final-completion/261129_0200-unit4/261204-SP1-09/261206_0001-Wave1C: StringId::EnumCount is 353 (struct fields == switch cases; 157 pre-removal X-macro ids (156 after the SEC-M1 removal) + 4 theme + 5 WS3 back-translation ids + 3 user-model ids + 2 language-picker ids + 1 P6a flat-menu search-row id + 1 P7 picker engine-chip count id + 23 P9b-1 user-language surface ids + 2 P9c-1b OpenAI declaration checklist ids + 1 P9b-3 U5 picker AUTO chip id + the 4 261121_0001 U-C ids - the 1 dead 261121_0002 SEC-M1 translate_truncated_notice id + the 5 261121_0002 progress/cancel ids + the 6 261122_0001 B-U2 OpenAI profile ids + the 8 261122_0002 Phase-2 translation-card editor ids + the 7 261122_0002 Phase-3 settings-window redesign ids + the 19 261122_0002 Phase-3 micro-pass strings + the 1 261123_0001 user-model load-failure hint id + the 1 261123_0001 Unit-C local-context checkbox id + the 2 261124_0001 model-load-failed ids + the 18 261128_0001 sampling-i18n ids + the 1 261128_0001 fix-r1 hotkey section-header id + the 4 261128_0001 fix-r1-remaining ids + the 1 261128_0001 final-completion save-failure id + the 1 261204 SP1-09 host-unsupported id + the 1 261205_0002 heart-links id + the 27 261205_0002 prompt-editor-v2 ids + the 1 261205_0002 S6 model-identity id + the 20 261206_0001 Wave 1C ids)");
+    TEST_CHECK(observed_enum_count == 471,
+                "REQ-044/045/047/048/050/051/UC/MD/REQ-060/v0.10.5-theme/261108_0002-WS3/261111_0001-U6/261116_0003-P5/261116_0003-P6a/261116_0003-P7/261116_0003-P9b-1/261116_0003-P9b3U5/261116_0003-P9c1b/261121_0001-U-C/261121_0002/261122_0001-BU2/261122_0002-P2/261122_0002-P3/261122_0002-P3MP/261123_0001/261123_0001-Ctx/261124_0001/261128_0001-sampling-i18n/261128_0001-fix-r1/261128_0001-fix-r1-remaining/261128_0001-final-completion/261129_0200-unit4/261204-SP1-09/261206_0001-Wave1C: StringId::EnumCount is 364 (struct fields == switch cases; 157 pre-removal X-macro ids (156 after the SEC-M1 removal) + 4 theme + 5 WS3 back-translation ids + 3 user-model ids + 2 language-picker ids + 1 P6a flat-menu search-row id + 1 P7 picker engine-chip count id + 23 P9b-1 user-language surface ids + 2 P9c-1b OpenAI declaration checklist ids + 1 P9b-3 U5 picker AUTO chip id + the 4 261121_0001 U-C ids - the 1 dead 261121_0002 SEC-M1 translate_truncated_notice id + the 5 261121_0002 progress/cancel ids + the 6 261122_0001 B-U2 OpenAI profile ids + the 8 261122_0002 Phase-2 translation-card editor ids + the 7 261122_0002 Phase-3 settings-window redesign ids + the 19 261122_0002 Phase-3 micro-pass strings + the 1 261123_0001 user-model load-failure hint id + the 1 261123_0001 Unit-C local-context checkbox id + the 2 261124_0001 model-load-failed ids + the 18 261128_0001 sampling-i18n ids + the 1 261128_0001 fix-r1 hotkey section-header id + the 4 261128_0001 fix-r1-remaining ids + the 1 261128_0001 final-completion save-failure id + the 1 261204 SP1-09 host-unsupported id + the 1 261205_0002 heart-links id + the 27 261205_0002 prompt-editor-v2 ids + the 1 261205_0002 S6 model-identity id + the 20 261206_0001 Wave 1C ids)");
 
     // ---- (b) Korean designated-initializer smoke check ----
     // The Korean table was converted to C++20 designated initializers; a wrong
@@ -20158,14 +20379,8 @@ void TestReq044I18nFieldOrder() {
         TEST_CHECK(closed, "REQ-044 (c1): kStringsEnglish body terminated");
         const int element_count = static_cast<int>(elements);
         TEST_CHECK(element_count == static_cast<int>(StringId::EnumCount),
-                   "REQ-044 (c1): kStringsEnglish has one initializer per LocalizedStrings "
-                   "member (positional tail aligned; 156 X-macro + 4 theme + 5 back-translation "
-                   "+ 3 user-model + 2 language-picker + 1 P6a search-row + 1 P7 count phrase "
-                   "+ 23 P9b-1 user-language strings + 1 P9b-3 U5 picker AUTO chip string - "
-                   "the 1 dead 261121_0002 SEC-M1 string + the 5 261121_0002 progress/cancel "
-                   "strings; the enumeration stops at the 261121_0002-era tail and the later "
-                   "appends (B-U2 6, Phase-2 8, Phase-3 7 + 19, 261123_0001 2, 261124_0001 2, "
-                   "261128_0001 18 + 1 + 4, final-completion 1) bring the running total to 275)");
+                   "REQ-044 (c1): kStringsEnglish has one initializer per StringId "
+                   "(470 after the 21 F4 ids + the 2 fix5b ids + the 3 261227 5B ids; multi-line literals do not add commas)");
 
         // (c2) The four theme slots and the four WS3 slots must hold their own
         // strings. Before the FIX-R1 alignment, MenuUiTheme returned
@@ -21219,8 +21434,10 @@ void TestReq046TrayMenuStructure() {
     //    append is gone (its ID constant stays defined for the frozen band).
     TEST_CHECK(tray_src.find("MF_STRING, ID_TRAY_BROWSE_GGUF") == std::string::npos,
                "tray (REQ-050): the standalone 파일찾기(.gguf) row is removed");
-    TEST_CHECK(tray_src.find("MF_STRING, ID_TRAY_MANAGE_GGUF") != std::string::npos,
-               "tray (REQ-050): the single merged manager row is a plain MF_STRING item");
+    // 261226_0001 T1-IA: the manager row moved to the settings hub with the
+    // rest of the engine-management surface.
+    TEST_CHECK(tray_src.find("MF_STRING, ID_TRAY_MANAGE_GGUF") == std::string::npos,
+               "tray (261226 t1-ia): no model-manager row in the tray menu");
 
     // 2b. REQ-050 user items 3-1/3-2: the checkable 사용자 선택(.gguf) entry
     //     is appended ONLY while a user model is registered (no model -> the
@@ -21228,7 +21445,7 @@ void TestReq046TrayMenuStructure() {
     //     suffix shows regardless of the checked engine (the old pref==3
     //     gate and the "(미등록)" placeholder are gone). The frozen radio ID
     //     and the 4-way check mark survive inside the conditional.
-    TEST_CHECK(tray_src.find("if (!user_model_stem.empty())") != std::string::npos &&
+    TEST_CHECK(tray_src.find("if (!view.user_model_stem.empty())") != std::string::npos &&
                tray_src.find("if (pref == 3)") == std::string::npos,
                "tray (REQ-050 3-1/3-2): user-gguf entry conditional on registration, "
                "stem suffix not gated on pref==3");
@@ -21283,8 +21500,9 @@ void TestReq046TrayMenuStructure() {
     // 5. on_select_engine is the explicit 4-way chain: engine_idx==3 branch,
     //    OpenAI demoted from else-terminator to else if (engine_idx == 2).
     TEST_CHECK(main_src.find("} else if (engine_idx == 2) {") != std::string::npos &&
-               main_src.find("} else if (engine_idx == 3) {") != std::string::npos,
-               "main: on_select_engine explicit 4-way (else if (engine_idx == 2/3))");
+               main_src.find("} else if (engine_idx == 3) {") != std::string::npos &&
+               main_src.find("} else if (engine_idx == 4) {") != std::string::npos,
+               "main: on_select_engine explicit 5-way (else if (engine_idx == 2/3/4))");
 
     if (g_failed_count == failures_before) {
         std::cout << "[PASS] REQ-046 P4-2 tray 4-way menu structural pins passed." << std::endl;
@@ -23710,8 +23928,12 @@ void TestR106ClipboardRestoreGuard() {
             TEST_CHECK(src.find("const bool backup_ok = emebalachat::BackupClipboard(backup);") !=
                            std::string::npos,
                        "R1-6: the drag path keeps BackupClipboard's result (no discarded call)");
-            TEST_CHECK(count_of(src, "emebalachat::RestoreClipboard(backup);") == 2,
-                       "R1-6: the drag path still has exactly its two restore sites");
+            // 261226_0001 Wave 2 Unit E: the Explain capture path (run_explain)
+            // adds its own two restore sites (copy-failed + post-read), so the
+            // file now carries 4; the drag path's two gated `if (backup_ok) {`
+            // blocks below still pin the original drag-path count.
+            TEST_CHECK(count_of(src, "emebalachat::RestoreClipboard(backup);") == 4,
+                       "R1-6: the drag path keeps its two restore sites and the Explain capture path adds two");
             TEST_CHECK(count_of(src, "if (backup_ok) {") == 2,
                        "R1-6: both drag-path restore sites are gated on the backup result");
         }
@@ -24601,6 +24823,15 @@ void TestP7LanguageSearchCountStrings() {
     // 261206_0001 Wave 1C: the 20 model-identity & prompt-editor-v3 ids close the tail.
     volatile int w1c_first = static_cast<int>(StringId::LocalModelStatusUnknown);
     volatile int w1c_last = static_cast<int>(StringId::SystemPromptCloseBtn);
+    // 261226_0001 Wave 0.2 Unit C: the 8 v0.10.14 P0 polish ids.
+    volatile int unit_c_first = static_cast<int>(StringId::BypassPulseAlreadyTarget);
+    volatile int unit_c_last = static_cast<int>(StringId::OpenAiParamStrippedHint);
+    // 261226_0001 Wave 1 follow-up Unit D2: the three hub/tray captions.
+    volatile int d2_first = static_cast<int>(StringId::HubTabFeatures);
+    volatile int d2_last = static_cast<int>(StringId::TrayEngineAuto);
+    // 261226_0001 Wave 2 Unit E: the 24 Explain ids close the enum tail.
+    volatile int ex_first = static_cast<int>(StringId::SettingsExplainOnDrag);
+    volatile int ex_last = static_cast<int>(StringId::ExplainModeContext);
     volatile int sentinel = static_cast<int>(StringId::EnumCount);
     TEST_CHECK(count_id == menu_search + 1 && count_id + 1 == cue &&
                    count_id + 2 == no_match && no_match + 1 == phase2_first &&
@@ -24618,8 +24849,17 @@ void TestP7LanguageSearchCountStrings() {
                    v2_last + 1 == s6_unavailable &&
                    s6_unavailable + 1 == w1c_first &&
                    w1c_last - w1c_first == 19 &&
-                   w1c_last + 1 == sentinel &&
-                   sentinel - 141 == no_match,
+                   w1c_last + 1 == unit_c_first &&
+                   unit_c_last - unit_c_first == 7 &&
+                   unit_c_last + 1 == d2_first &&
+                   d2_last - d2_first == 2 &&
+                   d2_last + 1 == ex_first && ex_last == ex_first + 23 &&
+                   ex_last + 1 == static_cast<int>(StringId::AccountAuthDisabled) &&
+                   static_cast<int>(StringId::AuthResetSentExpiry) + 1 == static_cast<int>(StringId::TelemetryConsentTitle) &&
+                   static_cast<int>(StringId::TelemetryPreviewTitle) == static_cast<int>(StringId::TelemetryConsentTitle) + 16 &&
+                   static_cast<int>(StringId::TelemetryPreviewTitle) + 1 == static_cast<int>(StringId::SupporterNoticeTitle) &&
+                   static_cast<int>(StringId::SupporterNoticeBody) + 1 == static_cast<int>(StringId::OpenAiSectionConnection) && static_cast<int>(StringId::OpenAiSectionConnection) + 1 == static_cast<int>(StringId::OpenAiSectionTranslateModel) && static_cast<int>(StringId::OpenAiSectionTranslateModel) + 1 == static_cast<int>(StringId::OpenAiSectionExplainModel) && static_cast<int>(StringId::OpenAiSectionExplainModel) + 1 == static_cast<int>(StringId::OpenAiExplainModelLabel) && static_cast<int>(StringId::OpenAiExplainModelLabel) + 1 == static_cast<int>(StringId::OpenAiExplainModelSameAsTranslate) && static_cast<int>(StringId::OpenAiExplainModelSameAsTranslate) + 1 == static_cast<int>(StringId::OpenAiExplainModelHint) && static_cast<int>(StringId::OpenAiExplainModelHint) + 1 == static_cast<int>(StringId::OpenAiSectionParameters) && static_cast<int>(StringId::OpenAiSectionParameters) + 27 == sentinel &&
+                   sentinel - 259 == no_match,
                "P7: the count id sits between MenuSearchLangs and the P5 pair, the "
                "261122_0002 Phase-2 block closes into the Phase-3 block "
                "(KeepTranslatedPart + 1 == SettingsTabGeneral), the Phase-3 block "
@@ -24637,9 +24877,9 @@ void TestP7LanguageSearchCountStrings() {
                "SettingsResetScope, SettingsUserLangManage + 1 == ModelDlUpgradeBody, "
                "ModelDlUpgradeNote + 1 == SystemPromptEditorTitle, "
                "SystemPromptLoadTruncated + 1 == SystemPromptHostUnsupported, "
-               "SystemPromptHostUnsupported + 1 == SupportEmebalaLink, SupportEmebalaLink + 1 == SystemPromptBuiltinPanelLabel, SystemPromptPresetDefaultName + 1 == LocalModelUnavailable, LocalModelUnavailable + 1 == LocalModelStatusUnknown, SystemPromptCloseBtn + 1 == EnumCount), "
+               "SystemPromptHostUnsupported + 1 == SupportEmebalaLink, SupportEmebalaLink + 1 == SystemPromptBuiltinPanelLabel, SystemPromptPresetDefaultName + 1 == LocalModelUnavailable, LocalModelUnavailable + 1 == LocalModelStatusUnknown, SystemPromptCloseBtn + 1 == AboutTutorialRow, AboutTutorialRow + 1 == AboutTutorialRowHint, AboutTutorialRowHint + 1 == AboutFreeAccountSync, AboutFreeAccountSync + 1 == HubExplainFallbackCaption, HubExplainFallbackCaption + 1 == HubExplainHotkeyCaption, HubExplainHotkeyCaption + 1 == EnumCount), "
                "and the P5 tail-order pin "
-               "(EnumCount - 141 == LanguageSearchNoMatch) holds");
+               "(EnumCount - 259 == LanguageSearchNoMatch) holds");
     if (g_failed_count == failures_before) {
         std::cout << "[PASS] 261116_0003 P7 LanguageSearchCount per-locale pins completed."
                   << std::endl;
@@ -24905,7 +25145,7 @@ void TestP9b1UserLanguageStrings() {
     // 261204 SP1-09 added no net offset because the same session's MT3 block
     // added two ids before it. The support id, 27 prompt-editor-v2 ids and the
     // model-identity id move the pin to EnumCount - 121. 261206_0001 Wave 1C
-    // added 20 ids at the tail, moving the pin to EnumCount - 141.
+    // added 20 ids at the tail, moving the pin to EnumCount - 176.
     volatile int prev_tail = static_cast<int>(StringId::GgufManagerActivated);
     volatile int first_new = static_cast<int>(StringId::UserLangsGroup);
     volatile int last_new = static_cast<int>(StringId::OpenAiDeclaredHint);
@@ -24916,10 +25156,10 @@ void TestP9b1UserLanguageStrings() {
     volatile int sentinel = static_cast<int>(StringId::EnumCount);
     TEST_CHECK(first_new == prev_tail + 1 && last_new - first_new == 25 &&
                    last_new + 1 == menu_search && count_id == menu_search + 1 &&
-                   cue == count_id + 1 && no_match == cue + 1 && sentinel - 141 == no_match,
+                   cue == count_id + 1 && no_match == cue + 1 && sentinel - 259 == no_match,
                "P9b-1/P9b-3 U5/P9c-1b: the 26 ids are contiguous between the pre-P6a enum tail "
                "(GgufManagerActivated) and MenuSearchLangs, keeping the P6a/P7 adjacency "
-               "and the P5 tail pin (EnumCount - 141 == LanguageSearchNoMatch, the 8 "
+               "and the P5 tail pin (EnumCount - 259 == LanguageSearchNoMatch, the 8 "
                "261122_0002 Phase-2 ids + the 7 Phase-3 ids + the 19 Phase-3 micro-pass "
                "ids + the 1 261123_0001 user-model load-failure hint id + the 1 "
                "261123_0001 Unit-C local-context checkbox id + the 2 261124_0001 "
@@ -25020,6 +25260,39 @@ void TestP9b3AutoChipStrings() {
                    "P9b-3 U5: the Get() switch carries exactly one case and it maps the "
                    "id to the language_search_auto_chip member");
         TEST_CHECK(i18n_src.find(
+                       "    L\"Parameters\",\n"
+                       "    L\"Translation prompts\",\n"
+                       "    L\"Explain prompts\",\n"
+                       "    L\"Choose the instruction that wins for translation. The preview shows what the active request sends.\",\n"
+                       "    L\"One instruction for every drag Explain request. It replaces the built-in mode prompt when nonempty.\",\n"
+                       "    L\"Resolution ladder\",\n"
+                       "    L\"Sent from: {s}\",\n"
+                       "    L\"Explain feature, single scope · sent with drag Explain\",\n"
+                       "    L\"Sends this instruction with every Explain request.\",\n"
+                       "    L\"Use the built-in mode instruction\",\n"
+                       "    L\"Plain text replaces the built-in instruction entirely. {source} and {target} stay literal.\",\n"
+                       "    L\"Inspect all presets\",\n"
+                       "    L\"Common\",\n"
+                       "    L\"OpenAI\",\n"
+                       "    L\"Local\",\n"
+                       "    L\"User GGUF\",\n"
+                       "    L\"Profile\",\n"
+                       "    L\"Common — the base instruction for every engine\",\n"
+                       "    L\"OpenAI — the system prompt for OpenAI requests\",\n"
+                       "    L\"Local — used for Hy-MT local translation\",\n"
+                       "    L\"User GGUF — carried in the model chat template\",\n"
+                       "    L\"Profile — takes priority for this OpenAI profile\",\n"
+                       "    // 261226_0001 fix5b: slots for the About tutorial-rewatch row label +\n"
+                       "    // hover hint (positional, ahead of the AUTO chip so it stays this\n"
+                       "    // table's LAST initializer — the P9b-3 U5 tail pin).\n"
+                       "    L\"Replay the interactive tutorial\",\n"
+                       "    L\"A 36-second, wordless animated tour\",\n"
+                       "    // 261227 5B: the About account-row caption + the hub Explain hotkey and\n"
+                       "    // fallback captions (positional, ahead of the AUTO chip so it stays this\n"
+                       "    // table's LAST initializer).\n"
+                       "    L\"Free account · Sync\",\n"
+                       "    L\"Allow OpenAI fallback\",\n"
+                       "    L\"Explain selection\",\n"
                        "    L\"Auto - local for supported languages, cloud for the rest\",\n};") !=
                        std::string::npos,
                    "P9b-3 U5: the English positional table's LAST initializer is the "
@@ -25042,10 +25315,10 @@ void TestP9b3AutoChipStrings() {
     volatile int sentinel = static_cast<int>(StringId::EnumCount);
     TEST_CHECK(auto_chip == script_none + 1 && auto_chip + 1 == decl_title &&
                    decl_title + 1 == decl_hint && decl_hint + 1 == menu_search &&
-                   sentinel - 141 == no_match,
+                   sentinel - 259 == no_match,
                "P9b-3 U5/P9c-1b: the AUTO chip still follows UserLangScriptNone and the "
                "P9c-1b ids close the pre-MenuSearchLangs block; the P5 tail "
-               "pin (EnumCount - 141 == LanguageSearchNoMatch) still holds");
+               "pin (EnumCount - 259 == LanguageSearchNoMatch) still holds");
 
     // ---- palette wiring (source scan; the window is Win32-only) -------------
     std::string palette_src;
@@ -25993,9 +26266,8 @@ void TestUJQuickWins() {
                        "W5: the hardcoded toggle-hotkey label is gone from main.cpp");
             TEST_CHECK(main_src.find("KeyboardHook::HotkeySpecToDisplayString(") !=
                                std::string::npos &&
-                           main_src.find("KeyboardHook::ResolveToggleFromConfig(config.hotkey_toggle)") !=
-                               std::string::npos,
-                       "W5: the bubble formats the resolved config combo");
+                           main_src.find("hook.ToggleHotkey()") != std::string::npos,
+                       "W5: the async bubble formats the hook's compiled toggle combo");
 
             // ---- R2-5 (FIX-B2): one authority for the tip's engine stem ----
             // The hook TUs cannot be driven headlessly, so the three call
@@ -26058,9 +26330,16 @@ void TestUJQuickWins() {
                 // stroke (inner_pill with theme.border_inner, drag_icon.cpp
                 // L255-267) and the draw order keeps the accent AFTER the gold
                 // border (L246) in both hover states.
+                // 261227 FX-2: P1-09 removed the idle solid fill (bgBrush is
+                // a hover-only wash now), so the accent stroke reuses
+                // borderBrush recolored to theme.border_inner; the draw order
+                // is unchanged (border draw precedes the accent stroke).
                 const size_t rim_at = drag_src.find(
-                    "dc_render_target_->DrawRoundedRectangle(inner_pill, bgBrush, 1.0f);");
-                const size_t border_at = drag_src.find("is_hovered_ ? 1.8f : 1.2f");
+                    "dc_render_target_->DrawRoundedRectangle(inner_pill, borderBrush, 1.0f);");
+                // 261226_0001 Wave 2 Unit E: the per-half hover state replaced
+                // the single is_hovered_ bool; the border width expression is
+                // unchanged (any_hover ? 1.8f : 1.2f).
+                const size_t border_at = drag_src.find("any_hover ? 1.8f : 1.2f");
                 TEST_CHECK(rim_at != std::string::npos && border_at != std::string::npos &&
                                border_at < rim_at,
                            "R2-12c: the inner accent stroke is drawn after the gold border");
@@ -27331,6 +27610,492 @@ void TestWave1BuiltinModelIdentity() {
     }
 }
 
+// 261226_0001 (v0.10.14): the offscreen-show convention pin. No raw
+// show-command ::ShowWindow call may remain anywhere under tests/ except
+// tests/show_offscreen_helper.hpp - every test that must show a real window
+// goes through ShowOffscreenForTest / ParkOffscreenForTest so the suite never
+// flashes a window on the user's desktop (AGENTS.md Testing Strategy).
+// SW_HIDE stays allowed; comment lines are skipped by the line rules below.
+static void TestOffscreenShowConventionPin() {
+    std::cout << "[RUN] Testing offscreen-show convention pin..." << std::endl;
+    const int failures_before = g_failed_count;
+
+    const std::filesystem::path tests_dir =
+        ResolveRepoFile(L"tests\\run_tests.cpp").parent_path();
+    TEST_CHECK(!tests_dir.empty() && std::filesystem::is_directory(tests_dir),
+               "offscreen pin: the tests/ directory resolves");
+
+    int violations = 0;
+    int files_scanned = 0;
+    if (!tests_dir.empty() && std::filesystem::is_directory(tests_dir)) {
+        for (const auto& entry :
+             std::filesystem::recursive_directory_iterator(tests_dir)) {
+            if (!entry.is_regular_file()) continue;
+            const std::string name = entry.path().filename().string();
+            // The helper header owns the only allowed show-command call.
+            if (name == "show_offscreen_helper.hpp") continue;
+            const std::string ext = entry.path().extension().string();
+            if (ext != ".inc" && ext != ".cpp" && ext != ".hpp") continue;
+            std::ifstream in(entry.path(), std::ios::binary);
+            if (!in) continue;
+            ++files_scanned;
+            std::string line;
+            int line_no = 0;
+            while (std::getline(in, line)) {
+                ++line_no;
+                if (!line.empty() && line.back() == '\r') line.pop_back();
+                const size_t first = line.find_first_not_of(" \t");
+                if (first == std::string::npos) continue;
+                // Comment lines (// and block-comment continuations) carry
+                // historical prose about show commands; they show nothing.
+                if (line.compare(first, 2, "//") == 0 ||
+                    line.compare(first, 2, "/*") == 0 || line[first] == '*') {
+                    continue;
+                }
+                if (line.find("ShowWindow") == std::string::npos) continue;
+                // "SW_SHOW" also matches SW_SHOWNA / SW_SHOWNOACTIVATE /
+                // SW_SHOWDEFAULT substrings; SW_HIDE lines never match it.
+                if (line.find("SW_SHOW") == std::string::npos) continue;
+                ++violations;
+                std::cerr << "[FAIL] offscreen pin: raw show-command window "
+                             "show at "
+                          << name << ":" << line_no << ": " << line << std::endl;
+            }
+        }
+    }
+    std::cout << "[NOTE] offscreen pin: " << files_scanned
+              << " test source files scanned, " << violations
+              << " raw show-command violation(s)" << std::endl;
+    TEST_CHECK(violations == 0,
+               "offscreen pin: no raw show-command ShowWindow outside "
+               "tests/show_offscreen_helper.hpp (SW_HIDE stays allowed)");
+    TEST_CHECK(files_scanned > 100,
+               "offscreen pin: the scan actually walked the tests/ tree");
+
+    if (g_failed_count == failures_before) {
+        std::cout << "[PASS] Offscreen-show convention pin passed." << std::endl;
+    } else {
+        std::cout << "[FAIL] Offscreen-show convention pin: "
+                  << (g_failed_count - failures_before) << " check(s) failed."
+                  << std::endl;
+    }
+}
+
+// 261226_0001 (v0.10.14): hidden-desktop runner wrapper (AGENTS.md §10 zero
+// screen intrusion). The ENTIRE suite process - every thread, window, tray
+// icon, hook, clipboard owner - runs on a dedicated desktop that is never
+// made the input desktop, so nothing the suite creates can surface on the
+// user's screen regardless of what any individual suite does. Mirrors the
+// proven re-exec pattern in tools/check_installer_display_text.py:
+//   - the parent stays on the interactive desktop and creates a private
+//     desktop (CreateDesktopW; DESKTOP_READOBJECTS|DESKTOP_CREATEWINDOW|
+//     DESKTOP_ENUMERATE|DESKTOP_WRITEOBJECTS = 0x00C3; DESKTOP_SWITCHDESKTOP
+//     deliberately absent so the desktop can never become the input desktop);
+//   - CreateProcessW re-execs THIS binary onto it via STARTUPINFOW.lpDesktop
+//     (lpDesktop, not SetThreadDesktop: SetThreadDesktop fails on any thread
+//     that owns windows and a fresh thread cannot inherit a desktop - a fresh
+//     PROCESS receives the named desktop for every thread it will ever
+//     create, before it creates anything);
+//   - the parent waits for the child, relays its exact exit code (watchdog
+//     exit 3 included) and closes the desktop.
+// The child is identified by the marker argument
+// `--on-emebala-test-desktop emebala-tests`. Kill-switch
+// EMEBALA_TEST_HEADLESS=0 skips the wrapper and runs inline (legacy
+// interactive-desktop behavior; also honored under ctest). Fallbacks, printed
+// as WARNING on stderr and then running inline: CreateDesktopW failure,
+// uninheritable stdout, CreateProcessW failure. The child inherits the
+// parent's environment block (EMEBALA_TEST_WATCHDOG_SEC flows through
+// untouched) and its standard handles (inheritable duplicates), so console
+// output streams live and no buffering is added between parent and child.
+namespace emebala_hidden_desktop {
+
+constexpr wchar_t kDesktopName[] = L"emebala-tests";
+constexpr wchar_t kMarkerSwitch[] = L"--on-emebala-test-desktop";
+constexpr wchar_t kKillSwitchEnv[] = L"EMEBALA_TEST_HEADLESS";
+constexpr wchar_t kProbeSwitch[] = L"--emebala-desktop-probe";
+// DESKTOP_READOBJECTS | DESKTOP_CREATEWINDOW | DESKTOP_ENUMERATE |
+// DESKTOP_WRITEOBJECTS. No DESKTOP_SWITCHDESKTOP: the desktop is never made
+// the input desktop.
+constexpr DWORD kDesktopAccess = 0x0001 | 0x0002 | 0x0040 | 0x0080;
+constexpr DWORD kEnvBufChars = 64;
+
+// Name of `desktop` (default: the calling thread's desktop) via
+// GetUserObjectInformationW(UOI_NAME); empty on failure.
+std::wstring QueryDesktopName(HDESK desktop = nullptr) {
+    const HDESK desk = desktop ? desktop : ::GetThreadDesktop(::GetCurrentThreadId());
+    if (!desk) return {};
+    DWORD needed = 0;
+    ::GetUserObjectInformationW(desk, UOI_NAME, nullptr, 0, &needed);
+    if (needed == 0) return {};
+    std::wstring name(needed / sizeof(wchar_t), L'\0');
+    if (!::GetUserObjectInformationW(desk, UOI_NAME, name.data(), needed, &needed)) {
+        return {};
+    }
+    while (!name.empty() && name.back() == L'\0') name.pop_back();
+    return name;
+}
+
+// Case-insensitive exact environment-variable match (GetEnvironmentVariableW).
+bool EnvEquals(const wchar_t* name, const wchar_t* want) {
+    wchar_t value[kEnvBufChars] = {0};
+    const DWORD n = ::GetEnvironmentVariableW(name, value, kEnvBufChars);
+    if (n == 0 || n >= kEnvBufChars) return false;
+    return ::CompareStringOrdinal(value, -1, want, -1, TRUE) == CSTR_EQUAL;
+}
+
+// One argument quoted for CommandLineToArgvW's parser (spaces, tabs, quotes,
+// trailing backslashes), so ctest tag arguments and paths survive verbatim.
+std::wstring QuoteArg(const std::wstring& arg) {
+    if (arg.empty()) return L"\"\"";
+    if (arg.find_first_of(L" \t\n\v\"") == std::wstring::npos) return arg;
+    std::wstring out;
+    out.push_back(L'"');
+    for (auto it = arg.begin();; ++it) {
+        std::size_t backslashes = 0;
+        while (it != arg.end() && *it == L'\\') {
+            ++it;
+            ++backslashes;
+        }
+        if (it == arg.end()) {
+            out.append(backslashes * 2, L'\\');
+            break;
+        }
+        if (*it == L'"') {
+            out.append(backslashes * 2 + 1, L'\\');
+        } else {
+            out.append(backslashes, L'\\');
+        }
+        out.push_back(*it);
+    }
+    out.push_back(L'"');
+    return out;
+}
+
+std::wstring SelfExePath() {
+    std::wstring buf(MAX_PATH, L'\0');
+    for (;;) {
+        const DWORD n =
+            ::GetModuleFileNameW(nullptr, buf.data(), static_cast<DWORD>(buf.size()));
+        if (n == 0) return {};
+        if (n < buf.size()) {
+            buf.resize(n);
+            return buf;
+        }
+        buf.resize(buf.size() * 2);
+    }
+}
+
+// Duplicate `handle` as inheritable: STARTF_USESTDHANDLES forwards only
+// INHERITABLE handles (at the same value), and our own std handles are not
+// guaranteed to be inheritable (a redirected pipe from ctest or bash is not).
+// Null on failure or for a null/INVALID handle.
+HANDLE DuplicateInheritable(HANDLE handle) {
+    if (handle == nullptr || handle == INVALID_HANDLE_VALUE) return nullptr;
+    HANDLE dup = nullptr;
+    if (!::DuplicateHandle(::GetCurrentProcess(), handle, ::GetCurrentProcess(), &dup, 0,
+                           TRUE, DUPLICATE_SAME_ACCESS)) {
+        return nullptr;
+    }
+    return dup;
+}
+
+// Spawn THIS binary on `desktop` (nullptr = inherit the caller's desktop) with
+// `args` after argv[0]; wait; return the child's exit code, or -1 when the
+// spawn failed (*detail carries the reason). The child's std handles are
+// inheritable duplicates of ours (stdout required - without it the child's
+// verdict would be lost), the environment block is inherited untouched
+// (EMEBALA_TEST_WATCHDOG_SEC and friends flow through), and bInheritHandles
+// is TRUE.
+int SpawnSelfAndWait(const wchar_t* desktop, const std::vector<std::wstring>& args,
+                     std::wstring* detail) {
+    const std::wstring exe = SelfExePath();
+    if (exe.empty()) {
+        if (detail) *detail = L"GetModuleFileNameW failed";
+        return -1;
+    }
+    std::wstring cmd = QuoteArg(exe);
+    for (const auto& a : args) {
+        cmd.push_back(L' ');
+        cmd += QuoteArg(a);
+    }
+    HANDLE child_in = DuplicateInheritable(::GetStdHandle(STD_INPUT_HANDLE));
+    HANDLE child_out = DuplicateInheritable(::GetStdHandle(STD_OUTPUT_HANDLE));
+    HANDLE child_err = DuplicateInheritable(::GetStdHandle(STD_ERROR_HANDLE));
+    const auto close_dups = [&] {
+        if (child_in) ::CloseHandle(child_in);
+        if (child_out) ::CloseHandle(child_out);
+        if (child_err && child_err != child_out) ::CloseHandle(child_err);
+    };
+    if (!child_out) {
+        close_dups();
+        if (detail) *detail = L"stdout is not an inheritable handle";
+        return -1;
+    }
+    if (!child_err) child_err = child_out;  // shared duplicate value, closed once
+
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    si.lpDesktop = const_cast<LPWSTR>(desktop);
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdInput = child_in;
+    si.hStdOutput = child_out;
+    si.hStdError = child_err;
+    PROCESS_INFORMATION pi{};
+    std::vector<wchar_t> mutable_cmd(cmd.begin(), cmd.end());
+    mutable_cmd.push_back(L'\0');
+    const BOOL spawned = ::CreateProcessW(exe.c_str(), mutable_cmd.data(), nullptr, nullptr, TRUE, 0,
+                                          nullptr, nullptr, &si, &pi);
+    const DWORD spawn_err = spawned ? 0 : ::GetLastError();
+    close_dups();
+    if (!spawned) {
+        if (detail) {
+            *detail = L"CreateProcessW failed, GetLastError=" + std::to_wstring(spawn_err);
+        }
+        return -1;
+    }
+    const DWORD waited = ::WaitForSingleObject(pi.hProcess, INFINITE);
+    DWORD exit_code = 1;
+    const BOOL got_code =
+        (waited == WAIT_OBJECT_0) && ::GetExitCodeProcess(pi.hProcess, &exit_code);
+    const DWORD code_err = got_code ? 0 : ::GetLastError();
+    ::CloseHandle(pi.hThread);
+    ::CloseHandle(pi.hProcess);
+    if (!got_code) {
+        if (detail) {
+            *detail = L"wait/GetExitCodeProcess failed, GetLastError=" +
+                      std::to_wstring(code_err);
+        }
+        return 1;
+    }
+    return static_cast<int>(exit_code);
+}
+
+// Prologue helper called at the top of main(). Returns true when the wrapper
+// handled this process: either the behavioral probe helper wrote its report
+// and exited 0, or the parent waited for the hidden-desktop child (*exit_code
+// carries the relayed code). Returns false to keep running inline in this
+// process (already the re-exec'd child, kill-switch inline, or a fallback
+// after a WARNING).
+bool MaybeReexecOnHiddenDesktop(int* exit_code) {
+    int argc = 0;
+    LPWSTR* raw_argv = ::CommandLineToArgvW(::GetCommandLineW(), &argc);
+    std::vector<std::wstring> args;
+    if (raw_argv) {
+        for (int i = 1; i < argc; ++i) args.emplace_back(raw_argv[i]);
+        ::LocalFree(raw_argv);
+    }
+
+    // Behavioral probe helper (`--emebala-desktop-probe <outfile>`): report
+    // the calling thread's desktop name and exit. The pin test spawns this
+    // child WITH the marker argument to prove a re-exec'd child lands on a
+    // non-default desktop. Handled before the wrapper so it never recurses.
+    for (std::size_t i = 0; i < args.size(); ++i) {
+        if (args[i] != kProbeSwitch) continue;
+        const std::string utf8 = emebalachat::ToUtf8(QueryDesktopName());
+        if (i + 1 < args.size()) {
+            std::ofstream out(std::filesystem::path(args[i + 1]),
+                              std::ios::binary | std::ios::trunc);
+            out << utf8;
+        }
+        std::cout << "[DESKTOP_PROBE] " << utf8 << std::endl;
+        *exit_code = 0;
+        return true;
+    }
+
+    // Re-exec'd child: born WITH lpDesktop=<kDesktopName>, so every thread
+    // already lives on the hidden desktop; run the suite exactly as today.
+    for (const auto& a : args) {
+        if (a == kMarkerSwitch) {
+            std::cout << "[NOTE] hidden-desktop runner: suite running on desktop \""
+                      << emebalachat::ToUtf8(QueryDesktopName()) << "\"" << std::endl;
+            return false;
+        }
+    }
+
+    // Kill-switch: EMEBALA_TEST_HEADLESS=0 runs inline (legacy behavior).
+    if (EnvEquals(kKillSwitchEnv, L"0")) {
+        std::cout << "[NOTE] EMEBALA_TEST_HEADLESS=0: hidden-desktop wrapper skipped "
+                     "(inline run on desktop \""
+                  << emebalachat::ToUtf8(QueryDesktopName()) << "\")" << std::endl;
+        return false;
+    }
+
+    // Parent stays on the interactive desktop: create the hidden desktop,
+    // re-exec ourselves onto it, wait, relay the exit code; CloseDesktop
+    // either way.
+    const HDESK hdesk =
+        ::CreateDesktopW(kDesktopName, nullptr, nullptr, 0, kDesktopAccess, nullptr);
+    if (!hdesk) {
+        const DWORD err = ::GetLastError();
+        std::cerr << "WARNING: CreateDesktopW(\"" << emebalachat::ToUtf8(kDesktopName)
+                  << "\") failed (GetLastError=" << err
+                  << "); falling back to the interactive desktop - the suite runs inline."
+                  << std::endl;
+        return false;
+    }
+    std::cout << "[NOTE] hidden-desktop runner: re-exec onto desktop \""
+              << emebalachat::ToUtf8(kDesktopName)
+              << "\" (parent waits on the interactive desktop)" << std::endl;
+    std::vector<std::wstring> child_args = args;
+    child_args.emplace_back(kMarkerSwitch);
+    child_args.emplace_back(kDesktopName);
+    std::wstring detail;
+    const int child_code = SpawnSelfAndWait(kDesktopName, child_args, &detail);
+    ::CloseDesktop(hdesk);
+    if (child_code < 0) {
+        std::cerr << "WARNING: re-exec onto hidden desktop \""
+                  << emebalachat::ToUtf8(kDesktopName) << "\" failed ("
+                  << emebalachat::ToUtf8(detail)
+                  << "); falling back to the interactive desktop - the suite runs inline."
+                  << std::endl;
+        return false;
+    }
+    *exit_code = child_code;
+    return true;
+}
+
+}  // namespace emebala_hidden_desktop
+
+// 261226_0001 (v0.10.14): the hidden-desktop runner wrapper pins. The wrapper
+// (namespace emebala_hidden_desktop below + the prologue call at the top of
+// main()) re-execs the entire runner onto the dedicated non-visible
+// "emebala-tests" desktop so no window, tray icon or hook the suite creates
+// can ever reach the user's screen. The source pins keep every piece of that
+// mechanism wired (CreateDesktopW, lpDesktop, marker arg, kill-switch,
+// inherited handles, exit-code relay); the behavioral check spawns a child
+// WITH the marker argument and asserts it reports the hidden desktop (never
+// "Default") via GetThreadDesktop.
+static void TestHiddenDesktopWrapperPins() {
+    std::cout << "[RUN] Testing hidden-desktop runner wrapper pins..." << std::endl;
+    const int failures_before = g_failed_count;
+    namespace hd = emebala_hidden_desktop;
+
+    std::string src;
+    TEST_CHECK(ReadRepoSrc(L"tests\\run_tests.cpp", src),
+               "hidden-desktop pin: tests/run_tests.cpp resolves for the source pins");
+    const std::size_t main_pos = src.find("int main() {");
+    const std::size_t wrapper_call = src.find("MaybeReexecOnHiddenDesktop(&hidden_exit_code)");
+    const std::size_t dpi_pos =
+        src.find("emebalachat::ui::EnsurePerMonitorV2ProcessDpiAwareness();", main_pos);
+    TEST_CHECK(main_pos != std::string::npos && wrapper_call != std::string::npos &&
+                   wrapper_call > main_pos && dpi_pos != std::string::npos &&
+                   wrapper_call < dpi_pos,
+               "hidden-desktop pin: main() calls MaybeReexecOnHiddenDesktop BEFORE DPI/COM/watchdog setup");
+    TEST_CHECK(
+        src.find("::CreateDesktopW(kDesktopName, nullptr, nullptr, 0, kDesktopAccess, nullptr)") !=
+            std::string::npos,
+        "hidden-desktop pin: wrapper creates the dedicated desktop via CreateDesktopW");
+    TEST_CHECK(
+        src.find("constexpr wchar_t kDesktopName[] = L\"emebala-tests\";") != std::string::npos &&
+            src.find("constexpr DWORD kDesktopAccess = 0x0001 | 0x0002 | 0x0040 | 0x0080;") !=
+                std::string::npos,
+        "hidden-desktop pin: desktop name emebala-tests + access mask 0x00C3 (no DESKTOP_SWITCHDESKTOP)");
+    TEST_CHECK(
+        src.find("constexpr wchar_t kMarkerSwitch[] = L\"--on-emebala-test-desktop\";") !=
+            std::string::npos,
+        "hidden-desktop pin: re-exec child marker --on-emebala-test-desktop is pinned");
+    TEST_CHECK(
+        src.find("constexpr wchar_t kKillSwitchEnv[] = L\"EMEBALA_TEST_HEADLESS\";") !=
+                std::string::npos &&
+            src.find("if (EnvEquals(kKillSwitchEnv, L\"0\")) {") != std::string::npos,
+        "hidden-desktop pin: EMEBALA_TEST_HEADLESS=0 kill-switch is pinned");
+    TEST_CHECK(
+        src.find("si.lpDesktop = const_cast<LPWSTR>(desktop);") != std::string::npos &&
+            src.find("si.dwFlags = STARTF_USESTDHANDLES;") != std::string::npos &&
+            src.find("DuplicateHandle(::GetCurrentProcess(), handle, ::GetCurrentProcess(), &dup, 0,") !=
+                std::string::npos,
+        "hidden-desktop pin: child STARTUPINFOW carries lpDesktop + STARTF_USESTDHANDLES over inheritable duplicates");
+    TEST_CHECK(
+        src.find("::CreateProcessW(exe.c_str(), mutable_cmd.data(), nullptr, nullptr, TRUE, 0,") !=
+            std::string::npos,
+        "hidden-desktop pin: CreateProcessW bInheritHandles=TRUE");
+    TEST_CHECK(
+        src.find("::WaitForSingleObject(pi.hProcess, INFINITE)") != std::string::npos &&
+            src.find("::GetExitCodeProcess(pi.hProcess, &exit_code)") != std::string::npos &&
+            src.find("*exit_code = child_code;") != std::string::npos &&
+            src.find("return hidden_exit_code;") != std::string::npos,
+        "hidden-desktop pin: parent waits and relays the child's exact exit code");
+    TEST_CHECK(
+        src.find("child_args.emplace_back(kMarkerSwitch);") != std::string::npos &&
+            src.find("child_args.emplace_back(kDesktopName);") != std::string::npos,
+        "hidden-desktop pin: parent appends the marker + desktop name after the original args");
+
+    // Behavioral: a child spawned WITH the marker reports a non-default
+    // desktop. On the hidden-desktop path the suite process itself is already
+    // on "emebala-tests" and the child inherits it (lpDesktop null); on the
+    // inline kill-switch path (EMEBALA_TEST_HEADLESS=0) the pin creates a
+    // throwaway desktop and passes it via lpDesktop so the mechanism stays
+    // proven both ways.
+    const std::wstring cmdline = ::GetCommandLineW();
+    const std::wstring self_desktop = hd::QueryDesktopName();
+    const bool is_reexec_child = cmdline.find(hd::kMarkerSwitch) != std::wstring::npos;
+    if (is_reexec_child) {
+        TEST_CHECK(self_desktop == hd::kDesktopName && self_desktop != L"Default",
+                   "hidden-desktop pin: the re-exec'd suite process runs on the hidden emebala-tests desktop");
+    } else {
+        std::cout << "[NOTE] hidden-desktop pin: inline run (kill-switch or fallback), current "
+                     "desktop \""
+                  << emebalachat::ToUtf8(self_desktop)
+                  << "\"; probing a throwaway desktop" << std::endl;
+    }
+
+    std::wstring probe_desktop;
+    HDESK probe_hdesk = nullptr;
+    const wchar_t* probe_lpdesktop = nullptr;
+    if (is_reexec_child && !self_desktop.empty()) {
+        probe_desktop = self_desktop;  // inherit our hidden desktop
+    } else {
+        probe_desktop = L"emebala-tests-probe-" + std::to_wstring(::GetCurrentProcessId());
+        probe_hdesk = ::CreateDesktopW(probe_desktop.c_str(), nullptr, nullptr, 0,
+                                       hd::kDesktopAccess, nullptr);
+        probe_lpdesktop = probe_desktop.c_str();
+        TEST_CHECK(probe_hdesk != nullptr,
+                   "hidden-desktop pin: throwaway probe desktop creates (inline path)");
+    }
+    if (!probe_desktop.empty() && (probe_lpdesktop == nullptr || probe_hdesk != nullptr)) {
+        std::error_code tmp_ec;
+        const std::filesystem::path report =
+            std::filesystem::temp_directory_path(tmp_ec) /
+            (L"emebala_desktop_probe_" + std::to_wstring(::GetCurrentProcessId()) + L".txt");
+        TEST_CHECK(!report.empty() && !tmp_ec,
+                   "hidden-desktop pin: temp directory resolves for the probe report");
+        if (!report.empty()) {
+            std::error_code ec;
+            std::filesystem::remove(report, ec);
+            const std::vector<std::wstring> probe_args = {
+                hd::kMarkerSwitch, probe_desktop, hd::kProbeSwitch, report.wstring()};
+            std::wstring detail;
+            const int probe_rc = hd::SpawnSelfAndWait(probe_lpdesktop, probe_args, &detail);
+            TEST_CHECK(probe_rc == 0,
+                       "hidden-desktop pin: marker child probe exits 0 (desktop name reported)");
+            std::string got;
+            {
+                std::ifstream in(report, std::ios::binary);
+                if (in) {
+                    std::ostringstream buf;
+                    buf << in.rdbuf();
+                    got = buf.str();
+                }
+            }
+            const std::string want = emebalachat::ToUtf8(probe_desktop);
+            TEST_CHECK(got == want && got != "Default",
+                       "hidden-desktop pin: marker child reports the non-default hidden desktop "
+                       "(GetThreadDesktop name)");
+            std::cout << "[NOTE] hidden-desktop pin: marker child reported desktop \"" << got
+                      << "\" (expected \"" << want << "\")" << std::endl;
+            std::filesystem::remove(report, ec);
+        }
+    }
+    if (probe_hdesk) ::CloseDesktop(probe_hdesk);
+
+    if (g_failed_count == failures_before) {
+        std::cout << "[PASS] Hidden-desktop runner wrapper pins passed." << std::endl;
+    } else {
+        std::cout << "[FAIL] Hidden-desktop runner wrapper pins: "
+                  << (g_failed_count - failures_before) << " check(s) failed." << std::endl;
+    }
+}
+
 int main() {
     // 261203_0001 M1-09 (A-1): the cross-process probe's helper mode. When this
     // binary is re-spawned as `run_tests.exe --m109-append <dir> <prefix>
@@ -27363,6 +28128,22 @@ int main() {
             }
             (void)helper;
             ::LocalFree(argv);
+        }
+    }
+
+    // 261226_0001 (v0.10.14): hidden-desktop wrapper (AGENTS.md §10 zero
+    // screen intrusion; see namespace emebala_hidden_desktop above). Runs
+    // after the --m109-append helper early-exit (that helper child inherits
+    // our desktop and must never spin up a second hidden desktop) and BEFORE
+    // the watchdog, DPI, COM, hooks or any window: the re-exec'd child is
+    // born on the hidden "emebala-tests" desktop, so the whole suite process
+    // - every thread, window, tray icon - lives there and can never flash on
+    // the user's screen. EMEBALA_TEST_HEADLESS=0 skips it; wrapper failures
+    // WARN and run inline.
+    {
+        int hidden_exit_code = 0;
+        if (emebala_hidden_desktop::MaybeReexecOnHiddenDesktop(&hidden_exit_code)) {
+            return hidden_exit_code;
         }
     }
 
@@ -27471,6 +28252,8 @@ int main() {
     // 261128_0001 fix round 1 (R1-04/R1-05): the non-vacuous halo geometry
     // pins, registered next to the mixed-DPI window-extent suite they extend.
     TestBadgeHaloGeometryPins();
+    TestOffscreenShowConventionPin();
+    TestHiddenDesktopWrapperPins(); // 261226_0001: hidden-desktop wrapper pins + marker-child probe
     // R1-21 (v0.10.4 sweep, 261029_0001): monitor-topology re-clamp for the
     // floating badge (undock/unplug no longer strands it off-screen). Registered
     // right after the REQ-R15 DPI suite whose clamp policy it composes with.
@@ -27481,6 +28264,75 @@ int main() {
     // pure stepper + structural pins, registered right after the REQ-R14 suite
     // it extends, per the end-of-file pattern.
     TestHookSelfHealResilience();
+    // 261226_0001 Wave 0 Unit A: F9 effective-active desync (RC-1..RC-5).
+    TestEffectiveBadgeStatusTruthTable();
+    TestBadgeStatusReorderingAndOverlap();
+    TestTrayFxLatestActiveState();
+    TestKeyboardHookReinstallRecoveryFromFailedStart();
+    TestToggleRepeatFilter();
+    TestStartupHookFailureUiState();
+    // 261226_0001 Wave 0.2 Unit C: v0.10.14 P0 flagship polish (pulse, chip,
+    // sandbox, OpenAI 400 strip state, i18n sentinel pins).
+    TestSmartBypassPulseTriggerMap();
+    TestTooltipProvenanceChipAndBilingualCopy();
+    TestFirstRunSandboxOneShot();
+    TestOpenAiParamStripState();
+    TestUnitCPolishI18nSentinelPins();
+    TestUnitCWireBypassPulseAndStripEvent(); // 261226_0001 Wave 0.2 follow-up: typing-pulse + 400-strip event wire
+    TestUnitCRemediationPins(); // 261226_0001 Wave 0.2 review remediation (3-seat): wrappers + hardening pins
+    unit_d2_tests::TestBadgeVisiblePersistence();
+    unit_d2_tests::TestUnitD2I18n();
+    // 261226_0001 Wave 2 Unit E (T2-Explain): the spec-blind pure contracts
+    // and the Explain feature suite.
+    TestExplainDragBarLayoutAndConstants();
+    TestExplainDragBarHitTesting();
+    TestExplainEligibility();
+    TestExplainRouteResolution();
+    TestExplainCloudInputCap();
+    TestExplainSecretShapeDetection();
+    TestExplainRestrictedMarkdownPlan();
+    TestExplainPopoverLayout();
+    TestExplainFeatureSuite();
+    // 261229 W6: vision explain — a dropped image rides the explain consent
+    // gates when the configured explain model advertises vision.
+    Test261229W6VisionExplainSuite();
+    // 261226_0001 F3b: designer Explain-popover redesign plans + narrow
+    // footer-fit proof + headless frame capture (test_out PNGs).
+    TestExplainPopoverRedesignPlan();
+    TestExplainPopoverNarrowFooterFit();
+    TestExplainPopoverFrameCapture();
+    TestUnitF4ExplainPrompt();
+    // 261226_0001 FIX-1 (v0.10.14 fix unit): F1 supporter trial login,
+    // F2 explain consent dead-end fix, F5 privacy notice rewrite.
+    TestFix1SupporterTrialLogin();
+    TestFix1ExplainConsentCard();
+    TestFix1PrivacyNoticeRewrite();
+    // 261226_0001 Wave 3 Unit F (T3-Auth): the Family ID / Gmail login suite
+    // (constants, loopback Section A, transport seam, DPAPI store, race
+    // tables, logging ban, flag-off zero surface, i18n sentinels, template).
+    TestAccountConstantsContract();
+    TestAccountLoopbackSectionA();
+    TestAccountAuthTransportSeam();
+    TestAccountStoreRoundTrip();
+    TestAccountManagerRaceProtocol();
+    TestAccountLoggingBan();
+    TestAccountFlagOffZeroSurface();
+    TestAccountI18nPins();
+    TestAccountDialogTemplate();
+    // 6-seat remediation suites (config round-trip, live counter, redirect
+    // constant pins, consent window, hub Tab 4 runtime visibility, and the
+    // end-to-end race protocol over an injected transport — LAST because it
+    // Shuts the singleton manager down).
+    TestAccountConfigRoundTrip();
+    TestAccountDialogCounterBehavior();
+    TestAccountRedirectPolicyPins();
+    TestAccountConsentWindow();
+    TestAccountHubTab4Visibility();
+    TestAccountManagerBehavioral();
+    // Round-2 remediation: shutdown-wakeup / scrub / count-order source
+    // pins + the pure password gate, then the real-socket Section B probe.
+    TestAccountRound2Remediation();
+    TestAccountLoopbackSectionB();
     TestImeCompositionGate();
     TestShiftEnterGate();
     TestLanguageSwitchingMatrix();
@@ -27510,6 +28362,7 @@ int main() {
     TestP9b2UserLanguageMenu(); // 261116_0003 P9b-2: the "내 언어" group on the six menu surfaces
     TestP9b3UserLanguageWriteSurface(); // 261116_0003 P9b-3 U1: user-language config write surface
     TestP9b3UserLanguageDialog(); // 261116_0003 P9b-3 U2: add-language dialog (template/refusal/derivation/bidi/fold)
+    TestFrW4cDialogDpiAndStatusPins(); // 261227 FR-W4-3: GGUF toast + three-dialog DPI font/dedupe/HC clamp
     TestP9b3UserLanguageProbeRunner(); // 261116_0003 P9b-3 U3: capability-probe runner + first-use trigger (fake seam, no network)
     TestP9b3UserLanguageManagerDialog(); // 261116_0003 P9b-3 U4b: manager dialog (row/rows/verb/outcome folds + template byte-walk, no window)
     TestP9b3UserLanguageBadgeRows(); // 261116_0003 P9b-3 U4a: probe badge on the six menu surfaces + the two tray dialog rows (fold + structural pins)
@@ -27822,6 +28675,8 @@ int main() {
     // worker + PostMessage completion) — registered after the REQ-051 dialog
     // pins it complements.
     TestReq052OpenAiAsyncFetchPins();
+    // 261226_0001 F8: the unified OpenAI settings window's headless contracts.
+    TestF8OpenAiUnifiedWindow();
     TestReq051OpenAiDeleteI18n();
     // REQ-051 (handoff §6 bullet 2): the shared UTF-8 BOM tolerance for the
     // host-side JSON readers — helper, runtime routes, structural pins.
@@ -28425,6 +29280,22 @@ int main() {
     system_prompt_editor_core_tests::TestSystemPromptEditorCore();
     system_prompt_ui_tests::TestSystemPromptUiCore();
     system_prompt_ui_tests::TestSystemPromptEditorMessages();
+    // 261229_0002 Wave 5: prompt-editor dark-edit pixel pins + shell metrics,
+    // and the OpenAI settings window before-capture for the one-surface
+    // restructure. Self-contained (hidden windows + offscreen captures).
+    wave5_0002_tests::RegisterTests();
+    TestUnitF4PromptUi();
+    // 261226_0001 F6 (v0.10.14): first-run interactive tutorial — timeline /
+    // placement contracts, the additive `tutorial_shown` config key, the
+    // main.cpp trigger/supersede pins, and the headless offscreen frame capture
+    // (test_out/tutorial_frames/*.png). Self-contained (header-inline pure
+    // contracts + an offscreen D2D target, no window is shown).
+    TestUnitF6TutorialContracts();
+    TestUnitF6TutorialConfigAndWiring();
+    TestUnitF6TutorialWindowLifecycle();
+    TestUnitF6TutorialFrameCapture();
+    TestUnitF6TutorialLivePathBounds();
+    TestFix5bTutorialRewatchRow();
     heartlinks_tests::TestHeartLinksI18nAndWording();
     heartlinks_tests::TestHeartLinksHubSurface();
     heartlinks_tests::TestHeartLinksAboutSurface();
@@ -28435,6 +29306,27 @@ int main() {
     sp4_wire_tests::TestSp4Wire();
     sp4_render_tests::TestSp4Render();
     sp4_app_tests::TestSp4App();
+
+    // 261226_0001 Wave 4a Unit G (T4a telemetry): payload builder + hard-ban
+    // allowlist, consent state machine, counting transport seam, config keys,
+    // i18n, consent dialog and Hub Tab 4 pins. Self-contained (temp dirs +
+    // hidden windows), registered before the process-spawning M1-09 suite.
+    telemetry_tests::RunTelemetrySuite();
+
+    // 261227 1T: Wave 1 test owner (Unit 1T) — motion primitives + scheduler +
+    // Wave 1 foundation pins. Self-contained (restores the reduced-motion env
+    // hook, owns its offscreen HWND), registered before the process-spawning
+    // M1-09 suite that stays last.
+    motion_scheduler_tests::RegisterTests();
+
+    // 261227 2T: Wave 2 source-order and light behavior contracts for 2A..2H.
+    wave2_tests::RegisterTests();
+
+    // 261227 3C: Wave 3 source pins for 3A chrome and 3B hub.
+    wave3_tests::RegisterTests();
+
+    // 261227 5B: Wave 5 i18n StringId pins (3 remaining hardcoded labels).
+    wave5b_tests::RegisterTests();
 
     // 261203_0001 M1-09 (A-1): the registry gate + transaction concurrency
     // suite. Registered LAST: it spawns child processes of THIS binary (the

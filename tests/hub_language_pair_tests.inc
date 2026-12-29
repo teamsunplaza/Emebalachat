@@ -77,7 +77,6 @@ emebalachat::HubActions WiredActions() {
     actions.save_config = [](emebalachat::AppConfig&) { return true; };
     actions.apply_extra = [](const sh::HubExtraSettings&) {};
     actions.after_apply = [](const sh::HubApplyResult&) {};
-    actions.set_badge_visible = [](bool) {};
     return actions;
 }
 
@@ -88,18 +87,18 @@ void TestControlsAndRoles() {
                   sh::kIdTypingTargetChange == 4886 &&
                   sh::kIdDragTargetValue == 4887 &&
                   sh::kIdDragTargetChange == 4888);
-    const bool expected_control_counts = sh::kHubPageControlCount == 76 && sh::kHubItemCount == 79;
+    const bool expected_control_counts = sh::kHubPageControlCount == 94 && sh::kHubItemCount == 97;
     TEST_CHECK(expected_control_counts,
-               "261209_0001: 76 page controls and 79 template items");
+               "261209_0001 + 261226_0001 Wave 3 Unit F + Wave 2.5: 88 page controls and 91 template items");
     const WORD target_ids[4] = {sh::kIdTypingTargetValue,
                                 sh::kIdTypingTargetChange,
                                 sh::kIdDragTargetValue,
                                 sh::kIdDragTargetChange};
     bool mapped = true;
     for (WORD id : target_ids) {
-        mapped = mapped && sh::HubControlTab(id) == 2 &&
-                 sh::HubChildVisibleOnTab(id, 2) &&
-                 !sh::HubChildVisibleOnTab(id, 1);
+        mapped = mapped && sh::HubControlTab(id) == 1 &&
+                 sh::HubChildVisibleOnTab(id, 1) &&
+                 !sh::HubChildVisibleOnTab(id, 2);
     }
     TEST_CHECK(mapped, "261209_0001: all Target controls belong to Languages");
 

@@ -16,6 +16,10 @@
 // 261205_0002: the served built-in identity is shared with engine.cpp; this
 // header is the existing Chat-side re-export and adds no llama dependency.
 #include "engine_host_protocol.hpp"
+// 261226_0001 Wave 4a Unit G: IsValidTelemetryUtcDate (header-inline so this
+// TU still validates telemetry_last_sent_utc_date in EMEBALA_TELEMETRY=OFF
+// builds, where the telemetry sources are excluded).
+#include "telemetry_payload.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -34,6 +38,16 @@
 #include <objbase.h>
 
 namespace emebalachat {
+
+// 261226_0001 Wave 4a Unit G: the schema version the config consent state
+// machine compares against. Byte-equal to telemetry::kTelemetrySchemaVersion
+// (pinned by tests/telemetry_client_tests.inc); duplicated as a plain constant
+// so this TU never calls a telemetry symbol in EMEBALA_TELEMETRY=OFF builds.
+inline constexpr int kConfigTelemetrySchemaVersion = 1;
+inline constexpr const char* kConfigTelemetryPolicyVersion =
+    telemetry::kTelemetryPolicyVersion;
+inline constexpr const char* kConfigTelemetrySchemaHash =
+    telemetry::kTelemetrySchemaHash;
 
 namespace {
 
@@ -797,6 +811,18 @@ void ApplyOpenAiConfigPair(const std::string& k, const std::string& v, OpenAiCon
         out.reasoning_effort = (v.size() <= kMaxOpenAiReasoningEffortConfigChars)
                                    ? v
                                    : v.substr(0, kMaxOpenAiReasoningEffortConfigChars);
+    } else if (k == "explain_reasoning_effort") {
+        // 261229_0002 Wave 5: the Explain leg's own effort, the SAME free
+        // string + 64-char clamp as reasoning_effort (an explain-only override;
+        // "" = follow the translate block's effort). The profile-entry parser
+        // rides this choke point too, so a library entry carrying the key
+        // populates the same field — it is ignored there (the explain run
+        // reads the ACTIVE block only), exactly like reasoning_effort.
+        constexpr std::size_t kMaxOpenAiReasoningEffortConfigChars = 64;
+        out.explain_reasoning_effort =
+            (v.size() <= kMaxOpenAiReasoningEffortConfigChars)
+                ? v
+                : v.substr(0, kMaxOpenAiReasoningEffortConfigChars);
     }
 }
 
@@ -882,9 +908,17 @@ float ParseOpenAiTemperatureText(const std::string& v) {
 // pre-261128_0001 config.json loads with the opt-in OFF, so no request bytes
 // change until the user enables it (unknown block keys are ignored by
 // construction — only the two names are matched).
+// 261229_0002 Wave 5: the struct ALSO carries the Explain leg's own pair
+// (explain_send_temperature / explain_temperature, same names + semantics as
+// the translate pair; the effort sibling rides ApplyOpenAiConfigPair). Both
+// pairs default OFF so a pre-Wave-5 file loads with the Explain body
+// byte-identical to the translate block's defaults (the old leak of the
+// translate pair into the explain leg ends only when the user opts in here).
 struct OpenAiTemperatureControls {
     bool send_temperature = false;
     float temperature = 0.2f;
+    bool explain_send_temperature = false;
+    float explain_temperature = 0.2f;
 };
 
 OpenAiTemperatureControls ParseOpenAiTemperatureControls(const std::string& raw) {
@@ -901,6 +935,10 @@ OpenAiTemperatureControls ParseOpenAiTemperatureControls(const std::string& raw)
             out.send_temperature = (v == "true");
         } else if (k == "temperature") {
             out.temperature = ParseOpenAiTemperatureText(v);
+        } else if (k == "explain_send_temperature") {
+            out.explain_send_temperature = (v == "true");
+        } else if (k == "explain_temperature") {
+            out.explain_temperature = ParseOpenAiTemperatureText(v);
         }
     }
     return out;
@@ -4229,6 +4267,13 @@ bool AppConfig::LoadFromFile(const std::filesystem::path& path) {
     std::string document = buffer.str();
     file.close();
     if (FromJsonString(document)) {
+        // 261226_0001 Wave 2 Unit E: an absent "explain_on_drag" key was
+        // seeded from drag_to_translate during the parse; persist that seeded
+        // value immediately so the next load reads an explicit key (the
+        // absent-key -> sticky transition the other toggles use).
+        if (explain_on_drag_seeded_ || telemetry_schema_reset_seeded_) {
+            SaveToFile(target_path);
+        }
         return true;
     }
     // R1-13: the document did not parse, so every field is still at its
@@ -4241,7 +4286,42 @@ bool AppConfig::LoadFromFile(const std::filesystem::path& path) {
     return false;
 }
 
+namespace {
+
+// 261229 W5: process-wide binding for GetAppConfig() (contract in config.hpp).
+// wWinMain owns the ONE live AppConfig and binds it once after LoadFromFile();
+// GUI helpers that never receive an AppConfig& (src/ui/text_zoom.cpp) read and
+// write through this pointer. GUI-thread use only, like those helpers.
+std::atomic<AppConfig*> g_app_config_instance{nullptr};
+
+// Unbound GetAppConfig() answer: a memory-only instance (unit tests, tools).
+// It never loaded the user's file, so SaveToFile() refuses for it (see the
+// guard below) - a test press of the zoom button must never rewrite the
+// user's real config.json with compile-time defaults.
+AppConfig& UnboundAppConfigFallback() {
+    static AppConfig fallback;
+    return fallback;
+}
+
+} // namespace
+
+void SetAppConfigInstance(AppConfig* instance) noexcept {
+    g_app_config_instance.store(instance, std::memory_order_release);
+}
+
+AppConfig& GetAppConfig() {
+    AppConfig* bound = g_app_config_instance.load(std::memory_order_acquire);
+    return bound ? *bound : UnboundAppConfigFallback();
+}
+
 bool AppConfig::SaveToFile(const std::filesystem::path& path) const {
+    // 261229 W5: the unbound GetAppConfig() fallback carries no loaded
+    // document; saving it would atomically overwrite config.json with
+    // compile-time defaults, so it refuses. The zoom helpers keep their
+    // in-memory scale for the session in that case (no persistence seam bound).
+    if (this == &UnboundAppConfigFallback()) {
+        return false;
+    }
     std::filesystem::path target_path = path.empty() ? GetDefaultConfigPath() : path;
     std::lock_guard<std::mutex> lock(mutex_); // I4: serialize saves + field reads
     return SaveToFileLocked(target_path);
@@ -4442,6 +4522,43 @@ AppConfig::Snapshot AppConfig::GetSnapshot() const {
     s.sound_enabled = sound_enabled.load(std::memory_order_relaxed);
     s.back_translation_enabled = back_translation_enabled.load(std::memory_order_relaxed);
     s.drag_to_translate = drag_to_translate;
+    s.explain_on_drag = explain_on_drag; // 261226_0001 Wave 2 Unit E
+    s.explain_allow_openai_fallback = explain_allow_openai_fallback;
+    s.explain_cloud_consent = explain_cloud_consent;
+    s.explain_cloud_consent_origin = explain_cloud_consent_origin; // 261229
+    s.explain_openai_model = explain_openai_model; // 261226_0001 F8
+    // 261229_0002 Wave 5: the Explain leg's own effort + temperature pair.
+    s.explain_reasoning_effort = openai.explain_reasoning_effort;
+    s.explain_send_temperature = explain_send_temperature;
+    s.explain_temperature = explain_temperature;
+    s.explain_system_prompt = explain_system_prompt;
+    s.account_auth_enabled = account_auth_enabled; // 261226_0001 Wave 3 Unit F
+    s.account_news_optin = account_news_optin;
+    s.telemetry_consent = telemetry_consent; // 261226_0001 Wave 4a Unit G
+    s.telemetry_schema_version = telemetry_schema_version;
+    s.telemetry_last_sent_utc_date = telemetry_last_sent_utc_date;
+    s.telemetry_consent_at_utc = telemetry_consent_at_utc;
+    s.telemetry_policy_version = telemetry_policy_version;
+    s.telemetry_schema_hash = telemetry_schema_hash;
+    s.telemetry_prompt_shown = telemetry_prompt_shown; // Wave 4a remediation P1-1
+    s.telemetry_last_attempt_utc_date = telemetry_last_attempt_utc_date;
+    s.smart_bypass_pulse = smart_bypass_pulse; // 261226_0001 Wave 0.2 Unit C
+    s.badge_visible = badge_visible; // 261226_0001 Wave 1 follow-up Unit D2
+    s.sandbox_shown = sandbox_shown; // 261226_0001 Wave 0.2 Unit C review remediation
+    s.tutorial_shown = tutorial_shown; // 261226_0001 F6: first-run interactive tutorial
+    // 261226_0001 Wave 0.2 Unit C review remediation (P2-8/P2-9): the OpenAI
+    // provenance / strip identity reads happen on worker threads; copy the
+    // active block's model and its matched profile name under the SAME mutex_
+    // the locked OpenAI write verbs (SetOpenAiConfig / SetOpenAiProfiles) hold.
+    s.openai_model = openai.model;
+    s.openai_base_url = openai.base_url; // 261226_0001 reconciliation (item 2)
+    {
+        const std::size_t profile_index =
+            PlanOpenAiProfileUpsert(openai_profiles, openai);
+        if (profile_index < openai_profiles.size()) {
+            s.openai_profile = openai_profiles[profile_index].name;
+        }
+    }
     s.user_model_id = user_model_id; // 261123_0001: Bug A worker-thread routing
     s.local_context_enabled = local_context_enabled; // 261123_0001 ctx-pilot
     return s;
@@ -4501,6 +4618,43 @@ std::vector<std::string> AppConfig::SetOpenAiDeclaredLanguages(
     std::lock_guard<std::mutex> lock(mutex_);
     openai_declared_languages = PublishOpenAiDeclaredLanguages(declared);
     return openai_declared_languages;
+}
+
+// 261226_0001 F8: the model-id history normalizer (the ONE rule the load path,
+// this verb and the settings dialog share). Trim, drop empty, dedupe exactly
+// (model ids are case-sensitive), keep the first occurrence, stop at the cap.
+std::vector<std::string> NormalizeOpenAiModelHistory(std::vector<std::string> models) {
+    std::vector<std::string> out;
+    out.reserve(models.size() < kOpenAiModelHistoryCap ? models.size()
+                                                        : kOpenAiModelHistoryCap);
+    for (std::string& raw : models) {
+        if (out.size() >= kOpenAiModelHistoryCap) break;
+        std::size_t begin = 0;
+        std::size_t end = raw.size();
+        while (begin < end &&
+               (raw[begin] == ' ' || raw[begin] == '\t' || raw[begin] == '\r' ||
+                raw[begin] == '\n')) {
+            ++begin;
+        }
+        while (end > begin &&
+               (raw[end - 1] == ' ' || raw[end - 1] == '\t' || raw[end - 1] == '\r' ||
+                raw[end - 1] == '\n')) {
+            --end;
+        }
+        if (begin == end) continue;
+        std::string token = raw.substr(begin, end - begin);
+        if (std::find(out.begin(), out.end(), token) != out.end()) continue;
+        out.push_back(std::move(token));
+    }
+    return out;
+}
+
+// 261226_0001 F8: the locked write surface for the model-id history (same
+// discipline as SetOpenAiDeclaredLanguages: mutex_ is the SAME lock the
+// serialiser holds while it iterates the vector).
+void AppConfig::SetOpenAiModelHistory(std::vector<std::string> models) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    openai_model_history = NormalizeOpenAiModelHistory(std::move(models));
 }
 
 // ---- 261122_0001 fix-A1 R1-02 BEGIN openai_profiles write surface ---------
@@ -4786,21 +4940,188 @@ void AppConfig::SetHotkeySelectionTranslate(std::string value) {
     hotkey_selection_translate = std::move(value);
 }
 
-void AppConfig::SetSamplingParams(float temperature, float top_p, int top_k,
-                                  float repetition_penalty) {
+// 261226_0001 Wave 2 Unit E: the Explain locked verbs (F-02/I4 discipline).
+void AppConfig::SetExplainOnDrag(bool enabled) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    explain_on_drag = enabled;
+}
+
+void AppConfig::SetExplainAllowOpenAiFallback(bool enabled) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    explain_allow_openai_fallback = enabled;
+}
+
+void AppConfig::SetExplainCloudConsent(bool consent) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    explain_cloud_consent = consent;
+}
+
+// 261229: the origin companion of the dedicated consent (same F-02/I4
+// discipline). A plain canonical-origin string; no validation beyond the
+// JSON escaping the writer applies — a mismatched value must fail CLOSED at
+// the egress gate, never be "repaired" here.
+void AppConfig::SetExplainCloudConsentOrigin(std::string origin) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    explain_cloud_consent_origin = std::move(origin);
+}
+
+// 261226_0001 F8: the Explain model override (member contract next to the
+// member). A plain single-token model id: no validation beyond the JSON
+// escaping the writer applies — a custom deployment name must survive verbatim.
+void AppConfig::SetExplainOpenAiModel(std::string model) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    explain_openai_model = std::move(model);
+}
+
+std::string AppConfig::GetExplainOpenAiModel() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return explain_openai_model;
+}
+
+// 261229_0002 Wave 5: the Explain leg's own effort + temperature pair. The
+// effort is a free string (no whitelist — a gateway may advertise efforts this
+// client does not know); 261229_0002 R1: the verb clamps at the SAME 64-char
+// cap as the load choke (ParseOpenAiBlock), so a verb-written over-cap value
+// cannot survive save/load in a different shape.
+// The pair's temperature clamps through the SAME ClampOpenAiTemperature choke
+// as the translate pair (verb clamp == load clamp), so a verb-written value
+// survives save/load unchanged.
+void AppConfig::SetExplainReasoningEffort(std::string effort) {
+    constexpr std::size_t kMaxExplainReasoningEffortChars = 64;
+    if (effort.size() > kMaxExplainReasoningEffortChars) {
+        effort.resize(kMaxExplainReasoningEffortChars);
+    }
+    std::lock_guard<std::mutex> lock(mutex_);
+    openai.explain_reasoning_effort = std::move(effort);
+}
+
+std::string AppConfig::GetExplainReasoningEffort() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return openai.explain_reasoning_effort;
+}
+
+void AppConfig::SetExplainSendTemperature(bool enabled) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    explain_send_temperature = enabled;
+}
+
+bool AppConfig::GetExplainSendTemperature() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return explain_send_temperature;
+}
+
+void AppConfig::SetExplainTemperature(float value) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    explain_temperature = ClampOpenAiTemperature(value);
+}
+
+float AppConfig::GetExplainTemperature() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return explain_temperature;
+}
+
+void AppConfig::SetExplainSystemPrompt(std::string text) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    explain_system_prompt = CapOpenAiConfigField(text, kMaxSystemPromptConfigBytes);
+}
+
+std::string AppConfig::GetExplainSystemPrompt() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return explain_system_prompt;
+}
+
+void AppConfig::SetAccountAuthEnabled(bool enabled) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    account_auth_enabled = enabled;
+}
+
+void AppConfig::SetAccountNewsOptin(bool optin) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    account_news_optin = optin;
+}
+
+// 261226_0001 Wave 4a Unit G (T4a telemetry): locked verbs for the six additive
+// telemetry keys (same F-02/I4 discipline as the account verbs above).
+void AppConfig::SetTelemetryConsent(std::string consent) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    telemetry_consent = std::move(consent);
+}
+
+void AppConfig::SetTelemetrySchemaVersion(int version) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    telemetry_schema_version = version;
+}
+
+void AppConfig::SetTelemetryLastSentUtcDate(std::string date) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    telemetry_last_sent_utc_date = std::move(date);
+}
+
+void AppConfig::SetTelemetryConsentAtUtc(std::string at_utc) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    telemetry_consent_at_utc = std::move(at_utc);
+}
+
+void AppConfig::SetTelemetryPolicyVersion(std::string policy_version) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    telemetry_policy_version = std::move(policy_version);
+}
+
+void AppConfig::SetTelemetrySchemaHash(std::string schema_hash) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    telemetry_schema_hash = std::move(schema_hash);
+}
+
+void AppConfig::SetTelemetryPromptShown(bool shown) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    telemetry_prompt_shown = shown;
+}
+
+void AppConfig::SetTelemetryLastAttemptUtcDate(std::string date) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    telemetry_last_attempt_utc_date = std::move(date);
+}
+
+void AppConfig::SetTelemetryConsentRecord(std::string consent, int schema_version,
+                                          std::string consent_at_utc,
+                                          std::string policy_version,
+                                          std::string schema_hash) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    telemetry_consent = std::move(consent);
+    telemetry_schema_version = schema_version;
+    telemetry_consent_at_utc = std::move(consent_at_utc);
+    telemetry_policy_version = std::move(policy_version);
+    telemetry_schema_hash = std::move(schema_hash);
+}
+
+void AppConfig::SetHotkeyExplainSelection(std::string value) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    hotkey_explain_selection = std::move(value);
+}
+
+// 261226_0001 Wave 2 Unit E: the locked OpenAI block READ for the off-GUI
+// Explain worker (same mutex_ the serialiser and SetOpenAiConfig hold).
+OpenAiConfig AppConfig::GetOpenAiConfig() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return openai;
+}
+
+void AppConfig::SetSamplingParams(float temperature_in, float top_p_in, int top_k_in,
+                                  float repetition_penalty_in) {
     std::lock_guard<std::mutex> lock(mutex_);
     // The load-branch clamps verbatim (the FromJsonString sampling choke
     // point): applying them here keeps a verb-written value identical after
-    // the save/load round trip.
-    this->temperature = (std::isfinite(temperature) && temperature >= 0.0f)
-                            ? (temperature > 2.0f ? 2.0f : temperature)
+    // the save/load round trip. (The parameters carry an _in suffix: plain
+    // names shadow the same-named members, /W4 C4458.)
+    this->temperature = (std::isfinite(temperature_in) && temperature_in >= 0.0f)
+                            ? (temperature_in > 2.0f ? 2.0f : temperature_in)
                             : 0.0f;
-    this->top_p = (std::isfinite(top_p) && top_p > 0.0f && top_p <= 1.0f) ? top_p : 0.6f;
-    this->top_k = (top_k >= 0 && top_k <= 1000) ? top_k : 20;
+    this->top_p = (std::isfinite(top_p_in) && top_p_in > 0.0f && top_p_in <= 1.0f) ? top_p_in : 0.6f;
+    this->top_k = (top_k_in >= 0 && top_k_in <= 1000) ? top_k_in : 20;
     this->repetition_penalty =
-        (std::isfinite(repetition_penalty) && repetition_penalty >= 1.0f &&
-         repetition_penalty <= 2.0f)
-            ? repetition_penalty
+        (std::isfinite(repetition_penalty_in) && repetition_penalty_in >= 1.0f &&
+         repetition_penalty_in <= 2.0f)
+            ? repetition_penalty_in
             : 1.0f;
 }
 
@@ -4821,6 +5142,38 @@ void AppConfig::SetDiagLogContent(bool content) {
 void AppConfig::SetLocalContextEnabled(bool enabled) {
     std::lock_guard<std::mutex> lock(mutex_);
     local_context_enabled = enabled;
+}
+
+// 261226_0001 Wave 0.2 Unit C: locked write of the Smart-Bypass pulse switch
+// (the same F-02 discipline as SetLocalContextEnabled above: the same mutex_
+// the whole-config serialiser holds, so a runtime toggle can never interleave
+// with an off-thread save iteration).
+void AppConfig::SetSmartBypassPulse(bool enabled) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    smart_bypass_pulse = enabled;
+}
+
+// 261226_0001 Wave 1 follow-up Unit D2: same locked-verb discipline as
+// SetSmartBypassPulse, shared by the hub, tray and direct double-click paths.
+void AppConfig::SetBadgeVisible(bool visible) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    badge_visible = visible;
+}
+
+// 261226_0001 Wave 0.2 Unit C review remediation (P1-2): locked write of the
+// first-run sandbox record (the same F-02/I4 discipline as SetSmartBypassPulse
+// above). wWinMain calls this ONLY after the card window was created.
+void AppConfig::SetSandboxShown(bool shown) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    sandbox_shown = shown;
+}
+
+// 261226_0001 F6: locked write of the first-run interactive tutorial record
+// (same locked-verb discipline as SetSandboxShown above). wWinMain calls this
+// ONLY at completion or skip — never before the tutorial has been shown.
+void AppConfig::SetTutorialShown(bool shown) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    tutorial_shown = shown;
 }
 // ---- V10F-R1 F-02 END hub-applied field write surface ---------------------
 
@@ -5112,6 +5465,55 @@ std::string AppConfig::ToJsonStringLocked() const {
     // absent on every pre-261108 config.json and then reads as false.
     ss << "  \"back_translation_enabled\": " << (back_translation_enabled.load(std::memory_order_relaxed) ? "true" : "false") << ",\n";
     ss << "  \"drag_to_translate\": " << (drag_to_translate ? "true" : "false") << ",\n";
+    // 261226_0001 Wave 2 Unit E: ALWAYS serialized (same sticky-key policy as
+    // the other toggles) so a round trip preserves the user's choice; a config
+    // that never carried the key was seeded from drag_to_translate at load.
+    ss << "  \"explain_on_drag\": " << (explain_on_drag ? "true" : "false") << ",\n";
+    ss << "  \"explain_allow_openai_fallback\": "
+       << (explain_allow_openai_fallback ? "true" : "false") << ",\n";
+    ss << "  \"explain_cloud_consent\": " << (explain_cloud_consent ? "true" : "false") << ",\n";
+    // 261229: the consent's origin companion rides DIRECTLY next to its bool
+    // (the pair is written together) and is ALWAYS serialized (the sticky-key
+    // policy, same as the bool); "" (every pre-261229 file) reads as "no
+    // origin recorded" = legacy grant.
+    ss << "  \"explain_cloud_consent_origin\": \""
+       << EscapeJsonString(explain_cloud_consent_origin) << "\",\n";
+    // 261226_0001 F8: the Explain model override is ALWAYS serialized (the
+    // sticky-key policy) so the round trip preserves the user's pick; "" means
+    // "follow the translate model" and is the value every pre-F8 file reads as.
+    ss << "  \"explain_openai_model\": \"" << EscapeJsonString(explain_openai_model) << "\",\n";
+    ss << "  \"explain_system_prompt\": \"" << EscapeJsonString(explain_system_prompt) << "\",\n";
+    // 261226_0001 Wave 3 Unit F: ALWAYS serialized (same sticky-key policy as
+    // the other toggles) so a round trip preserves the readiness flag; the key
+    // is absent on every pre-261226 config.json and then reads as false.
+    ss << "  \"account_auth_enabled\": " << (account_auth_enabled ? "true" : "false") << ",\n";
+    ss << "  \"account_news_optin\": " << (account_news_optin ? "true" : "false") << ",\n";
+    // 261226_0001 Wave 4a Unit G (T4a telemetry, blueprint §4.2): the six
+    // additive telemetry keys are ALWAYS serialized (sticky-key policy) so a
+    // round trip preserves the consent token and its D1 consent record.
+    // telemetry_consent is a STRING token ("unset" | "granted" | "declined");
+    // telemetry_last_sent_utc_date is "" or "YYYY-MM-DD".
+    ss << "  \"telemetry_consent\": \"" << EscapeJsonString(telemetry_consent) << "\",\n";
+    ss << "  \"telemetry_schema_version\": " << telemetry_schema_version << ",\n";
+    ss << "  \"telemetry_last_sent_utc_date\": \""
+       << EscapeJsonString(telemetry_last_sent_utc_date) << "\",\n";
+    ss << "  \"telemetry_consent_at_utc\": \"" << EscapeJsonString(telemetry_consent_at_utc)
+       << "\",\n";
+    ss << "  \"telemetry_policy_version\": \"" << EscapeJsonString(telemetry_policy_version)
+       << "\",\n";
+    ss << "  \"telemetry_schema_hash\": \"" << EscapeJsonString(telemetry_schema_hash)
+       << "\",\n";
+    // 261226_0001 Wave 4a remediation P1-1/P1-3: the modal prompt
+    // latch + the attempt-day cap (separate from the confirmed send date).
+    ss << "  \"telemetry_prompt_shown\": "
+       << (telemetry_prompt_shown ? "true" : "false") << ",\n";
+    ss << "  \"telemetry_last_attempt_utc_date\": \""
+       << EscapeJsonString(telemetry_last_attempt_utc_date) << "\",\n";
+    // 261226_0001 Wave 0.2 Unit C: ALWAYS serialized (same sticky-key policy as
+    // the other toggles) so a round trip preserves the user's choice; the key
+    // is absent on every pre-261226 config.json and then reads as true.
+    ss << "  \"smart_bypass_pulse\": " << (smart_bypass_pulse ? "true" : "false") << ",\n";
+    ss << "  \"badge_visible\": " << (badge_visible ? "true" : "false") << ",\n";
     ss << "  \"cloud_fallback_enabled\": " << (cloud_fallback_enabled ? "true" : "false") << ",\n";
     // 261123_0001 ctx-pilot: ALWAYS serialized (same sticky-key policy as the
     // other toggles) so a round trip preserves the user's choice; the key is
@@ -5143,6 +5545,12 @@ std::string AppConfig::ToJsonStringLocked() const {
     // HTTP 400), which is why "" is the default and can never be confused with
     // the standard "none" effort value.
     ss << "    \"reasoning_effort\": \"" << EscapeJsonString(openai.reasoning_effort) << "\",\n";
+    // 261229_0002 Wave 5: the Explain leg's own effort, ALWAYS serialized
+    // (the sticky-key policy of this block). "" = follow the translate block's
+    // reasoning_effort (the pre-Wave-5 shape); a non-empty value overrides the
+    // ExplainCompletion body ONLY.
+    ss << "    \"explain_reasoning_effort\": \"" << EscapeJsonString(openai.explain_reasoning_effort)
+       << "\",\n";
     ss << "    \"api_key_dpapi\": \"" << EscapeJsonString(openai.api_key_dpapi) << "\",\n";
     ss << "    \"api_key_sha256\": \"" << EscapeJsonString(openai.api_key_sha256) << "\",\n";
     ss << "    \"http_consent_given\": " << (openai.http_consent_given ? "true" : "false") << ",\n";
@@ -5172,7 +5580,14 @@ std::string AppConfig::ToJsonStringLocked() const {
     // back the defaults (false / 0.2) and a pre-261128_0001 reader ignores
     // both keys (ApplyOpenAiConfigPair has no branch for them).
     ss << "    \"send_temperature\": " << (openai_send_temperature ? "true" : "false") << ",\n";
-    ss << "    \"temperature\": " << openai_temperature << "\n";
+    ss << "    \"temperature\": " << openai_temperature << ",\n";
+    // 261229_0002 Wave 5: the Explain leg's own opt-in pair, ALWAYS serialized
+    // with the same sticky-key policy (a pre-Wave-5 reader ignores both keys).
+    // false (the default) emits no "temperature" on the explain body at all —
+    // the translate pair never leaks into the explain leg.
+    ss << "    \"explain_send_temperature\": "
+       << (explain_send_temperature ? "true" : "false") << ",\n";
+    ss << "    \"explain_temperature\": " << explain_temperature << "\n";
     ss << "  },\n";
     // 261203_0001 SP-1: the COMMON pair (two top-level keys), emitted ONLY
     // while the scope is non-inherit. A pre-SP-1 config.json has neither key,
@@ -5237,6 +5652,19 @@ std::string AppConfig::ToJsonStringLocked() const {
         }
         ss << "],\n";
     }
+    // 261226_0001 F8: the model-id history, emitted ONLY while non-empty (the
+    // openai_declared_languages posture: absent == no history, so every pre-F8
+    // config.json stays byte-identical and an untouched new file adds no noise).
+    if (!openai_model_history.empty()) {
+        ss << "  \"openai_model_history\": [";
+        for (std::size_t i = 0; i < openai_model_history.size(); ++i) {
+            if (i != 0) {
+                ss << ", ";
+            }
+            ss << "\"" << EscapeJsonString(openai_model_history[i]) << "\"";
+        }
+        ss << "],\n";
+    }
     // 261203_0001 SP-1: the local / user_gguf scope objects, emitted ONLY
     // while the respective scope is non-inherit. Both are NEW top-level
     // objects (assumption A2) whose only members are the pair; absent on
@@ -5270,6 +5698,12 @@ std::string AppConfig::ToJsonStringLocked() const {
     ss << "  \"diag_log_enabled\": " << (diag_log_enabled ? "true" : "false") << ",\n";
     ss << "  \"diag_log_content\": " << (diag_log_content ? "true" : "false") << ",\n";
     ss << "  \"privacy_notice_shown\": " << (privacy_notice_shown ? "true" : "false") << ",\n";
+    // 261226_0001 Wave 0.2 Unit C: ALWAYS serialized (same sticky-key policy);
+    // a pre-261226 config.json lacks the key and reads as false (card eligible).
+    ss << "  \"sandbox_shown\": " << (sandbox_shown ? "true" : "false") << ",\n";
+    // 261226_0001 F6: ALWAYS serialized (same sticky-key policy); a pre-261226
+    // config.json lacks the key and reads as false (tutorial eligible once).
+    ss << "  \"tutorial_shown\": " << (tutorial_shown ? "true" : "false") << ",\n";
     ss << "  \"drag_hotkey\": \"" << EscapeJsonString(drag_hotkey) << "\",\n";
     ss << "  \"hotkey_toggle\": \"" << EscapeJsonString(hotkey_toggle) << "\",\n";
     ss << "  \"hotkey_lang\": \"" << EscapeJsonString(hotkey_lang) << "\",\n";
@@ -5280,10 +5714,22 @@ std::string AppConfig::ToJsonStringLocked() const {
     // keeps the compile-time default (the FromJsonString branch below leaves
     // the member untouched on absence, the REQ-201/diag-key precedent).
     ss << "  \"hotkey_selection_translate\": \"" << EscapeJsonString(hotkey_selection_translate) << "\",\n";
+    // 261226_0001 Wave 2 Unit E: the optional selection-explain hotkey (default
+    // "" = unset); always serialized so a round trip keeps a bound chord.
+    ss << "  \"hotkey_explain_selection\": \"" << EscapeJsonString(hotkey_explain_selection) << "\",\n";
     ss << "  \"temperature\": " << temperature << ",\n";
     ss << "  \"top_p\": " << top_p << ",\n";
     ss << "  \"top_k\": " << top_k << ",\n";
     ss << "  \"repetition_penalty\": " << repetition_penalty << ",\n";
+    // 261229 W5: the shared reading-text zoom, emitted ONLY while it differs
+    // from the 1.0 default (the openai_declared_languages / openai_model_history
+    // fold-gated posture): an untouched config.json stays byte-identical, and
+    // an absent key reads back as the 1.0 default in the parser below.
+    // The epsilon keeps a float-rounding residue of a -/+ round trip
+    // (e.g. 1.0 - 0.15 + 0.15 -> 0.99999994) from printing as a bare "1".
+    if (std::fabs(tooltip_font_scale - 1.0f) > 1e-4f) {
+        ss << "  \"tooltip_font_scale\": " << tooltip_font_scale << ",\n";
+    }
     ss << "  \"badge_x\": " << badge_x << ",\n";
     ss << "  \"badge_y\": " << badge_y << "\n";
     ss << "}\n";
@@ -5303,6 +5749,14 @@ bool AppConfig::FromJsonString(std::string_view json) {
     type_target_revision_ = 0;
     drag_target_revision_ = 0;
     bool has_new_schema = false; // Phase 3: drag_target_language key present?
+    // 261226_0001 Wave 2 Unit E: the Explain bar toggle's PRESENCE flag. An
+    // absent key seeds from drag_to_translate (after the loop, once every key
+    // is parsed) and marks the load for an immediate persist.
+    bool has_explain_on_drag_key = false;
+    // 261226_0001 Wave 4a Unit G (T4a telemetry): deferred consent-state
+    // normalization (schema-version reset) after the loop.
+    int raw_telemetry_schema_version = 0;
+    bool has_telemetry_schema_version_key = false;
     // 261116_0003 P9a: the user-language block is DEFERRED to after the loop.
     // The version key may appear after the array in a hand-edited file, and the
     // version decides whether the array is parsed or preserved verbatim.
@@ -5317,6 +5771,10 @@ bool AppConfig::FromJsonString(std::string_view json) {
     // array value always is) and parsed after the loop.
     std::string raw_openai_declared_languages;
     bool has_openai_declared_languages_key = false;
+    // 261226_0001 F8: the model-id history array (same RAW capture posture);
+    // normalized after the loop.
+    std::string raw_openai_model_history;
+    bool has_openai_model_history_key = false;
     // 261122_0001 B-U1: the profile library array is captured RAW (the same
     // posture) and parsed after the loop, next to the migration check.
     std::string raw_openai_profiles;
@@ -5373,6 +5831,14 @@ bool AppConfig::FromJsonString(std::string_view json) {
             back_translation_enabled.store(v == "true", std::memory_order_relaxed);
         } else if (k == "drag_to_translate") {
             drag_to_translate = (v == "true");
+        } else if (k == "smart_bypass_pulse") {
+            // 261226_0001 Wave 0.2 Unit C: key absent on every pre-261226
+            // config.json => the field keeps its compile-time default true.
+            smart_bypass_pulse = (v == "true");
+        } else if (k == "badge_visible") {
+            // 261226_0001 Wave 1 follow-up Unit D2: absent keeps true, matching
+            // the pre-persistence startup behavior.
+            badge_visible = (v == "true");
         } else if (k == "cloud_fallback_enabled") {
             cloud_fallback_enabled = (v == "true");
         } else if (k == "local_context_enabled") {
@@ -5400,6 +5866,11 @@ bool AppConfig::FromJsonString(std::string_view json) {
                 ParseOpenAiTemperatureControls(v);
             openai_send_temperature = temperature_controls.send_temperature;
             openai_temperature = temperature_controls.temperature;
+            // 261229_0002 Wave 5: the Explain leg's own pair rides the same raw
+            // block (absent keys -> false / 0.2f, so the explain body keeps the
+            // pre-Wave-5 default shape until the user opts in here).
+            explain_send_temperature = temperature_controls.explain_send_temperature;
+            explain_temperature = temperature_controls.explain_temperature;
             // 261203_0001 SP-1: the openai-GLOBAL system-prompt pair rides
             // the same raw block (the same posture — absent keys ->
             // Inherit+untouched, so every pre-SP-1 config loads untouched and
@@ -5470,6 +5941,16 @@ bool AppConfig::FromJsonString(std::string_view json) {
             // fires the first-run privacy popup (the blocking serving gate —
             // design 144800 §2.3/§2.6 option (i)).
             privacy_notice_shown = (v == "true");
+        } else if (k == "sandbox_shown") {
+            // 261226_0001 Wave 0.2 Unit C: key absent on every pre-261226
+            // config.json => the field keeps its compile-time default false
+            // (the first-run sandbox card stays eligible once).
+            sandbox_shown = (v == "true");
+        } else if (k == "tutorial_shown") {
+            // 261226_0001 F6: key absent on every pre-261226 config.json =>
+            // the field keeps its compile-time default false, so the first-run
+            // interactive tutorial stays eligible once.
+            tutorial_shown = (v == "true");
         } else if (k == "drag_hotkey") {
             drag_hotkey = v;
         } else if (k == "badge_x") {
@@ -5482,6 +5963,98 @@ bool AppConfig::FromJsonString(std::string_view json) {
             hotkey_lang = v;
         } else if (k == "hotkey_mode") {
             hotkey_mode = v;
+        } else if (k == "explain_on_drag") {
+            // 261226_0001 Wave 2 Unit E: PRESENT key is authoritative. The
+            // absent-key seeding runs after the loop (from drag_to_translate).
+            explain_on_drag = (v == "true");
+            has_explain_on_drag_key = true;
+        } else if (k == "explain_allow_openai_fallback") {
+            // Key absent on every pre-261226 config.json => keeps false.
+            explain_allow_openai_fallback = (v == "true");
+        } else if (k == "explain_cloud_consent") {
+            // SEC-04 dedicated cloud consent: absent => false (never inferred
+            // from cloud_fallback_enabled or the engine type).
+            explain_cloud_consent = (v == "true");
+        } else if (k == "explain_cloud_consent_origin") {
+            // 261229: the origin companion of the consent bool (a decoded
+            // top-level string, the explain_openai_model posture). Absent =>
+            // "" = legacy grant with no recorded host, which the egress gate
+            // treats exactly as before. A garbage/non-matching value can only
+            // INVALIDATE a grant at the gate (fail closed), so no repair here.
+            explain_cloud_consent_origin = v;
+        } else if (k == "explain_system_prompt") {
+            // 261226_0001 F4: plain string only. Validate the raw JSON type and
+            // byte cap before accepting; an over-cap/non-string value is ignored
+            // and never joins the translation Invalid/save-refusal contract.
+            // 261226_0001 3-seat remediation (seat B P2): the cap is measured on
+            // the DECODED value, the same unit SetExplainSystemPrompt caps on
+            // save (CapOpenAiConfigField over the decoded bytes). Measuring the
+            // raw escaped bytes here made an escape-heavy prompt (newlines,
+            // quotes, backslashes) that SAVED at the 16384-byte cap fail the
+            // reload check and be silently dropped.
+            std::vector<std::pair<std::string, std::string>> raw_pairs;
+            SimpleJsonReader raw_reader(json);
+            if (raw_reader.ParseObject(raw_pairs, true)) {
+                for (const auto& [raw_key, raw_value] : raw_pairs) {
+                    if (raw_key == k && raw_value.size() >= 2 &&
+                        raw_value.front() == '\"' && raw_value.back() == '\"' &&
+                        v.size() <= kMaxSystemPromptConfigBytes) {
+                        explain_system_prompt = v;
+                    }
+                }
+            }
+        } else if (k == "explain_openai_model") {
+            // 261226_0001 F8: the Explain model override. Absent => "" = follow
+            // the translate model (every pre-F8 config.json). The value is a
+            // raw model id; the writer escapes it, so the reader's decoded text
+            // round-trips unchanged.
+            explain_openai_model = v;
+        } else if (k == "openai_model_history") {
+            // 261226_0001 F8: an ARRAY value is captured RAW by the reader;
+            // normalized (cap / trim / dedupe) after the loop.
+            raw_openai_model_history = v;
+            has_openai_model_history_key = true;
+        } else if (k == "account_auth_enabled") {
+            // 261226_0001 Wave 3 Unit F; v0.10.14 FIX-1 F1: absent => the
+            // compile-time default TRUE (email/password sign-in is the
+            // working path); an explicit "false" still restores the full
+            // zero-surface gate.
+            account_auth_enabled = (v == "true");
+        } else if (k == "account_news_optin") {
+            // 261226_0001 Wave 3 Unit F (D5): absent => false (server
+            // default verified OFF; UI lands with Wave 4b).
+            account_news_optin = (v == "true");
+        } else if (k == "telemetry_consent") {
+            // 261226_0001 Wave 4a Unit G: absent => "unset" (the one-time
+            // modal is still due; NEVER defaulted to granted). Normalized
+            // after the loop.
+            telemetry_consent = v;
+        } else if (k == "telemetry_schema_version") {
+            // Deferred normalization: any version != the current schema
+            // resets the consent to "unset" (re-prompt) after the loop.
+            raw_telemetry_schema_version = 0;
+            try {
+                raw_telemetry_schema_version = std::stoi(v);
+            } catch (...) {
+                raw_telemetry_schema_version = 0;
+            }
+            has_telemetry_schema_version_key = true;
+        } else if (k == "telemetry_last_sent_utc_date") {
+            telemetry_last_sent_utc_date = v;
+        } else if (k == "telemetry_consent_at_utc") {
+            telemetry_consent_at_utc = v;
+        } else if (k == "telemetry_policy_version") {
+            telemetry_policy_version = v;
+        } else if (k == "telemetry_schema_hash") {
+            telemetry_schema_hash = v;
+        } else if (k == "telemetry_prompt_shown") {
+            telemetry_prompt_shown = (v == "true");
+        } else if (k == "telemetry_last_attempt_utc_date") {
+            telemetry_last_attempt_utc_date = v;
+        } else if (k == "hotkey_explain_selection") {
+            // Stored verbatim like every other hotkey_* field; unset/invalid
+            // simply leaves the hotkey unregistered.
+            hotkey_explain_selection = v;
         } else if (k == "hotkey_selection_translate") {
             // V10F (L4-C, 261122_0002 P2-D): stored verbatim, exactly like the
             // other hotkey_* fields - the pure ParseHotkey seam in hook
@@ -5511,6 +6084,15 @@ bool AppConfig::FromJsonString(std::string_view json) {
         } else if (k == "repetition_penalty") {
             try { float r = std::stof(v);
                   repetition_penalty = (std::isfinite(r) && r >= 1.0f && r <= 2.0f) ? r : 1.0f; } catch (...) {}
+        } else if (k == "tooltip_font_scale") {
+            // 261229 W5: shared reading-text zoom. Fail-soft like the sampling
+            // floats above: unparseable / non-finite ("nan"/"inf" parse through
+            // std::stof) keeps the 1.0 default; a FINITE value is stored RAW.
+            // The clamp lives on READ (src/ui/text_zoom.hpp's TextZoomScale()),
+            // so a hand-edited out-of-range value clamps when used instead of
+            // being rewritten here.
+            try { float z = std::stof(v);
+                  if (std::isfinite(z)) tooltip_font_scale = z; } catch (...) {}
         }
     }
     // Phase 3 migration (plan §2.1): no new-schema keys => this is a pre-Phase-3
@@ -5623,6 +6205,14 @@ bool AppConfig::FromJsonString(std::string_view json) {
     } else {
         PublishOpenAiDeclaredLanguages(openai_declared_languages);
     }
+    // 261226_0001 F8: the model-id history. PRESENT is authoritative (an empty
+    // array clears it); ABSENT keeps the member (the default is empty on a
+    // fresh load). The SAME normalization the locked verb applies runs here, so
+    // the stored value survives the round trip unchanged.
+    if (has_openai_model_history_key) {
+        openai_model_history =
+            NormalizeOpenAiModelHistory(ParseOpenAiDeclaredLanguagesArray(raw_openai_model_history));
+    }
     // 261203_0001 SP-1: a PRESENT common pair (either key) is authoritative —
     // it replaces the scope, the same top-level convention every other key
     // follows; an ABSENT pair keeps the member untouched. The normalization
@@ -5693,6 +6283,76 @@ bool AppConfig::FromJsonString(std::string_view json) {
         synthesized.prompt = openai_prompt;
         openai_profiles.clear();
         openai_profiles.push_back(std::move(synthesized));
+    }
+    // 261226_0001 Wave 2 Unit E (decisions.md 2026-12-26, locked decision):
+    // absent-key seeding. A config.json with no "explain_on_drag" key takes the
+    // value of drag_to_translate AS LOADED in this same parse, so a user who
+    // turned the drag bar off is never resurrected into a bar by the upgrade
+    // (and a downgrade that dropped the key re-seeds identically on the next
+    // upgrade). LoadFromFile persists the seeded value immediately.
+    if (!has_explain_on_drag_key) {
+        explain_on_drag = drag_to_translate;
+        explain_on_drag_seeded_ = true;
+    } else {
+        explain_on_drag_seeded_ = false;
+    }
+    // 261226_0001 Wave 4a Unit G (T4a telemetry consent state machine,
+    // blueprint §4.2 + decisions.md 2026-12-26 D1); remediation P1-1/P3-11:
+    // normalize the consent token and enforce the schema/policy/hash reset.
+    // A config whose consent record does not match the CURRENT schema
+    // version + policy version + schema hash never inherits that consent:
+    // reset to "unset", clear the record, the send dates and the prompt
+    // latch, and mark the reset for an immediate persist (LoadFromFile saves
+    // it, the explain_on_drag_seeded_ pattern) so the re-prompt is one-time.
+    // A MISSING telemetry_schema_version counts as a mismatch (re-prompt).
+    // A file with no telemetry state at all keeps the safe defaults and
+    // never triggers a write.
+    if (telemetry_consent != "granted" && telemetry_consent != "declined") {
+        telemetry_consent = "unset";
+    }
+    {
+        const bool has_any_state =
+            has_telemetry_schema_version_key || telemetry_consent != "unset" ||
+            telemetry_prompt_shown || !telemetry_consent_at_utc.empty() ||
+            !telemetry_policy_version.empty() || !telemetry_schema_hash.empty() ||
+            !telemetry_last_sent_utc_date.empty() ||
+            !telemetry_last_attempt_utc_date.empty();
+        if (!has_any_state) {
+            telemetry_schema_version = kConfigTelemetrySchemaVersion;
+            telemetry_schema_reset_seeded_ = false;
+        } else {
+            const bool version_ok =
+                has_telemetry_schema_version_key &&
+                raw_telemetry_schema_version == kConfigTelemetrySchemaVersion;
+            const bool record_ok =
+                telemetry_policy_version == kConfigTelemetryPolicyVersion &&
+                telemetry_schema_hash == kConfigTelemetrySchemaHash;
+            const bool consent_unset =
+                telemetry_consent.empty() || telemetry_consent == "unset";
+            const bool mismatch = !version_ok || (!consent_unset && !record_ok);
+            if (mismatch) {
+                telemetry_consent = "unset";
+                telemetry_consent_at_utc.clear();
+                telemetry_policy_version.clear();
+                telemetry_schema_hash.clear();
+                telemetry_schema_version = kConfigTelemetrySchemaVersion;
+                telemetry_last_sent_utc_date.clear();
+                telemetry_last_attempt_utc_date.clear();
+                telemetry_prompt_shown = false;
+                telemetry_schema_reset_seeded_ = true;
+            } else {
+                telemetry_schema_version = raw_telemetry_schema_version;
+                telemetry_schema_reset_seeded_ = false;
+            }
+        }
+    }
+    if (!telemetry_last_sent_utc_date.empty() &&
+        !telemetry::IsValidTelemetryUtcDate(telemetry_last_sent_utc_date)) {
+        telemetry_last_sent_utc_date.clear();
+    }
+    if (!telemetry_last_attempt_utc_date.empty() &&
+        !telemetry::IsValidTelemetryUtcDate(telemetry_last_attempt_utc_date)) {
+        telemetry_last_attempt_utc_date.clear();
     }
     return true;
 }

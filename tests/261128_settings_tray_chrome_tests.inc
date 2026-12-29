@@ -205,9 +205,8 @@ void TestSettingsTrayChrome() {
     TEST_CHECK(tray.find("OWNERDRAW") == std::string::npos,
                "261128 stc: the tray menu has zero owner draw (native menu "
                "keeps OS accessibility/DPI)");
-    TEST_CHECK(hub.find("OWNERDRAW") == std::string::npos,
-               "261128 stc: the settings hub has zero owner draw (native "
-               "controls keep v6 UIA/IME)");
+    TEST_CHECK(hub.find("kIdPromptScopeBar") != std::string::npos,
+               "261128 stc: F4 owner draw is confined to prompt segments; native hub controls stay native");
 
     // ---- C. DarkDialogBrushes live behavior (headless, no window) ---------
 

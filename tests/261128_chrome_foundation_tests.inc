@@ -198,25 +198,40 @@ void TestChromeFoundation() {
             // above plus the engine-host settings, add-user-language,
             // user-language manager, model-download and translation-editor
             // dialogs — every remaining native dialog is wired.
-            TEST_CHECK(includers.size() == 10,
-                       "261128 chrome: exactly 10 src/ files include "
+            // 261226_0001 Wave 1 Unit D: the retired engine-host modal drops the
+            // count 11 -> 10 (the Wave 0.2 main.cpp sandbox card stays).
+            // 261226_0001 Wave 2 Unit E: the new Explain popover adds the
+            // eleventh includer (10 -> 11), sorted first alphabetically.
+            // 261226_0001 Wave 3 Unit F: the account auth dialog adds the
+            // twelfth (11 -> 12) and sorts ahead of explain_popover_window.
+            // 261226_0001 Wave 4a Unit G: the telemetry consent dialog adds the
+            // thirteenth (12 -> 13) between settings_hub_window.cpp and
+            // translation_editor_window.cpp.
+            TEST_CHECK(includers.size() == 13,
+                       "261128 chrome: exactly 13 src/ files include "
                        "window_chrome.hpp (hub + tray + palette + openai + gguf "
-                       "+ engine-host + add-language + manager + download + "
-                       "editor wiring)");
-            if (includers.size() == 10) {
-                TEST_CHECK(includers[0] == "engine_host_settings_window.cpp" &&
-                               includers[1] == "gguf_model_manager_window.cpp" &&
-                               includers[2] == "language_search_palette.cpp" &&
-                               includers[3] == "model_download_dialog.cpp" &&
-                               includers[4] == "openai_settings_window.cpp" &&
-                               includers[5] == "settings_hub_window.cpp" &&
-                               includers[6] == "translation_editor_window.cpp" &&
-                               includers[7] == "tray.cpp" &&
-                               includers[8] == "user_language_dialog.cpp" &&
-                               includers[9] == "user_language_manager_dialog.cpp",
-                           "261128 chrome: the ten includers are the settings "
-                           "hub, the tray and the eight wired dialogs (no other "
-                           "window wired)");
+                       "+ add-language + manager + download + editor wiring + "
+                       "main.cpp first-run sandbox card + explain popover + "
+                       "account auth dialog + telemetry consent dialog)");
+            if (includers.size() == 13) {
+                TEST_CHECK(includers[0] == "account_auth_dialog.cpp" &&
+                               includers[1] == "explain_popover_window.cpp" &&
+                               includers[2] == "gguf_model_manager_window.cpp" &&
+                               includers[3] == "language_search_palette.cpp" &&
+                               includers[4] == "main.cpp" &&
+                               includers[5] == "model_download_dialog.cpp" &&
+                               includers[6] == "openai_settings_window.cpp" &&
+                               includers[7] == "settings_hub_window.cpp" &&
+                               includers[8] == "telemetry_consent_dialog.cpp" &&
+                               includers[9] == "translation_editor_window.cpp" &&
+                               includers[10] == "tray.cpp" &&
+                               includers[11] == "user_language_dialog.cpp" &&
+                               includers[12] == "user_language_manager_dialog.cpp",
+                           "261128 chrome: the thirteen includers are the "
+                           "settings hub, the tray, the seven wired dialogs, "
+                           "main.cpp's first-run sandbox card, the Explain "
+                           "popover, the account auth dialog and the telemetry "
+                           "consent dialog");
             }
         }
     }

@@ -1,0 +1,30 @@
+# Emebala Chat anonymous telemetry collector (261226_0001 Wave 4a Unit G).
+#
+# NOT DEPLOYED in the v0.10.14 code unit: activation is deferred until the
+# Cloudflare WAF rate-limit protection is confirmed (see README.md).
+#
+# This Worker is ISOLATED: it has no KV namespace, no D1 and no R2 binding.
+# NEVER add Emebala_Reader's RATE_LIMIT_KV here (Free-tier KV is fail-closed at
+# 1,000 writes/day and is shared by login across all Emebala apps).
+
+name = "emebala-telemetry"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+workers_dev = false
+
+# Placeholder: replace with the Emebala Cloudflare account id at activation.
+# account_id = "REPLACE_WITH_EMEBALA_CLOUDFLARE_ACCOUNT_ID"
+
+# Custom domain route (requires the emebala.org zone in the same account).
+routes = [
+  { pattern = "telemetry.emebala.org", custom_domain = true }
+]
+
+# Analytics Engine dataset (blobs/doubles allowlisted in worker.js). Analytics
+# Engine adds an event timestamp automatically; retention is 3 months and the
+# privacy copy discloses it (decisions.md D2).
+[[analytics_engine_datasets]]
+binding = "TELEMETRY_AE"
+dataset = "emebala_telemetry"
+
+# Intentionally NO [[kv_namespaces]], [[d1_databases]], [[r2_buckets]] here.

@@ -11,10 +11,11 @@
 // actions. The per-entry actions therefore live here; the menu rows carry only
 // the badge (the WIRING unit's scope).
 //
-// A plain Win32 modal form (no D2D - the openai_settings_window /
-// engine_host_settings_window / user_language_dialog contract): TemplateBuilder
-// builds the in-memory DLGTEMPLATE, DialogBoxIndirectParamW runs it, and every
-// state change is pushed into the controls through GetDlgItem/EnableWindow.
+// 261227 4E: A plain Win32 modal form: TemplateBuilder builds the in-memory
+// DLGTEMPLATE, DialogBoxIndirectParamW runs it, and the shared dialog chrome kit
+// supplies themed native-control painting while state changes flow through
+// GetDlgItem / EnableWindow (the openai_settings_window /
+// engine_host_settings_window / user_language_dialog contract).
 //
 // WHAT IT RENDERS, per entry (the row fold below):
 //   * the STORED label (UserLanguageStoredName) - never the raw native bytes
@@ -43,8 +44,8 @@
 // NO-PROBE ENGINE CONTEXT: when the caller's engine does not judge user
 // languages by evidence (Google is publisher-declared, the local engine and
 // Auto have no probe row - UserLanguageEngineId returns ""), the probe column
-// stays EMPTY (there is no landed "publisher-declared" copy - recorded as a
-// copy gap in the U4b report) and every action button is disabled.
+// stays EMPTY and every probe action button is disabled. 261227 4E: the inline
+// status row explains that this engine does not run automatic support checks.
 //
 // THREE SEAMS keep the unit headlessly testable (AGENTS.md §10; the
 // p9b2/p9b3 manual-QA split):
@@ -118,6 +119,8 @@ inline constexpr UINT kInFlightPollMs = 120;
 
 inline constexpr short kDialogWidthDlu = 420;
 inline constexpr short kDialogHeightDlu = 300;
+// 261227 4E: rich probe rows keep one height across DPI changes.
+inline constexpr int kManagerRowHeightDip = 32;
 // 8 app controls (list / badge / evidence label / evidence text / the three
 // action buttons / the marker checkbox / the disclaimer) + Close.
 inline constexpr WORD kDialogItemCount = 10;

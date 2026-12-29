@@ -121,10 +121,11 @@ void TestP3C4RefreshManagerView() {
                    "P3-C4 G1: the helper calls each exactly once");
     }
 
-    // Four call sites: the cleanup + the three registry MUTATIONS.
-    TEST_CHECK(P3C4Count(mgr, "RefreshManagerView(dlg, st);") == 4,
-               "P3-C4 G1: exactly four refresh call sites (cleanup + add-file + "
-               "add-HF + delete)");
+    // Five call sites: the cleanup + the three registry MUTATIONS + the
+    // 261228 kMsgGgufManagerReload async-add wake-up (FINAL-P1-14 part 2).
+    TEST_CHECK(P3C4Count(mgr, "RefreshManagerView(dlg, st);") == 5,
+               "P3-C4 G1: exactly five refresh call sites (cleanup + add-file + "
+               "add-HF + delete + async-add reload)");
 
     // Each mutation handler refreshes AFTER its registry transaction commits.
     // Add flows use a fresh reload for activation; delete persists the

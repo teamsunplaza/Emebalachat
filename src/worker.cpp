@@ -1190,6 +1190,23 @@ void PipelineWorker::ExecuteTask(const PipelineTask& task) {
                              "duration_ms=%llu",
                  line.empty() ? "empty_capture_no_notice" : "smart_bypass",
                  ::GetTickCount64() - t_task_start);
+        // 261226_0001 Wave 0.2 follow-up (Unit C wire, §7.1-2 typing path):
+        // name this smart-bypass skip for the pulse seam. The WS2 tail decision
+        // judges the tail the engine WOULD have received, so classify that same
+        // text (the whole capture when no tail exists); the empty-capture arm
+        // yields None through TypingBypassPulseReason and never fires (the R5 /
+        // paste-window notices own that surface). Registered-once contract:
+        // the wrapper main.cpp registers marshals to the GUI thread itself.
+        {
+            const std::wstring& pulse_text =
+                untranslated_tail.empty() ? line : tail_for_engine;
+            const SmartBypassPulseReason pulse_reason = TypingBypassPulseReason(
+                line.empty(), should_translate, pulse_text,
+                snap.type_target_language, snap.type_source_language);
+            if (pulse_reason != SmartBypassPulseReason::None && smart_bypass_bypassed_cb_) {
+                smart_bypass_bypassed_cb_(pulse_reason);
+            }
+        }
         // 261108_0002 (WS2) item 3: ledger re-anchor on a smart-bypassed
         // Enter after a prior paste. The reported sequence: the user typed
         // ":laughing:", the editor's emoji popup opened, and the Enter that
@@ -1247,7 +1264,7 @@ void PipelineWorker::ExecuteTask(const PipelineTask& task) {
     }
 
     // Indicate translating state on UI pill
-    badge_.SetStatus(BadgeStatus::Translating);
+    emebalachat::FloatingBadge::BadgeTranslatingScope badge_translating(badge_);
     // REQ-F2 (ii): when the capture is last-paste + a newly typed tail, the
     // ENGINE sees only the tail (the remembered prefix is verbatim - the
     // compounding defect was the whole capture re-entering translation),
@@ -1463,15 +1480,12 @@ void PipelineWorker::ExecuteTask(const PipelineTask& task) {
         }
     }
 
-    // 261121_0002 (T5): clear the progress / cancelling display BEFORE the
-    // status reset, so no progress count or "Cancelling..." state survives
-    // into the next task (the badge's Translating arm would otherwise start
-    // the next run with a stale count). Both setters are the established
-    // thread-safe forms - this call comes from the worker thread.
+    // 261121_0002 (T5): clear the progress / cancelling display before the
+    // RAII translating scope ends, so no progress count or "Cancelling..." state
+    // survives into the next task. Both setters are the established thread-safe
+    // forms, called from the worker thread.
     badge_.SetProgress(0, 0);
     badge_.SetCancellingThreadSafe(false);
-    // Restore active state
-    badge_.SetStatus(BadgeStatus::Active);
 
     bool pasted = false;
     // F6 (session 260908_0002, verify 164500 §7): true when this task reached
@@ -2005,7 +2019,7 @@ void PipelineWorker::ExecuteSelectionReplaceTask(const PipelineTask& task,
         return;
     }
 
-    badge_.SetStatus(BadgeStatus::Translating);
+    emebalachat::FloatingBadge::BadgeTranslatingScope badge_translating(badge_);
     // Per-task cancel token + context: the same lifecycle as the Enter path
     // (published under cancel_mutex_ for RequestCancelTranslation, cleared right
     // after the engine leg, and defensively at every exit by the guard), so a
@@ -2052,7 +2066,6 @@ void PipelineWorker::ExecuteSelectionReplaceTask(const PipelineTask& task,
              ::GetTickCount64() - t_translate_start, translated.size());
     badge_.SetProgress(0, 0);
     badge_.SetCancellingThreadSafe(false);
-    badge_.SetStatus(BadgeStatus::Active);
 
     if (status == TranslationStatus::Canceled) {
         // A user cancel is not a failure: the dedicated notice is the whole

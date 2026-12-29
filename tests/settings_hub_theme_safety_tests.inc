@@ -14,13 +14,15 @@
 //   * #7 per-theme pixels, all 3 themes via the production BM_CLICK preview
 //     path: the IDOK default-push dominant fill is the theme's accent_primary
 //     and PAIRWISE DISTINCT across themes; the tab strip's pane band below
-//     the tab row is pure surface_card (zero light TABP_PANE band, S4); the
+//     the tab row is pure surface_card (zero light TABP_PANE band, S4; 261229
+//     One Surface keeps the strip as the deliberate surface_card plate); the
 //     closed combo face is surface_elevated with light selection ink (never
 //     the classic white island); the danger variant (kIdResetDefaults)
-//     dominant is danger_fill; the checkbox face is surface_card with a
-//     border_strong glyph outline and zero #FFFFFF pixels.
+//     dominant is danger_fill; the checkbox face is the PAGE canvas
+//     (surface_canvas since 261229 One Surface) with a border_strong glyph
+//     outline and zero #FFFFFF pixels.
 //   * #8 subclass parity + delegation: the pure id->kind contract counts
-//     (tab 1 / push 15 / check 10 / radio 7 / combo 2 over the hub tables),
+//     (tab 1 / push 21 / check 12 / radio 9 / combo 2 over the hub tables),
 //     the cpp install(WM_INITDIALOG)/remove(WM_DESTROY) mirror pins, the High
 //     Contrast first-branch delegation in every proc, and the DWM corner
 //     pass-through (chrome.dwm_corner_preference -> ApplyWin11WindowChrome's
@@ -188,7 +190,6 @@ emebalachat::HubActions HcsNoOpSeam() {
     seam.change_drag_pair = [] {};
     seam.change_typing_target = [] {};
     seam.change_drag_target = [] {};
-    seam.set_badge_visible = [](bool) {};
     seam.apply_extra = [](const sh::HubExtraSettings&) {};
     seam.after_apply = [](const sh::HubApplyResult&) {};
     // R2-06: the persist step is a witness that writes NOTHING.
@@ -236,10 +237,31 @@ void TestSettingsHubThemeSafety() {
         for (WORD id : all) tally(id);
         for (std::size_t i = 0; i < sh::kHubPageControlCount; ++i)
             tally(sh::kHubPageControlIds[i]);
-        TEST_CHECK(tab == 1 && push == 15 && check == 10 && radio == 7 &&
+        // 261226_0001 review remediation: the four ids the blueprint §6.3
+        // defect list named as missing are classified now, so the push count
+        // moves 15 -> 18 (the four are kIdTypingTargetChange,
+        // kIdDragTargetChange, kIdSystemPromptEditor and kIdSupportEmebala; the
+        // support button is footer chrome outside the page table, so only the
+        // other three reach this tally).
+        // 6-seat remediation (W2.5): the two Explain checkboxes joined the
+        // check-toggle group, so the check tally moves 10 -> 12.
+        // 261227_0001 P1-11(d): the three Tab-4 push buttons and two Tab-4
+        // radios join their chrome groups, moving push 18 -> 21 and radio 7 -> 9.
+        TEST_CHECK(tab == 1 && push == 21 && check == 12 && radio == 9 &&
                        combo == 2,
-                   "261129 u3 T2 #8: the chrome contract owns exactly tab 1 / "
-                   "push 15 / check 10 / radio 7 / combo 2 of the hub tables");
+                   "261227 w0-b2 P1-11(d): the chrome contract owns exactly tab "
+                   "1 / push 21 / check 12 / radio 9 / combo 2 of the hub tables "
+                   "(+ the 2 Explain checkboxes, W2.5; + 5 Tab-4 controls)");
+        TEST_CHECK(hc::HubChromeKindForId(sh::kIdTypingTargetChange) ==
+                           hc::kHubChromePushButton &&
+                       hc::HubChromeKindForId(sh::kIdDragTargetChange) ==
+                           hc::kHubChromePushButton &&
+                       hc::HubChromeKindForId(sh::kIdSystemPromptEditor) ==
+                           hc::kHubChromePushButton &&
+                       hc::HubChromeKindForId(sh::kIdSupportEmebala) ==
+                           hc::kHubChromePushButton,
+                   "261226 t1-ia T2 #8: the four omitted ids classify as push "
+                   "buttons (blueprint §6.3 defect 6)");
         TEST_CHECK(hc::HubChromeKindForId(sh::kIdHotkeyToggle) ==
                            hc::kHubChromeNone &&
                        hc::HubChromeKindForId(sh::kIdUiThemeLabel) ==
@@ -254,6 +276,7 @@ void TestSettingsHubThemeSafety() {
     {
         hc::HubChromePalette p;
         p.surface_card = 0x22252B;
+        p.surface_canvas = 0x1C1D21;
         p.surface_elevated = 0x292D36;
         p.surface_hover = 0x333843;
         p.surface_pressed = 0x17191D;
@@ -303,10 +326,11 @@ void TestSettingsHubThemeSafety() {
                            p.text_dim,
                    "261129 u3: every disabled push reads text_dim");
         TEST_CHECK(hc::HubToggleBoxFill(p, true) == p.accent_primary &&
-                       hc::HubToggleBoxFill(p, false) == p.surface_card &&
+                       hc::HubToggleBoxFill(p, false) == p.surface_canvas &&
                        hc::HubToggleMarkInk(p, true) == p.accent_ink,
-                   "261129 u3: the checked toggle is accent_primary carrying "
-                   "an accent_ink mark");
+                   "261129 u3 / 261229 One Surface: the checked toggle is "
+                   "accent_primary carrying an accent_ink mark; the unchecked "
+                   "box is the page canvas face (surface_canvas)");
         TEST_CHECK(hc::HubToggleLabelInk(p, true, false) == p.text_primary &&
                        hc::HubToggleLabelInk(p, false, false) ==
                            p.text_secondary &&
@@ -318,8 +342,9 @@ void TestSettingsHubThemeSafety() {
                    "261129 u3: the closed combo face is the elevated surface "
                    "(never the system window face)");
         TEST_CHECK(HcsContrast(hc::HubToggleBoxBorder(p, false, false),
-                               p.surface_card) >= 3.0,
-                   "261129 u3: the toggle outline is >= 3:1 on the card");
+                               p.surface_canvas) >= 3.0,
+                   "261129 u3 / 261229 One Surface: the toggle outline is "
+                   ">= 3:1 on the page canvas the box sits on");
 
         // Geometry pure helpers.
         TEST_CHECK(hc::HubToggleBoxSize(96) == 13 &&
@@ -542,8 +567,8 @@ void TestSettingsHubThemeSafety() {
                                std::string::npos,
                        "261129 fix-r1 C4: no removal passes the ref value as "
                        "the subclass id anymore");
-            TEST_CHECK(hdr.find("OWNERDRAW") == std::string::npos,
-                       "261129 u3: the chrome header carries no OWNERDRAW "
+            TEST_CHECK(hdr.find("OWNER" "DRAW") == std::string::npos,
+                       "261129 u3: the chrome header carries no OWNER" "DRAW "
                        "string (comments included, C16)");
             // 261129_0200 fix-r2 (review R2-10): the removal mirror's danger
             // id is GONE, not (void)-discarded. The round-1 patch kept the
@@ -675,22 +700,24 @@ void TestSettingsHubThemeSafety() {
                            via_printclient.dominant == t.surface_elevated,
                        "261129 fix-r2 R2-2: the WM_PRINTCLIENT arm paints the "
                        "SAME combo body (surface_elevated face, not the toggle "
-                       "body's surface_card checkbox)");
+                       "body's surface_canvas checkbox)");
             // Discriminating: the pre-fix arm sent role 5 to the toggle body,
-            // whose face is surface_card and whose glyph is a checkbox - the
-            // dominant colors therefore differed. Pin that they do not.
+            // whose face is surface_canvas (261229) and whose glyph is a
+            // checkbox - the dominant colors therefore differed. Pin that
+            // they do not.
             TEST_CHECK(via_printclient.ok &&
                            via_printclient.dominant == via_print.dominant,
                        "261129 fix-r2 R2-2: WM_PRINT and WM_PRINTCLIENT agree "
                        "on the combo's dominant pixel (one body, as the header "
                        "contract claims)");
-            // The toggle body would leave a surface_card dominant; assert the
-            // capture is NOT that, so a regression to the old ternary fails
-            // even if the active theme's two faces ever converge in value.
+            // The toggle body would leave a surface_canvas dominant (261229
+            // One Surface: the page face erase); assert the capture is NOT
+            // that, so a regression to the old ternary fails even if the
+            // active theme's two faces ever converge in value.
             TEST_CHECK(!(via_printclient.ok &&
-                         via_printclient.dominant == t.surface_card),
-                       "261129 fix-r2 R2-2: the WM_PRINTCLIENT capture is not "
-                       "the toggle body's card face (the pre-fix defect)");
+                         via_printclient.dominant == t.surface_canvas),
+                       "261129 fix-r2 R2-2 / 261229: the WM_PRINTCLIENT capture "
+                       "is not the toggle body's page face (the pre-fix defect)");
             hc::RemoveHubChromeControl(combo);
         }
         if (parent != nullptr) ::DestroyWindow(parent);
@@ -881,7 +908,7 @@ void TestSettingsHubThemeSafety() {
             }
 
             // #7c: the closed combo - the theme elevated face, light ink.
-            HcsSelectPage(dlg, 1);
+            HcsSelectPage(dlg, 2); // 261226 t1-ia: Engines & Models
             const HcsDib combo_cap =
                 HcsCaptureControl(::GetDlgItem(dlg, sh::kIdWarmupCombo));
             TEST_CHECK(combo_cap.ok && combo_cap.w > 10,
@@ -907,7 +934,7 @@ void TestSettingsHubThemeSafety() {
         // #7d: the danger variant + a checkbox (on their owning pages).
         ::SendMessageW(::GetDlgItem(dlg, sh::kIdThemeMonolith), BM_CLICK, 0, 0);
         const ::ui::ThemeTokens& mt = ::ui::GetActiveTheme();
-        HcsSelectPage(dlg, 3);
+        HcsSelectPage(dlg, 5); // 261226 t1-ia: Advanced
         const HcsDib danger_cap =
             HcsCaptureControl(::GetDlgItem(dlg, sh::kIdResetDefaults));
         TEST_CHECK(danger_cap.ok, "261129 u3 T2 #7: the danger capture "
@@ -926,11 +953,12 @@ void TestSettingsHubThemeSafety() {
         TEST_CHECK(check_cap.ok, "261129 u3 T2 #7: the checkbox capture "
                                  "materializes");
         if (check_cap.ok) {
-            TEST_CHECK(check_cap.dominant == mt.surface_card,
-                       "261129 u3 T2 #7: the checkbox face is surface_card");
+            TEST_CHECK(check_cap.dominant == mt.surface_canvas,
+                       "261129 u3 T2 #7 / 261229 One Surface: the checkbox face "
+                       "is the page canvas face (surface_canvas, seamless)");
             TEST_CHECK(HcsCountColor(check_cap, mt.border_strong) >= 4,
                        "261129 u3 T2 #7: the checkbox glyph outline is the "
-                       "border_strong color (>= 3:1 on the card)");
+                       "border_strong color (>= 3:1 on the page canvas)");
             TEST_CHECK(check_cap.white == 0,
                        "261129 u3 T2 #7: zero #FFFFFF pixels on the "
                        "checkbox");
@@ -1137,10 +1165,11 @@ void TestSettingsHubThemeSafety() {
                       << edit_read_only(sh::kIdTemperature) << std::endl;
 
             // 3) S9 spec COLORS (architect-report §156): a read-only EDIT
-            // answers WM_CTLCOLOREDIT with the static look (card face +
-            // text_dim); an editable one keeps the elevated-field +
-            // text_primary answer. Asks the REAL dialog proc with a memory
-            // DC and reads the DC colors back (behavioral, no source pins).
+            // answers WM_CTLCOLOREDIT with the static look (page canvas face +
+            // text_dim since 261229 One Surface); an editable one keeps the
+            // elevated-field + text_primary answer. Asks the REAL dialog proc
+            // with a memory DC and reads the DC colors back (behavioral, no
+            // source pins).
             {
                 HDC probe_dc = ::CreateCompatibleDC(nullptr);
                 TEST_CHECK(probe_dc != nullptr,
@@ -1167,10 +1196,11 @@ void TestSettingsHubThemeSafety() {
                     COLORREF fg = 0, bg = 0;
                     TEST_CHECK(ask(sh::kIdTemperature, fg, bg) &&
                                    fg == rgb(tk.text_dim) &&
-                                   bg == rgb(tk.surface_card),
-                               "261129 u4 T3/S9: a read-only EDIT answers "
-                               "WM_CTLCOLOREDIT with card face + text_dim "
-                               "(the spec's static look)");
+                                   bg == rgb(tk.surface_canvas),
+                               "261129 u4 T3/S9 / 261229 One Surface: a "
+                               "read-only EDIT answers WM_CTLCOLOREDIT with "
+                               "the page canvas face + text_dim (the spec's "
+                               "static look)");
                     std::cout << "[NOTE] 261129 u4 T3 ro_colors fg=#"
                               << std::hex << fg << " bg=#" << bg << std::dec
                               << std::endl;
@@ -1231,6 +1261,218 @@ void TestSettingsHubThemeSafety() {
             dlg = nullptr;
         }
         emebalachat::SetHubActions(saved_preset_actions);
+    }
+
+    // ---- #9. 261229 One Surface: every label answers the canvas brush ------
+    //
+    // The CEO's "글씨 뒤에만 밑줄" was a per-label fill: WM_CTLCOLORSTATIC
+    // answered a tone of its own (surface_card / banner fills), so every STATIC
+    // painted a caption-sized rectangle. The One Surface contract: the dialog
+    // face, the page hosts and EVERY label background read the one
+    // surface_canvas brush; the Advanced danger zone (its scope sentence) is
+    // the only filled exception. This walks the REAL hidden hub across all
+    // three themes and asks the REAL proc (root subclass + dialog proc) for
+    // every STATIC page control: the answered brush must be the page canvas
+    // color (the scope sentence: the 55%-over-canvas danger blend), the shared
+    // label answer (lp = 0) must be the canvas brush, and the nine section
+    // headers must carry text_primary ink.
+    {
+        const emebalachat::HubActions saved_one_surface =
+            emebalachat::GetHubActions();
+        struct HcsOneSurfaceGuard {
+            const emebalachat::HubActions& saved;
+            ~HcsOneSurfaceGuard() { emebalachat::SetHubActions(saved); }
+        } one_surface_guard{saved_one_surface};
+        emebalachat::SetHubActions(HcsNoOpSeam());
+
+        const ::ui::ThemeId saved_one_surface_theme = ::ui::GetActiveThemeId();
+        HWND dlg = HcsCreateHub();
+        TEST_CHECK(dlg != nullptr && ::IsWindow(dlg),
+                   "261229 One Surface: the real hidden hub is created for the "
+                   "label-brush walk (never shown)");
+        if (dlg != nullptr) {
+            static const WORD kRadios[3] = {sh::kIdThemeFluent,
+                                            sh::kIdThemeEditorial,
+                                            sh::kIdThemeMonolith};
+            static const WORD kHeaders[9] = {
+                sh::kIdUiThemeLabel,    sh::kIdHotkeyHeader,
+                sh::kIdWarmupLabel,     sh::kIdActiveEngineLabel,
+                sh::kIdUserLangHeader,  sh::kIdSamplingSection,
+                sh::kIdExplainSection,  sh::kIdAccountSection,
+                sh::kIdTelemetrySection};
+            const auto rgb_of = [](UINT32 v) {
+                return static_cast<COLORREF>(((v & 0xFFu) << 16) |
+                                             (v & 0xFF00u) |
+                                             ((v >> 16) & 0xFFu));
+            };
+            for (int ti = 0; ti < 3; ++ti) {
+                ::SendMessageW(::GetDlgItem(dlg, kRadios[ti]), BM_CLICK, 0, 0);
+                const ::ui::ThemeTokens& t = ::ui::GetActiveTheme();
+                HDC probe = ::CreateCompatibleDC(nullptr);
+                TEST_CHECK(probe != nullptr,
+                           "261229 One Surface: the ctlcolor probe DC exists");
+                if (probe == nullptr) continue;
+                const auto brush_color = [&](HBRUSH b, COLORREF& out) {
+                    LOGBRUSH lb{};
+                    if (b == nullptr || ::GetObjectW(b, sizeof(lb), &lb) == 0)
+                        return false;
+                    out = lb.lbColor;
+                    return true;
+                };
+                // The shared label answer (lp = 0: the DarkDialogBrushes dlg
+                // brush) must be the page canvas token.
+                COLORREF shared_color = 0;
+                const HBRUSH shared = reinterpret_cast<HBRUSH>(::SendMessageW(
+                    dlg, WM_CTLCOLORSTATIC, reinterpret_cast<WPARAM>(probe), 0));
+                TEST_CHECK(brush_color(shared, shared_color) &&
+                               shared_color == rgb_of(t.surface_canvas) &&
+                               ::GetBkColor(probe) == rgb_of(t.surface_canvas),
+                           "261229 One Surface: the shared STATIC answer is the "
+                           "surface_canvas dialog brush in every theme");
+                const COLORREF danger_zone = rgb_of(::ui::BlendOver(
+                    hc::HubBannerFill(hc::AcquireHubChromePalette(),
+                                      hc::HubBannerKind::kDanger),
+                    0.55f, t.surface_canvas));
+                int statics = 0, strips = 0, headers = 0, header_ink_bad = 0;
+                std::string first_bad;
+                std::vector<HWND> children;
+                ::EnumChildWindows(
+                    dlg,
+                    [](HWND hwnd, LPARAM lparam) -> BOOL {
+                        auto* out = reinterpret_cast<std::vector<HWND>*>(lparam);
+                        if (out != nullptr) out->push_back(hwnd);
+                        return TRUE;
+                    },
+                    reinterpret_cast<LPARAM>(&children));
+                for (HWND child : children) {
+                    wchar_t cls[32] = {};
+                    if (::GetClassNameW(child, cls, 31) <= 0) continue;
+                    if (::lstrcmpiW(cls, L"Static") != 0) continue;
+                    const WORD id = static_cast<WORD>(::GetDlgCtrlID(child));
+                    // Page hosts are containers (id not a page control) - they
+                    // answer the same canvas brush and are not labels.
+                    if (sh::HubControlTab(id) < 0) continue;
+                    ++statics;
+                    ::SetTextColor(probe, 0);
+                    ::SetBkColor(probe, 0);
+                    const HBRUSH b = reinterpret_cast<HBRUSH>(::SendMessageW(
+                        dlg, WM_CTLCOLORSTATIC, reinterpret_cast<WPARAM>(probe),
+                        reinterpret_cast<LPARAM>(child)));
+                    COLORREF bc = 0;
+                    const COLORREF want = (id == sh::kIdResetScopeLabel)
+                                              ? danger_zone
+                                              : rgb_of(t.surface_canvas);
+                    if (!brush_color(b, bc) || bc != want) {
+                        ++strips;
+                        if (first_bad.empty()) {
+                            first_bad = "theme=" + std::to_string(ti) +
+                                        " id=" + std::to_string(id);
+                        }
+                    }
+                    bool is_header = false;
+                    for (WORD hid : kHeaders) {
+                        if (hid == id) is_header = true;
+                    }
+                    if (is_header) {
+                        ++headers;
+                        if (::GetTextColor(probe) != rgb_of(t.text_primary))
+                            ++header_ink_bad;
+                    }
+                }
+                std::cout << "[NOTE] 261229 One Surface theme=" << ti
+                          << " statics=" << statics << " strips=" << strips
+                          << " headers=" << headers
+                          << " bad_header_ink=" << header_ink_bad
+                          << " first=" << first_bad << std::endl;
+                TEST_CHECK(statics >= 30 && strips == 0,
+                           "261229 One Surface: every STATIC label answers the "
+                           "page canvas brush (only the danger-zone scope "
+                           "sentence answers the danger fill) - zero per-label "
+                           "fill strips in every theme");
+                TEST_CHECK(headers == 9 && header_ink_bad == 0,
+                           "261229 One Surface: the nine section headers carry "
+                           "text_primary ink (promoted above the body labels)");
+                ::DeleteDC(probe);
+            }
+            ::DestroyWindow(dlg);
+        }
+        ::ui::SetActiveTheme(saved_one_surface_theme);
+        emebalachat::SetHubActions(saved_one_surface);
+    }
+
+    // ---- #9b. 261229 One Surface source pins (no per-label fill survives) ---
+    {
+        std::string hub_cpp, chrome_hpp;
+        const bool have =
+            ReadRepoSrc(L"src\\ui\\settings_hub_window.cpp", hub_cpp) &&
+            ReadRepoSrc(L"src\\ui\\settings_hub_chrome.hpp", chrome_hpp);
+        TEST_CHECK(have,
+                   "261229 One Surface source pins: sources are readable");
+        if (have) {
+            TEST_CHECK(hub_cpp.find(
+                           "HubDarkBrushes().SetColors(HubGdiColor(t.surface_canvas),") !=
+                           std::string::npos,
+                       "261229 One Surface pin: the dialog/static face brush "
+                       "is created from surface_canvas (the one label-face "
+                       "authority)");
+            const std::string mprint_client = RegionBetween(
+                hub_cpp, "case WM_PRINTCLIENT: {", "case WM_PRINT: {");
+            TEST_CHECK(!mprint_client.empty() &&
+                           mprint_client.find("HubGdiColor(t.surface_canvas)") !=
+                               std::string::npos &&
+                           mprint_client.find("HubGdiColor(t.surface_card)") ==
+                               std::string::npos,
+                       "261229 One Surface pin: the WM_PRINTCLIENT face fill "
+                       "is surface_canvas (capture parity)");
+            const std::string custom = RegionBetween(
+                hub_cpp, "HBRUSH HubCustomStaticBrush(HWND dlg, HWND ctl, HDC dc) {",
+                "bool HubUnionControlRect(");
+            TEST_CHECK(!custom.empty() &&
+                           custom.find("elevated_") == std::string::npos &&
+                           custom.find("kIdDeclaredSummary") == std::string::npos &&
+                           custom.find("danger_zone_") != std::string::npos &&
+                           custom.find("HubBannerInk(pal, banner_kind)") !=
+                               std::string::npos &&
+                           custom.find("HubChromeBannerBrush(") == std::string::npos &&
+                           custom.find("warning_fill_") == std::string::npos &&
+                           custom.find("danger_fill_") == std::string::npos,
+                       "261229 One Surface pin: the custom STATIC answer "
+                       "changes INK only (danger-zone fill, header ink, verdict "
+                       "ink); no per-label fill brush survives");
+            const std::string frame = RegionBetween(
+                hub_cpp, "void HubPaintCardFrame(HDC dc, const RECT& rc, int tone,",
+                "// Active Routing card:");
+            TEST_CHECK(!frame.empty() &&
+                           frame.find("HBRUSH fill = res.canvas_;") !=
+                               std::string::npos &&
+                           frame.find("res.danger_zone_") != std::string::npos &&
+                           frame.find("elevated_") == std::string::npos,
+                       "261229 One Surface pin: section cards are framed "
+                       "containers on the page canvas (fill = res.canvas_; the "
+                       "danger zone is the sole fill)");
+            TEST_CHECK(hub_cpp.find("PaintHubCalloutFrames") == std::string::npos &&
+                           hub_cpp.find("kHubCardElevated") == std::string::npos &&
+                           hub_cpp.find("res.elevated_") == std::string::npos &&
+                           hub_cpp.find("res.card_") == std::string::npos,
+                       "261229 One Surface pin: the near-text-width callout "
+                       "frame painter, the elevated card tone and every "
+                       "per-card/card-fill brush reference are gone");
+            TEST_CHECK(chrome_hpp.find(
+                           "BlendOver(t.state_ready, 0.18f, p.surface_canvas)") !=
+                               std::string::npos &&
+                           chrome_hpp.find(
+                               "BlendOver(p.accent_primary, 0.25f, p.surface_card)") ==
+                               std::string::npos &&
+                           chrome_hpp.find(
+                               "BlendOver(p.accent_primary, 0.25f, p.surface_canvas)") !=
+                               std::string::npos &&
+                           chrome_hpp.find(
+                               "::FillRect(dc, &rc, HubChromeResources().canvas());") !=
+                               std::string::npos,
+                       "261229 One Surface pin: the chrome header rebases its "
+                       "blends on the canvas page face (erase face, pulse pens, "
+                       "ready banner)");
+        }
     }
 
     if (g_failed_count == failures_before) {

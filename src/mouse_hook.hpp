@@ -112,28 +112,51 @@ public:
 
     bool Start();
     void Stop();
+    // 261226_0001 Wave 0 Unit A: reinstall teardown keeps desired intent so a
+    // failed/interrupted Start can be retried by Reinstall or the watchdog.
+    void StopForReinstall();
+
+    // ---- 261227 FR-1 (R1 P2, R1-15b completion): in-place hook cycle -------
+    // MouseHook counterpart of KeyboardHook::ReinstallHookOnly. The healthy
+    // 5-minute watchdog arm used to call the full Reinstall() for BOTH hooks;
+    // once the keyboard half moved in place, WH_MOUSE_LL lost its only
+    // recovery path (Windows removes a hook that blew LowLevelHooksTimeout
+    // while the local HHOOK stays valid, so IsHealthy() cannot see it). This
+    // posts a scalar (0,0) message to a message-only window owned by the
+    // EXISTING mouse pump thread, which unhooks the current WH_MOUSE_LL and
+    // installs a fresh one IN PLACE - no thread teardown/join, the
+    // delayed-click worker keeps running and the hook callback keeps its
+    // delivery thread. GUI-thread-only; posts, then waits the shared bounded
+    // kHookReinstallCycleAckWaitMs and reports IsHealthy(). Fail-soft on every
+    // path (pump mid-start/mid-stop, failed post, ack timeout).
+    bool ReinstallHookOnly();
 
     // ---- REQ-R14 (audit §5 latent item 2): hook lifecycle resilience ----
     // True while the hook thread was started and not stopped.
     bool IsRunning() const { return running_.load(std::memory_order_acquire); }
+    bool IsDesiredRunning() const { return desired_running_.load(std::memory_order_acquire); }
     // Health check for the main-thread resume watchdog (see hook.hpp: the
     // handle-validity check is a fast-path guard; the OS can silently remove
     // WH_MOUSE_LL past LowLevelHooksTimeout WITHOUT invalidating our local
     // HHOOK, so the resume/unlock policy is always verify-and-reinstall).
     // R1-14: acquire load on the pump's release-published handle.
+    // 261227 FR-1 (R1 P3): the same cycle-in-flight tolerance as
+    // KeyboardHook::IsHealthy - the in-place cycle publishes null for its two
+    // hook API calls and no badge/tray refresh may read that as Disabled.
     bool IsHealthy() const {
         return running_.load(std::memory_order_acquire) &&
-               hHook_.load(std::memory_order_acquire) != nullptr;
+               (hHook_.load(std::memory_order_acquire) != nullptr ||
+                cycle_in_flight_.load(std::memory_order_acquire));
     }
     // Verify-and-reinstall after Sleep/Resume, Win+L unlock, or secure-desktop
     // transitions. Refuses to resurrect a hook that was never started / was
-    // stopped (returns false, no side effects). MUST run on the main thread
-    // (same contract as Start/Stop - it joins the hook thread).
+    // stopped by the user. A failed Start keeps desired intent, so Reinstall
+    // can retry while running_ is false. MUST run on the main thread.
     bool Reinstall() {
-        if (!running_.load(std::memory_order_acquire)) {
+        if (!desired_running_.load(std::memory_order_acquire)) {
             return false;
         }
-        Stop();
+        StopForReinstall();
         return Start();
     }
 
@@ -181,6 +204,26 @@ private:
     static LRESULT CALLBACK LowLevelMouseProc(int nCode, WPARAM wParam, LPARAM lParam);
     void HookThreadProc();
 
+    // 261227 FR-1 (R1 P2): message-only window living on the mouse pump
+    // thread; its WndProc performs the in-place WH_MOUSE_LL cycle (see
+    // ReinstallHookOnly). Same shape as KeyboardHook's cycle window.
+    static LRESULT CALLBACK ReinstallWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
+    // Pump-thread cycle body: exchange the old HHOOK out (so the pump's exit
+    // unhook can never double-unhook), unhook it, install a fresh
+    // WH_MOUSE_LL, publish it. Failure leaves hHook_ null for the watchdog.
+    void CycleHookHandleInPlace();
+    // Published by the pump thread around the pump's lifetime (nullptr while
+    // the pump is not up); the GUI-thread ReinstallHookOnly posts to it.
+    std::atomic<HWND> reinstall_hwnd_{nullptr};
+    // 261227 FR-1 (R1 P3): atomic, not a plain HANDLE - the pump thread reads
+    // it while the GUI thread creates/closes it (same trap and fix as
+    // KeyboardHook::reinstall_ack_event_). Scalar-only transport; no pointer
+    // ever crosses WPARAM/LPARAM (SEC-ADJ).
+    std::atomic<HANDLE> reinstall_ack_event_{nullptr};
+    // 261227 FR-1 (R1 P3): true only while the pump thread executes the
+    // in-place cycle, so IsHealthy() never reports the transient null handle.
+    std::atomic<bool> cycle_in_flight_{false};
+
     // REQ-R09: hand a confirmed multi-click to the persistent delayed-click
     // worker. Runs ON the hook thread. Budget: one GetTickCount64() + one
     // try_lock of a mutex the worker holds only for microsecond snapshots
@@ -199,6 +242,7 @@ private:
     void DelayedClickWorkerLoop(std::stop_token st);
 
     std::atomic<bool> enabled_{true};
+    std::atomic<bool> desired_running_{false};
     std::atomic<bool> running_{false};
     // R1-14 (code review mimoflash F-05): atomics - the pump publishes both
     // (thread id first, then the handle before it signals the ready event) while

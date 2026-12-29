@@ -165,4 +165,18 @@ bool ShouldTranslate(
     std::string_view source_code_or_name = "Auto Detect"
 );
 
+// 261226_0001 Wave 2 Unit E (v0.10.14 blueprint §2.7): the Explain eligibility
+// gate. Deliberately DIFFERENT from ShouldTranslate: an explanation is most
+// useful for text that is ALREADY in the user's own language, so the
+// already-target bypass, the 70% dominant-script pivot and the Chinese-variant
+// / short-kanji disambiguations of ShouldTranslate do not apply here.
+//   * Skip: empty/whitespace-only, URL-only (standalone URL), text with no
+//     linguistic content (digits/punctuation/emoji only), and the console
+//     SIGINT shape ("^C" or a raw ETX U+0003 inside the text - the pure half of
+//     the IsConsoleCaptureUnsafe guard; the HWND-level console gate stays in
+//     main.cpp).
+//   * Allow: same-language prose (KO->KO, EN->EN), single words, and
+//     mixed-script technical text.
+bool ShouldExplain(std::wstring_view text);
+
 } // namespace emebalachat

@@ -988,7 +988,7 @@ void TestP9b3UserLanguageDialog() {
                 {uld::kIdRefusal, STATIC_CLS, 8, 120, 244, 20, LBL, L""},
                 {uld::kIdAdd, BTN_CLS, 108, 146, 64, 14, ADD,
                  I18n::Get(StringId::UserLangAdd)},
-                {IDCANCEL, BTN_CLS, 180, 146, 64, 14, BTN,
+                {IDCANCEL, BTN_CLS, 188, 146, 64, 14, BTN, // 261227 4D: P3-05 right edge
                  I18n::Get(StringId::UserLangCancel)},
             };
             const std::size_t expected_rows = sizeof(rows) / sizeof(rows[0]);
@@ -2609,8 +2609,13 @@ void TestP9b3UserLanguageManagerDialog() {
             // the landed P9b-1 / generic set. 261122_0002 Phase-3 (UX-4 CRUD pair):
             // the [추가…]/[삭제] runtime buttons reuse the landed REQ-048 gguf-manager
             // captions (zero new ids invented), so the whitelist carries them.
+            // 261227 P2-10: the add caption is the landed P9b-1 UserLangAdd
+            // ("추가" / "Add"). GgufManagerAddFile stays whitelisted as the
+            // retired source label but is no longer referenced.
             const std::string landed[] = {
                 "UserLangsGroup",
+                "UserLangAdd",
+                "UserLangAddTitle", // 261227 4D-fix: manager empty-state heading
                 "UserLangProbeChecking",
                 "UserLangProbeSupported",
                 "UserLangProbeUnsupported",
@@ -3026,14 +3031,14 @@ void TestP9b3UserLanguageBadgeRows() {
                            std::string::npos,
                    "P9b-3 U4a (c): the two rows take 2865 (= kTrayUserLangBandEnd) and 2866 "
                    "(band end + 1) — the first free ids after the user band");
-        TEST_CHECK(count_of(tray_src, "ID_TRAY_USER_LANG_ADD,") == 1 &&
-                       count_of(tray_src, "ID_TRAY_USER_LANG_MANAGE,") == 1,
-                   "P9b-3 U4a (c): each row is appended to the main menu exactly once");
-        TEST_CHECK(tray_src.find("I18n::Get(StringId::UserLangAddTitle) + L\"\\u2026\"") !=
+        TEST_CHECK(count_of(tray_src, "ID_TRAY_USER_LANG_ADD,") == 0 &&
+                       count_of(tray_src, "ID_TRAY_USER_LANG_MANAGE,") == 0,
+                   "261226 t1-ia (c): the tray appends neither row any more (Hub > Languages owns both)");
+        TEST_CHECK(tray_src.find("I18n::Get(StringId::UserLangAddTitle) + L\"\\u2026\"") ==
                            std::string::npos &&
-                       tray_src.find("I18n::Get(StringId::UserLangsGroup) + L\"\\u2026\"") !=
+                       tray_src.find("I18n::Get(StringId::UserLangsGroup) + L\"\\u2026\"") ==
                            std::string::npos,
-                   "P9b-3 U4a (c): the add row reuses the landed UserLangAddTitle and the "
+                   "261226 t1-ia (c): the two row labels left with the rows (the hub buttons own them) "
                    "manage row reuses the group's own name (no new StringIds; the ellipsis "
                    "marks the dialog-opening row)");
         {
@@ -3525,5 +3530,99 @@ void TestP9b3UserLanguageBadgeRows() {
     } else {
         std::cout << "[FAIL] 261116_0003 P9b-3 U4a user-language badge rows + tray wiring: "
                   << (g_failed_count - failures_before) << " check(s) failed." << std::endl;
+    }
+}
+
+// 261227 FR-W4-3: source-level regression pins for the review-fix contract.
+void TestFrW4cDialogDpiAndStatusPins() {
+    std::cout << "[RUN] Testing 261227 FR-W4-3 GGUF toast and dialog DPI pins..."
+              << std::endl;
+    const int failures_before = g_failed_count;
+    const auto count_of = [](const std::string& source, const std::string& needle) {
+        std::size_t count = 0;
+        for (std::size_t pos = source.find(needle); pos != std::string::npos;
+             pos = source.find(needle, pos + needle.size())) {
+            ++count;
+        }
+        return count;
+    };
+    const auto read_source = [](const wchar_t* relative) {
+        const std::filesystem::path path = ResolveRepoFile(relative);
+        return path.empty() ? std::string() : p9b3u2_detail::ReadFileBytes(path);
+    };
+    const std::string uld = read_source(L"src\\ui\\user_language_dialog.cpp");
+    const std::string ulm = read_source(L"src\\ui\\user_language_manager_dialog.cpp");
+    const std::string gguf = read_source(L"src\\ui\\gguf_model_manager_window.cpp");
+    TEST_CHECK(!uld.empty() && !ulm.empty() && !gguf.empty(),
+               "261227 FR-W4-3: all three assigned sources resolve");
+    if (uld.empty() || ulm.empty() || gguf.empty()) return;
+
+    for (const auto& source : {uld, ulm, gguf}) {
+        TEST_CHECK(source.find("::SendMessageW(dlg, WM_SETFONT") != std::string::npos &&
+                       source.find("SWP_FRAMECHANGED") != std::string::npos &&
+                       source.find("creation_dpi") != std::string::npos,
+                   "261227 FR-W4-3: dialog font is owned, rebuilt from creation DPI, and frame-changed");
+        TEST_CHECK(source.find("OWNERDRAW") == std::string::npos,
+                   "261227 FR-W4-3: native-control contract keeps zero owner draw");
+    }
+    TEST_CHECK(uld.find("UldDuplicateFont(st->dialog_font)") == std::string::npos &&
+                   ulm.find("RunRelayoutHook") != std::string::npos &&
+                       count_of(ulm, "RunRelayoutHook") == 1 &&
+                       count_of(gguf, "RunRelayoutHook") == 1,
+               "261227 FR-W4-3: font scaling is fresh and 4E/4F have one fallback relayout entry");
+    TEST_CHECK(uld.find("UldClampToMonitor(dlg);") != std::string::npos &&
+                   ulm.find("ClampManagerOrigin(dlg);") != std::string::npos &&
+                       gguf.find("GgufClampDialog(dlg);") != std::string::npos,
+               "261227 FR-W4-3: High Contrast fallback retains origin clamping");
+
+    const std::size_t activate_at = gguf.find("void ActivateSelectedUserModel(");
+    const std::size_t dedupe_at = gguf.find("void RunDuplicateCleanup(");
+    const std::size_t rename_at = gguf.find("bool RunRenameFlow(");
+    const std::size_t hf_done_at = gguf.find("case kHfMsgDone: {");
+    const std::size_t del_at = gguf.find("case IDC_MGR_DELETE: {");
+    const std::string activate = activate_at == std::string::npos ? std::string() :
+        gguf.substr(activate_at, gguf.find("void SelectManagerRowById(", activate_at) - activate_at);
+    const std::string dedupe = dedupe_at == std::string::npos ? std::string() :
+        gguf.substr(dedupe_at, gguf.find("INT_PTR CALLBACK RenameModelProc(", dedupe_at) - dedupe_at);
+    const std::string rename = rename_at == std::string::npos ? std::string() :
+        gguf.substr(rename_at, gguf.find("// ==================== REQ-050:", rename_at) - rename_at);
+    const std::string hf_done = hf_done_at == std::string::npos ? std::string() :
+        gguf.substr(hf_done_at, gguf.find("case WM_COMMAND:", hf_done_at) - hf_done_at);
+    const std::string del = del_at == std::string::npos ? std::string() :
+        gguf.substr(del_at, gguf.find("case IDC_MGR_ACTIVATE: {", del_at) - del_at);
+    const auto inline_success = [&gguf](const std::string& id) {
+        const std::string call =
+            "GgufShowStatusToast(dlg, st, I18n::Get(StringId::" + id + "));";
+        const std::size_t at = gguf.find(call);
+        if (at == std::string::npos) return false;
+        const std::size_t begin = at > 160 ? at - 160 : 0;
+        return gguf.substr(begin, call.size() + 320).find("::MessageBoxW(") ==
+               std::string::npos;
+    };
+    TEST_CHECK(!activate.empty() && !dedupe.empty() && !rename.empty() &&
+                   !hf_done.empty() && !del.empty() &&
+                   inline_success("GgufManagerActivated") &&
+                       inline_success("GgufManagerDedupeDone") &&
+                       inline_success("GgufManagerDone") &&
+                       hf_done.find("::MessageBoxW(") == std::string::npos,
+               "261227 FR-W4-3 P2-01: five routine success paths are non-modal");
+    TEST_CHECK(count_of(gguf, "GgufShowStatusToast(dlg, st,") >= 4 &&
+                   activate.find("StringId::GgufManagerActivated") != std::string::npos &&
+                       dedupe.find("StringId::GgufManagerDedupeDone") != std::string::npos &&
+                       rename.find("StringId::GgufManagerDone") != std::string::npos &&
+                       hf_done.find("StringId::HfDone") != std::string::npos &&
+                       del.find("StringId::GgufManagerDone") != std::string::npos,
+               "261227 FR-W4-3 P2-01: success copy remains wired to the inline status surfaces");
+    TEST_CHECK(del.find("GgufManagerDeleteConfirmBody") != std::string::npos &&
+                   del.find("MB_YESNO | MB_ICONWARNING") != std::string::npos,
+               "261227 FR-W4-3 P2-01: dangerous delete confirmation remains modal");
+
+    if (g_failed_count == failures_before) {
+        std::cout << "[PASS] 261227 FR-W4-3 GGUF toast and dialog DPI pins passed."
+                  << std::endl;
+    } else {
+        std::cout << "[FAIL] 261227 FR-W4-3 GGUF toast and dialog DPI pins: "
+                  << (g_failed_count - failures_before) << " check(s) failed."
+                  << std::endl;
     }
 }

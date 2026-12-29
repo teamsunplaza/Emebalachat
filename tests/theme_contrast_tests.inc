@@ -77,8 +77,10 @@ inline double ContrastRatio(UINT32 a, UINT32 b) noexcept {
     return (lighter + 0.05) / (darker + 0.05);
 }
 
-// Alpha-composite an opaque-token surface over a solid desktop colour — the
-// way surface_canvas (alpha < 1.0 in every theme) actually reaches the eye.
+// Alpha-composite an opaque-token surface over a solid desktop colour. Kept
+// from the v3 era when surface_canvas carried alpha < 1.0; since 261229 the
+// canvas is fully opaque (alpha 1.0 in every theme), so this composite is an
+// identity for it and remains only as the strictest-case helper.
 inline UINT32 CompositeOver(UINT32 rgb, float alpha, UINT32 backdrop) noexcept {
     auto ch = [&](int shift) -> UINT32 {
         const double v = ((rgb >> shift) & 0xFFu) * static_cast<double>(alpha) +
@@ -178,17 +180,22 @@ void TestThemeContrastSurfaceLadder() {
             const char* what;
         };
         // The five surfaces: the four ladder rungs as authored, the canvas
-        // COMPOSITED OVER WHITE (surface_canvas carries alpha < 1 in every
-        // theme, and a light-on-dark UI over a white desktop is the brightest,
-        // strictest real case for light text), and surface_hover — the v3
-        // palette's tightest rung for text_dim, added by unit 1.
+        // 261229 R3-F05: with the canvas fully opaque the "over black/white"
+        // pair would be byte-identical duplicates, so the second slot is the
+        // ladder's lowest rung (surface_pressed) — a genuinely distinct,
+        // stricter worst case that keeps the 5-slot grid five real surfaces.
         const Surface surfaces[5] = {
             {CompositeOver(t.surface_canvas, t.surface_canvas_alpha, 0x000000u), "canvas(over black)"},
-            {CompositeOver(t.surface_canvas, t.surface_canvas_alpha, 0xFFFFFFu), "canvas(over white)"},
+            {t.surface_pressed, "pressed"},
             {t.surface_card, "card"},
             {t.surface_elevated, "elevated"},
             {t.surface_hover, "hover"},
         };
+        // 261229 R3-F03: the CEO opaque-canvas invariant is pinned at its exact
+        // value — a revert to a translucent canvas must fail HERE, not slide
+        // through the old 0.5..1.0 range check.
+        TEST_CHECK(t.surface_canvas_alpha == 1.0f,
+                   "contrast: surface_canvas_alpha is pinned fully opaque (261229)");
         TEST_CHECK(t.surface_canvas_alpha > 0.5f && t.surface_canvas_alpha <= 1.0f,
                    "contrast: canvas alpha is in the range the blend assumes");
 

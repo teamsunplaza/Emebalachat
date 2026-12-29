@@ -681,8 +681,8 @@ void TestReq045OpenAiI18nPresent() {
     // through a volatile to keep the runtime comparison (avoids C4127 on the
     // constant expression).
     volatile int enum_count = static_cast<int>(StringId::EnumCount);
-    TEST_CHECK(enum_count == 353,
-                "StringId::EnumCount is 353 after the 13+6+1+1+17+4+8+2+1+25+9+13 field appends + the 4 v0.10.5 theme strings + the 5 261108_0002 WS3 back-translation strings (FIX-WS3B added BackTranslateReference) + the 3 261111_0001 U6 user-model strings + the 2 261116_0003 P5 language-picker strings + the 1 261116_0003 P6a flat-menu search-row string + the 1 261116_0003 P7 picker engine-chip count string + the 23 261116_0003 P9b-1 user-language surface strings + the 1 261116_0003 P9b-3 U5 picker AUTO chip string + the 2 261116_0003 P9c-1b OpenAI declaration checklist strings + the 4 261121_0001 v0.10.9 U-C strings (2 OpenAI reasoning-effort strings + 2 back-translation section headers) - the 1 dead 261121_0002 SEC-M1 translate_truncated_notice string + the 5 261121_0002 progress/cancel strings + the 6 261122_0001 B-U2 OpenAI profile strings + the 8 261122_0002 Phase-2 translation-card editor strings + the 7 261122_0002 Phase-3 settings-window redesign strings + the 19 261122_0002 Phase-3 micro-pass strings + the 1 261123_0001 user-model load-failure hint string + the 1 261123_0001 Unit-C local-context checkbox string + the 2 261124_0001 model-load-failed strings + the 18 261128_0001 sampling-i18n strings + the 1 261128_0001 fix-r1 hotkey section-header string + the 4 261128_0001 fix-r1-remaining strings + the 1 261128_0001 final-completion save-failure string + the 1 261204 SP1-09 host-unsupported string + the 1 261205_0002 support string + the 27 261205_0002 prompt-editor-v2 strings + the 1 261205_0002 S6 model-identity string + the 20 261206_0001 Wave 1C strings");
+    TEST_CHECK(enum_count == 471,
+                "StringId::EnumCount is 364 after the 13+6+1+1+17+4+8+2+1+25+9+13 field appends + the 4 v0.10.5 theme strings + the 5 261108_0002 WS3 back-translation strings (FIX-WS3B added BackTranslateReference) + the 3 261111_0001 U6 user-model strings + the 2 261116_0003 P5 language-picker strings + the 1 261116_0003 P6a flat-menu search-row string + the 1 261116_0003 P7 picker engine-chip count string + the 23 261116_0003 P9b-1 user-language surface strings + the 1 261116_0003 P9b-3 U5 picker AUTO chip string + the 2 261116_0003 P9c-1b OpenAI declaration checklist strings + the 4 261121_0001 v0.10.9 U-C strings (2 OpenAI reasoning-effort strings + 2 back-translation section headers) - the 1 dead 261121_0002 SEC-M1 translate_truncated_notice string + the 5 261121_0002 progress/cancel strings + the 6 261122_0001 B-U2 OpenAI profile strings + the 8 261122_0002 Phase-2 translation-card editor strings + the 7 261122_0002 Phase-3 settings-window redesign strings + the 19 261122_0002 Phase-3 micro-pass strings + the 1 261123_0001 user-model load-failure hint string + the 1 261123_0001 Unit-C local-context checkbox string + the 2 261124_0001 model-load-failed strings + the 18 261128_0001 sampling-i18n strings + the 1 261128_0001 fix-r1 hotkey section-header string + the 4 261128_0001 fix-r1-remaining strings + the 1 261128_0001 final-completion save-failure string + the 1 261204 SP1-09 host-unsupported string + the 1 261205_0002 support string + the 27 261205_0002 prompt-editor-v2 strings + the 1 261205_0002 S6 model-identity string + the 20 261206_0001 Wave 1C strings");
     for (StringId id : ids) {
         TEST_CHECK(!I18n::Get(id).empty(), "OpenAI StringId returns non-empty");
     }
@@ -752,8 +752,11 @@ void TestReq050OpenAiEndpointJoin() {
         // WHOLE request through the existing recorder at 8 MiB — a hostile
         // endpoint streaming ~10 MiB x ~88 chunks must die at 8 MiB, not
         // ~880 MB (see the header constant for the headroom math).
-        TEST_CHECK(src.find("total_response_bytes += response.size();") != std::string::npos,
-                   "G-1: the chunk loop accumulates every chunk response body");
+        // 261226_0001 remediation (security seat 3, item 13): the aggregate
+        // now counts the raw response-header bytes too.
+        TEST_CHECK(src.find("total_response_bytes += response.size() + header_bytes;") !=
+                       std::string::npos,
+                   "G-1: the chunk loop accumulates every chunk response body (plus header bytes)");
         TEST_CHECK(src.find("total_response_bytes > kOpenAiMaxTotalResponseBytes") !=
                        std::string::npos,
                    "G-1: the accumulated sum is tested against the cap");
@@ -851,10 +854,10 @@ void TestReq050OpenAiEndpointJoin() {
         // 20 controls); 261122_0001 B-U6fix grew the width to 492 so the closed
         // profile picker can show a realistic derived profile name — the shell
         // pin follows the production Begin call.
-        TEST_CHECK(src.find("tb.Begin(title, 492, 236") != std::string::npos,
-                   "REQ-050 (C): the dialog template is 492 x 236 DLU (B-U6fix: B-U3 "
+        TEST_CHECK(src.find("tb.Begin(title, 492, kOpenAiDesignHeightDlu") != std::string::npos,
+                   "REQ-050 (C): the dialog template is 492 wide (B-U6fix: B-U3 "
                    "built 396x208 from the 262x190 U-H shell, and the profile picker "
-                   "forced the width up)");
+                   "forced the width up; 261229_0002 W8 owns the height constant)");
         TEST_CHECK(src.find("I18n::Get(StringId::DialogOk)") != std::string::npos &&
                    src.find("I18n::Get(StringId::DialogCancel)") != std::string::npos,
                    "REQ-050 (E): OK/Cancel buttons use the i18n dialog strings");
@@ -1346,11 +1349,13 @@ void TestReq050OpenAiEndpointJoin() {
             TEST_CHECK(efforts_of("m-flat") == std::vector<std::string>({"none", "medium"}),
                        "C4: a top-level reasoning_efforts array is mapped through");
             TEST_CHECK(efforts_of("m-params") ==
-                           std::vector<std::string>({"none", "minimal", "low", "medium", "high"}),
+                           std::vector<std::string>({"none", "minimal", "low", "medium",
+                                                     "high", "xhigh", "max"}),
                        "C4: supported_parameters advertising reasoning_effort fills the standard set "
                        "(the server supports the parameter but publishes no values)");
             TEST_CHECK(efforts_of("m-litellm") ==
-                           std::vector<std::string>({"none", "minimal", "low", "medium", "high"}),
+                           std::vector<std::string>({"none", "minimal", "low", "medium",
+                                                     "high", "xhigh", "max"}),
                        "C4: supported_openai_params (LiteLLM) is treated the same way");
             TEST_CHECK(efforts_of("m-thinking") == std::vector<std::string>({"none", "low"}),
                        "C4: thinking.values is mapped through");

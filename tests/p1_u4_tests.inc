@@ -129,9 +129,11 @@ void TestP1U4BackendFixes() {
             std::ifstream in(client_cpp, std::ios::binary);
             const std::string cpp_src((std::istreambuf_iterator<char>(in)),
                                       std::istreambuf_iterator<char>());
+            // 261226_0001 Wave 2 Unit E: the Explain leg (ExplainCompletion) is
+            // a third client entry point and carries the same boolean gate.
             TEST_CHECK(count_of(cpp_src,
-                                "OpenAiUrlSecurity::Http && !cfg.http_consent_given") == 2,
-                       "BUG-07 pairing: both client entry points require http consent");
+                                "OpenAiUrlSecurity::Http && !cfg.http_consent_given") == 3,
+                       "BUG-07 pairing: all three client entry points require http consent");
         }
     }
 

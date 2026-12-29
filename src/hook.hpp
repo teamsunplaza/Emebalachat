@@ -502,6 +502,42 @@ inline constexpr unsigned kHookHealthTicksPerReinstall =
 static_assert(kHookHealthTicksPerReinstall > 0,
               "R1-15b: the periodic reinstall needs at least one watchdog tick per period");
 
+// 261227 P2-04: bounded wait for the pump thread's in-place cycle ack inside
+// ReinstallHookOnly (GUI thread). The cycle itself is two hook API calls on
+// the pump thread - microseconds; the window only covers a starved pump.
+// 261227 FR-1 (R1 P3): 50 ms, not 1000. The consumed case is microseconds,
+// so a pump that has not acked within 50 ms is not "slow", it is not
+// dispatching at all - and the fail-soft IsHealthy() return already states
+// that honestly, so burning a full second of the GUI thread buys nothing.
+inline constexpr UINT kHookReinstallCycleAckWaitMs = 50;
+
+// 261226_0001 Wave 0 Unit A (RC-5): one toggle per physical press. The atomic
+// lets GUI lifecycle paths reset the latch while the hook thread is running.
+struct ToggleRepeatFilter {
+    std::atomic<bool> held{false};
+
+    bool OnKeyDown(bool matched) noexcept {
+        if (!matched) return false;
+        if (held.load(std::memory_order_acquire)) return false;
+        held.store(true, std::memory_order_release);
+        return true;
+    }
+    void OnKeyUp(UINT vk, UINT toggle_vk) noexcept {
+        if (vk == toggle_vk) held.store(false, std::memory_order_release);
+    }
+    void Reset() noexcept { held.store(false, std::memory_order_release); }
+};
+
+// 261226_0001 Wave 0 Unit A (RC-3B): desired intent, rather than the transient
+// running flag, owns watchdog recovery.
+constexpr bool ShouldHookWatchdogReinstall(bool desired_running,
+                                           bool running,
+                                           bool healthy,
+                                           bool periodic_due,
+                                           bool callback_spike) noexcept {
+    return desired_running && (!running || !healthy || periodic_due || callback_spike);
+}
+
 // Advances the watchdog tick counter and reports whether the periodic reinstall
 // is due now (exactly once per `per_period` ticks). Pure so the cadence is
 // pinned headlessly: main.cpp is not linked into run_tests.exe (same seam as
@@ -526,42 +562,89 @@ public:
 
     bool Start();
     void Stop();
+    // 261226_0001 Wave 0 Unit A: reinstall teardown keeps desired intent so a
+    // failed/interrupted Start can be retried by Reinstall or the watchdog.
+    void StopForReinstall();
+
+    // ---- 261227 P2-04 (audit P2-04, implementation half): in-place hook
+    // cycle -------------------------------------------------
+    // Reinstall() above tears down and respawns the hook pump thread (join
+    // included) so the 5-minute kTimerHookHealth self-heal and the
+    // resume/unlock paths can deadlock against a keydown in flight (audit
+    // P0-01's AB-BA class). ReinstallHookOnly() is the cheap alternative: it
+    // posts a scalar (0,0) message to a message-only window owned by the
+    // EXISTING keyboard hook pump thread, which unhooks the current HHOOK and
+    // installs a fresh one IN PLACE - no thread teardown/join, the async
+    // workers (double-Ctrl+C and hotkey-fx) and the other three hook threads
+    // keep running untouched, and the hook callback keeps its original
+    // delivery thread. Safe to call from the GUI thread: it only posts,
+    // then waits a bounded kHookReinstallCycleAckWaitMs on the pump's ack
+    // event before reporting IsHealthy(). GUI-thread-only (same caller
+    // contract as Start/Stop/Reinstall). Fail-soft: a mid-start/stop pump
+    // (window not up, post failed, or ack timeout) reports the CURRENT health
+    // state without side effects; the next watchdog tick retries.
+    bool ReinstallHookOnly();
 
     // ---- REQ-R14 (audit §5 latent item 2): hook lifecycle resilience ----
     // True while the hook thread was started and has not stopped (does NOT
     // verify the OS-side hook is still alive - see IsHealthy()).
     bool IsRunning() const { return running_.load(std::memory_order_acquire); }
+    bool IsDesiredRunning() const { return desired_running_.load(std::memory_order_acquire); }
+    bool EffectiveActive() const {
+        return is_active_.load(std::memory_order_relaxed) && IsHealthy();
+    }
+    bool ConsumeCallbackSpike() {
+        constexpr uint64_t kSpikeUs = 200000;
+        uint64_t observed = max_callback_us_.load(std::memory_order_relaxed);
+        while (observed > kSpikeUs &&
+               !max_callback_us_.compare_exchange_weak(observed, 0,
+                   std::memory_order_relaxed)) {
+        }
+        return observed > kSpikeUs;
+    }
     // Health check for the main-thread watchdog: true only while the hook
     // thread is running AND a hook handle was successfully installed.
     // R1-14: the handle is read with acquire on the pump's release store
     // (published before it signals the ready event), so this can never observe
     // a half-written handle while Start() is still waiting.
+    // 261227 FR-1 (R1 P3): the in-place cycle publishes null for the two hook
+    // API calls it spans; without cycle_in_flight_ a tray/badge refresh landing
+    // in that window rendered "Disabled" for the cycle duration. The flag keeps
+    // the published health TRUE across the cycle (see CycleHookHandleInPlace,
+    // cleared only after the fresh handle is stored).
     bool IsHealthy() const {
         return running_.load(std::memory_order_acquire) &&
-               hHook_.load(std::memory_order_acquire) != nullptr;
+               (hHook_.load(std::memory_order_acquire) != nullptr ||
+                cycle_in_flight_.load(std::memory_order_acquire));
     }
     // Verify-and-reinstall seam used after Sleep/Resume, Win+L unlock, and
     // secure-desktop transitions. LL hooks normally survive these, but the
     // OS can silently drop WH_KEYBOARD_LL (LowLevelHooksTimeout) exactly
     // around desktop switches; re-registration is a few-millisecond
     // deterministic insurance policy. Refuses to resurrect a hook the user
-    // (or shutdown) stopped: returns false without side effects when not
-    // running. MUST be called on the main thread (same contract as
-    // Start/Stop - it joins the hook thread).
+    // (or shutdown) stopped: returns false without side effects when desired
+    // running intent is clear. A failed Start keeps that intent, so Reinstall
+    // can retry even while running_ is false. MUST be called on the main thread
+    // (same contract as Start/Stop - it joins the hook thread).
     // R1-15b: this is ALSO the periodic self-heal (every
     // kHookPeriodicReinstallMs of watchdog ticks, main.cpp) - a hook removed
     // for blowing LowLevelHooksTimeout is invisible to every user-mode check,
     // so only a blind re-registration restores it.
     bool Reinstall() {
-        if (!running_.load(std::memory_order_acquire)) {
+        if (!desired_running_.load(std::memory_order_acquire)) {
             return false;
         }
-        Stop();
+        StopForReinstall();
         return Start();
     }
 
     void SetActive(bool active);
     bool IsActive() const { return is_active_.load(std::memory_order_relaxed); }
+    // 261226_0001 Wave 0 Unit A: GUI callers get inline execution when the fx
+    // worker is unavailable; hook-thread callers queue while it is live.
+    void DispatchActiveObserver(std::function<void()> body);
+    // Publishes badge + tray from the latest effective state on the GUI thread.
+    void PublishEffectiveState();
     void ToggleActive();
     void CycleTargetLanguage();
     void ToggleAutoSend();
@@ -782,6 +865,34 @@ private:
     static LRESULT CALLBACK LowLevelKeyboardProc(int nCode, WPARAM wParam, LPARAM lParam);
     void HookThreadProc();
 
+    // 261227 P2-04: message-only window living on the hook pump thread; its
+    // WndProc performs the in-place HHOOK cycle (see ReinstallHookOnly). The
+    // pump's DispatchMessageW drops NULL-hwnd thread messages (verified by
+    // probe), so the request rides a real window message instead.
+    static LRESULT CALLBACK ReinstallWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
+    // The cycle body, executed on the pump thread: exchange the old HHOOK out
+    // (so the pump's exit-path unhook can never double-unhook), unhook it,
+    // install a fresh WH_KEYBOARD_LL, publish it. Failure leaves hHook_ null
+    // (IsHealthy() false) for the next watchdog tick to heal.
+    void CycleHookHandleInPlace();
+    // Published by the pump thread around the pump's lifetime (nullptr while
+    // the pump is not up); the GUI-thread ReinstallHookOnly posts to it.
+    std::atomic<HWND> reinstall_hwnd_{nullptr};
+    // Manual-reset ack event: created in Start() (before the pump spawns, so
+    // the pump thread always sees a valid handle), set by ReinstallWndProc
+    // after a cycle, closed in StopForReinstall(). Never a raw pointer in a
+    // WPARAM/LPARAM - SEC-ADJ/SEC-B5 compliant by construction.
+    // 261227 FR-1 (R1 P3): std::atomic<HANDLE>, not a plain HANDLE. The pump
+    // thread reads it (ReinstallWndProc's SetEvent) while the GUI thread
+    // creates/closes it; today only the thread create/join ordering makes that
+    // safe, and a future reorder would SetEvent a recycled handle value.
+    std::atomic<HANDLE> reinstall_ack_event_{nullptr};
+    // 261227 FR-1 (R1 P3): true only while the pump thread executes the
+    // in-place cycle, so IsHealthy() keeps reporting the pre-cycle state
+    // instead of the transient null handle. Pump-thread writes; GUI-thread
+    // reads through IsHealthy()/EffectiveActive().
+    std::atomic<bool> cycle_in_flight_{false};
+
     // Effective toggle combo: config_.hotkey_toggle parsed via ParseHotkey,
     // migrated to kDefaultToggleHotkey when unset/invalid or legacy bare "F9".
     HotkeySpec ResolvedToggleHotkey() const;
@@ -837,7 +948,11 @@ private:
     SystemTray& tray_;
 
     std::atomic<bool> is_active_{true};
+    std::atomic<bool> desired_running_{false};
     std::atomic<bool> running_{false};
+    std::atomic<uint64_t> max_callback_us_{0};
+    std::atomic<bool> tray_sync_dirty_{false};
+    std::thread::id owner_thread_id_{};
     // R1-14 (code review mimoflash F-05): the pump publishes both of these
     // through atomics instead of plain members. hook_thread_id_ is read by
     // Start()/Stop() (and HookThreadIdForTest) while the pump may still be
@@ -868,6 +983,7 @@ private:
     // the config string on every keydown.
     HotkeySpec selection_spec_{};
     std::atomic<bool> suppress_win_keyup_{false};
+    ToggleRepeatFilter toggle_repeat_filter_{};
 
     DWORD last_ctrl_c_time_ = 0;
     std::function<void()> double_ctrl_c_cb_;
@@ -919,6 +1035,7 @@ private:
     // that state was unreachable; a genuine spawn failure unwinds Start()
     // instead (see the definition comment).
     void DispatchHotkeyFx(std::function<void()> body);
+    void SyncTrayStatus();
     std::jthread hotkey_fx_worker_;
     std::atomic<bool> hotkey_fx_worker_live_{false};
     std::mutex hotkey_fx_mutex_;

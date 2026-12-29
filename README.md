@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/teamsunplaza/Emebalachat/releases"><img src="https://img.shields.io/badge/Release-v0.10.13-blue.svg?style=flat-square" alt="Release" /></a>
+  <a href="https://github.com/teamsunplaza/Emebalachat/releases"><img src="https://img.shields.io/badge/Release-v0.10.14-blue.svg?style=flat-square" alt="Release" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-green.svg?style=flat-square" alt="License: MIT" /></a>
   <a href="https://microsoft.com/windows"><img src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20x64-0078D6.svg?style=flat-square&logo=windows" alt="Platform" /></a>
   <a href="https://teamsunplaza.gumroad.com/l/emebala"><img src="https://img.shields.io/badge/Sponsor-Gumroad-FF90A0.svg?style=flat-square&logo=gumroad&logoColor=white" alt="Sponsor" /></a>
@@ -58,11 +58,11 @@ Traditional desktop translation utilities suffer from clunky Electron wrappers, 
 - **Invisible In-Place Translation** — Type naturally in your native language, press <kbd>Enter</kbd>, and watch the text instantly transform—working in any chat, form, or document field. By default the translated text only **replaces** what you typed; toggling Auto-Send (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Enter</kbd>) makes the app also **send** it for you.
 - **Hardware-Accelerated Minimalist UI** — Non-intrusive floating pill badge rendered via hardware Direct2D displaying real-time translation state and language pairs.
 
-**It is not:** an Electron app, a clipboard-history polluter, or a telemetry client. Emebala operates **no servers** — see [Privacy & Data Handling](#privacy--data-handling-technical) §1.
+**It is not:** an Electron app or a clipboard-history polluter. **Core translation is free, server-free, and login-free forever.** An optional Emebala account (opt-in cross-app sync) and optional anonymous usage stats (off by default, strict allowlist, isolated endpoint) activate only when you explicitly choose them — see [Privacy & Data Handling](#privacy--data-handling-technical) §1 and ADR-002.
 
 ## Download (Windows 10 / 11 x64)
 
-Download **`Emebalachat_Setup_0.10.13.exe`** from [**Releases**](https://github.com/teamsunplaza/Emebalachat/releases) and run it. The installer offers:
+Download **`Emebalachat_Setup_0.10.14.exe`** from [**Releases**](https://github.com/teamsunplaza/Emebalachat/releases) and run it. The installer offers:
 
 - Automatic installation to `%ProgramFiles%\Emebalachat`
 - Optional auto-start with Windows login
@@ -400,15 +400,46 @@ ships a copy of this file as `{app}\README.md` (the install folder, typically
 `%ProgramFiles%\Emebalachat\README.md`), so it is present on every machine, even one
 with no internet access.
 
-### 1. Emebala operates NO servers
+### 1. The Privacy Contract (ADR-002)
 
-- The app operates **no servers of its own**. There is no Emebala-run backend of any kind: nothing in the app sends data to an Emebala endpoint, because no Emebala endpoint exists to send it to.
-- **Zero telemetry, zero tracking, zero analytics, zero crash reporting, no accounts,
-  no sign-in.** The app never learns who you are.
+Emebala Chat follows one three-row privacy contract (ADR-002). Only the first row is on
+by default. The other two are optional surfaces that activate only when you
+explicitly choose them, and each is independent of the other and of diagnostic
+logging.
+
+| Surface | Default | What it means |
+|:--------|:--------|:--------------|
+| **Core translation** | Always on | **Free, server-free, and login-free forever.** No Emebala account or sign-in is ever needed to translate. Emebala runs no translation backend: the local model computes on your own CPU/GPU, and the Google Translate and OpenAI-compatible engines talk directly to the service you chose. |
+| **Optional Emebala account** | Off (opt-in) | Sign in only if you want optional cross-app sync (presets, glossary, user languages, preferences) shared between Emebala apps through `api.emebala.org`. Translation never requires it, and staying signed out changes nothing. |
+| **Optional anonymous usage stats** | Off (default OFF) | A neutral one-time choice with equal-weight buttons (default focus "Don't Share"). If you opt in, at most one tiny stateless HTTPS POST per UTC day goes to a separate, isolated endpoint (`https://telemetry.emebala.org/v1/ping`). Strict allowlist only; never linked to an account or an install ID. The Worker stores no IP address, no User-Agent, and no ID. Cloudflare Analytics Engine stores an event timestamp, purged automatically after 3 months. |
+
+- **Core translation: server-free, login-free forever.** There is no Emebala-run
+  translation backend and no Emebala server that receives your translated text.
+- **Optional Emebala account (off by default).** Sign-in uses Google OAuth in your
+  system browser. While signed in, the shared cross-app session is kept in a
+  DPAPI-encrypted file on your device (`%LOCALAPPDATA%\Emebala\Common\account_session.json`);
+  account and sync data live on `api.emebala.org` under the [Emebala privacy policy](https://emebala.org/privacy/).
+  No translation feature checks, needs, or nags for an account.
+- **Optional anonymous usage stats (default OFF, explicit opt-in only).** Nothing is
+  sent before you explicitly opt in. Closing or dismissing the one-time dialog
+  counts as "no" forever. The payload is a fixed, stateless allowlist (`schema: 1`):
+  `schema`, `app`, `app_ver`, `utc_date` (UTC day only), `os_family`
+  (`win10`/`win11`/`other`), `gpu_class`, `engine_mode`, `providers.*`
+  (boolean `0`/`1` per provider), `builtin_model` (official stem only),
+  `user_gguf_bucket` (file-size bucket only — never a filename), and
+  `openai_provider_class` (host class only — never a URL). Never sent: translation
+  text, clipboard content, prompts, presets, API keys, filenames or paths, language
+  pairs, account IDs, or any persistent identifier. The isolated Worker
+  (`telemetry.emebala.org`) stores no IP address, no User-Agent, and no ID;
+  Cloudflare Analytics Engine stores an event timestamp, purged automatically after
+  3 months. You can turn stats off at any time in the Settings hub; turning them
+  off cancels any in-flight request immediately.
 - **External communication happens only when you turn it on.** The complete list of every case in which the app talks to the outside world:
   - **Cloud translation, behind the consent gate.** The Google Translate client (§3) sends exactly one thing: the single string you asked to translate, and only under the consent rules of §4. Pinning `engine_type: "local"` with `cloud_fallback_enabled: false` (the default) sends nothing at all.
   - **A user-configured OpenAI-compatible engine.** Requests go only to the base URL you entered yourself, and only after you configured that engine; the app never falls back to it implicitly (its key is stored DPAPI-protected and shown back only masked, see [Key Features §2](#2-translation-engines-and-routes)).
   - **Update and model downloads, on your explicit request.** The About window's **Check for updates** (0.10.2+) fetches the GitHub release metadata and, when you ask it to, downloads the installer; the in-app model download fetches the pinned Hy-MT3 GGUF from its revision-pinned Hugging Face URL. Those two verify the SHA-256 of what they downloaded before anything is run or served. The `.gguf` manager's own **Add from Hugging Face** download (same window family as the model list) is a third, separate request to the URL you entered: it validates the downloaded file's GGUF structure before registering it rather than a pinned hash. Neither runs in the background.
+  - **Optional anonymous usage stats, only after explicit opt-in.** At most one HTTPS POST per UTC day to `https://telemetry.emebala.org/v1/ping` with the allowlisted fields above. Nothing is sent while the choice is off or unset, and a fresh install sends nothing.
+  - **Optional Emebala account, only after you sign in.** Sign-in and optional cross-app sync talk to `https://api.emebala.org`; a signed-out app sends nothing there.
   - Nothing else. The About window's links, including the heart support button, open your *browser*; the app itself fetches nothing from them.
 - **Diagnostic logging is OFF by default** (§6): a shipped, untouched install writes no log file at all, and logs are shape-only unless you explicitly opt in to content.
 
@@ -574,12 +605,17 @@ exactly two user-triggered flows:
 - **`config.json` location:** `%LOCALAPPDATA%\Emebalachat\config.json` (relative,
   environment-variable form — never hardcode a `C:\Users\<name>` path in docs or
   scripts). All privacy switches described here (`cloud_fallback_enabled`,
-  `diag_log_enabled`, `diag_log_content`) live in this one file.
+  `diag_log_enabled`, `diag_log_content`, and the optional anonymous-stats
+  consent) live in this one file.
 - **Model integrity:** the GGUF model is SHA-256 verified at install time (hash
   pinned in `installer/setup.iss`) and again at load time (with an on-disk marker
   cache), so a tampered model is refused instead of loaded.
-- **No remote telemetry:** restated for emphasis — zero tracking, zero telemetry,
-  zero third-party analytics, in any engine mode.
+- **Privacy Contract summary (ADR-002):** core translation stays free, server-free,
+  and login-free forever. An optional Emebala account (opt-in cross-app sync) and
+  optional anonymous usage stats (default OFF, strict allowlist, isolated
+  `telemetry.emebala.org` endpoint; the Worker stores no IP/User-Agent/ID and a
+  Cloudflare Analytics Engine event timestamp is purged after 3 months) activate
+  only when you explicitly choose them.
 
 ## Building from Source
 
@@ -618,7 +654,7 @@ The output binaries will be placed in `build\`:
 
 ### Running Unit Tests
 
-Emebala Chat includes a self-contained unit test suite. The current v0.10.13 NONLIVE run measured **21,075 checks, 0 failures** (session 261209_0001, 2026-12-10). The pass requirement is **Failures: 0**. The total is environment-conditional, for example console-attachment and clipboard-staging checks, so it is not an exact acceptance count. The trailing-orphan-context CT14 suite measured **79 checks, 0 failures** in NONLIVE mode. The suite verifies every core module:
+Emebala Chat includes a self-contained unit test suite. The current v0.10.14 NONLIVE run measured **24,547 checks, 0 failures** (interface simplification, session 261229, 2026-12-29). The pass requirement is **Failures: 0**. The total is environment-conditional, for example console-attachment and clipboard-staging checks, so it is not an exact acceptance count. The trailing-orphan-context CT14 suite measured **79 checks, 0 failures** in NONLIVE mode. The suite verifies every core module:
 
 ```powershell
 .\build\run_tests.exe
@@ -637,13 +673,13 @@ Expected output (excerpt):
 [RUN] Testing Smart Bypass...
 [PASS] Smart Bypass tests completed.
 ...
-Total Checks: approximately 21,075 in the current NONLIVE run (environment-conditional; Failures must be 0)
+Total Checks: approximately 24,547 in the current NONLIVE run (environment-conditional; Failures must be 0)
 Failures:     0
 ========================================
 >>> ALL CORE TESTS PASSED SUCCESSFULLY! <<<
 ```
 
-Shared engine stamp remains `0.10.13.r22`. The same binary is registered as the CTest suite `CoreTests`; `ctest --test-dir build` runs it together with the translate-pool, VRAM-gate, installer, and crash-isolation suites (**5/5** in the final r16 run). Independent acceptance probes passed **134/134**. The r17 final installed app, host, and worker hashes match the r16 build, and independent checks through the running installed host and worker passed **7/7, exit 0** with the installed legacy Hy-MT2 model. The exact 24,012-unit REQ-R01 input completed with **4,131 output units, 21 non-empty lines, and 10,293 ms**, followed by a successful normal translation; context-injected and no-context outputs contained no orphan closers. The post-install stock run with `EMEBALA_261209_LIVE=1` measured **21,075 checks, 0 failures, exit 0**, but its Hy-MT3-assertion blocks were skipped because no MT3 GGUF is installed, so those blocks are not counted as live PASS. The r17 installed MT2 checks supply the equivalent real host/worker completion evidence. All four installer gates passed again in r17, and the final installer compiled successfully. Interactive desktop E2E and final visual/manual QA remain unverified.
+Shared engine stamp remains `0.10.14.r22`. The same binary is registered as the CTest suite `CoreTests`; `ctest --test-dir build` runs it together with the translate-pool, VRAM-gate, installer, and crash-isolation suites (**5/5** after the 261228 polish and again after the 261229 interface simplification). The 261229 run measured **24,547 checks, 0 failures** with all four installer gates passing, the telemetry-off build compiling clean, and the installer recompiled. Independent acceptance probes passed **134/134**. The r17 final installed app, host, and worker hashes match the r16 build, and independent checks through the running installed host and worker passed **7/7, exit 0** with the installed legacy Hy-MT2 model. The exact 24,012-unit REQ-R01 input completed with **4,131 output units, 21 non-empty lines, and 10,293 ms**, followed by a successful normal translation; context-injected and no-context outputs contained no orphan closers. The post-install stock run with `EMEBALA_261209_LIVE=1` measured **21,075 checks, 0 failures, exit 0**, but its Hy-MT3-assertion blocks were skipped because no MT3 GGUF is installed, so those blocks are not counted as live PASS. The r17 installed MT2 checks supply the equivalent real host/worker completion evidence. All four installer gates passed again in r17, and the final installer compiled successfully. Interactive desktop E2E and final visual/manual QA remain unverified.
 
 ### Installer Generation (Inno Setup)
 
@@ -660,7 +696,7 @@ To package Emebala Chat into a single, self-extracting Windows installer:
 The compiled installer will be output to:
 
 ```text
-installer\output\Emebalachat_Setup_0.10.13.exe
+installer\output\Emebalachat_Setup_0.10.14.exe
 ```
 
 </details>
@@ -675,13 +711,13 @@ C:\path\to\Emebalachat\
 ├── CMakeLists.txt              # Chat build; consumes the sibling engine repo (llama.cpp FetchContent)
 ├── LICENSE                     # MIT Permissive Open-Source License
 ├── README.md                   # This documentation
-├── CHANGELOG.md                # Release history through v0.10.13
+├── CHANGELOG.md                # Release history through v0.10.14
 ├── CHANGELOG.txt               # Legacy mirror; the installer ships this copy into {app}
 ├── AGENTS.md                   # Project guidance for coding agents
 ├── config.example.json         # Reference configuration template
 ├── installer\                  # Inno Setup 6.x packaging scripts
 │   ├── README.md               # Installer build guide
-│   ├── setup.iss               # Inno Setup installer script (0.10.13)
+│   ├── setup.iss               # Inno Setup installer script (0.10.14)
 │   ├── languages\              # Bundled non-default .isl files (Chinese S/T)
 │   ├── assets\                 # Optional setup icons & wizard graphics
 │   └── output\                 # Compiled installer binaries
@@ -744,7 +780,7 @@ C:\path\to\Emebalachat\
 │       └── window_chrome.hpp   # DWM/uxtheme native dark-chrome helpers
 └── tests\                      # Native unit test suite (run_tests.cpp + the
                                 # per-feature *.inc suites it includes)
-    └── run_tests.cpp           # ~21,075 measured v0.10.13 NONLIVE checks; environment-conditional
+    └── run_tests.cpp           # ~24,547 measured v0.10.14 NONLIVE checks; environment-conditional
 ```
 
 ### Architecture

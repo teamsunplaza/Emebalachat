@@ -201,6 +201,16 @@ void TestFixR1Hub() {
             emebalachat::StringId::LocalModelStatusUnknown);
         volatile int w1c_last = static_cast<int>(
             emebalachat::StringId::SystemPromptCloseBtn);
+        // 261226_0001 Wave 0.2 Unit C: the 8 v0.10.14 P0 polish ids.
+        volatile int unit_c_first = static_cast<int>(
+            emebalachat::StringId::BypassPulseAlreadyTarget);
+        volatile int unit_c_last = static_cast<int>(
+            emebalachat::StringId::OpenAiParamStrippedHint);
+        // 261226_0001 Wave 1 follow-up Unit D2: the three hub/tray captions.
+        volatile int d2_first = static_cast<int>(
+            emebalachat::StringId::HubTabFeatures);
+        volatile int d2_last = static_cast<int>(
+            emebalachat::StringId::TrayEngineAuto);
         TEST_CHECK(sync_failed + 1 == hdr && hdr + 1 == fix_first &&
                        fix_last + 1 == save_id && save_id + 1 == s_scope &&
                        s_scope + 1 == s_empty && s_empty + 1 == s_manage &&
@@ -209,7 +219,16 @@ void TestFixR1Hub() {
                        host_unsupported + 1 == support_link &&
                        support_link + 1 == v2_first && v2_last + 1 == s6_unavailable &&
                        s6_unavailable + 1 == w1c_first && w1c_last - w1c_first == 19 &&
-                       w1c_last + 1 == enum_count,
+                       w1c_last + 1 == unit_c_first &&
+                       unit_c_last - unit_c_first == 7 &&
+                       unit_c_last + 1 == d2_first &&
+                       d2_last - d2_first == 2 &&
+                       d2_last + 1 == static_cast<int>(StringId::SettingsExplainOnDrag) &&
+                       static_cast<int>(StringId::ExplainModeContext) + 1 == static_cast<int>(StringId::AccountAuthDisabled) &&
+                       static_cast<int>(StringId::AuthResetSentExpiry) + 1 == static_cast<int>(StringId::TelemetryConsentTitle) &&
+                   static_cast<int>(StringId::TelemetryPreviewTitle) == static_cast<int>(StringId::TelemetryConsentTitle) + 16 &&
+                   static_cast<int>(StringId::TelemetryPreviewTitle) + 1 == static_cast<int>(StringId::SupporterNoticeTitle) &&
+                   static_cast<int>(StringId::SupporterNoticeBody) + 1 == static_cast<int>(StringId::OpenAiSectionConnection) && static_cast<int>(StringId::OpenAiSectionConnection) + 1 == static_cast<int>(StringId::OpenAiSectionTranslateModel) && static_cast<int>(StringId::OpenAiSectionTranslateModel) + 1 == static_cast<int>(StringId::OpenAiSectionExplainModel) && static_cast<int>(StringId::OpenAiSectionExplainModel) + 1 == static_cast<int>(StringId::OpenAiExplainModelLabel) && static_cast<int>(StringId::OpenAiExplainModelLabel) + 1 == static_cast<int>(StringId::OpenAiExplainModelSameAsTranslate) && static_cast<int>(StringId::OpenAiExplainModelSameAsTranslate) + 1 == static_cast<int>(StringId::OpenAiExplainModelHint) && static_cast<int>(StringId::OpenAiExplainModelHint) + 1 == static_cast<int>(StringId::OpenAiSectionParameters) && static_cast<int>(StringId::OpenAiSectionParameters) + 27 == enum_count,
                    "fix-r1 hub: the header id follows SettingsSamplingSyncFailed and "
                    "the 4 fix-r1-remaining ids follow the header (every landed "
                    "id keeps its value); the 261128_0001 final-completion "
@@ -217,8 +236,8 @@ void TestFixR1Hub() {
                    "261203_0001 legacy-upgrade pair and the 261204 SP1-09 "
                    "host-unsupported id, the support id, the 27 prompt-editor-v2 "
                    "ids, the 1 261205_0002 S6 model-identity id, and the 20 261206_0001 Wave 1C ids close the tail");
-        TEST_CHECK(enum_count == 353,
-                   "fix-r1 hub: StringId::EnumCount is 353 (275 + the 3 261129_0200 Proposal B unit-4 S5/S7 ids + the 2 261203_0001 MT3 upgrade-consent ids + the 1 261204 SP1-09 host-unsupported id + the 1 261205_0002 heart-links id + the 27 261205_0002 prompt-editor-v2 ids + the 1 261205_0002 S6 model-identity id + the 20 261206_0001 Wave 1C ids)");
+        TEST_CHECK(enum_count == 471,
+                   "fix-r1 hub: StringId::EnumCount is 364 (275 + the 3 261129_0200 Proposal B unit-4 S5/S7 ids + the 2 261203_0001 MT3 upgrade-consent ids + the 1 261204 SP1-09 host-unsupported id + the 1 261205_0002 heart-links id + the 27 261205_0002 prompt-editor-v2 ids + the 1 261205_0002 S6 model-identity id + the 20 261206_0001 Wave 1C ids)");
     }
 
     // ---- 3. Behavioral R1-01/R1-02: hidden hub + real prefilter ----------

@@ -128,13 +128,14 @@ void TestOpenAiUiRouter() {
                    "T14: src\\ui\\openai_settings_window.cpp is readable");
         if (!dlg_src.empty()) {
             TEST_CHECK(dlg_src.find(
-                           "tb.AddItem(COMBO_LIST, 130, 99, 160, 64, IDC_TEMP_MODE, "
+                           "tb.AddItem(COMBO_LIST, 130, 148, 160, 64, IDC_TEMP_MODE, "
                            "COMBO_CLS, L\"\");") != std::string::npos,
                        "T14: the template carries the Auto/Custom mode combo");
-            TEST_CHECK(dlg_src.find("tb.Begin(title, 492, 236, /*itemCount=*/24);") !=
+            TEST_CHECK(dlg_src.find(
+                           "tb.Begin(title, 492, kOpenAiDesignHeightDlu, /*itemCount=*/37);") !=
                            std::string::npos,
-                       "T14: the shell grew to 492x236 with 24 items (the "
-                       "temperature row)");
+                       "T14/W8: the shell is 492 wide with 37 items (the section map "
+                       "grew for the explain rows)");
             TEST_CHECK(dlg_src.find("ApplyTemperatureFormToConfig(out, ReadTemperatureForm(dlg));") !=
                            std::string::npos,
                        "T14: IDOK writes the form pair into the returned cfg");

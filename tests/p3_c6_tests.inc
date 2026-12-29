@@ -211,11 +211,13 @@ void TestP3C6AboutStructuralPins() {
     // ---- ABT-U2(1): three gated reset-rect sites, no ungated one -----------
     // The count pins are the mutation killers: dropping a gate from one path
     // lowers the gate count, and adding a raw rect test raises the rect count.
-    TEST_CHECK(P3C6CountOf(abt, "FooterResetInteractive(pThis->zone_state_)") == 6,
-               "P3-C6 ABT-U2(1): exactly three reset-pill sites ask the pure gate "
-               "(WM_SETCURSOR + WM_MOUSEMOVE + WM_LBUTTONUP)");
-    TEST_CHECK(P3C6CountOf(abt, "IsPointInRect(pThis->reset_rect_") == 3,
-               "P3-C6 ABT-U2(1): exactly three reset-rect hit tests remain (no ungated fourth)");
+    // 261226_0001 T1-IA (locked D6): the reset pill LEFT the About card. What
+    // survives is the heart pill's own scrim gate (support_rect_, three sites:
+    // WM_SETCURSOR + WM_MOUSEMOVE + WM_LBUTTONUP); zero reset-rect hit tests.
+    TEST_CHECK(P3C6CountOf(abt, "FooterResetInteractive(pThis->zone_state_)") == 3,
+               "261226 t1-ia ABT-U2(1): the surviving scrim gates belong to the heart pill");
+    TEST_CHECK(P3C6CountOf(abt, "IsPointInRect(pThis->reset_rect_") == 0,
+               "261226 t1-ia ABT-U2(1): no reset-rect hit test survives the retirement");
     TEST_CHECK(abt.find("V10F/ABT-U2") != std::string::npos,
                "P3-C6 ABT-U2: the hunks carry their V10F/ABT-U2 tag");
 
@@ -223,40 +225,42 @@ void TestP3C6AboutStructuralPins() {
         P3C6Slice(abt, "case WM_SETCURSOR: {", "case WM_MOUSEMOVE: {");
     TEST_CHECK(!cursor.empty() && cursor.find("FooterResetInteractive(pThis->zone_state_) &&") !=
                                      std::string::npos &&
-                   cursor.find("IsPointInRect(pThis->reset_rect_, x, y)") != std::string::npos,
-               "P3-C6 ABT-U2(1): the hand cursor skips the pill under the scrim");
+                   cursor.find("IsPointInRect(pThis->support_rect_, x, y)") != std::string::npos,
+               "261226 t1-ia ABT-U2(1): the hand cursor still skips the heart pill under the scrim");
     if (!cursor.empty()) {
         const size_t gate = cursor.find("FooterResetInteractive(");
-        const size_t rect = cursor.find("IsPointInRect(pThis->reset_rect_, x, y)");
+        const size_t rect = cursor.find("IsPointInRect(pThis->support_rect_, x, y)");
         TEST_CHECK(gate != std::string::npos && rect != std::string::npos && gate < rect,
-                   "P3-C6 ABT-U2(1): the cursor gate binds BEFORE the rect test (short-circuit)");
+                   "261226 t1-ia ABT-U2(1): the cursor gate binds BEFORE the rect test (short-circuit)");
     }
 
     const std::string move =
         P3C6Slice(abt, "case WM_MOUSEMOVE: {", "case WM_MOUSELEAVE: {");
     TEST_CHECK(!move.empty() && move.find("FooterResetInteractive(pThis->zone_state_) &&") !=
                                      std::string::npos &&
-                   move.find("IsPointInRect(pThis->reset_rect_, x, y)") != std::string::npos,
-               "P3-C6 ABT-U2(1): no hover paint on the pill under the scrim");
-    TEST_CHECK(P3C6CountOf(abt, "hover = kHoverReset;") == 1,
-               "P3-C6 ABT-U2(1): exactly one kHoverReset assignment survives");
+                   move.find("IsPointInRect(pThis->support_rect_, x, y)") != std::string::npos,
+               "261226 t1-ia ABT-U2(1): no hover paint on the heart pill under the scrim");
+    TEST_CHECK(P3C6CountOf(abt, "hover = kHoverReset;") == 0 &&
+                   P3C6CountOf(abt, "hover = kHoverAccount;") == 1,
+               "261226 t1-ia: the reset hover id is retired; the account row owns one");
 
     const std::string lbuttonup =
         P3C6Slice(abt, "case WM_LBUTTONUP: {", "case WM_KEYDOWN: {");
+    // 261226_0001 T1-IA (locked D6): the pill itself left the card, so there is
+    // no click arm left to gate - the destructive reset lives in Hub > Advanced
+    // > Danger zone behind its own scope sentence.
     TEST_CHECK(!lbuttonup.empty() &&
-                   lbuttonup.find("if (FooterResetInteractive(pThis->zone_state_) &&") !=
+                   lbuttonup.find("IsPointInRect(pThis->reset_rect_, x, y)) {") ==
                        std::string::npos &&
-                   lbuttonup.find("IsPointInRect(pThis->reset_rect_, x, y)) {") !=
+                   lbuttonup.find("ActivateReset()") == std::string::npos,
+               "261226 t1-ia ABT-U2(1): the About card carries no reset click arm");
+    // 261226_0001 review remediation: the confirm flow moved with the button.
+    // The card must carry NO copy of it any more (one implementation, one home).
+    TEST_CHECK(abt.find("void AboutWindow::ActivateReset()") == std::string::npos &&
+                   abt.find("MB_YESNO | MB_ICONWARNING | MB_SETFOREGROUND") ==
                        std::string::npos,
-               "P3-C6 ABT-U2(1): the reset click is refused under the consent dialog");
-    TEST_CHECK((lbuttonup.find("StringId::AboutResetButton") != std::string::npos &&
-                    lbuttonup.find("MB_YESNO | MB_ICONWARNING | MB_SETFOREGROUND") !=
-                        std::string::npos) ||
-                   (abt.find("void AboutWindow::ActivateReset()") != std::string::npos &&
-                    abt.find("StringId::AboutResetButton") != std::string::npos &&
-                    abt.find("MB_YESNO | MB_ICONWARNING | MB_SETFOREGROUND") !=
-                        std::string::npos),
-               "P3-C6 ABT-U2(1): the REQ-052 confirm gate itself is untouched");
+               "261226 t1-ia ABT-U2(1): the REQ-052 confirm lives only in the hub "
+               "danger zone");
 
     // ---- ABT-U2(2): Enter + Space follow dlg_focus_ -----------------------
     const std::string keydown =
@@ -315,8 +319,11 @@ void TestP3C6AboutStructuralPins() {
     // same change; pinning the new exact value here keeps the two in step.
     const std::string render = P3C6FuncBody(abt, "void AboutWindow::Render() {");
     TEST_CHECK(!render.empty(), "P3-C6: AboutWindow::Render is locatable");
-    TEST_CHECK(P3C6CountOf(render, "scratch_brush_->SetColor(") == 71,
-               "P3-C6 ABT-U2(3): Render drives 67 SetColor-just-before-use draw groups");
+    // 261226_0001 fix5b: the tutorial-rewatch row adds two draw groups
+    // (icon arc + label), so the budget moves 64 -> 66 (kept in step with
+    // the W5/C1 pin in tests/run_tests.cpp).
+    TEST_CHECK(P3C6CountOf(render, "scratch_brush_->SetColor(") == 66,
+               "P3-C6 ABT-U2(3): Render drives 66 SetColor-just-before-use draw groups");
     TEST_CHECK(P3C6CountOf(render, "CreateSolidColorBrush(") == 0 &&
                    P3C6CountOf(render, "CreateTextLayout(") == 2,
                "P3-C6: the Render brush/measure budgets are untouched");

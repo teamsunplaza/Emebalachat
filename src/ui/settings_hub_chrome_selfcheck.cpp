@@ -22,6 +22,11 @@
 
 #include "settings_hub_chrome.hpp"
 
+// 261227 3C: <type_traits> is the only addition to the include set - the
+// header self-containment rule (source header only, never the chrome helper)
+// is unchanged.
+#include <type_traits>
+
 namespace {
 
 // The seam: declared by the header, defined in the chrome helper header's TU
@@ -42,5 +47,42 @@ auto* const kRemoveControl =
 // build rather than a numeric expectation.
 auto* const kRailCellGutter =
     &emebalachat::settings_hub::HubThemeRailChipGutter;
+
+// 261227 3C: 3A's semantic banner kinds. The ordinals ARE the wire the root
+// proc's WM_CTLCOLORSTATIC arm switches on - a reorder would silently hand the
+// danger fill to a warning row, so the three semantic kinds stay pinned here,
+// in every build.
+static_assert(
+    static_cast<int>(emebalachat::ui::hubchrome::HubBannerKind::kNone) == 0 &&
+        static_cast<int>(emebalachat::ui::hubchrome::HubBannerKind::kDanger) == 1 &&
+        static_cast<int>(emebalachat::ui::hubchrome::HubBannerKind::kWarning) == 2 &&
+        static_cast<int>(emebalachat::ui::hubchrome::HubBannerKind::kReady) == 3,
+    "261227 3C: HubBannerKind keeps kNone/kDanger/kWarning/kReady");
+
+// 261227 3C: the banner brush provider (cached HBRUSH per kind, never a
+// paint-time creation) and the control -> kind classifier the root proc calls.
+auto* const kBannerBrush = &emebalachat::ui::hubchrome::HubChromeBannerBrush;
+auto* const kBannerKindFor = &emebalachat::ui::hubchrome::HubChromeBannerKind;
+
+// 261227 3C: 3A moved hub motion onto ONE root-owned AnimationScheduler. The
+// controller member must stay that exact type: the 15 ms tick, the timer-id
+// match and HandleMessage are the shared scheduler's contract, not a local
+// copy's.
+static_assert(
+    std::is_same_v<
+        decltype(emebalachat::ui::hubchrome::HubChromeMotionController::scheduler),
+        emebalachat::ui::AnimationScheduler>,
+    "261227 3C: the hub motion controller owns the shared AnimationScheduler");
+
+// 261227 3C: the cached GDI set the paint procs borrow from - Acquire(palette,
+// dpi) recreates only on a (DPI, theme key) move, Reset() on destroy/DPI/theme
+// change. A signature drift here stops the build rather than letting a paint
+// path quietly start creating GDI objects again.
+auto const kAcquireResources =
+    &emebalachat::ui::hubchrome::HubChromeResourceSet::Acquire;
+auto const kResetResources =
+    &emebalachat::ui::hubchrome::HubChromeResourceSet::Reset;
+auto* const kResources = &emebalachat::ui::hubchrome::HubChromeResources;
+auto* const kMotion = &emebalachat::ui::hubchrome::HubChromeMotion;
 
 } // namespace

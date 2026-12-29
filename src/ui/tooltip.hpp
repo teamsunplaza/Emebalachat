@@ -16,6 +16,13 @@
 #include <sapi.h>
 
 #include "layered_renderer.hpp"
+// 261227 2B (design animation audit §3.3-B): the overlay choreography rides the
+// Wave 1 motion foundations - one coalesced 15 ms AnimationScheduler timer
+// (auto-killed on settle, reduced-motion terminal tick), baked icons.hpp glyph
+// geometries, and typography.hpp (tabular figures + locale clones).
+#include "anim_scheduler.hpp"
+#include "icons.hpp"
+#include "typography.hpp"
 #include "dpi.hpp" // 261108_0002 (WS3): constexpr ClampWindowOrigin for the pure card placement math
 #include "ui/theme.hpp"
 #include "config.hpp" // 261116_0003 P6b: LanguageEngine for the engine-view resolver seam
@@ -304,6 +311,288 @@ inline std::string CarriedSourceCodeForSourcePick(std::string_view carried_detec
     return std::string(carried_detection_code);
 }
 
+// ---- 261226_0001 Wave 0.2 Unit C (v0.10.14 §7.1-3/§7.1-4/§7.1-5) ---------
+//
+// Pure, headless-testable builders and state machines behind three of the
+// v0.10.14 polish items. Everything here is Win32-free so the unit suite can
+// pin the exact text/state rules; tooltip.cpp and main.cpp are the only
+// consumers, and the renderer draws exactly what these functions return.
+//
+// (1) Engine provenance chip (blueprint §7.1-3): a tiny footer tag naming the
+//     engine that actually served the card and, for local serving, the latency
+//     and the localized "Local" word, so the privacy posture is visible on
+//     every card:  "Hy-MT3 · 로컬 180 ms" / "Google" / "OpenAI · gpt-4o-mini".
+// (2) Bilingual copy (blueprint §7.1-3): Shift+Click on the card's Copy button
+//     copies "Original\nTranslation".
+// (3) OpenAI HTTP-400 parameter-strip indicator state (blueprint §7.1-5) and
+//     the first-run sandbox card's one-shot policy (blueprint §7.1-4).
+enum class TooltipEngineKind {
+    Local = 0,     // built-in local model served through the shared host
+    Google = 1,    // Google Translate (cloud)
+    OpenAi = 2,    // user-configured OpenAI-compatible endpoint (cloud)
+    UserGguf = 3,  // user .gguf model served locally through the shared host
+};
+
+// What the card footer may show. `present == false` (the default) renders no
+// chip, so every pre-v0.10.14 caller stays byte-identical.
+struct TooltipProvenance {
+    bool present = false;
+    TooltipEngineKind kind = TooltipEngineKind::Google;
+    std::wstring model;       // served stem / OpenAI model id (may be empty)
+    unsigned latency_ms = 0;  // 0 = not measured (chip omits the latency)
+};
+
+// Cap on the model token inside the chip; longer ids are ellipsized so the
+// narrow 360 DIP card's footer right slot stays readable.
+inline constexpr std::size_t kTooltipProvenanceModelCapChars = 16;
+
+// Short local-model label: the built-in Hy-MT family collapses to its brand
+// token ("Hy-MT3-1.8B-Q8_0" -> "Hy-MT3", "Hy-MT2-..." -> "Hy-MT2") - the
+// blueprint's chip form - while any other stem (a user GGUF) is kept verbatim
+// up to the cap. Pure so the rule is pinned.
+inline std::wstring ShortTooltipModelLabel(std::wstring_view model) {
+    std::size_t begin = 0;
+    std::size_t end = model.size();
+    while (begin < end && model[begin] == L' ') ++begin;
+    while (end > begin && model[end - 1] == L' ') --end;
+    std::wstring trimmed(model.substr(begin, end - begin));
+    if (trimmed.rfind(L"Hy-MT3", 0) == 0) return L"Hy-MT3";
+    if (trimmed.rfind(L"Hy-MT2", 0) == 0) return L"Hy-MT2";
+    if (trimmed.size() > kTooltipProvenanceModelCapChars) {
+        trimmed.resize(kTooltipProvenanceModelCapChars);
+        trimmed += L"\u2026";
+    }
+    return trimmed;
+}
+
+// Builds the provenance chip text. `local_word` is the localized "Local"
+// token (StringId::TooltipChipLocal); Google is a brand and needs none.
+//   Local / UserGguf : "<label> · <local_word>[ <ms> ms]" (or just
+//                      "<local_word>[ <ms> ms]" when the stem is empty)
+//   Google           : "Google"
+//   OpenAi           : "OpenAI" or "OpenAI · <model>" (model capped)
+inline std::wstring BuildTooltipProvenanceChip(const TooltipProvenance& p,
+                                               std::wstring_view local_word) {
+    if (!p.present) return {};
+    switch (p.kind) {
+        case TooltipEngineKind::Google:
+            return L"Google";
+        case TooltipEngineKind::OpenAi: {
+            const std::wstring model = ShortTooltipModelLabel(p.model);
+            if (model.empty()) return L"OpenAI";
+            return L"OpenAI \u00B7 " + model;
+        }
+        case TooltipEngineKind::Local:
+        case TooltipEngineKind::UserGguf:
+        default: {
+            const std::wstring label = ShortTooltipModelLabel(p.model);
+            std::wstring chip;
+            if (!label.empty()) {
+                chip = label;
+                chip += L" \u00B7 ";
+            }
+            chip += local_word;
+            if (p.latency_ms > 0) {
+                chip += L" ";
+                chip += std::to_wstring(p.latency_ms);
+                chip += L" ms";
+            }
+            return chip;
+        }
+    }
+}
+
+// Bilingual copy body for Shift+Click on the Copy button: "Original\nTranslation".
+// An empty original degrades to the translation alone (the card never shows an
+// empty original in practice; refusing to emit a leading newline is safer).
+inline std::wstring BuildBilingualCopyText(std::wstring_view original,
+                                           std::wstring_view translated) {
+    if (original.empty()) return std::wstring(translated);
+    std::wstring out;
+    out.reserve(original.size() + 1 + translated.size());
+    out.append(original);
+    out.push_back(L'\n');
+    out.append(translated);
+    return out;
+}
+
+// ---- 261226_0001 Wave 0.2 Unit C review remediation (P2-7): footer-tag fit --
+// The footer-right slot (after Copy + TTS) carries either the provenance chip
+// or the bilingual-copy hint. Render always MEASURES the tag with the DirectWrite
+// layout API when the factory is alive (and skips it — never clips mid-text —
+// when it cannot fit); the pure estimator below is the headless-testable
+// fallback used only when DWrite is unavailable. It is script-aware: Hangul /
+// CJK glyphs at 11pt measure roughly 11 DIP (about double the Latin advance),
+// so a flat Latin per-char budget would under-estimate a KO/CJK chip and let it
+// overrun the slot.
+inline constexpr float kTooltipFooterTagLatinCharDip = 6.1f;
+inline constexpr float kTooltipFooterTagWideCharDip = 11.0f;
+
+inline constexpr bool IsTooltipFooterTagWideCodePoint(unsigned cp) noexcept {
+    return (cp >= 0x1100 && cp <= 0x115F) ||   // Hangul Jamo
+           (cp >= 0x2E80 && cp <= 0x303E) ||   // CJK radicals / punctuation
+           (cp >= 0x3041 && cp <= 0x33FF) ||   // kana, CJK symbols
+           (cp >= 0x3400 && cp <= 0x4DBF) ||   // CJK ext A
+           (cp >= 0x4E00 && cp <= 0x9FFF) ||   // CJK unified
+           (cp >= 0xAC00 && cp <= 0xD7A3) ||   // Hangul syllables
+           (cp >= 0xF900 && cp <= 0xFAFF) ||   // CJK compatibility
+           (cp >= 0xFF00 && cp <= 0xFF60) ||   // fullwidth forms
+           (cp >= 0xFFE0 && cp <= 0xFFE6);
+}
+
+inline float EstimateTooltipFooterTagWidthDip(std::wstring_view text) {
+    float width = 0.0f;
+    for (const wchar_t ch : text) {
+        const unsigned cp = static_cast<unsigned>(ch);
+        width += IsTooltipFooterTagWideCodePoint(cp) ? kTooltipFooterTagWideCharDip
+                                                     : kTooltipFooterTagLatinCharDip;
+    }
+    return width;
+}
+
+// Fit rule: the tag is drawn only when its measured (or estimated) width is at
+// most the slot width; otherwise it is skipped whole (never clipped).
+inline constexpr bool TooltipFooterTagFits(float tag_width_dip,
+                                           float slot_width_dip) noexcept {
+    return tag_width_dip > 0.0f && slot_width_dip > 0.0f && tag_width_dip <= slot_width_dip;
+}
+
+// ---- 261226_0001 Wave 0.2 Unit C (§7.1-5): OpenAI 400 strip indicator state -
+//
+// The state machine the UI hint is derived from. Identity = (model, profile)
+// so suppression is PER model/profile: the first strip for an identity shows
+// the hint once, later strips for the same identity stay quiet, and a model or
+// profile change resets everything (the blueprint's "reset any suppression on
+// model/profile change"). `effort` / `temperature` record WHICH keys the
+// server rejected (the two request-scoped flags openai_compatible_client.cpp's
+// own retry_state carries); the hint text is the shared
+// StringId::OpenAiParamStrippedHint.
+//
+// Event wire (261226_0001 follow-up, Unit C wire): ChatCompletion classifies
+// each attempt with ClassifyOpenAiParamStripEvent and emits through
+// EmitOpenAiParamStripEvent → the observer main.cpp registers with
+// SetOpenAiParamStripObserver. That observer runs on the pipeline worker
+// thread; main.cpp queues the event and posts a controller wake-up so the
+// ObserveStrip call itself (and the NotifyOpenAiParamStrippedThreadSafe hint)
+// happens on the GUI thread — the state is GUI-thread confined, which is what
+// makes the model/profile reset (SyncOpenAiStripIdentity, also GUI thread)
+// race-free against event delivery.
+struct OpenAiParamStripState {
+    std::string identity;
+    bool effort_stripped = false;
+    bool temperature_stripped = false;
+    bool hint_shown = false;  // suppression latch for the current identity
+
+    // Canonical identity key: model + record separator + profile key. Either
+    // side may be empty (global config / no named profile).
+    static std::string MakeIdentity(std::string_view model, std::string_view profile) {
+        std::string out(model);
+        out.push_back('\x1f');
+        out.append(profile);
+        return out;
+    }
+
+    bool HasStrip() const { return effort_stripped || temperature_stripped; }
+
+    // Model/profile change: a different identity starts from a clean slate
+    // (suppression cleared, recorded strips dropped). Same identity is a no-op.
+    void OnIdentityChanged(std::string_view model, std::string_view profile) {
+        const std::string next = MakeIdentity(model, profile);
+        if (next == identity) return;
+        identity = next;
+        effort_stripped = false;
+        temperature_stripped = false;
+        hint_shown = false;
+    }
+
+    // One HTTP-400 parameter strip observed for (model, profile). Returns TRUE
+    // when the caller should surface the hint now (first strip for this
+    // identity); FALSE when the identity already showed it (suppressed).
+    bool ObserveStrip(std::string_view model, std::string_view profile,
+                      bool effort, bool temperature) {
+        OnIdentityChanged(model, profile);
+        if (effort) effort_stripped = true;
+        if (temperature) temperature_stripped = true;
+        if (!HasStrip()) return false;
+        if (hint_shown) return false;
+        hint_shown = true;
+        return true;
+    }
+
+    void Reset() {
+        identity.clear();
+        effort_stripped = false;
+        temperature_stripped = false;
+        hint_shown = false;
+    }
+};
+
+// ---- 261226_0001 Wave 0.2 Unit C (§7.1-4): first-run sandbox one-shot ------
+//
+// The "Try it here" practice card is ONE-SHOT: it is eligible only on the run
+// whose blocking first-run privacy notice just fired (the user has just
+// consented) and only while the persisted `sandbox_shown` record is false.
+// main.cpp persists `sandbox_shown=true` (locked verb SetSandboxShown) ONLY
+// AFTER the card window was created successfully (review remediation P1-2:
+// record-then-show is forbidden — a failed CreateWindowExW must not consume
+// the one-shot record), so a dismissal persists and the card never re-shows on
+// later runs. Within one run the state machine below guarantees: show at most
+// once, first success closes it once, Esc / outside click / auto-hide dismiss
+// it once, a failed window creation rolls the latch back via AbortShow(), and
+// a late success after dismissal is a no-op.
+struct FirstRunSandboxState {
+    bool visible = false;
+    bool shown_once = false;
+    bool succeeded = false;
+
+    // Eligibility: this run just dismissed the first-run privacy notice AND
+    // the persisted record still says the card was never shown.
+    static constexpr bool ShouldShow(bool privacy_notice_fired_this_run,
+                                     bool sandbox_shown_persisted) noexcept {
+        return privacy_notice_fired_this_run && !sandbox_shown_persisted;
+    }
+
+    // Attempts to open the card. Returns true exactly once per process (the
+    // one-shot latch), and only when eligible.
+    bool BeginShow(bool privacy_notice_fired_this_run, bool sandbox_shown_persisted) {
+        if (shown_once || !ShouldShow(privacy_notice_fired_this_run, sandbox_shown_persisted)) {
+            return false;
+        }
+        shown_once = true;
+        visible = true;
+        succeeded = false;
+        return true;
+    }
+
+    // Window creation failed after BeginShow: release the one-shot latch so a
+    // later eligible run (or retry) may show the card, and do NOT persist
+    // sandbox_shown. Returns true when a pending show was rolled back.
+    bool AbortShow() {
+        if (!visible || succeeded) return false;
+        visible = false;
+        shown_once = false;
+        return true;
+    }
+
+    // A translation of the sandbox text completed. Returns true when the card
+    // is closing on this first success (caller closes the window); a second
+    // success or a success after dismissal returns false.
+    bool OnFirstSuccess() {
+        if (!visible || succeeded) return false;
+        succeeded = true;
+        visible = false;
+        return true;
+    }
+
+    // Esc / outside click / close button. Returns true when the card was
+    // visible and should be destroyed by the caller.
+    bool OnDismiss() {
+        if (!visible) return false;
+        visible = false;
+        return true;
+    }
+};
+
 class TooltipWindow {
 public:
     using LanguageChangeCallback = std::function<void(std::string_view new_target_lang)>;
@@ -338,7 +627,8 @@ public:
         std::string_view source_lang_code,
         std::string_view target_lang,
         std::wstring_view translated_text,
-        uint64_t generation = kGenNone
+        uint64_t generation = kGenNone,
+        const TooltipProvenance& provenance = {}
     );
 
     void Dismiss();
@@ -391,9 +681,23 @@ public:
         std::string_view source_lang_code,
         std::string_view target_lang,
         std::wstring_view translated_text,
-        uint64_t generation = kGenNone
+        uint64_t generation = kGenNone,
+        const TooltipProvenance& provenance = {}
     );
     void DismissThreadSafe();
+
+    // ---- 261226_0001 Wave 0.2 Unit C (§7.1-5): OpenAI 400 strip hint ------
+    // Non-blocking notice surfaced when a request stripped reasoning_effort /
+    // temperature after an HTTP 400 (the state machine is OpenAiParamStripState
+    // above; main.cpp owns the instance + the reset wiring). Thread-safe: the
+    // same by-value message queue ShowMessageThreadSafe uses, with a dedicated
+    // 2.6 s auto-hide so the hint is readable but stays subtle.
+    static constexpr DWORD kOpenAiStripHintAutohideMs = 2600;
+    void NotifyOpenAiParamStrippedThreadSafe(int x, int y, uint64_t generation = kGenNone);
+
+    // Read-back for the last provenance the card was shown with (test seam;
+    // GUI-thread written values).
+    const TooltipProvenance& ProvenanceForTest() const { return provenance_; }
 
     // ---- V10F L1-B: pin ("고정") -------------------------------------------
     // The card's header carries a pin toggle. A PINNED card ignores the
@@ -422,7 +726,16 @@ public:
     // hiding it, so the header geometry never reflows between a build with and
     // without the editor.
     void SetEditRequestCallback(std::function<void()> cb) { edit_request_cb_ = std::move(cb); }
+    // 261226_0001 Wave 2 Unit E: the duplicate [edit] / [open in window]
+    // header buttons (both wired to the SAME editor lambda) are merged into
+    // ONE button. The legacy open-in-window setter stays as a source-compatible
+    // alias: the merged button invokes edit_request_cb_ when set and falls back
+    // to open_in_window_cb_ otherwise.
     void SetOpenInWindowCallback(std::function<void()> cb) { open_in_window_cb_ = std::move(cb); }
+    // 261226_0001 Wave 2 Unit E (blueprint §2.2 keyboard/pointer access):
+    // the secondary [Explain] entry point in the tooltip header. main.cpp wires
+    // it to the Explain coordinator for the card's source text.
+    void SetExplainRequestCallback(std::function<void()> cb) { explain_request_cb_ = std::move(cb); }
 
     // ---- V10F L3-B: progressive (chunk-by-chunk) preview surface -----------
     // Long translations are split into chunks by the engine coordinator; the
@@ -725,23 +1038,27 @@ public:
     // the verdict pill and the ✕ clear of the pin box by construction.
     static constexpr int kHeaderPinSlotDip = 26;
 
+    // 261226_0001 Wave 2 Unit E: the cluster is [pin][edit/retranslate]
+    // [explain] since the duplicate edit/open buttons merged into ONE and the
+    // Explain entry took the freed slot. `explain_w` keeps the old open_w
+    // geometry contract (three boxes, same gap/right-anchor math).
     struct HeaderActionClusterPlan {
         float left;    // cluster's left edge (pill clamp basis)
         float pin_w;   // the three button widths, right-anchored in this order
         float edit_w;
-        float open_w;
+        float explain_w;
         bool labels;   // true = draw the localized label inside each button
     };
 
     static constexpr HeaderActionClusterPlan PlanHeaderActionCluster(
         float close_left, float min_left,
-        float pin_label_w, float edit_label_w, float open_label_w) {
+        float pin_label_w, float edit_label_w, float explain_label_w) {
         const float right = close_left - kHeaderCloseGapDip;
         const float pin_nat = pin_label_w + kHeaderActionLabelPadDip;
         const float edit_nat = edit_label_w + kHeaderActionLabelPadDip;
-        const float open_nat = open_label_w + kHeaderActionLabelPadDip;
+        const float explain_nat = explain_label_w + kHeaderActionLabelPadDip;
         const float labelled_total =
-            pin_nat + edit_nat + open_nat + 2.0f * kHeaderActionGapDip;
+            pin_nat + edit_nat + explain_nat + 2.0f * kHeaderActionGapDip;
         const bool labels = labelled_total <= (right - min_left);
         HeaderActionClusterPlan plan{};
         plan.labels = labels;
@@ -749,9 +1066,9 @@ public:
                             : kHeaderActionIconDip;
         plan.edit_w = labels ? (edit_nat < kHeaderActionIconDip ? kHeaderActionIconDip : edit_nat)
                              : kHeaderActionIconDip;
-        plan.open_w = labels ? (open_nat < kHeaderActionIconDip ? kHeaderActionIconDip : open_nat)
-                             : kHeaderActionIconDip;
-        plan.left = right - (plan.pin_w + plan.edit_w + plan.open_w +
+        plan.explain_w = labels ? (explain_nat < kHeaderActionIconDip ? kHeaderActionIconDip : explain_nat)
+                                : kHeaderActionIconDip;
+        plan.left = right - (plan.pin_w + plan.edit_w + plan.explain_w +
                              2.0f * kHeaderActionGapDip);
         return plan;
     }
@@ -1219,7 +1536,7 @@ public:
     // Test/inspection seams for the REQ-002 scroll state (values are written
     // only on the GUI thread; tests pump messages on the owning thread).
     bool IsScrollableForTest() const { return scrollable_; }
-    float ScrollOffsetForTest() const { return scroll_offset_dip_; }
+    float ScrollOffsetForTest() const { return scroll_target_dip_; }
     // 261108_0002 (WS3): back-translation card inspection seams (GUI-thread
     // written; the marshal tests pump on the owning thread before reading).
     bool IsBackTranslationMode() const { return is_backtrans_mode_; }
@@ -1260,6 +1577,9 @@ public:
         std::string target_lang;
         std::wstring translated_text;
         uint64_t generation = kGenNone;
+        // 261226_0001 Wave 0.2 Unit C: engine provenance chip payload (travels
+        // by value like the rest of the struct; default = no chip).
+        TooltipProvenance provenance;
     };
     struct MessagePayload {
         int x;
@@ -1450,7 +1770,10 @@ public:
     // Audio & Clipboard actions
     void SpeakCurrentText();
     void StopTTS();
-    void CopyToClipboard();
+    // 261226_0001 Wave 0.2 Unit C: `bilingual` (Shift+Click on Copy) copies
+    // "Original\nTranslation" (BuildBilingualCopyText) instead of the
+    // translation alone.
+    void CopyToClipboard(bool bilingual = false);
 
     // Voice selection for multi-language TTS
     //
@@ -1533,8 +1856,62 @@ private:
     // (every step is a no-op on the second run).
     void TeardownCard();
     void Render();
+    void FinishRender(HRESULT hr);
     void UpdateLayered();
     void ReallocateBuffer(int width, int height); // physical px buffer
+
+    // ---- 261227 2B (design animation audit §3.3-B): overlay choreography ----
+    // Entrance/Dismiss are compositor-only: the card is rendered ONCE into the
+    // DIB (Render(), unchanged) and every animation frame is one
+    // LayeredD2DRenderer::PresentAt blit (ptDst.y offset + constant alpha),
+    // zero D2D redraws. All paint below lives in helpers OUTSIDE Render so the
+    // C1/C2 SetColor(30) / CreateTextLayout(0) pins inside Render stay green.
+    enum class TooltipGlyphKind { Pin = 0, Edit = 1, Explain = 2 };
+
+    void BeginEntranceAnimation();
+    bool BeginDismissFade();
+    void FinishDismissFade();
+    void CancelPendingDismissFade();
+    void EnsureAnimation();
+    void StopAnimation();
+    void AdvanceAnimation(float dt_seconds);
+    bool PresentFrameAt();
+    bool AnyAnimationActive() const;
+    bool ShouldSnapAnimation() const;
+    // Hover fades (100 ms in / 140 ms out): hovered_btn_ ids 1..8 are their own
+    // channels; the thumb and the back-translation card's four hover flags use
+    // the channels below. Values are 0..1 (Tween, EaseOutCubic).
+    static constexpr int kHoverChannelThumb = 9;
+    static constexpr int kHoverChannelBackClose = 10;
+    static constexpr int kHoverChannelBackPin = 11;
+    static constexpr int kHoverChannelBackLabel = 12;
+    static constexpr int kHoverChannelBackRefLabel = 13;
+    static constexpr int kHoverChannelCount = 14;
+    float HoverValue(int channel) const;
+    void StartHoverChannel(int channel, bool on);
+    void ResetHoverFades();
+    D2D1_COLOR_F HoverBlend(UINT32 rest_hex, float rest_alpha, UINT32 hover_hex,
+                            float hover_alpha, float wash) const;
+    // Smooth wheel scroll (audit §3.3-B row 3): Spring1D (k=320, zeta=1.0)
+    // moves the painted offsets (scroll_offset_dip_ / backtrans_ref_offset_dip_)
+    // toward scroll_target_dip_ / backtrans_ref_target_dip_, the clamped
+    // targets the pure scroll math owns. Thumb drag / reduced motion / no pump
+    // snap (SnapScrollToTargets). Zero DWrite re-shape: the cached
+    // body_text_layout_ is only translated.
+    void SnapScrollToTargets();
+    float ChunkTargetFraction() const;
+    // Cached 16 DIP-grid icon geometries (icons.hpp) replacing the Unicode
+    // pseudo-icons this file drew, plus UI-locale caption format clones and
+    // the tnum chunk-title layout.
+    void EnsureIconGeometries();
+    void ReleaseIconGeometries();
+    void StrokeGlyph(ID2D1PathGeometry* geometry, const D2D1_RECT_F& bounds, float stroke_dip);
+    void DrawIconGlyph(ui::icons::IconKind kind, const D2D1_RECT_F& bounds, float stroke_dip);
+    void DrawPseudoGlyph(TooltipGlyphKind kind, const D2D1_RECT_F& bounds, float stroke_dip);
+    void SyncCaptionFormatsToUiLocale();
+    std::wstring BuildChunkTitle() const;
+    void UpdateChunkTitleLayout();
+    void ReleaseChunkTitleLayout();
     // REQ-R15 (audit §5 latent item 3): current_width_/current_height_ are
     // DIP layout extents; the window/DIB are physical px of the target
     // monitor. PhysW/PhysH convert with the DPI captured at show time.
@@ -1691,7 +2068,10 @@ private:
     // `scroll_offset_dip_` field so every existing scroll test/pin that names
     // it still reads the primary pane.
     float& BackTransPaneOffset(BackTransScrollPane pane) {
-        return pane == BackTransScrollPane::Ref ? backtrans_ref_offset_dip_ : scroll_offset_dip_;
+        // 261227 2B: the scroll math writes the TARGET; the painted offset is
+        // the spring position (scroll_offset_dip_ / backtrans_ref_offset_dip_).
+        return pane == BackTransScrollPane::Ref ? backtrans_ref_target_dip_
+                                                : scroll_target_dip_;
     }
     // Which pane a pointer position addresses (the wheel/drag target): the
     // pane whose VIEWPORT contains y, else the pane the view is soloing, else
@@ -1752,6 +2132,21 @@ private:
     std::string source_lang_code_;
     std::string target_lang_;
     std::wstring translated_text_;
+    // 261226_0001 Wave 0.2 Unit C (§7.1-3): the engine provenance chip the
+    // current card was shown with; every fresh ShowTranslation replaces it and
+    // ShowMessage clears it (message cards never carry an engine chip).
+    TooltipProvenance provenance_;
+    // 261226_0001 review remediation (P2-7): cached DWrite measurement of the
+    // footer-right tag (provenance chip or Shift+click hint), keyed by the tag
+    // text. Render only re-measures when the text changes, so steady-state
+    // frames shape zero labels (the C1/C2 tooltip pin); the actual
+    // CreateTextLayout call lives in MeasureFooterTagWidthDip, outside Render.
+    std::wstring footer_tag_measured_key_;
+    float footer_tag_measured_width_ = 0.0f;
+    // Measures `text` in the footer-tag 11pt small format (DirectWrite when the
+    // factory is alive; the script-aware EstimateTooltipFooterTagWidthDip
+    // otherwise). Defined in tooltip.cpp.
+    float MeasureFooterTagWidthDip(const std::wstring& text) const;
     // V10F FUP-02: the picker-session snapshot of the two fields above (see the
     // accessor block). GUI-thread-only state.
     bool lang_picker_snapshot_valid_ = false;
@@ -1768,6 +2163,11 @@ private:
     uint64_t dropped_stale_shows_ = 0;
     // 261209_0001 U7: Render() entry counter (test seam; relaxed increments).
     std::atomic<uint64_t> render_count_{0};
+    // 261227 P1-07: keep the pinned void Render() signature while carrying the
+    // bounded one-shot recovery result to every layered-present caller.
+    bool render_reentry_allowed_ = true;
+    bool render_committed_ = false;
+    bool device_recreate_succeeded_ = false;
 
     int current_width_ = 360;  // DIP
     int current_height_ = 160; // DIP
@@ -1910,17 +2310,18 @@ private:
 
     // ---- V10F L2: header action buttons (pin / edit / open) ----------------
     D2D1_RECT_F pin_btn_rect_ = {};
-    D2D1_RECT_F edit_btn_rect_ = {};
-    D2D1_RECT_F open_btn_rect_ = {};
+    D2D1_RECT_F edit_btn_rect_ = {};    // the merged edit/retranslate button
+    D2D1_RECT_F explain_btn_rect_ = {}; // 261226_0001 Wave 2 Unit E: the Explain entry
     // Measured label widths + the label key (C2 cache discipline: one
     // CreateTextLayout per label change, zero per steady-state render).
     float pin_btn_label_w_ = 0.0f;
     float edit_btn_label_w_ = 0.0f;
-    float open_btn_label_w_ = 0.0f;
+    float explain_btn_label_w_ = 0.0f;
     std::wstring header_action_key_;
     HeaderActionClusterPlan header_action_plan_ = {0.0f, 0.0f, 0.0f, 0.0f, false};
     std::function<void()> edit_request_cb_;
     std::function<void()> open_in_window_cb_;
+    std::function<void()> explain_request_cb_;
 
     // ---- V10F FUP-08: cached body text layout -----------------------------
     // The translation body's IDWriteTextLayout, built at show-measure time so
@@ -1970,6 +2371,115 @@ private:
     // Reused for the hover GRACE countdown too (one timer, two delays - the
     // PlanBackTransTimer planner owns which).
     static constexpr UINT_PTR kTimerBackTranslateAutohide = 4003;
+
+    // ---- 261227 2B (design animation audit §3.3-B): overlay choreography ----
+    // One demand-driven ui::AnimationScheduler drives every beat (entrance,
+    // dismiss, wheel-scroll spring, chunk-progress fill, copy pop, hover
+    // fades; 261229 W5 removed the indeterminate shimmer sweep). It is
+    // attached to hwnd_ in Create() and detached before
+    // DestroyWindow; its single coalesced 15 ms WM_TIMER is handled at the top
+    // of the WM_TIMER arm and auto-kills the moment the last curve settles, so
+    // a resting tooltip costs 0 timers. Reduced motion snaps every curve in
+    // the same synchronous tick and never arms the timer.
+    //
+    // Headless determinism: a unit test creates the window on a thread that
+    // never pumps. A one-shot kTimerPumpProbe WM_TIMER armed at Create() sets
+    // pump_alive_ only when the owner thread dispatches messages (the app loop
+    // does; a test thread that never pumps does not). With no pump every curve
+    // snaps (ShouldSnapAnimation), so the suite never observes a half-faded
+    // card or a deferred SW_HIDE.
+    ui::AnimationScheduler animation_scheduler_;
+    int animation_id_ = ui::AnimationScheduler::kInvalidId; // the ONE choreography tick
+    bool pump_alive_ = false; // kTimerPumpProbe was dispatched: the owner thread pumps
+    static constexpr UINT_PTR kTimerAnim = 4004;     // audit §3.3-B cadence slot (reserved)
+    static constexpr UINT_PTR kTimerPumpProbe = 4005; // one-shot Create() pump probe
+    static_assert(kTimerAnim != kTimerCopiedFeedback &&
+                      kTimerAnim != kTimerMessageAutohide &&
+                      kTimerAnim != kTimerBackTranslateAutohide &&
+                      kTimerAnim != kTimerPumpProbe,
+                  "261227 2B: the animation cadence slot must not alias a surface timer");
+    static_assert(kTimerAnim != ui::AnimationScheduler::kTimerId,
+                  "261227 2B: kTimerAnim stays distinct from the scheduler's own timer id");
+
+    // §3.3-B beat constants (DIP, seconds, alpha 0..255).
+    static constexpr float kCardAlphaMax = 245.0f;         // the ULW constant alpha
+    static constexpr float kEntranceSeconds = 0.170f;      // EaseOutQuart
+    static constexpr float kEntranceOffsetDip = 8.0f;      // ptDst.y +8 -> 0
+    static constexpr float kDismissSeconds = 0.110f;       // EaseInCubic
+    static constexpr float kDismissOffsetDip = 4.0f;       // ptDst.y 0 -> +4
+    static constexpr float kScrollSpringStiffness = 320.0f;
+    static constexpr float kScrollSpringDampingRatio = 1.0f;
+    static constexpr float kChunkFillStiffness = 340.0f;   // chunk preview fill spring
+    static constexpr float kChunkFillDampingRatio = 1.0f;
+    static constexpr float kCopyPopSeconds = 0.160f;       // EaseOutBack 0.6 -> 1.0
+    static constexpr float kCopyPopStartScale = 0.6f;
+    static constexpr float kHoverInSeconds = 0.100f;       // EaseOutCubic
+    static constexpr float kHoverOutSeconds = 0.140f;      // EaseOutCubic
+    // 261229 (W5): the indeterminate shimmer sweep (kShimmerSeconds/kShimmerAlpha)
+    // was removed from the chunk-progress rendering; the solid fill spring below
+    // is the only remaining preview beat.
+    // Header pill chevron reserve (the " v" suffix the baked glyph replaces).
+    static constexpr float kHeaderChevronReserveDip = 12.0f;
+
+    // Entrance / dismiss tween on the COMPOSITED frame. alpha in [0, 245];
+    // y_offset_dip is the ptDst.y delta (positive = pushed down). Both run
+    // through PresentAt only; Render() is never re-entered by these frames.
+    ui::motion::Tween entrance_alpha_;
+    ui::motion::Tween entrance_y_;
+    ui::motion::Tween dismiss_alpha_;
+    ui::motion::Tween dismiss_y_;
+    bool entrance_active_ = false; // entrance beat in flight (PresentAt only)
+    bool dismissing_ = false;      // dismiss fade in flight (PresentAt only)
+    float present_alpha_ = 245.0f; // alpha of the last composited frame
+    float present_y_dip_ = 0.0f;   // ptDst.y delta of the last composited frame
+    // The y offset (physical px) applied by the last successful PresentAt blit:
+    // UpdateLayeredWindow's pptDst moves the window, so the rest origin is
+    // recovered as (GetWindowRect.top - present_offset_px_). Reset to 0
+    // wherever a show path / DPICHANGED / view toggle SetWindowPos's the
+    // window back to its rest position.
+    LONG present_offset_px_ = 0;
+
+    // Wheel scroll spring (audit §3.3-B row 3): ScrollByDipWheel / thumb drag
+    // move the clamped TARGET (scroll_target_dip_ / backtrans_ref_target_dip_)
+    // and a Spring1D (k=320, zeta=1.0) chases it; the spring position IS the
+    // PAINTED offset (scroll_offset_dip_ / backtrans_ref_offset_dip_), so the
+    // cached body layout scrolls smoothly over ~140 ms with zero re-shape.
+    // Thumb drag snaps display == target (1:1); reduced motion or no pump snap
+    // on every target change (ShouldSnapAnimation). ScrollOffsetForTest()
+    // reports the target, so headless assertions stay exact.
+    ui::motion::Spring1D scroll_spring_{kScrollSpringStiffness, kScrollSpringDampingRatio};
+    ui::motion::Spring1D backtrans_ref_spring_{kScrollSpringStiffness, kScrollSpringDampingRatio};
+    float scroll_target_dip_ = 0.0f;
+    float backtrans_ref_target_dip_ = 0.0f;
+
+    // Chunk-preview progress fill spring (0..1), copy-check pop scale, and the
+    // per-control hover fades (0..1). GUI-thread value types. (261229 W5: the
+    // shimmer clock member was removed with the sweep itself.)
+    ui::motion::Spring1D chunk_fill_spring_{kChunkFillStiffness, kChunkFillDampingRatio};
+    float chunk_fill_target_ = 0.0f;
+    ui::motion::Tween copy_pop_tween_;
+    ui::motion::Tween hover_tweens_[kHoverChannelCount];
+    float hover_wash_[kHoverChannelCount] = {};   // resolved 0..1 values Render reads
+    bool hover_desired_[kHoverChannelCount] = {}; // target state per channel
+    bool preview_entrance_pending_ = false;       // Begin -> LayoutChunkPreviewCard entrance
+
+    // Cached 16 DIP-grid icon geometries (baked once per device, released on
+    // Destroy) replacing the Unicode pseudo-icons this file drew. icon_pin_ /
+    // icon_edit_ are local round-cap recipes (icons.hpp has no pin / pencil).
+    ID2D1PathGeometry* icon_chevron_down_ = nullptr;
+    ID2D1PathGeometry* icon_arrow_right_ = nullptr;
+    ID2D1PathGeometry* icon_clear_x_ = nullptr;
+    ID2D1PathGeometry* icon_check_ = nullptr;
+    ID2D1PathGeometry* icon_copy_ = nullptr;
+    ID2D1PathGeometry* icon_explain_ = nullptr;
+    ID2D1PathGeometry* icon_pin_ = nullptr;
+    ID2D1PathGeometry* icon_edit_ = nullptr;
+
+    // Tabular-figure (tnum) text layout for the chunk counter title, keyed by
+    // text + width; rebuilt only when the key changes (never inside Render).
+    IDWriteTextLayout* chunk_title_layout_ = nullptr;
+    std::wstring chunk_title_key_;
+    std::wstring caption_locale_key_; // last UI locale the caption formats cloned to
 };
 
 // P4 Batch-3 (REQ-C-001 / D6): compile-time proof of the voice score lattice

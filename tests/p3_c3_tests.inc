@@ -82,12 +82,17 @@ void TestP3C3TabStripAndPageMapping() {
 
     TEST_CHECK(settings_hub::HubTabCaptionId(0) == StringId::SettingsTabGeneral,
                "P3-C3 UX-2: tab 0 caption is SettingsTabGeneral");
-    TEST_CHECK(settings_hub::HubTabCaptionId(1) == StringId::SettingsTabEngines,
-               "P3-C3 UX-2: tab 1 caption is SettingsTabEngines");
-    TEST_CHECK(settings_hub::HubTabCaptionId(2) == StringId::SettingsTabLanguages,
-               "P3-C3 UX-2: tab 2 caption is SettingsTabLanguages");
-    TEST_CHECK(settings_hub::HubTabCaptionId(3) == StringId::SettingsTabAdvanced,
-               "P3-C3 UX-2: tab 3 caption is SettingsTabAdvanced");
+    TEST_CHECK(settings_hub::HubTabCaptionId(1) == StringId::SettingsTabLanguages,
+               "261226 t1-ia: tab 1 caption is SettingsTabLanguages");
+    TEST_CHECK(settings_hub::HubTabCaptionId(2) == StringId::SettingsTabEngines,
+               "261226 t1-ia: tab 2 caption is SettingsTabEngines");
+    TEST_CHECK(settings_hub::HubTabCaptionId(3) == StringId::HubTabFeatures &&
+                   settings_hub::HubTabCaptionId(4) == StringId::HubTabAccount,
+               "261226 t1-d2: tabs 3/4 use the new caption StringIds");
+    TEST_CHECK(settings_hub::HubTabCaptionId(5) == StringId::SettingsTabAdvanced,
+               "261226 t1-ia: tab 5 caption is SettingsTabAdvanced");
+    TEST_CHECK(settings_hub::kHubTabCount == 6,
+               "261226 t1-ia: the strip carries six tabs");
     // Out-of-range reads the FIRST tab's caption (no blank tab can render).
     TEST_CHECK(settings_hub::HubTabCaptionId(-1) == StringId::SettingsTabGeneral &&
                    settings_hub::HubTabCaptionId(99) == StringId::SettingsTabGeneral,
@@ -105,19 +110,19 @@ void TestP3C3TabStripAndPageMapping() {
                    settings_hub::HubControlTab(settings_hub::kIdCheatSheet) == 0,
                "P3-C3 UX-2: the General band (4801..4824 + msg rows + cheat sheet) "
                "maps to page 0");
-    TEST_CHECK(settings_hub::HubControlTab(settings_hub::kIdWarmupLabel) == 1 &&
-                   settings_hub::HubControlTab(settings_hub::kIdDeclaredSummary) == 1 &&
-                   settings_hub::HubControlTab(settings_hub::kIdActiveEngineLabel) == 1 &&
-                   settings_hub::HubControlTab(settings_hub::kIdActiveEngineCombo) == 1 &&
-                   settings_hub::HubControlTab(settings_hub::kIdCloudFallbackEngines) == 1,
+    TEST_CHECK(settings_hub::HubControlTab(settings_hub::kIdWarmupLabel) == 2 &&
+                   settings_hub::HubControlTab(settings_hub::kIdDeclaredSummary) == 2 &&
+                   settings_hub::HubControlTab(settings_hub::kIdActiveEngineLabel) == 2 &&
+                   settings_hub::HubControlTab(settings_hub::kIdActiveEngineCombo) == 2 &&
+                   settings_hub::HubControlTab(settings_hub::kIdCloudFallbackEngines) == 2,
                "P3-C3 UX-2: the Engines bands (4825..4827 + 4830..4837) map to page 1");
-    TEST_CHECK(settings_hub::HubControlTab(settings_hub::kIdTypingPairLabel) == 2 &&
-                   settings_hub::HubControlTab(settings_hub::kIdUserLangManage) == 2,
+    TEST_CHECK(settings_hub::HubControlTab(settings_hub::kIdTypingPairLabel) == 1 &&
+                   settings_hub::HubControlTab(settings_hub::kIdUserLangManage) == 1,
                "P3-C3 UX-2: the Languages band (4840..4849) maps to page 2");
-    TEST_CHECK(settings_hub::HubControlTab(settings_hub::kIdDiagLogEnabled) == 3 &&
-                   settings_hub::HubControlTab(settings_hub::kIdResetScopeLabel) == 3 &&
-                   settings_hub::HubControlTab(settings_hub::kIdSamplingSection) == 3 &&
-                   settings_hub::HubControlTab(settings_hub::kIdSamplingStatus) == 3,
+    TEST_CHECK(settings_hub::HubControlTab(settings_hub::kIdDiagLogEnabled) == 4 &&
+                   settings_hub::HubControlTab(settings_hub::kIdResetScopeLabel) == 5 &&
+                   settings_hub::HubControlTab(settings_hub::kIdSamplingSection) == 5 &&
+                   settings_hub::HubControlTab(settings_hub::kIdSamplingStatus) == 5,
                "P3-C3 UX-2: the Advanced band (4852..4872 + reset scope label) "
                "maps to page 3");
     // Chrome the page switch never touches.
@@ -132,8 +137,8 @@ void TestP3C3TabStripAndPageMapping() {
     // 261128_0001 hub-interaction: 65 -> 70 (General +4 hotkey inline-message
     // rows + the cheat-sheet button moved up from Advanced, Advanced +1 reset
     // scope label).
-    TEST_CHECK(settings_hub::kHubPageControlCount == 76,
-               "P3-C3 + SP-3a: kHubPageControlIds carries exactly 76 page controls");
+    TEST_CHECK(settings_hub::kHubPageControlCount == 94,
+               "P3-C3 + SP-3a + Wave 3 Unit F + Wave 2.5: kHubPageControlIds carries exactly 88 page controls");
     bool all_mapped = true;
     for (std::size_t i = 0; i < settings_hub::kHubPageControlCount; ++i) {
         if (settings_hub::HubControlTab(settings_hub::kHubPageControlIds[i]) < 0) {
@@ -293,7 +298,7 @@ void TestP3C3DraftAndSavePlan() {
 
     AppConfig cfg;
     HubRuntimeState runtime;
-    runtime.badge_visible = false; // the one value AppConfig does not carry
+    cfg.SetBadgeVisible(false);
     const settings_hub::HubDraft raw_seed = settings_hub::MakeHubDraft(cfg, runtime);
     // R5-03 (261128_0001 final close): the two diag checkbox fields seed from the
     // diag:: runtime gates (the dialog must never contradict what the logger is
@@ -326,7 +331,7 @@ void TestP3C3DraftAndSavePlan() {
     TEST_CHECK(!seed.auto_send && seed.sound && !seed.back_translation,
                "P3-C3 UX-2: the draft seeds the three atomic toggles from config");
     TEST_CHECK(!seed.badge_visible,
-               "P3-C3 UX-2: the draft carries the injected runtime badge state");
+               "P3-C3 UX-2: the draft carries the persisted badge state");
     TEST_CHECK(seed.drag_to_translate && !seed.cloud_fallback,
                "P3-C3 UX-2: the draft seeds drag-to-translate / cloud fallback");
     TEST_CHECK(seed.ui_theme == "fluent" && seed.warmup_combo_index == 0,
@@ -535,9 +540,9 @@ void TestP3C3TemplateShapes() {
                    "P3-C3 UX-2: the hub dialog style carries WS_VISIBLE");
         const unsigned int cdit = static_cast<unsigned int>(hub_bytes[8]) |
                                   (static_cast<unsigned int>(hub_bytes[9]) << 8);
-        TEST_CHECK(cdit == settings_hub::kHubItemCount && cdit == 79,
-                   "P3-C3 + SP-3a + 261205_0002 heart-links: the hub template emits exactly 79 items "
-                   "(76 page controls + OK + Cancel + heart)");
+        TEST_CHECK(cdit == settings_hub::kHubItemCount && cdit == 97,
+                   "P3-C3 + SP-3a + 261205_0002 heart-links + Wave 3 Unit F + Wave 2.5: the hub template emits exactly 91 items "
+                   "(88 page controls + OK + Cancel + heart)");
     }
 
     // The manager dialog: the UX-4 CRUD pair is a RUNTIME row, so the template

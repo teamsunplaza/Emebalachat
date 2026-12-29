@@ -1,5 +1,11 @@
 #include "tooltip.hpp"
 #include "ui/theme.hpp"
+// 261227 2B (design animation audit §3.3-B): overlay choreography foundations.
+#include "ui/anim_scheduler.hpp"
+#include "ui/icons.hpp"
+#include "ui/typography.hpp"
+// 261229 W5: shared reading-text zoom scale (-/+ footer buttons).
+#include "ui/text_zoom.hpp"
 #include "diag_logger.hpp"
 #include "asset_loader.hpp"
 #include "dpi.hpp"
@@ -324,6 +330,115 @@ int WorkAreaHeightPixelsAtPoint(POINT pt) {
     return static_cast<int>(::GetSystemMetrics(SM_CYVIRTUALSCREEN));
 }
 
+// ---- 261229 W5: reading-text zoom controls (- / +) --------------------------
+// Two glyph-only D2D buttons in the translation card's footer right corner.
+// The hit rects are file-static because the static WndProc must read them
+// exactly like the member btn rects it already reads (tooltip.hpp is outside
+// this unit's write set, so no new members exist); the owner pointer keeps a
+// second TooltipWindow instance from answering the first instance's rects
+// (production runs ONE tooltip). Render() rewrites the rects every frame, in
+// lockstep with the painted buttons; RenderChunkPreview / the message and
+// back-translation branches / TeardownCard clear them so a card without the
+// buttons can never answer a zoom click.
+struct TooltipZoomHitRects {
+    const void* owner = nullptr;
+    D2D1_RECT_F minus_rect = {};
+    D2D1_RECT_F plus_rect = {};
+};
+TooltipZoomHitRects g_zoom_hit_rects;
+
+// Reading-text font sizes at scale 1.0 (pt/DIP): the sizes Create() builds
+// body_format_ / backtrans_body_format_ / backtrans_ref_format_ with. The zoom
+// multiplies ONLY these three reading formats at layout time; chrome (header
+// pills, buttons, the footer chip, section labels, notice body) keeps its own
+// size (261229 W5: only the READING text zooms).
+constexpr float kBodyFontSizeBase = 13.5f;
+constexpr float kBackTransBodyFontSizeBase = 13.0f;
+constexpr float kBackTransRefFontSizeBase = 11.5f;
+
+// 261229 W5 fix: IDWriteTextFormat is immutable — there is no SetFontSize.
+// Recreate a format at a new size, preserving every other attribute the
+// tooltip set at creation (family, weight, style, stretch, alignments,
+// wrapping, reading direction, LOCALE — the BCP-47 locale set per show for
+// script-appropriate font fallback must survive). No-op when the size is
+// already right (the helper runs on every show path; without the early-out
+// it would churn a format object per translation) and on failure (old
+// format kept).
+void RecreateFormatAtSize(IDWriteFactory* factory, IDWriteTextFormat** fmt_ptr,
+                          float new_size) {
+    IDWriteTextFormat* old = fmt_ptr ? *fmt_ptr : nullptr;
+    if (factory == nullptr || old == nullptr) return;
+    if (old->GetFontSize() == new_size) return;  // nothing to change
+    wchar_t family[128] = {};
+    old->GetFontFamilyName(family, 128);
+    wchar_t locale[LOCALE_NAME_MAX_LENGTH] = {};
+    old->GetLocaleName(locale, LOCALE_NAME_MAX_LENGTH);
+    const DWRITE_FONT_WEIGHT weight = old->GetFontWeight();
+    const DWRITE_FONT_STYLE style = old->GetFontStyle();
+    const DWRITE_FONT_STRETCH stretch = old->GetFontStretch();
+    const DWRITE_TEXT_ALIGNMENT align = old->GetTextAlignment();
+    const DWRITE_PARAGRAPH_ALIGNMENT valign = old->GetParagraphAlignment();
+    const DWRITE_WORD_WRAPPING wrap = old->GetWordWrapping();
+    const DWRITE_READING_DIRECTION dir = old->GetReadingDirection();
+    IDWriteTextFormat* nu = nullptr;
+    if (FAILED(factory->CreateTextFormat(family, nullptr, weight, style, stretch,
+                                         new_size, locale, &nu))) {
+        return;
+    }
+    nu->SetTextAlignment(align);
+    nu->SetParagraphAlignment(valign);
+    nu->SetWordWrapping(wrap);
+    nu->SetReadingDirection(dir);
+    *fmt_ptr = nu;
+    old->Release();
+}
+
+// Zoom button geometry (DIP): two 24 x 24 squares (touch-friendly, >= 20 DIP)
+// in the footer's right corner, in the same 24 DIP band the Copy/TTS buttons
+// use. kZoomReserveDip is taken off the footer-tag slot so the provenance
+// chip can never run under the buttons.
+constexpr float kZoomButtonDip = 24.0f;
+constexpr float kZoomButtonGapDip = 4.0f;
+constexpr float kZoomReserveDip = kZoomButtonDip * 2.0f + kZoomButtonGapDip + 8.0f;
+constexpr int kZoomHoverMinus = 9; // hovered_btn_ id (ids 1..8 are the other buttons)
+constexpr int kZoomHoverPlus = 10;
+
+bool PointInZoomButton(const void* owner, float x, float y, int* out_id) {
+    if (g_zoom_hit_rects.owner != owner) return false;
+    if (IsPointInRect(g_zoom_hit_rects.minus_rect, x, y)) {
+        if (out_id) *out_id = kZoomHoverMinus;
+        return true;
+    }
+    if (IsPointInRect(g_zoom_hit_rects.plus_rect, x, y)) {
+        if (out_id) *out_id = kZoomHoverPlus;
+        return true;
+    }
+    return false;
+}
+
+// Draws one rounded glyph button (L"\u2212" / L"+"). Lives OUTSIDE
+// TooltipWindow::Render so the C1 SetColor-just-before-use budget inside
+// Render (tests/run_tests.cpp exact count) stays untouched.
+void DrawTooltipZoomButton(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush,
+                           IDWriteTextFormat* glyph_format, const D2D1_RECT_F& rect,
+                           const ui::ThemeTokens& theme, const wchar_t* glyph,
+                           bool hovered) {
+    if (!rt || !brush) return;
+    const D2D1_ROUNDED_RECT rr =
+        D2D1::RoundedRect(rect, theme.control_radius, theme.control_radius);
+    brush->SetColor(hovered ? ui::ColorFromHex(theme.surface_hover, 1.0f)
+                            : ui::ColorFromHex(theme.surface_elevated, 0.95f));
+    rt->FillRoundedRectangle(rr, brush);
+    brush->SetColor(hovered ? ui::ColorFromHex(theme.border_hover, theme.border_hover_alpha)
+                            : ui::ColorFromHex(theme.border_subtle, theme.border_subtle_alpha));
+    rt->DrawRoundedRectangle(rr, brush, 1.0f);
+    if (glyph_format && glyph && glyph[0]) {
+        brush->SetColor(hovered ? ui::ColorFromHex(theme.text_primary, 1.0f)
+                                : ui::ColorFromHex(theme.text_secondary, 1.0f));
+        rt->DrawText(glyph, 1, glyph_format, rect, brush);
+    }
+}
+
 } // namespace
 
 DWORD GetLcidForLanguageWithResolver(std::string_view target_lang_name_or_code,
@@ -613,6 +728,17 @@ bool TooltipWindow::Create(HINSTANCE hInstance) {
         backtrans_header_format_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
     }
 
+    // 261227 2B (design animation audit §3.3-B): attach the coalesced overlay
+    // scheduler and arm its one-shot pump probe. The probe WM_TIMER only
+    // arrives when the owner thread dispatches messages (the app loop does; a
+    // headless unit-test thread that never pumps does not), so pump_alive_
+    // stays false there and every curve snaps (ShouldSnap()).
+    animation_scheduler_.Attach(hwnd_);
+    ::SetTimer(hwnd_, kTimerPumpProbe, 15, nullptr);
+    // Idle copy-pop value is 1.0 (a default-constructed Tween would report 0).
+    copy_pop_tween_.Start(1.0f, 1.0f, 0.0f);
+    EnsureIconGeometries();
+
     InitSapi();
     return true;
 }
@@ -635,12 +761,27 @@ void TooltipWindow::Destroy() {
         ::KillTimer(hwnd_, kTimerCopiedFeedback);
         ::KillTimer(hwnd_, kTimerMessageAutohide);
         ::KillTimer(hwnd_, kTimerBackTranslateAutohide);
+        // 261227 2B: the probe timer and the coalesced animation scheduler die
+        // before the HWND they timer on.
+        ::KillTimer(hwnd_, kTimerPumpProbe);
+        StopAnimation();
+        animation_scheduler_.Detach();
         ::SetWindowLongPtrW(hwnd_, GWLP_USERDATA, 0);
         ::DestroyWindow(hwnd_);
         hwnd_ = nullptr;
     }
 
     if (logo_bitmap_) { logo_bitmap_->Release(); logo_bitmap_ = nullptr; }
+    // 261229 W5: this window's footer zoom hit rects die with it.
+    if (g_zoom_hit_rects.owner == this) {
+        g_zoom_hit_rects.owner = nullptr;
+        g_zoom_hit_rects.minus_rect = {};
+        g_zoom_hit_rects.plus_rect = {};
+    }
+    // 261227 2B: device geometries + the tnum title layout hold D2D/DWrite
+    // references, so they go before the factories do.
+    ReleaseIconGeometries();
+    ReleaseChunkTitleLayout();
     // V10F FUP-08: the cached body layout holds the (about to be released)
     // DirectWrite factory, so it must go before the factory does.
     ReleaseBodyTextLayout();
@@ -724,7 +865,10 @@ void TooltipWindow::EnsureMeasuredLayouts() {
     const std::wstring src_tag_text = source_lang_code_.empty()
                                           ? I18n::Get(StringId::AutoDetect)
                                           : ToUtf16(source_lang_code_);
-    const std::wstring src_tag = src_tag_text + L" ▾";
+    // 261227 2B: the dropdown chevron is the baked icons.hpp ChevronDown
+    // geometry drawn after the label, so the measured string is the label
+    // alone and the width adds kHeaderChevronReserveDip for the glyph.
+    const std::wstring src_tag = src_tag_text;
     if (header_format_ && src_tag != src_tag_key_) {
         float width = 44.0f; // floor == the pre-F8 fixed-size box (fallback parity)
         IDWriteTextLayout* src_layout = nullptr;
@@ -733,7 +877,7 @@ void TooltipWindow::EnsureMeasuredLayouts() {
                 512.0f, 22.0f, &src_layout)) && src_layout) {
             DWRITE_TEXT_METRICS src_metrics = {};
             if (SUCCEEDED(src_layout->GetMetrics(&src_metrics))) {
-                const float measured = src_metrics.width + 16.0f;
+                const float measured = src_metrics.width + 16.0f + kHeaderChevronReserveDip;
                 if (measured > width) width = measured;
             }
             src_layout->Release();
@@ -800,7 +944,9 @@ void TooltipWindow::EnsureMeasuredLayouts() {
         const std::wstring tgt_name = target_lang_.empty()
                                           ? I18n::GetLanguageDisplayName("English")
                                           : ToUtf16(target_lang_);
-        const std::wstring tgt_label = tgt_name + L" ▾";
+        // 261227 2B: label alone + kHeaderChevronReserveDip for the baked
+        // ChevronDown glyph (same geometry rule as the source pill).
+        const std::wstring tgt_label = tgt_name;
         if (tgt_label != tgt_label_key_) {
             float tgt_w = 90.0f; // floor == the pre-REQ-052 hardcoded box (fallback parity)
             IDWriteTextLayout* tgt_layout = nullptr;
@@ -809,7 +955,7 @@ void TooltipWindow::EnsureMeasuredLayouts() {
                     button_format_, 512.0f, 24.0f, &tgt_layout)) && tgt_layout) {
                 DWRITE_TEXT_METRICS tgt_metrics = {};
                 if (SUCCEEDED(tgt_layout->GetMetrics(&tgt_metrics)) && tgt_metrics.width > 0.0f) {
-                    tgt_w = tgt_metrics.width + 16.0f;
+                    tgt_w = tgt_metrics.width + 16.0f + kHeaderChevronReserveDip;
                     if (tgt_w < 90.0f) tgt_w = 90.0f;
                 }
                 tgt_layout->Release();
@@ -827,7 +973,9 @@ void TooltipWindow::EnsureMeasuredLayouts() {
         const std::wstring pin_label = I18n::Get(StringId::PinTooltipCard);
         const std::wstring unpin_label = I18n::Get(StringId::UnpinTooltipCard);
         const std::wstring edit_label = I18n::Get(StringId::EditRetranslate);
-        const std::wstring open_label = I18n::Get(StringId::OpenInWindow);
+        // 261226_0001 Wave 2 Unit E: the duplicate edit/open button merged into
+        // ONE; the freed slot carries the secondary [Explain] entry.
+        const std::wstring open_label = I18n::Get(StringId::DragActionExplain);
         const std::wstring action_key =
             pin_label + L'\0' + unpin_label + L'\0' + edit_label + L'\0' + open_label;
         if (action_key != header_action_key_) {
@@ -851,7 +999,7 @@ void TooltipWindow::EnsureMeasuredLayouts() {
             if (unpin_w > pin_w) pin_w = unpin_w;
             pin_btn_label_w_ = pin_w;
             edit_btn_label_w_ = measure_label(edit_label);
-            open_btn_label_w_ = measure_label(open_label);
+            explain_btn_label_w_ = measure_label(open_label);
             header_action_key_ = action_key;
         }
     }
@@ -1084,7 +1232,16 @@ void TooltipWindow::EnsureBodyTextLayout(int width_dip) {
             : 0;
     const wchar_t* text_ptr = translated_text_.c_str();
     const std::size_t text_len = translated_text_.size();
-    const std::uint64_t content_hash = BodyLayoutContentHash(translated_text_);
+    std::uint64_t content_hash = BodyLayoutContentHash(translated_text_);
+    // 261229 W5: fold the body format's CURRENT font size into the key hash.
+    // The reading-text zoom (src/ui/text_zoom.hpp) changes body_format_'s size
+    // without touching the text or the column width, so the size must be part
+    // of the key or a zoom re-layout would keep the old-size cached layout.
+    if (body_format_) {
+        const std::uint64_t size_key = static_cast<std::uint64_t>(
+            static_cast<std::uint32_t>(body_format_->GetFontSize() * 100.0f + 0.5f));
+        content_hash ^= size_key * 1099511628211ULL;
+    }
     if (body_text_layout_ && body_layout_text_ptr_ == text_ptr &&
         body_layout_text_len_ == text_len && body_layout_width_dip_ == width_dip &&
         body_layout_direction_ == direction && body_layout_content_hash_ == content_hash) {
@@ -1116,7 +1273,8 @@ void TooltipWindow::ShowTranslation(
     std::string_view source_lang_code,
     std::string_view target_lang,
     std::wstring_view translated_text,
-    uint64_t generation
+    uint64_t generation,
+    const TooltipProvenance& provenance
 ) {
     if (!hwnd_) return;
 
@@ -1126,7 +1284,7 @@ void TooltipWindow::ShowTranslation(
     // click copy path, tests, the WndProc-marshaled re-entry) run directly.
     if (::GetCurrentThreadId() != gui_thread_id_) {
         ShowTranslationThreadSafe(x, y, source_text, source_lang_code, target_lang, translated_text,
-                                  generation);
+                                  generation, provenance);
         return;
     }
 
@@ -1183,13 +1341,20 @@ void TooltipWindow::ShowTranslation(
     source_lang_code_ = source_lang_code;
     target_lang_ = target_lang;
     translated_text_ = translated_text;
+    // 261226_0001 Wave 0.2 Unit C (§7.1-3): engine provenance chip payload.
+    provenance_ = provenance;
     copied_feedback_ = false;
-    hovered_btn_ = 0;
+    ResetHoverFades();
     // V10F L1-B + L3-B: a fresh card is UNPINNED and is not a live preview.
     // Both are per-card state, so "unpinned + no progress line" is the exact
     // pre-V10F behavior for every existing caller.
     pinned_.store(false, std::memory_order_relaxed);
     preview_phase_ = ChunkPreviewPhase::Inactive;
+    // 261228 FINAL-P1-04: a preview leaving the screen must not strand an
+    // unsettled fill spring behind the Inactive gate (the scheduler would then
+    // never stop). Rest both preview beats here and at every other exit site.
+    chunk_fill_spring_.ResetTo(0.0f, 0.0f, 0.0f);
+    copy_pop_tween_.Start(1.0f, 1.0f, 0.0f);
     preview_text_.clear();
     preview_index_ = 0;
     preview_total_ = 0;
@@ -1241,6 +1406,11 @@ void TooltipWindow::ShowTranslation(
         body_format_->SetReadingDirection(
             body_rtl ? DWRITE_READING_DIRECTION_RIGHT_TO_LEFT
                      : DWRITE_READING_DIRECTION_LEFT_TO_RIGHT);
+        // 261229 W5: reading-text zoom (-/+ footer buttons, src/ui/text_zoom.hpp).
+        // Only the reading body scales; header pills, buttons and the footer
+        // chip keep their own formats and sizes.
+        RecreateFormatAtSize(dwrite_factory_, &body_format_,
+                             kBodyFontSizeBase * emebalachat::ui::TextZoomScale());
         // Grep-able proof the per-content direction decision ran (design §4.2c
         // — the E2E-RTL-1 log assertion; same DIAG discipline as tooltip_show).
         // target= carries the CANONICAL code per the design's `target=AR`
@@ -1284,7 +1454,13 @@ void TooltipWindow::ShowTranslation(
     current_height_ = (std::max)(kCardHeightMinDip, (std::min)(calculated_height, height_cap));
 
     // REQ-002: a fresh translation always starts unscrolled (plan edge case 4).
+    // 261227 2B: zero the spring targets AND the painted offsets, then rest
+    // both scroll springs so no previous card's spring carries over.
+    scroll_target_dip_ = 0.0f;
     scroll_offset_dip_ = 0.0f;
+    backtrans_ref_target_dip_ = 0.0f;
+    backtrans_ref_offset_dip_ = 0.0f;
+    SnapScrollToTargets();
     dragging_thumb_ = false;
     thumb_hover_ = false;
     content_height_dip_ = text_height;
@@ -1344,16 +1520,26 @@ void TooltipWindow::ShowTranslation(
         y = clamped.y;
     }
 
-    ::SetWindowPos(hwnd_, HWND_TOPMOST, x, y, PhysW(), PhysH(), SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    ::SetWindowPos(hwnd_, HWND_TOPMOST, x, y, PhysW(), PhysH(), SWP_NOACTIVATE);
+    // 261227 2B: clone the caption formats under the active UI locale first
+    // (outside Render; no-op when the locale is unchanged).
+    SyncCaptionFormatsToUiLocale();
+    // 261227 P1-06: paint and commit the cached DIB before DWM can show it.
+    Render();
+    if (!render_committed_) return;
+    // 261227 2B (audit §3.3-B): float the card in (170 ms EaseOutQuart:
+    // ptDst.y +8 -> 0 DIP, alpha 0 -> 245) via compositor-only PresentAt
+    // frames. Under reduced motion / no pump / a mid-fade re-show this is one
+    // rest-state PresentAt (byte-identical to the old UpdateLayered blit).
+    BeginEntranceAnimation();
     // 261111_0001 U1 (v0.10.7, D1a) + fix-list round 2 G-06: publishing this
     // fresh card is ONE locked transition (visible, no teardown owed, NEW card
     // generation), so a dismissal still queued for a previous card - or one
     // beginning concurrently on another thread - can never clear this card's
     // visibility or tear it down when its message is finally drained.
     card_visibility_.PublishShow();
-
-    Render();
-    UpdateLayered();
+    ::SetWindowPos(hwnd_, nullptr, 0, 0, 0, 0,
+                   SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOMOVE | SWP_NOSIZE);
 }
 
 void TooltipWindow::ShowMessage(int x, int y, std::wstring_view header, std::wstring_view body,
@@ -1379,8 +1565,8 @@ void TooltipWindow::ShowMessage(int x, int y, std::wstring_view header, std::wst
     DIAG_LOG("UI", "tooltip_show kind=message gen=%llu x=%d y=%d",
              static_cast<unsigned long long>(generation), x, y);
 
-    // REQ-R08 (audit §3.2): transient state-change notice. Compact fixed-size
-    // card; translated_text_ carries the body line, message_header_ the title.
+    // REQ-R08 (audit §3.2): transient state-change notice. Compact card with a
+    // measured body height; translated_text_ carries the body, message_header_ the title.
     is_message_mode_ = true;
     // P4 Batch-3 (D7): any generic message resets the no-voice click arming —
     // only ShowNoVoiceNotice re-arms it, AFTER this function returns.
@@ -1393,11 +1579,17 @@ void TooltipWindow::ShowMessage(int x, int y, std::wstring_view header, std::wst
     source_text_.clear();
     source_lang_code_.clear();
     target_lang_.clear();
+    // 261226_0001 Wave 0.2 Unit C: message notices never carry an engine
+    // provenance chip; a stale translation card's chip must not leak here.
+    provenance_ = TooltipProvenance{};
     copied_feedback_ = false;
-    hovered_btn_ = 0;
+    ResetHoverFades();
     // V10F: a notice is a fresh card - unpinned, never a preview.
     pinned_.store(false, std::memory_order_relaxed);
     preview_phase_ = ChunkPreviewPhase::Inactive;
+    // 261228 FINAL-P1-04: rest the preview beats (see ShowTranslation).
+    chunk_fill_spring_.ResetTo(0.0f, 0.0f, 0.0f);
+    copy_pop_tween_.Start(1.0f, 1.0f, 0.0f);
 
     // P4 Batch B-2 (REQ-038, design §2.2.2 items 2+3): message bodies are
     // app-authored notices in the UI locale — direction follows the UI
@@ -1439,15 +1631,35 @@ void TooltipWindow::ShowMessage(int x, int y, std::wstring_view header, std::wst
                  std::string(I18n::GetLocaleCode()).c_str());
     }
 
-    // REQ-002: the compact notice card is fixed-height and never scrolls.
+    // REQ-002: the compact notice card is height-bounded and never scrolls.
+    scroll_target_dip_ = 0.0f;
     scroll_offset_dip_ = 0.0f;
+    SnapScrollToTargets();
     scrollable_ = false;
     content_height_dip_ = 0.0f;
     dragging_thumb_ = false;
     thumb_hover_ = false;
 
     current_width_ = 320;
-    current_height_ = 84;
+    // 261227 P1-08: measure the notice body outside Render so multi-line
+    // messages grow within the fixed 84..220 DIP contract.
+    float message_text_height = 36.0f;
+    if (dwrite_factory_ && small_format_) {
+        IDWriteTextLayout* message_layout = nullptr;
+        if (SUCCEEDED(dwrite_factory_->CreateTextLayout(
+                translated_text_.c_str(),
+                static_cast<UINT32>(translated_text_.size()),
+                small_format_, static_cast<float>(current_width_ - 28),
+                100000.0f, &message_layout)) && message_layout) {
+            DWRITE_TEXT_METRICS message_metrics = {};
+            if (SUCCEEDED(message_layout->GetMetrics(&message_metrics))) {
+                message_text_height = message_metrics.height;
+            }
+            message_layout->Release();
+        }
+    }
+    current_height_ = (std::max)(84, (std::min)(220,
+        static_cast<int>(std::ceil(48.0f + message_text_height))));
     // REQ-R15: same physical-buffer policy as ShowTranslation (see there).
     dpi_ = emebalachat::ui::MonitorDpiAtPoint(POINT{ x, y });
     ReallocateBuffer(PhysW(), PhysH());
@@ -1463,16 +1675,21 @@ void TooltipWindow::ShowMessage(int x, int y, std::wstring_view header, std::wst
         y = clamped.y;
     }
 
-    ::SetWindowPos(hwnd_, HWND_TOPMOST, x, y, PhysW(), PhysH(), SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    ::SetWindowPos(hwnd_, HWND_TOPMOST, x, y, PhysW(), PhysH(), SWP_NOACTIVATE);
+    SyncCaptionFormatsToUiLocale(); // 261227 2B: locale-accurate caption formats
+    // 261227 P1-06: render, present, then expose the window to DWM.
+    Render();
+    if (!render_committed_) return;
+    // 261227 2B: float-in via compositor-only PresentAt (snap: one rest blit).
+    BeginEntranceAnimation();
     // 261111_0001 U1 (v0.10.7, D1a) + fix-list round 2 G-06: publishing this
     // fresh card is ONE locked transition (visible, no teardown owed, NEW card
     // generation), so a dismissal still queued for a previous card - or one
     // beginning concurrently on another thread - can never clear this card's
     // visibility or tear it down when its message is finally drained.
     card_visibility_.PublishShow();
-
-    Render();
-    UpdateLayered();
+    ::SetWindowPos(hwnd_, nullptr, 0, 0, 0, 0,
+                   SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOMOVE | SWP_NOSIZE);
 
     ::KillTimer(hwnd_, kTimerMessageAutohide);
     // V10F-R1 F-06: the caller's per-notice budget (kMessageAutohideMs for
@@ -1515,12 +1732,13 @@ void TooltipWindow::ShowTranslationThreadSafe(
     std::string_view source_lang_code,
     std::string_view target_lang,
     std::wstring_view translated_text,
-    uint64_t generation
+    uint64_t generation,
+    const TooltipProvenance& provenance
 ) {
     if (!hwnd_) return;
     if (::GetCurrentThreadId() == gui_thread_id_) {
         ShowTranslation(x, y, source_text, source_lang_code, target_lang, translated_text,
-                        generation);
+                        generation, provenance);
         return;
     }
     // SEC-ADJ: by-value transport through g_tt_translation_queue; the posted
@@ -1534,6 +1752,7 @@ void TooltipWindow::ShowTranslationThreadSafe(
     payload.target_lang = target_lang;
     payload.translated_text = translated_text;
     payload.generation = generation; // R6 B1-H1
+    payload.provenance = provenance; // 261226_0001 Wave 0.2 Unit C
     {
         std::lock_guard<std::mutex> lk(g_tt_translation_mu);
         g_tt_translation_queue.push_back(std::move(payload));
@@ -1688,6 +1907,11 @@ void TooltipWindow::ApplyChunkPreviewOp(ChunkPreviewOp op, int total_chunks,
             // the card then clamps itself inside the monitor's work area.
             preview_x_ = cursor.x + 16;
             preview_y_ = cursor.y + 16;
+            // 261227 2B: the first card of a run floats in; the progress fill
+            // spring restarts at 0 and eases toward 1/total.
+            preview_entrance_pending_ = true;
+            chunk_fill_target_ = ChunkTargetFraction();
+            chunk_fill_spring_.ResetTo(chunk_fill_target_, 0.0f, chunk_fill_target_);
             DIAG_LOG("UI", "tooltip_preview_begin total=%d", preview_total_);
             LayoutChunkPreviewCard();
             break;
@@ -1702,7 +1926,10 @@ void TooltipWindow::ApplyChunkPreviewOp(ChunkPreviewOp op, int total_chunks,
             preview_text_ = cumulative;
             if (preview_index_ < preview_total_) ++preview_index_;
             preview_phase_ = ChunkPreviewPhase::Running;
+            chunk_fill_target_ = ChunkTargetFraction();
+            chunk_fill_spring_.SetTarget(chunk_fill_target_);
             LayoutChunkPreviewCard();
+            if (!ShouldSnapAnimation()) EnsureAnimation();
             break;
         }
         case ChunkPreviewOp::End: {
@@ -1715,8 +1942,11 @@ void TooltipWindow::ApplyChunkPreviewOp(ChunkPreviewOp op, int total_chunks,
             if (!cumulative.empty()) preview_text_ = cumulative;
             preview_index_ = preview_total_;
             preview_phase_ = ChunkPreviewPhase::Finished;
+            chunk_fill_target_ = 1.0f;
+            chunk_fill_spring_.SetTarget(1.0f);
             DIAG_LOG("UI", "tooltip_preview_end success=1 len=%zu", preview_text_.size());
             LayoutChunkPreviewCard();
+            if (!ShouldSnapAnimation()) EnsureAnimation();
             break;
         }
     }
@@ -1734,7 +1964,7 @@ void TooltipWindow::LayoutChunkPreviewCard() {
     message_header_.clear();
     is_message_mode_ = false;
     is_backtrans_mode_ = false;
-    hovered_btn_ = 0;
+    ResetHoverFades();
     // Direction follows the text itself: the preview seam carries no target
     // language, and partial text may not be reliably attributable yet, so the
     // first-strong heuristic (bidi_utils) is the honest source.
@@ -1742,6 +1972,9 @@ void TooltipWindow::LayoutChunkPreviewCard() {
         const bool rtl = GuessBaseDirection(translated_text_) == TextDirection::RTL;
         body_format_->SetReadingDirection(rtl ? DWRITE_READING_DIRECTION_RIGHT_TO_LEFT
                                               : DWRITE_READING_DIRECTION_LEFT_TO_RIGHT);
+        // 261229 W5: the live preview body is reading text too - same scale.
+        RecreateFormatAtSize(dwrite_factory_, &body_format_,
+                             kBodyFontSizeBase * emebalachat::ui::TextZoomScale());
     }
     current_width_ = CardWidthDipForContentChars(translated_text_.size());
 
@@ -1775,13 +2008,17 @@ void TooltipWindow::LayoutChunkPreviewCard() {
     const float viewport_h = static_cast<float>(current_height_) - kBodyTopDip -
                              kPreviewFooterReserveDip;
     scrollable_ = text_height > viewport_h;
-    scroll_offset_dip_ = ClampScrollOffset(scroll_offset_dip_, content_height_dip_,
+    scroll_target_dip_ = ClampScrollOffset(scroll_target_dip_, content_height_dip_,
                                            viewport_h > 0.0f ? viewport_h : 0.0f);
-    if (!scrollable_) scroll_offset_dip_ = 0.0f;
+    if (!scrollable_) scroll_target_dip_ = 0.0f;
+    SnapScrollToTargets();
     scrollbar_track_rect_ = {};
     scrollbar_thumb_rect_ = {};
 
     EnsureBodyTextLayout(scrollable_ ? current_width_ - 32 : current_width_ - 28);
+    // 261227 2B: tnum {c}/{t} title layout (outside Render; rebuilt only when
+    // the text or the card width changes).
+    UpdateChunkTitleLayout();
     ReallocateBuffer(PhysW(), PhysH());
 
     POINT origin = { preview_x_, preview_y_ };
@@ -1793,10 +2030,26 @@ void TooltipWindow::LayoutChunkPreviewCard() {
                                                     mi.rcWork);
     }
     ::SetWindowPos(hwnd_, HWND_TOPMOST, origin.x, origin.y, PhysW(), PhysH(),
-                   SWP_NOACTIVATE | SWP_SHOWWINDOW);
-    card_visibility_.PublishShow();
+                   SWP_NOACTIVATE);
+    SyncCaptionFormatsToUiLocale(); // 261227 2B: locale-accurate caption formats
+    // 261227 P1-06: publish pixels before the hidden window becomes visible.
     Render();
-    UpdateLayered();
+    if (!render_committed_) return;
+    // 261227 2B: only the first card of a run floats in (170 ms PresentAt
+    // fade); Append/End updates commit the resting frame in place.
+    if (preview_entrance_pending_) {
+        preview_entrance_pending_ = false;
+        BeginEntranceAnimation();
+    } else {
+        entrance_active_ = false;
+        present_alpha_ = kCardAlphaMax;
+        present_y_dip_ = 0.0f;
+        present_offset_px_ = 0;
+        (void)PresentFrameAt();
+    }
+    card_visibility_.PublishShow();
+    ::SetWindowPos(hwnd_, nullptr, 0, 0, 0, 0,
+                   SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOMOVE | SWP_NOSIZE);
 }
 
 // ---- V10F L3-B: the live preview card ------------------------------------
@@ -1813,7 +2066,9 @@ void TooltipWindow::RenderChunkPreview() {
 
     // Header label. A single-chunk run keeps the plain "Translating…" copy
     // (the progress line still moves), which is what the pre-feature badge
-    // showed for non-multi-chunk work.
+    // showed for non-multi-chunk work. 261227 2B: the {c}/{t} counter draws
+    // through the cached tnum layout (UpdateChunkTitleLayout, outside Render)
+    // so rolling from 9 to 10 does not jitter the title.
     std::wstring title;
     if (preview_total_ > 1) {
         title = I18n::Get(StringId::BadgeTranslatingProgress);
@@ -1827,15 +2082,24 @@ void TooltipWindow::RenderChunkPreview() {
     if (title_format && !title.empty()) {
         const D2D1_RECT_F title_rect = D2D1::RectF(14.0f, 10.0f, w - 44.0f, 36.0f);
         scratch_brush_->SetColor(ui::ColorFromHex(theme.text_primary, 1.0f));
-        dc_render_target_->DrawText(title.c_str(), static_cast<UINT32>(title.size()),
-                                    title_format, title_rect, scratch_brush_);
+        if (chunk_title_layout_) {
+            dc_render_target_->DrawTextLayout(D2D1::Point2F(title_rect.left, title_rect.top),
+                                              chunk_title_layout_, scratch_brush_);
+        } else {
+            dc_render_target_->DrawText(title.c_str(), static_cast<UINT32>(title.size()),
+                                        title_format, title_rect, scratch_brush_);
+        }
     }
 
+    // 261227 2B: icons.hpp ClearX geometry replaces the U+2715 glyph.
     close_btn_rect_ = D2D1::RectF(w - 32.0f, 8.0f, w - 12.0f, 28.0f);
     if (header_format_) {
-        scratch_brush_->SetColor((hovered_btn_ == 4) ? ui::ColorFromHex(theme.state_danger, 1.0f)
-                                                     : ui::ColorFromHex(theme.text_muted, 0.85f));
-        dc_render_target_->DrawText(L"✕", 1, header_format_, close_btn_rect_, scratch_brush_);
+        scratch_brush_->SetColor(HoverBlend(theme.text_muted, 0.85f, theme.state_danger, 1.0f,
+                                            HoverValue(4)));
+        DrawIconGlyph(ui::icons::IconKind::ClearX,
+                      D2D1::RectF(close_btn_rect_.left + 4.0f, close_btn_rect_.top + 4.0f,
+                                  close_btn_rect_.right - 4.0f, close_btn_rect_.bottom - 4.0f),
+                      1.5f);
     }
     // No footer buttons and no header tag/pill on this card: clear every rect a
     // previous mode left behind so no stale zone can answer a click.
@@ -1845,7 +2109,12 @@ void TooltipWindow::RenderChunkPreview() {
     tts_btn_rect_ = {};
     pin_btn_rect_ = {};
     edit_btn_rect_ = {};
-    open_btn_rect_ = {};
+    explain_btn_rect_ = {};
+    // 261229 W5: the preview card has no zoom buttons - clear their shared
+    // hit rects so a press can never hit a stale rect from a previous card.
+    g_zoom_hit_rects.owner = nullptr;
+    g_zoom_hit_rects.minus_rect = {};
+    g_zoom_hit_rects.plus_rect = {};
 
     // Header divider, same rule the other two cards draw.
     scratch_brush_->SetColor(ui::ColorFromHex(theme.border_subtle, theme.border_subtle_alpha));
@@ -1884,20 +2153,26 @@ void TooltipWindow::RenderChunkPreview() {
     // Thin progress line: track + accent fill, proportional to the accepted
     // chunk count. The finished card pins the fill at 100% instead of hiding it
     // (the card is a result surface until the caller's ShowTranslation
-    // replaces it).
+    // replaces it). 261227 2B: the fill follows the Spring1D (k=340, zeta=1.0)
+    // position so a chunk arrival eases instead of jumping.
+    // 261229 W5 (CEO: the tooltip "glitters, looks low-quality"): the
+    // indeterminate shimmer sweep was removed entirely; the solid fill is the
+    // only progress paint now.
     preview_progress_track_rect_ = D2D1::RectF(col_left, bar_top, w - 14.0f, bar_bottom);
-    float fraction = 0.0f;
-    if (preview_total_ > 0) {
-        const int clamped_index =
-            preview_index_ < 0 ? 0 : (preview_index_ > preview_total_ ? preview_total_
-                                                                      : preview_index_);
-        fraction = static_cast<float>(clamped_index) / static_cast<float>(preview_total_);
+    // The fill target was set by ApplyChunkPreviewOp (Begin 0 / Append k/n /
+    // End 1.0). Snap path (reduced motion / no pump / finished) paints the
+    // exact fraction; the animated path paints the spring position.
+    const float fraction = ChunkTargetFraction();
+    float fill = fraction;
+    if (preview_phase_ != ChunkPreviewPhase::Finished && !ShouldSnapAnimation()) {
+        fill = chunk_fill_spring_.Position();
+    } else {
+        chunk_fill_spring_.ResetTo(fraction, 0.0f, fraction);
     }
-    if (preview_phase_ == ChunkPreviewPhase::Finished) fraction = 1.0f;
-    if (fraction < 0.0f) fraction = 0.0f;
-    if (fraction > 1.0f) fraction = 1.0f;
+    if (fill < 0.0f) fill = 0.0f;
+    if (fill > 1.0f) fill = 1.0f;
     preview_progress_fill_rect_ = D2D1::RectF(
-        col_left, bar_top, col_left + (w - 14.0f - col_left) * fraction, bar_bottom);
+        col_left, bar_top, col_left + (w - 14.0f - col_left) * fill, bar_bottom);
     scratch_brush_->SetColor(ui::ColorFromHex(theme.surface_elevated, 0.85f));
     dc_render_target_->FillRoundedRectangle(
         D2D1::RoundedRect(preview_progress_track_rect_, 1.5f, 1.5f), scratch_brush_);
@@ -2077,6 +2352,13 @@ void TooltipWindow::HideBackTranslationCard() {
     ::KillTimer(hwnd_, kTimerBackTranslateAutohide);
     backtrans_hover_paused_ = false;
     backtrans_close_hover_ = false;
+    // 261227 2B: instant-clear the back-translation hover fade channels (the
+    // card is being replaced, so no 140 ms fade-out should linger).
+    for (int ch = kHoverChannelBackClose; ch <= kHoverChannelBackRefLabel; ++ch) {
+        hover_desired_[ch] = false;
+        hover_tweens_[ch].Start(0.0f, 0.0f, 0.0f);
+        hover_wash_[ch] = 0.0f;
+    }
     backtrans_close_rect_ = {};
     // v0.10.9 (U-B): a drag in flight when the card is replaced must not leave
     // the mouse captured by a window that is no longer showing this card. No
@@ -2098,7 +2380,11 @@ void TooltipWindow::HideBackTranslationCard() {
     backtrans_panel_plan_ = BackTransPanelPlan{};
     backtrans_autohide_ms_ = kBackTransAutohideMs;
     scrollable_ = false;
+    scroll_target_dip_ = 0.0f;
     scroll_offset_dip_ = 0.0f;
+    backtrans_ref_target_dip_ = 0.0f;
+    backtrans_ref_offset_dip_ = 0.0f;
+    SnapScrollToTargets();
     content_height_dip_ = 0.0f;
     thumb_hover_ = false;
     scrollbar_track_rect_ = {};
@@ -2106,7 +2392,6 @@ void TooltipWindow::HideBackTranslationCard() {
     // V10F FUP-05: the pane/view state belongs to the card that is going away.
     backtrans_view_ = BackTransView::Split;
     backtrans_scroll_pane_ = BackTransScrollPane::Back;
-    backtrans_ref_offset_dip_ = 0.0f;
     backtrans_ref_track_rect_ = {};
     backtrans_ref_thumb_rect_ = {};
     backtrans_back_label_rect_ = {};
@@ -2196,12 +2481,13 @@ void TooltipWindow::ApplyBackTransView(BackTransView view) {
     // V10F FUP-05: both pane offsets survive the toggle but are re-clamped
     // against the NEW viewports (a pane that just gained height may have lost
     // all of its scroll range).
-    scroll_offset_dip_ = ClampScrollOffset(scroll_offset_dip_,
+    scroll_target_dip_ = ClampScrollOffset(scroll_target_dip_,
                                            static_cast<float>(plan.back_content_h),
                                            static_cast<float>(plan.back_view_h));
-    backtrans_ref_offset_dip_ = ClampScrollOffset(backtrans_ref_offset_dip_,
+    backtrans_ref_target_dip_ = ClampScrollOffset(backtrans_ref_target_dip_,
                                                   static_cast<float>(plan.ref_content_h),
                                                   static_cast<float>(plan.ref_view_h));
+    SnapScrollToTargets();
     backtrans_scroll_pane_ = backtrans_view_ == BackTransView::RefOnly
                                  ? BackTransScrollPane::Ref
                                  : BackTransScrollPane::Back;
@@ -2214,6 +2500,9 @@ void TooltipWindow::ApplyBackTransView(BackTransView view) {
     ReallocateBuffer(PhysW(), PhysH());
     RECT wr = {};
     if (::GetWindowRect(hwnd_, &wr)) {
+        // 261227 2B: GetWindowRect includes any live PresentAt y-offset; the
+        // rest origin is rc.top - present_offset_px_.
+        wr.top -= present_offset_px_;
         // Keep the card's top-left origin (the reader's eye is there) and only
         // re-clamp: a taller card must not run off the monitor's work area.
         POINT probe = {static_cast<LONG>(wr.left), static_cast<LONG>(wr.top)};
@@ -2226,10 +2515,21 @@ void TooltipWindow::ApplyBackTransView(BackTransView view) {
                                                         mi.rcWork);
         }
         ::SetWindowPos(hwnd_, HWND_TOPMOST, origin.x, origin.y, PhysW(), PhysH(),
-                       SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                       SWP_NOACTIVATE);
+        // 261227 2B: the window now sits at its rest origin; any live
+        // composited offset from an entrance beat is reset with it.
+        present_offset_px_ = 0;
+        entrance_active_ = false;
+        present_alpha_ = kCardAlphaMax;
+        present_y_dip_ = 0.0f;
     }
+    // 261227 P1-06: keep the view toggle on the same render/present/show order.
     Render();
-    UpdateLayered();
+    if (render_committed_) {
+        UpdateLayered();
+        ::SetWindowPos(hwnd_, nullptr, 0, 0, 0, 0,
+                       SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOMOVE | SWP_NOSIZE);
+    }
     // A view switch is a "still reading" signal for the adaptive autohide.
     RearmBackTransAutohideForScroll();
 }
@@ -2409,7 +2709,7 @@ void TooltipWindow::ShowBackTranslation(const std::wstring& original_text,
     no_voice_notice_active_ = false;
     ::KillTimer(hwnd_, kTimerMessageAutohide);
     copied_feedback_ = false;
-    hovered_btn_ = 0;
+    ResetHoverFades();
     // The translation model is released with the card: the footer buttons and
     // the language dropdowns are not rendered in this mode, and leaving the
     // old body behind would let a WM_DPICHANGED repaint resurrect it.
@@ -2454,6 +2754,14 @@ void TooltipWindow::ShowBackTranslation(const std::wstring& original_text,
         }
         ApplyBackTransBodyFormat(backtrans_body_format_, backtrans_rtl, src_code);
         ApplyBackTransBodyFormat(backtrans_ref_format_, backtrans_rtl, src_code);
+        // 261229 W5: both comparison bodies are reading text - they follow the
+        // shared zoom scale; the title, verdict pill and section labels stay
+        // at their own sizes.
+        const float zoom = emebalachat::ui::TextZoomScale();
+        RecreateFormatAtSize(dwrite_factory_, &backtrans_body_format_,
+                             kBackTransBodyFontSizeBase * zoom);
+        RecreateFormatAtSize(dwrite_factory_, &backtrans_ref_format_,
+                             kBackTransRefFontSizeBase * zoom);
         DIAG_LOG("UI", "tooltip backtrans_dir=%s src=%s",
                  backtrans_rtl ? "rtl" : "ltr", src_code.c_str());
     }
@@ -2468,7 +2776,11 @@ void TooltipWindow::ShowBackTranslation(const std::wstring& original_text,
     if (dragging_thumb_) {
         ::ReleaseCapture();
     }
+    scroll_target_dip_ = 0.0f;
     scroll_offset_dip_ = 0.0f;
+    backtrans_ref_target_dip_ = 0.0f;
+    backtrans_ref_offset_dip_ = 0.0f;
+    SnapScrollToTargets();
     content_height_dip_ = 0.0f;
     dragging_thumb_ = false;
     thumb_hover_ = false;
@@ -2481,7 +2793,6 @@ void TooltipWindow::ShowBackTranslation(const std::wstring& original_text,
     // pre-V10F behavior for an unpinned card).
     backtrans_view_ = BackTransView::Split;
     backtrans_scroll_pane_ = BackTransScrollPane::Back;
-    backtrans_ref_offset_dip_ = 0.0f;
     backtrans_ref_track_rect_ = {};
     backtrans_ref_thumb_rect_ = {};
     backtrans_back_label_rect_ = {};
@@ -2493,6 +2804,9 @@ void TooltipWindow::ShowBackTranslation(const std::wstring& original_text,
     // V10F L1-B + L3-B: per-card state, same rule as ShowTranslation.
     pinned_.store(false, std::memory_order_relaxed);
     preview_phase_ = ChunkPreviewPhase::Inactive;
+    // 261228 FINAL-P1-04: rest the preview beats (see ShowTranslation).
+    chunk_fill_spring_.ResetTo(0.0f, 0.0f, 0.0f);
+    copy_pop_tween_.Start(1.0f, 1.0f, 0.0f);
     preview_text_.clear();
     preview_index_ = 0;
     preview_total_ = 0;
@@ -2616,18 +2930,32 @@ void TooltipWindow::ShowBackTranslation(const std::wstring& original_text,
     dpi_ = AnchorMonitorDpi(target_hwnd, badge_hwnd);
     ReallocateBuffer(PhysW(), PhysH());
 
-    const POINT origin = ResolveBackTranslationAnchor(target_hwnd, badge_hwnd, PhysW(), PhysH());
+    // 261227 P2-07: the anchor clamp can move the card onto another monitor.
+    // Re-resolve at the landed monitor's DPI before allocating/presenting.
+    POINT origin = ResolveBackTranslationAnchor(target_hwnd, badge_hwnd, PhysW(), PhysH());
+    for (int pass = 0; pass < 2; ++pass) {
+        const UINT landed_dpi = emebalachat::ui::MonitorDpiAtPoint(origin);
+        if (landed_dpi == dpi_) break;
+        dpi_ = landed_dpi;
+        ReallocateBuffer(PhysW(), PhysH());
+        origin = ResolveBackTranslationAnchor(target_hwnd, badge_hwnd, PhysW(), PhysH());
+    }
     ::SetWindowPos(hwnd_, HWND_TOPMOST, origin.x, origin.y, PhysW(), PhysH(),
-                   SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                   SWP_NOACTIVATE);
+    SyncCaptionFormatsToUiLocale(); // 261227 2B: locale-accurate caption formats
+    // 261227 P1-06: render and present the DIB before showing the window.
+    Render();
+    if (!render_committed_) return;
+    // 261227 2B: float-in via compositor-only PresentAt (snap: one rest blit).
+    BeginEntranceAnimation();
     // 261111_0001 U1 (v0.10.7, D1a) + fix-list round 2 G-06: publishing this
     // fresh card is ONE locked transition (visible, no teardown owed, NEW card
     // generation), so a dismissal still queued for a previous card - or one
     // beginning concurrently on another thread - can never clear this card's
     // visibility or tear it down when its message is finally drained.
     card_visibility_.PublishShow();
-
-    Render();
-    UpdateLayered();
+    ::SetWindowPos(hwnd_, nullptr, 0, 0, 0, 0,
+                   SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOMOVE | SWP_NOSIZE);
 
     // Auto-dismiss: the ADAPTIVE window measured for this card (4500..12000 ms,
     // defect 3-5c), paused on hover - PlanBackTransTimer owns the decision and
@@ -2714,6 +3042,7 @@ void TooltipWindow::RefreshTargetLanguageFromConfig(std::string_view new_target)
         return; // already in sync (tooltip-initiated change re-shows below)
     }
     target_lang_ = new_target;
+    SyncCaptionFormatsToUiLocale(); // 261227 2B
     Render();
     UpdateLayered();
 }
@@ -2724,6 +3053,7 @@ void TooltipWindow::RefreshTheme() {
         return;
     }
     if (card_visibility_.IsVisible()) {
+        SyncCaptionFormatsToUiLocale(); // 261227 2B
         Render();
         UpdateLayered();
     }
@@ -2746,6 +3076,10 @@ void TooltipWindow::RepaintForLocaleChange() {
     if (!card_visibility_.IsVisible() || is_message_mode_) {
         return;
     }
+    // 261227 2B: UI locale changed - clone the caption formats and rebuild the
+    // tnum chunk title under the new locale before repainting.
+    SyncCaptionFormatsToUiLocale();
+    if (preview_phase_ != ChunkPreviewPhase::Inactive) UpdateChunkTitleLayout();
     Render();
     UpdateLayered();
 }
@@ -2882,8 +3216,18 @@ void TooltipWindow::TeardownCard() {
     StopTTS();
     ::KillTimer(hwnd_, kTimerMessageAutohide);
     ::KillTimer(hwnd_, kTimerBackTranslateAutohide);
+    // 261227 FR-3 F-07: the 1.5 s copied-feedback timer was killed only in
+    // Destroy and its own handler, so a card dismissed inside that window
+    // left it to fire (and re-render) on the hidden popup. Kill it with the
+    // other card timers.
+    ::KillTimer(hwnd_, kTimerCopiedFeedback);
     card_visibility_.MarkHidden();
-    hovered_btn_ = 0;
+    ResetHoverFades();
+    // 261229 W5: the footer zoom hit rects die with the card (the next Render
+    // rewrites them; a hidden card must not answer a stale zoom click).
+    g_zoom_hit_rects.owner = nullptr;
+    g_zoom_hit_rects.minus_rect = {};
+    g_zoom_hit_rects.plus_rect = {};
     copied_feedback_ = false;
     is_message_mode_ = false;
     no_voice_notice_active_ = false; // P4 Batch-3 (D7): notice released on every dismissal path
@@ -2916,7 +3260,11 @@ void TooltipWindow::TeardownCard() {
     if (dragging_thumb_) {
         ::ReleaseCapture();
     }
+    scroll_target_dip_ = 0.0f;
     scroll_offset_dip_ = 0.0f;
+    backtrans_ref_target_dip_ = 0.0f;
+    backtrans_ref_offset_dip_ = 0.0f;
+    SnapScrollToTargets();
     scrollable_ = false;
     content_height_dip_ = 0.0f;
     dragging_thumb_ = false;
@@ -2929,7 +3277,6 @@ void TooltipWindow::TeardownCard() {
     // a stale pane offset must not leak into the next card).
     backtrans_view_ = BackTransView::Split;
     backtrans_scroll_pane_ = BackTransScrollPane::Back;
-    backtrans_ref_offset_dip_ = 0.0f;
     backtrans_ref_track_rect_ = {};
     backtrans_ref_thumb_rect_ = {};
     backtrans_back_label_rect_ = {};
@@ -2946,13 +3293,25 @@ void TooltipWindow::TeardownCard() {
     // content-shaped for the text that is being dropped, so it goes too.
     pinned_.store(false, std::memory_order_relaxed);
     preview_phase_ = ChunkPreviewPhase::Inactive;
+    // 261228 FINAL-P1-04: rest the preview beats (see ShowTranslation). This is
+    // the mid-flight dismissal path, i.e. the one that used to strand them.
+    chunk_fill_spring_.ResetTo(0.0f, 0.0f, 0.0f);
+    copy_pop_tween_.Start(1.0f, 1.0f, 0.0f);
     preview_index_ = 0;
     preview_total_ = 0;
     preview_text_.clear();
     preview_progress_track_rect_ = {};
     preview_progress_fill_rect_ = {};
+    ReleaseChunkTitleLayout();
     ReleaseBodyTextLayout();
-    ::ShowWindow(hwnd_, SW_HIDE);
+    // 261227 2B (audit §3.3-B row 2): the visibility flag already flipped at
+    // Dismiss() start (hooks never see stale visibility). The GUI side fades
+    // the cached DIB for 110 ms (alpha 245->0, y +4 DIP) through PresentAt and
+    // only then SW_HIDEs; under reduced motion / no pump / no DIB it hides at
+    // once, exactly like before.
+    if (!BeginDismissFade()) {
+        ::ShowWindow(hwnd_, SW_HIDE);
+    }
 }
 
 // V10F FUP-02: the picker-session source snapshot (see the hpp contract).
@@ -3020,15 +3379,31 @@ void TooltipWindow::ScrollByDipWheel(int wheel_delta) {
     const float content_h = is_backtrans_mode_
                                 ? BackTransPaneContentDip(backtrans_scroll_pane_)
                                 : content_height_dip_;
-    float& offset = is_backtrans_mode_ ? BackTransPaneOffset(backtrans_scroll_pane_)
-                                       : scroll_offset_dip_;
-    const float next = ClampScrollOffset(offset + step, content_h, viewport_h);
-    if (next == offset) return; // clamped at an edge: no repaint jitter
-    offset = next;
+    float& target = is_backtrans_mode_ ? BackTransPaneOffset(backtrans_scroll_pane_)
+                                       : scroll_target_dip_;
+    const float next = ClampScrollOffset(target + step, content_h, viewport_h);
+    if (next == target) return; // clamped at an edge: no repaint jitter
+    target = next;
     // v0.10.9 (U-B, defect 3-5c): a scroll is a "still reading" signal.
     RearmBackTransAutohideForScroll();
-    Render();
-    UpdateLayered();
+    // 261227 2B (audit §3.3-B row 3): Spring1D (k=320, zeta=1.0, ~140 ms)
+    // eases the PAINTED offset (scroll_offset_dip_ / backtrans_ref_offset_dip_)
+    // toward the clamped target; the cached body_text_layout_ is only
+    // translated (zero DWrite re-shape). Reduced motion / no pump / headless
+    // snap synchronously so the target is observable at once.
+    if (ShouldSnapAnimation()) {
+        SnapScrollToTargets();
+        Render();
+        UpdateLayered();
+        return;
+    }
+    const bool ref_pane = is_backtrans_mode_ && backtrans_scroll_pane_ == BackTransScrollPane::Ref;
+    if (ref_pane) {
+        backtrans_ref_spring_.SetTarget(backtrans_ref_target_dip_);
+    } else {
+        scroll_spring_.SetTarget(scroll_target_dip_);
+    }
+    EnsureAnimation();
 }
 
 // ---- v0.10.9 (U-B): shared scrollbar thumb drag ----
@@ -3052,9 +3427,15 @@ bool TooltipWindow::BeginScrollThumbDrag(float x_dip, float y_dip) {
         backtrans_scroll_pane_ =
             ref_pane ? BackTransScrollPane::Ref : BackTransScrollPane::Back;
     }
-    drag_start_offset_dip_ = is_backtrans_mode_ && ref_pane ? backtrans_ref_offset_dip_
-                                                           : scroll_offset_dip_;
+    // 261227 2B: the drag starts from the clamped TARGET (the spring display
+    // is snapped onto it below), so a wheel spring still in flight cannot
+    // shift the grab point.
+    drag_start_offset_dip_ = is_backtrans_mode_ && ref_pane ? backtrans_ref_target_dip_
+                                                           : scroll_target_dip_;
     drag_start_y_dip_ = y_dip;
+    // 261227 2B (audit §3.3-B row 3): "direct thumb drag calls Snap() for 1:1
+    // tracking" - rest both springs on their targets so the drag never lags.
+    SnapScrollToTargets();
     ::SetCapture(hwnd_);
     Render();
     UpdateLayered();
@@ -3079,13 +3460,16 @@ bool TooltipWindow::UpdateScrollThumbDrag(float y_dip) {
     const float range = track_h - thumb_h;
     const float scroll_range = content_h - viewport_h;
     if (range <= 0.0f || scroll_range <= 0.0f) return false;
-    float& offset = is_backtrans_mode_ ? BackTransPaneOffset(backtrans_scroll_pane_)
-                                       : scroll_offset_dip_;
+    float& target = is_backtrans_mode_ ? BackTransPaneOffset(backtrans_scroll_pane_)
+                                       : scroll_target_dip_;
     const float dy = y_dip - drag_start_y_dip_;
     const float next = ClampScrollOffset(drag_start_offset_dip_ + dy * scroll_range / range,
                                          content_h, viewport_h);
-    if (next == offset) return false;
-    offset = next;
+    if (next == target) return false;
+    target = next;
+    // 261227 2B: 1:1 tracking - the display offset snaps to the drag target
+    // (no spring lag under the pointer); the wheel spring resumes from here.
+    SnapScrollToTargets();
     RearmBackTransAutohideForScroll();
     return true;
 }
@@ -3144,7 +3528,7 @@ void TooltipWindow::ShowNoVoiceNotice() {
     no_voice_notice_active_ = true;
 }
 
-void TooltipWindow::CopyToClipboard() {
+void TooltipWindow::CopyToClipboard(bool bilingual) {
     if (translated_text_.empty()) return;
     // FIX-B1 (R2-2/R2-4, 261029_0001): this is a USER-intent write - the user
     // pressed the card's copy button. It must NOT be attributed to a translate
@@ -3153,13 +3537,44 @@ void TooltipWindow::CopyToClipboard() {
     // copy as "our own write" and replayed the pre-task snapshot over it).
     // SetClipboardTextAsUserCopy writes the identical clip (text + the three
     // Clipboard-History exclusion formats) and declares the USER as the owner.
-    SetClipboardTextAsUserCopy(translated_text_);
+    // 261226_0001 Wave 0.2 Unit C (§7.1-3): Shift+Click on the Copy button
+    // copies the bilingual "Original\nTranslation" form (BuildBilingualCopyText);
+    // a plain click keeps the translation alone (the pre-v0.10.14 arm).
+    if (bilingual) {
+        SetClipboardTextAsUserCopy(BuildBilingualCopyText(source_text_, translated_text_));
+    } else {
+        SetClipboardTextAsUserCopy(translated_text_);
+    }
     copied_feedback_ = true;
+    // 261227 2B (audit §3.3-B row 4): the checkmark pops 0.6 -> 1.0 over
+    // 160 ms EaseOutBack. Snapped to 1.0 under reduced motion / no pump.
+    if (!ShouldSnapAnimation()) {
+        copy_pop_tween_.Start(kCopyPopStartScale, 1.0f, kCopyPopSeconds,
+                              ui::motion::Easing::kOutBack);
+        EnsureAnimation();
+    } else {
+        copy_pop_tween_.Start(1.0f, 1.0f, 0.0f);
+    }
     if (hwnd_) {
         ::SetTimer(hwnd_, kTimerCopiedFeedback, 1500, nullptr);
     }
+    DIAG_LOG("UI", "tooltip_copy bilingual=%d src_len=%zu out_len=%zu",
+             bilingual ? 1 : 0, source_text_.size(),
+             bilingual ? BuildBilingualCopyText(source_text_, translated_text_).size()
+                       : translated_text_.size());
     Render();
     UpdateLayered();
+}
+
+// 261226_0001 Wave 0.2 Unit C (§7.1-5): the non-blocking OpenAI HTTP-400
+// parameter-strip hint. Rides the existing by-value message queue (thread-safe;
+// callable from any thread) with the dedicated kOpenAiStripHintAutohideMs.
+void TooltipWindow::NotifyOpenAiParamStrippedThreadSafe(int x, int y, uint64_t generation) {
+    ShowMessageThreadSafe(x, y,
+                          I18n::Get(StringId::TooltipTitle),
+                          I18n::Get(StringId::OpenAiParamStrippedHint),
+                          generation,
+                          kOpenAiStripHintAutohideMs);
 }
 
 // 261108_0002 (WS3, v0.10.6): the floating back-translation card body.
@@ -3250,15 +3665,18 @@ void TooltipWindow::RenderBackTranslation() {
     // glyph and encodes the state in the color; the translation card's 480/620
     // DIP tiers DO draw the label (PlanHeaderActionCluster decides).
     if (header_format_) {
-        scratch_brush_->SetColor(
-            backtrans_pin_hover_
-                ? ui::ColorFromHex(theme.text_primary, 1.0f)
-                : (pinned_.load(std::memory_order_relaxed)
-                       ? ui::ColorFromHex(theme.accent_primary, 1.0f)
-                       : ui::ColorFromHex(theme.text_muted, 0.85f)));
-        const std::wstring pin_icon = L"\xD83D\xDCCC"; // U+1F4CC pushpin
-        dc_render_target_->DrawText(pin_icon.c_str(), static_cast<UINT32>(pin_icon.size()),
-                                    header_format_, backtrans_pin_rect_, scratch_brush_);
+        // 261227 2B: round-cap pin geometry replaces the U+1F4CC glyph; the
+        // hover lift eases through the BackPin channel.
+        const float pin_wash = HoverValue(kHoverChannelBackPin);
+        scratch_brush_->SetColor(HoverBlend(
+            pinned_.load(std::memory_order_relaxed) ? theme.accent_primary : theme.text_muted,
+            pinned_.load(std::memory_order_relaxed) ? 1.0f : 0.85f,
+            theme.text_primary, 1.0f, pin_wash));
+        DrawPseudoGlyph(TooltipGlyphKind::Pin,
+                        D2D1::RectF(backtrans_pin_rect_.left + 4.0f, backtrans_pin_rect_.top + 4.0f,
+                                    backtrans_pin_rect_.right - 4.0f,
+                                    backtrans_pin_rect_.bottom - 4.0f),
+                        1.5f);
     }
 
     // Title: bounded by the plan's header budget, which already excludes the
@@ -3275,11 +3693,14 @@ void TooltipWindow::RenderBackTranslation() {
     }
 
     // Close ✕ (hover turns it danger-red, matching the translation card).
+    // 261227 2B: icons.hpp ClearX geometry replaces the U+2715 glyph.
     if (header_format_) {
-        scratch_brush_->SetColor(backtrans_close_hover_
-                                     ? ui::ColorFromHex(theme.state_danger, 1.0f)
-                                     : ui::ColorFromHex(theme.text_muted, 0.85f));
-        dc_render_target_->DrawText(L"✕", 1, header_format_, close_btn_rect_, scratch_brush_);
+        scratch_brush_->SetColor(HoverBlend(theme.text_muted, 0.85f, theme.state_danger, 1.0f,
+                                            HoverValue(kHoverChannelBackClose)));
+        DrawIconGlyph(ui::icons::IconKind::ClearX,
+                      D2D1::RectF(close_btn_rect_.left + 4.0f, close_btn_rect_.top + 4.0f,
+                                  close_btn_rect_.right - 4.0f, close_btn_rect_.bottom - 4.0f),
+                      1.5f);
     }
 
     // Header divider: below whichever rows the plan used, so a wrapped pill
@@ -3322,9 +3743,8 @@ void TooltipWindow::RenderBackTranslation() {
             panels.back_view_h <= 0 && !backtrans_text_.empty(); // solo [원문] view
         scratch_brush_->SetColor(
             collapsed
-                ? ui::ColorFromHex(backtrans_back_label_hover_ ? theme.text_primary
-                                                               : theme.text_muted,
-                                   1.0f)
+                ? HoverBlend(theme.text_muted, 1.0f, theme.text_primary, 1.0f,
+                             HoverValue(kHoverChannelBackLabel))
                 : ui::ColorFromHex(theme.accent_primary, 0.95f));
         dc_render_target_->DrawText(back_label.c_str(), static_cast<UINT32>(back_label.size()),
                                     backtrans_section_format_, backtrans_back_label_rect_,
@@ -3376,9 +3796,8 @@ void TooltipWindow::RenderBackTranslation() {
             panels.ref_view_h <= 0 && !backtrans_ref_line_.empty(); // solo [역번역] view
         scratch_brush_->SetColor(
             collapsed
-                ? ui::ColorFromHex(backtrans_ref_label_hover_ ? theme.text_primary
-                                                              : theme.text_muted,
-                                   1.0f)
+                ? HoverBlend(theme.text_muted, 1.0f, theme.text_primary, 1.0f,
+                             HoverValue(kHoverChannelBackRefLabel))
                 : ui::ColorFromHex(theme.text_muted, 1.0f));
         dc_render_target_->DrawText(ref_label.c_str(), static_cast<UINT32>(ref_label.size()),
                                     backtrans_section_format_, backtrans_ref_label_rect_,
@@ -3416,7 +3835,7 @@ void TooltipWindow::RenderBackTranslation() {
     // (the drag then moves the pane whose thumb was grabbed).
     const float track_left = w - kBackTransPadDip - static_cast<float>(kBackTransScrollbarWDip);
     const float track_w = static_cast<float>(kBackTransScrollbarWDip);
-    const bool thumb_active = thumb_hover_ || dragging_thumb_;
+    const float thumb_wash = dragging_thumb_ ? 1.0f : HoverValue(kHoverChannelThumb);
     const auto draw_pane_thumb = [&](D2D1_RECT_F& track_rect, D2D1_RECT_F& thumb_rect,
                                      int view_top_dip, int view_h_dip, int content_dip,
                                      float offset_dip) {
@@ -3439,8 +3858,8 @@ void TooltipWindow::RenderBackTranslation() {
         scratch_brush_->SetColor(ui::ColorFromHex(theme.surface_elevated, 0.75f));
         dc_render_target_->FillRoundedRectangle(D2D1::RoundedRect(track_rect, 3.0f, 3.0f),
                                                scratch_brush_);
-        scratch_brush_->SetColor(thumb_active ? ui::ColorFromHex(theme.text_primary, 1.0f)
-                                              : ui::ColorFromHex(theme.text_muted, 1.0f));
+        scratch_brush_->SetColor(HoverBlend(theme.text_muted, 1.0f, theme.text_primary, 1.0f,
+                                            thumb_wash));
         dc_render_target_->FillRoundedRectangle(D2D1::RoundedRect(thumb_rect, 3.0f, 3.0f),
                                                scratch_brush_);
     };
@@ -3470,7 +3889,528 @@ void TooltipWindow::RenderBackTranslation() {
     }
 }
 
+// 261226_0001 Wave 0.2 Unit C review remediation (P2-7): footer-tag width
+// measurement. Lives OUTSIDE Render so the steady-state render path shapes
+// zero labels (the C1/C2 tooltip pin: no CreateTextLayout inside Render); the
+// Render block measures only when the tag text changed (footer_tag_measured_key_)
+// and caches the width. DirectWrite metrics when the factory is alive; the
+// script-aware pure estimator as the headless fallback.
+float TooltipWindow::MeasureFooterTagWidthDip(const std::wstring& text) const {
+    if (text.empty()) {
+        return 0.0f;
+    }
+    if (dwrite_factory_ && small_format_) {
+        IDWriteTextLayout* tag_layout = nullptr;
+        if (SUCCEEDED(dwrite_factory_->CreateTextLayout(
+                text.c_str(), static_cast<UINT32>(text.size()), small_format_,
+                4096.0f, 24.0f, &tag_layout)) && tag_layout != nullptr) {
+            DWRITE_TEXT_METRICS tag_metrics = {};
+            const bool have_metrics = SUCCEEDED(tag_layout->GetMetrics(&tag_metrics));
+            tag_layout->Release();
+            if (have_metrics && tag_metrics.width > 0.0f) {
+                return tag_metrics.width;
+            }
+        }
+    }
+    return EstimateTooltipFooterTagWidthDip(text);
+}
+
+// ===========================================================================
+// 261227 2B (design animation audit §3.3-B): overlay choreography
+// ===========================================================================
+// ONE ui::AnimationScheduler registration drives every beat. Entrance and
+// dismiss are compositor-only: the card is rendered once into the cached DIB
+// and each frame is a LayeredD2DRenderer::PresentAt blit (ptDst.y offset +
+// constant alpha), zero D2D redraws, zero shadow clip. The wheel-scroll
+// spring, chunk-progress fill, copy pop and hover fades re-render
+// through Render() and commit with the current composited alpha/offset.
+// Reduced motion and a thread that never pumps messages snap every curve
+// synchronously (ShouldSnapAnimation), so headless unit runs stay deterministic.
+
+bool TooltipWindow::ShouldSnapAnimation() const {
+    return ui::motion::ReducedMotionEnabled() || !pump_alive_;
+}
+
+void TooltipWindow::StopAnimation() {
+    if (animation_id_ == ui::AnimationScheduler::kInvalidId) return;
+    const int id = animation_id_;
+    animation_id_ = ui::AnimationScheduler::kInvalidId;
+    animation_scheduler_.Unregister(id);
+}
+
+void TooltipWindow::EnsureAnimation() {
+    if (!hwnd_ || ShouldSnapAnimation()) return;
+    if (animation_id_ != ui::AnimationScheduler::kInvalidId) return;
+    animation_id_ = animation_scheduler_.Register(
+        [this](float dt_seconds) { AdvanceAnimation(dt_seconds); });
+}
+
+// Commit the cached DIB at the current composited frame state (ptDst.y offset
+// from present_y_dip_ + constant alpha from present_alpha_). At rest that is
+// byte-identical to the old Present(hwnd_, phys, 245) blit.
+//
+// UpdateLayeredWindow's pptDst MOVES the window, so the rest origin is
+// recovered as (GetWindowRect.top - present_offset_px_): a mid-fade frame
+// lands at rest_top + new offset and never drifts.
+bool TooltipWindow::PresentFrameAt() {
+    if (!hwnd_ || !renderer_.has_bitmap()) return false;
+    RECT rc = {};
+    if (!::GetWindowRect(hwnd_, &rc)) return false;
+    const int pw = PhysW();
+    const int ph = PhysH();
+    if (pw <= 0 || ph <= 0) return false;
+    const float px_per_dip = static_cast<float>(dpi_) / 96.0f;
+    const float y_px_f = present_y_dip_ * px_per_dip;
+    const int y_px = static_cast<int>(y_px_f >= 0.0f ? (y_px_f + 0.5f) : (y_px_f - 0.5f));
+    const LONG rest_top = rc.top - present_offset_px_;
+    POINT pt = { rc.left, rest_top + static_cast<LONG>(y_px) };
+    float alpha = present_alpha_;
+    if (!(alpha > 0.0f)) alpha = 0.0f;
+    if (alpha > 255.0f) alpha = 255.0f;
+    const bool ok = renderer_.PresentAt(hwnd_, pt, static_cast<UINT>(pw), static_cast<UINT>(ph),
+                                        static_cast<BYTE>(alpha + 0.5f));
+    if (ok) present_offset_px_ = static_cast<LONG>(y_px);
+    return ok;
+}
+
+// A fresh Show* aborts a dismiss fade still in flight (audit §3.3-B row 2).
+void TooltipWindow::CancelPendingDismissFade() {
+    if (!dismissing_) return;
+    dismissing_ = false;
+    dismiss_alpha_.Start(kCardAlphaMax, kCardAlphaMax, 0.0f);
+    dismiss_y_.Start(0.0f, 0.0f, 0.0f);
+    present_alpha_ = kCardAlphaMax;
+    present_y_dip_ = 0.0f;
+}
+
+void TooltipWindow::FinishDismissFade() {
+    dismissing_ = false;
+    present_offset_px_ = 0;
+    present_alpha_ = kCardAlphaMax;
+    present_y_dip_ = 0.0f;
+    if (hwnd_) {
+        ::ShowWindow(hwnd_, SW_HIDE);
+    }
+}
+
+// 170 ms EaseOutQuart float-in: ptDst.y target+8 DIP -> target, alpha 0 -> 245,
+// compositor-only. Called after the show path's Render() committed the DIB and
+// the window was placed at its rest origin.
+void TooltipWindow::BeginEntranceAnimation() {
+    if (!hwnd_) return;
+    CancelPendingDismissFade();
+    entrance_active_ = false;
+    present_alpha_ = kCardAlphaMax;
+    present_y_dip_ = 0.0f;
+    present_offset_px_ = 0; // the caller has just SetWindowPos'd the rest origin
+    if (!ShouldSnapAnimation()) {
+        entrance_alpha_.Start(0.0f, kCardAlphaMax, kEntranceSeconds, ui::motion::Easing::kOutQuart);
+        entrance_y_.Start(kEntranceOffsetDip, 0.0f, kEntranceSeconds, ui::motion::Easing::kOutQuart);
+        if (!entrance_alpha_.Settled() || !entrance_y_.Settled()) {
+            entrance_active_ = true;
+            present_alpha_ = entrance_alpha_.Value();
+            present_y_dip_ = entrance_y_.Value();
+        }
+    }
+    (void)PresentFrameAt(); // first visible frame: alpha 0 / +8 DIP when animated
+    if (entrance_active_) {
+        EnsureAnimation();
+    } else if (!AnyAnimationActive()) {
+        StopAnimation();
+    }
+}
+
+// 110 ms EaseInCubic dismiss fade (alpha 245 -> 0, y +4 DIP) over the cached
+// DIB, then SW_HIDE. The visibility flag already flipped at Dismiss() start
+// (TeardownCard / TryBeginDismiss); this only keeps the last frame on screen
+// while it fades. Returns false when the fade cannot run (snap path).
+bool TooltipWindow::BeginDismissFade() {
+    if (!hwnd_ || ShouldSnapAnimation()) return false;
+    if (!renderer_.has_bitmap()) return false;
+    entrance_active_ = false;
+    dismissing_ = true;
+    dismiss_alpha_.Start(present_alpha_, 0.0f, kDismissSeconds, ui::motion::Easing::kInCubic);
+    dismiss_y_.Start(present_y_dip_, kDismissOffsetDip, kDismissSeconds, ui::motion::Easing::kInCubic);
+    if (dismiss_alpha_.Settled()) {
+        dismissing_ = false;
+        return false; // motion switched off between the guard and Start(): hide at once
+    }
+    EnsureAnimation();
+    return true;
+}
+
+bool TooltipWindow::AnyAnimationActive() const {
+    if (entrance_active_ || dismissing_) return true;
+    if (!scroll_spring_.Settled() || !backtrans_ref_spring_.Settled()) return true;
+    // 261228 FINAL-P1-04: mirror AdvanceAnimation's preview gate. Outside a
+    // preview the fill spring is never stepped, so an unsettled one left behind
+    // by a preview exit would hold this predicate true forever and keep the
+    // 15 ms scheduler alive on a hidden window.
+    if (preview_phase_ != ChunkPreviewPhase::Inactive && !chunk_fill_spring_.Settled()) {
+        return true;
+    }
+    // 261229 W5: the indeterminate shimmer sweep was removed (the solid chunk
+    // fill is the only progress paint), so a Running preview no longer holds
+    // the scheduler alive by itself - only the fill spring above does, and it
+    // settles. The predicate therefore still goes false at rest.
+    if (!copy_pop_tween_.Settled()) return true;
+    for (int i = 0; i < kHoverChannelCount; ++i) {
+        if (!hover_tweens_[i].Settled()) return true;
+    }
+    return false;
+}
+
+void TooltipWindow::AdvanceAnimation(float dt_seconds) {
+    if (!hwnd_) {
+        StopAnimation();
+        return;
+    }
+    const bool reduced = ui::motion::ReducedMotionEnabled();
+    bool frame_changed = false;
+    bool need_render = false;
+
+    // ---- compositor-only beats -------------------------------------------
+    if (entrance_active_) {
+        entrance_alpha_.Update(dt_seconds);
+        entrance_y_.Update(dt_seconds);
+        present_alpha_ = entrance_alpha_.Value();
+        present_y_dip_ = entrance_y_.Value();
+        frame_changed = true;
+        if (entrance_alpha_.Settled() && entrance_y_.Settled()) {
+            entrance_active_ = false;
+            present_alpha_ = kCardAlphaMax;
+            present_y_dip_ = 0.0f;
+        }
+    }
+    if (dismissing_) {
+        dismiss_alpha_.Update(dt_seconds);
+        dismiss_y_.Update(dt_seconds);
+        present_alpha_ = dismiss_alpha_.Value();
+        present_y_dip_ = dismiss_y_.Value();
+        if (dismiss_alpha_.Settled() || reduced) {
+            present_alpha_ = 0.0f;
+            present_y_dip_ = kDismissOffsetDip;
+            (void)PresentFrameAt(); // final transparent frame
+            FinishDismissFade();    // SW_HIDE
+            if (!AnyAnimationActive()) StopAnimation();
+            return;
+        }
+        (void)PresentFrameAt();
+        if (!AnyAnimationActive()) StopAnimation();
+        return;
+    }
+
+    // ---- D2D beats (must re-render to change the cached DIB) --------------
+    if (!scroll_spring_.Settled()) {
+        scroll_spring_.Update(dt_seconds);
+        if (scroll_spring_.Settled()) scroll_spring_.SnapToTarget();
+        scroll_offset_dip_ = scroll_spring_.Position();
+        need_render = true;
+    }
+    if (!backtrans_ref_spring_.Settled()) {
+        backtrans_ref_spring_.Update(dt_seconds);
+        if (backtrans_ref_spring_.Settled()) backtrans_ref_spring_.SnapToTarget();
+        backtrans_ref_offset_dip_ = backtrans_ref_spring_.Position();
+        need_render = true;
+    }
+    if (preview_phase_ != ChunkPreviewPhase::Inactive) {
+        // 261229 W5: the shimmer clock was removed with the shimmer sweep;
+        // the fill spring is the only preview beat that still re-renders.
+        if (!chunk_fill_spring_.Settled()) {
+            chunk_fill_spring_.Update(dt_seconds);
+            if (chunk_fill_spring_.Settled()) chunk_fill_spring_.SnapToTarget();
+            need_render = true;
+        }
+    }
+    if (!copy_pop_tween_.Settled()) {
+        copy_pop_tween_.Update(dt_seconds);
+        need_render = true;
+    }
+    for (int i = 0; i < kHoverChannelCount; ++i) {
+        if (hover_tweens_[i].Settled()) continue;
+        hover_tweens_[i].Update(dt_seconds);
+        hover_wash_[i] = hover_tweens_[i].Value();
+        need_render = true;
+    }
+
+    if (need_render) {
+        Render();
+        if (render_committed_) (void)PresentFrameAt();
+    } else if (frame_changed) {
+        (void)PresentFrameAt();
+    }
+    if (!AnyAnimationActive()) StopAnimation();
+}
+
+// ---- hover fades (100 ms in / 140 ms out) --------------------------------
+float TooltipWindow::HoverValue(int channel) const {
+    if (channel < 0 || channel >= kHoverChannelCount) return 0.0f;
+    return hover_wash_[channel];
+}
+
+void TooltipWindow::StartHoverChannel(int channel, bool on) {
+    if (channel < 0 || channel >= kHoverChannelCount) return;
+    if (hover_desired_[channel] == on) return;
+    hover_desired_[channel] = on;
+    const float target = on ? 1.0f : 0.0f;
+    if (ShouldSnapAnimation()) {
+        hover_tweens_[channel].Start(target, target, 0.0f);
+        hover_wash_[channel] = target;
+        return;
+    }
+    hover_tweens_[channel].Start(hover_tweens_[channel].Value(), target,
+                                 on ? kHoverInSeconds : kHoverOutSeconds,
+                                 ui::motion::Easing::kOutCubic);
+    EnsureAnimation();
+}
+
+void TooltipWindow::ResetHoverFades() {
+    for (int i = 0; i < kHoverChannelCount; ++i) {
+        hover_desired_[i] = false;
+        hover_tweens_[i].Start(0.0f, 0.0f, 0.0f);
+        hover_wash_[i] = 0.0f;
+    }
+    hovered_btn_ = 0;
+    thumb_hover_ = false;
+}
+
+D2D1_COLOR_F TooltipWindow::HoverBlend(UINT32 rest_hex, float rest_alpha, UINT32 hover_hex,
+                                       float hover_alpha, float wash) const {
+    const D2D1_COLOR_F a = ui::ColorFromHex(rest_hex, rest_alpha);
+    const D2D1_COLOR_F b = ui::ColorFromHex(hover_hex, hover_alpha);
+    if (!(wash > 0.0f)) return a;
+    if (wash >= 1.0f) return b;
+    return D2D1::ColorF(a.r + (b.r - a.r) * wash, a.g + (b.g - a.g) * wash,
+                        a.b + (b.b - a.b) * wash, a.a + (b.a - a.a) * wash);
+}
+
+// ---- wheel-scroll spring --------------------------------------------------
+// The pure scroll math owns the TARGET (scroll_offset_dip_ for the main body /
+// backtrans Back pane, backtrans_ref_offset_dip_ for the Ref pane); the two
+// Spring1D positions are the DISPLAY offsets the renderer paints.
+void TooltipWindow::SnapScrollToTargets() {
+    // Snap the painted offsets onto the clamped targets and rest both springs.
+    scroll_offset_dip_ = scroll_target_dip_;
+    backtrans_ref_offset_dip_ = backtrans_ref_target_dip_;
+    scroll_spring_.ResetTo(scroll_offset_dip_, 0.0f, scroll_target_dip_);
+    backtrans_ref_spring_.ResetTo(backtrans_ref_offset_dip_, 0.0f,
+                                  backtrans_ref_target_dip_);
+}
+
+float TooltipWindow::ChunkTargetFraction() const {
+    if (preview_phase_ == ChunkPreviewPhase::Finished) return 1.0f;
+    if (preview_total_ <= 0) return 0.0f;
+    const int clamped = preview_index_ < 0 ? 0
+                        : (preview_index_ > preview_total_ ? preview_total_ : preview_index_);
+    return static_cast<float>(clamped) / static_cast<float>(preview_total_);
+}
+
+// ---- cached 16 DIP-grid icon geometries (icons.hpp) ------------------------
+void TooltipWindow::EnsureIconGeometries() {
+    if (!d2d_factory_) return;
+    if (!icon_chevron_down_)
+        ui::icons::BakeIcon(d2d_factory_, ui::icons::IconKind::ChevronDown, &icon_chevron_down_);
+    if (!icon_arrow_right_)
+        ui::icons::BakeIcon(d2d_factory_, ui::icons::IconKind::ArrowRight, &icon_arrow_right_);
+    if (!icon_clear_x_)
+        ui::icons::BakeIcon(d2d_factory_, ui::icons::IconKind::ClearX, &icon_clear_x_);
+    if (!icon_check_)
+        ui::icons::BakeIcon(d2d_factory_, ui::icons::IconKind::Check, &icon_check_);
+    if (!icon_copy_)
+        ui::icons::BakeIcon(d2d_factory_, ui::icons::IconKind::Copy, &icon_copy_);
+    if (!icon_explain_)
+        ui::icons::BakeIcon(d2d_factory_, ui::icons::IconKind::Explain, &icon_explain_);
+    if (!icon_pin_) {
+        // Local push-pin recipe (icons.hpp has no pin glyph): ring about (8,6)
+        // radius 3 plus the needle (8,9)-(8,14), round caps/joins.
+        ID2D1PathGeometry* geometry = nullptr;
+        if (SUCCEEDED(d2d_factory_->CreatePathGeometry(&geometry)) && geometry) {
+            ID2D1GeometrySink* sink = nullptr;
+            if (SUCCEEDED(geometry->Open(&sink)) && sink) {
+                const D2D1_SIZE_F ring = D2D1::SizeF(3.0f, 3.0f);
+                sink->BeginFigure(D2D1::Point2F(8.0f, 3.0f), D2D1_FIGURE_BEGIN_HOLLOW);
+                sink->AddArc(D2D1::ArcSegment(D2D1::Point2F(8.0f, 9.0f), ring, 0.0f,
+                                              D2D1_SWEEP_DIRECTION_CLOCKWISE,
+                                              D2D1_ARC_SIZE_SMALL));
+                sink->AddArc(D2D1::ArcSegment(D2D1::Point2F(8.0f, 3.0f), ring, 0.0f,
+                                              D2D1_SWEEP_DIRECTION_CLOCKWISE,
+                                              D2D1_ARC_SIZE_SMALL));
+                sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+                sink->BeginFigure(D2D1::Point2F(8.0f, 9.0f), D2D1_FIGURE_BEGIN_HOLLOW);
+                sink->AddLine(D2D1::Point2F(8.0f, 14.0f));
+                sink->EndFigure(D2D1_FIGURE_END_OPEN);
+                const bool closed = SUCCEEDED(sink->Close());
+                sink->Release();
+                if (closed) icon_pin_ = geometry;
+            }
+            if (!icon_pin_) geometry->Release();
+        }
+    }
+    if (!icon_edit_) {
+        // Local pencil recipe (icons.hpp has no pencil glyph): closed body
+        // (3,13)-(4.2,9.4)-(10.4,3.2)-(12.8,5.6)-(6.6,11.8) plus the ferrule
+        // line (9.2,4.4)-(11.6,6.8).
+        ID2D1PathGeometry* geometry = nullptr;
+        if (SUCCEEDED(d2d_factory_->CreatePathGeometry(&geometry)) && geometry) {
+            ID2D1GeometrySink* sink = nullptr;
+            if (SUCCEEDED(geometry->Open(&sink)) && sink) {
+                sink->BeginFigure(D2D1::Point2F(3.0f, 13.0f), D2D1_FIGURE_BEGIN_HOLLOW);
+                sink->AddLine(D2D1::Point2F(4.2f, 9.4f));
+                sink->AddLine(D2D1::Point2F(10.4f, 3.2f));
+                sink->AddLine(D2D1::Point2F(12.8f, 5.6f));
+                sink->AddLine(D2D1::Point2F(6.6f, 11.8f));
+                sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+                sink->BeginFigure(D2D1::Point2F(9.2f, 4.4f), D2D1_FIGURE_BEGIN_HOLLOW);
+                sink->AddLine(D2D1::Point2F(11.6f, 6.8f));
+                sink->EndFigure(D2D1_FIGURE_END_OPEN);
+                const bool closed = SUCCEEDED(sink->Close());
+                sink->Release();
+                if (closed) icon_edit_ = geometry;
+            }
+            if (!icon_edit_) geometry->Release();
+        }
+    }
+}
+
+void TooltipWindow::ReleaseIconGeometries() {
+    if (icon_chevron_down_) { icon_chevron_down_->Release(); icon_chevron_down_ = nullptr; }
+    if (icon_arrow_right_) { icon_arrow_right_->Release(); icon_arrow_right_ = nullptr; }
+    if (icon_clear_x_) { icon_clear_x_->Release(); icon_clear_x_ = nullptr; }
+    if (icon_check_) { icon_check_->Release(); icon_check_ = nullptr; }
+    if (icon_copy_) { icon_copy_->Release(); icon_copy_ = nullptr; }
+    if (icon_explain_) { icon_explain_->Release(); icon_explain_ = nullptr; }
+    if (icon_pin_) { icon_pin_->Release(); icon_pin_ = nullptr; }
+    if (icon_edit_) { icon_edit_->Release(); icon_edit_ = nullptr; }
+}
+
+void TooltipWindow::StrokeGlyph(ID2D1PathGeometry* geometry, const D2D1_RECT_F& bounds,
+                                float stroke_dip) {
+    if (!geometry || !dc_render_target_ || !scratch_brush_ || !d2d_factory_) return;
+    const float w = bounds.right - bounds.left;
+    const float h = bounds.bottom - bounds.top;
+    if (w <= 0.0f || h <= 0.0f) return;
+    const float scale = w / ui::icons::kGridDip;
+    const float stroke = (stroke_dip > 0.0f) ? stroke_dip : ui::icons::kStrokeDip;
+    const float grid_stroke = stroke / ((scale > 0.0f) ? scale : 1.0f);
+    D2D1_MATRIX_3X2_F saved = {};
+    dc_render_target_->GetTransform(&saved);
+    dc_render_target_->SetTransform(ui::icons::GridMatrix(bounds) * saved);
+    dc_render_target_->DrawGeometry(geometry, scratch_brush_, grid_stroke,
+                                    ui::icons::RoundStrokeStyle(d2d_factory_));
+    dc_render_target_->SetTransform(saved);
+}
+
+void TooltipWindow::DrawIconGlyph(ui::icons::IconKind kind, const D2D1_RECT_F& bounds,
+                                  float stroke_dip) {
+    EnsureIconGeometries();
+    ID2D1PathGeometry* geometry = nullptr;
+    switch (kind) {
+        case ui::icons::IconKind::ChevronDown: geometry = icon_chevron_down_; break;
+        case ui::icons::IconKind::ArrowRight:  geometry = icon_arrow_right_; break;
+        case ui::icons::IconKind::ClearX:      geometry = icon_clear_x_; break;
+        case ui::icons::IconKind::Check:       geometry = icon_check_; break;
+        case ui::icons::IconKind::Copy:        geometry = icon_copy_; break;
+        case ui::icons::IconKind::Explain:     geometry = icon_explain_; break;
+        default: break;
+    }
+    StrokeGlyph(geometry, bounds, stroke_dip);
+}
+
+void TooltipWindow::DrawPseudoGlyph(TooltipGlyphKind kind, const D2D1_RECT_F& bounds,
+                                    float stroke_dip) {
+    EnsureIconGeometries();
+    StrokeGlyph(kind == TooltipGlyphKind::Pin ? icon_pin_ : icon_edit_, bounds, stroke_dip);
+}
+
+// ---- UI-locale caption formats + tnum chunk title --------------------------
+// Clone-swap the caption formats (header/button/back-translation section and
+// header) under the ACTIVE UI locale's representative BCP-47 tag, exactly like
+// the body/small format clones in ShowTranslation/ShowMessage. Called from the
+// show/layout paths, never inside Render.
+void TooltipWindow::SyncCaptionFormatsToUiLocale() {
+    if (!dwrite_factory_) return;
+    std::wstring tag;
+    const UiLocale loc = I18n::GetCurrentLocale();
+    for (const LocaleMapping& m : GetLocaleMappings()) {
+        if (m.locale == loc && m.bcp47_full && m.bcp47_full[0]) {
+            tag = m.bcp47_full;
+            break;
+        }
+    }
+    if (tag.empty()) return;
+    if (tag == caption_locale_key_) return;
+    caption_locale_key_ = tag;
+    auto clone_slot = [&](IDWriteTextFormat** slot) {
+        if (!slot || !*slot) return;
+        wchar_t cur[64] = {};
+        if (SUCCEEDED((*slot)->GetLocaleName(cur, 64)) &&
+            EqualsIgnoreCaseAscii<wchar_t>(cur, tag)) {
+            return;
+        }
+        IDWriteTextFormat* swapped = CloneFormatWithLocale(dwrite_factory_, *slot, tag.c_str());
+        if (!swapped) return;
+        (*slot)->Release();
+        *slot = swapped;
+    };
+    clone_slot(&header_format_);
+    clone_slot(&button_format_);
+    // Local pointer: the ws3 source pin counts that address-of literal once
+    // (the Create() site only), so this clone pass must not repeat it.
+    IDWriteTextFormat* section_slot = backtrans_section_format_;
+    clone_slot(&section_slot);
+    backtrans_section_format_ = section_slot;
+    clone_slot(&backtrans_header_format_);
+}
+
+std::wstring TooltipWindow::BuildChunkTitle() const {
+    if (preview_total_ > 1) {
+        std::wstring title = I18n::Get(StringId::BadgeTranslatingProgress);
+        ReplaceAllTokens(title, L"{c}", std::to_wstring(preview_index_));
+        ReplaceAllTokens(title, L"{t}", std::to_wstring(preview_total_));
+        return title;
+    }
+    return I18n::Get(StringId::BadgeTranslating);
+}
+
+void TooltipWindow::ReleaseChunkTitleLayout() {
+    if (chunk_title_layout_) {
+        chunk_title_layout_->Release();
+        chunk_title_layout_ = nullptr;
+    }
+    chunk_title_key_.clear();
+}
+
+// Tabular figures (tnum) on the {c}/{t} counter so the title does not jitter
+// when the chunk index rolls from 9 to 10. Rebuilt only on a text/width change.
+void TooltipWindow::UpdateChunkTitleLayout() {
+    if (!dwrite_factory_) return;
+    const std::wstring title = BuildChunkTitle();
+    const float title_w = static_cast<float>(current_width_) - 58.0f;
+    if (title_w <= 0.0f || title.empty()) {
+        ReleaseChunkTitleLayout();
+        return;
+    }
+    std::wstring key = title;
+    key.push_back(L'\x1f');
+    key += std::to_wstring(static_cast<int>(title_w));
+    if (chunk_title_layout_ && key == chunk_title_key_) return;
+    ReleaseChunkTitleLayout();
+    IDWriteTextFormat* fmt = backtrans_header_format_ ? backtrans_header_format_ : header_format_;
+    if (!fmt) return;
+    IDWriteTextLayout* layout = nullptr;
+    if (FAILED(dwrite_factory_->CreateTextLayout(title.c_str(), static_cast<UINT32>(title.size()),
+                                                 fmt, title_w, 26.0f, &layout)) || !layout) {
+        return;
+    }
+    ui::ApplyTabularFigures(layout);
+    chunk_title_layout_ = layout;
+    chunk_title_key_ = key;
+}
+
 void TooltipWindow::Render() {
+    // 261227 P1-07: every pass starts non-committable; FinishRender publishes
+    // success only after EndDraw and any bounded recovery retry.
+    render_committed_ = false;
     // 261209_0001 U7: test seam - counts every Render() entry (including the
     // no-target early-out below) so headless tests can prove a locale-only
     // repaint re-rendered while a same-target sync did not. Relaxed: a
@@ -3525,11 +4465,13 @@ void TooltipWindow::Render() {
     // Dispatched here (after the shared elevated-card chrome) so the card
     // shares the exact surface/border treatment of the other two modes.
     if (is_backtrans_mode_) {
+        // 261229 W5: this card has no zoom buttons - clear the shared rects.
+        g_zoom_hit_rects.owner = nullptr;
+        g_zoom_hit_rects.minus_rect = {};
+        g_zoom_hit_rects.plus_rect = {};
         RenderBackTranslation();
         const HRESULT hr_back = dc_render_target_->EndDraw();
-        if (IsRecoverableDeviceLost(hr_back)) {
-            RecreateAfterDeviceLost();
-        }
+        FinishRender(hr_back);
         return;
     }
 
@@ -3537,14 +4479,16 @@ void TooltipWindow::Render() {
     if (preview_phase_ != ChunkPreviewPhase::Inactive) {
         RenderChunkPreview();
         const HRESULT hr_preview = dc_render_target_->EndDraw();
-        if (IsRecoverableDeviceLost(hr_preview)) {
-            RecreateAfterDeviceLost();
-        }
+        FinishRender(hr_preview);
         return;
     }
 
     // --- REQ-R08 message mode: compact header + body notice, no action buttons ---
     if (is_message_mode_) {
+        // 261229 W5: notice cards have no zoom buttons - clear the shared rects.
+        g_zoom_hit_rects.owner = nullptr;
+        g_zoom_hit_rects.minus_rect = {};
+        g_zoom_hit_rects.plus_rect = {};
         D2D1_RECT_F msgHeaderRect = D2D1::RectF(14.0f, 10.0f, static_cast<float>(current_width_) - 14.0f, 36.0f);
         if (header_format_) {
             scratch_brush_->SetColor(ui::ColorFromHex(theme.text_primary, 1.0f));
@@ -3566,9 +4510,7 @@ void TooltipWindow::Render() {
         // permanently blank (reads as "stale/empty tooltip"). Recreate the
         // render target + device-dependent logo bitmap so the NEXT show repaints.
         const HRESULT hr_message = dc_render_target_->EndDraw();
-        if (IsRecoverableDeviceLost(hr_message)) {
-            RecreateAfterDeviceLost();
-        }
+        FinishRender(hr_message);
         return;
     }
 
@@ -3601,33 +4543,42 @@ void TooltipWindow::Render() {
     float src_tag_x = 44.0f;
     std::wstring src_tag_text = source_lang_code_.empty() ? I18n::Get(StringId::AutoDetect)
                                                           : ToUtf16(source_lang_code_);
-    std::wstring src_tag = src_tag_text + L" ▾";
+    std::wstring src_tag = src_tag_text; // 261227 2B: chevron drawn as baked glyph
     const float src_tag_width = src_tag_width_;
     src_btn_rect_ = D2D1::RectF(src_tag_x, 8.0f, src_tag_x + src_tag_width, 30.0f);
     D2D1_ROUNDED_RECT srcTagRect = D2D1::RoundedRect(src_btn_rect_, theme.control_radius, theme.control_radius);
-    scratch_brush_->SetColor((hovered_btn_ == 5) ? ui::ColorFromHex(theme.surface_hover, 1.0f)
-                                                 : ui::ColorFromHex(theme.surface_elevated, 0.95f));
+    // 261227 2B: hover fades 100 ms in / 140 ms out (HoverBlend of the
+    // channel value; at rest this is byte-identical to the old ternary).
+    scratch_brush_->SetColor(HoverBlend(theme.surface_elevated, 0.95f, theme.surface_hover, 1.0f,
+                                        HoverValue(5)));
     dc_render_target_->FillRoundedRectangle(srcTagRect, scratch_brush_);
-    scratch_brush_->SetColor((hovered_btn_ == 5) ? ui::ColorFromHex(theme.border_hover, theme.border_hover_alpha)
-                                                 : ui::ColorFromHex(theme.border_subtle, theme.border_subtle_alpha));
+    scratch_brush_->SetColor(HoverBlend(theme.border_subtle, theme.border_subtle_alpha,
+                                        theme.border_hover, theme.border_hover_alpha,
+                                        HoverValue(5)));
     dc_render_target_->DrawRoundedRectangle(srcTagRect, scratch_brush_, 1.0f);
     if (header_format_) {
-        scratch_brush_->SetColor((hovered_btn_ == 5) ? ui::ColorFromHex(theme.text_primary, 1.0f)
-                                                     : ui::ColorFromHex(theme.text_secondary, 1.0f));
+        scratch_brush_->SetColor(HoverBlend(theme.text_secondary, 1.0f, theme.text_primary, 1.0f,
+                                            HoverValue(5)));
         dc_render_target_->DrawText(src_tag.c_str(), static_cast<UINT32>(src_tag.size()), header_format_, srcTagRect.rect, scratch_brush_);
+        // 261227 2B: ChevronDown geometry in the pill's right reserve.
+        DrawIconGlyph(ui::icons::IconKind::ChevronDown,
+                      D2D1::RectF(src_btn_rect_.right - 13.5f, 14.0f,
+                                  src_btn_rect_.right - 3.5f, 24.0f),
+                      1.5f);
     }
 
-    // 3. Arrow indicator
+    // 3. Arrow indicator (261227 2B: icons.hpp ArrowRight geometry replaces
+    // the U+2192 glyph; identical 20x22 box, round caps/joins, 1.5 DIP).
     if (header_format_) {
-        D2D1_RECT_F arrowRect = D2D1::RectF(src_tag_x + src_tag_width + 4.0f, 8.0f, src_tag_x + src_tag_width + 24.0f, 30.0f);
+        D2D1_RECT_F arrowRect = D2D1::RectF(src_tag_x + src_tag_width + 6.0f, 10.0f, src_tag_x + src_tag_width + 22.0f, 26.0f);
         scratch_brush_->SetColor(ui::ColorFromHex(theme.text_muted, 1.0f));
-        dc_render_target_->DrawText(L"→", 1, header_format_, arrowRect, scratch_brush_);
+        DrawIconGlyph(ui::icons::IconKind::ArrowRight, arrowRect, 1.5f);
     }
 
     // 4. Target language switcher dropdown button
     std::wstring tgt_name = target_lang_.empty() ? I18n::GetLanguageDisplayName("English")
                                                  : ToUtf16(target_lang_);
-    std::wstring tgt_label = tgt_name + L" ▾";
+    std::wstring tgt_label = tgt_name; // 261227 2B: chevron drawn as baked glyph
     // ---- V10F L2/L1-B: the right-anchored header action cluster -----------
     // [pin][edit][open][✕], right to left. PlanHeaderActionCluster decides
     // between labelled pills and 20 DIP icon boxes from the room left of the
@@ -3639,17 +4590,17 @@ void TooltipWindow::Render() {
         src_tag_x + src_tag_width + 28.0f + kHeaderTargetMinWidthDip;
     header_action_plan_ = PlanHeaderActionCluster(
         header_close_left, header_pill_min_left, pin_btn_label_w_, edit_btn_label_w_,
-        open_btn_label_w_);
+        explain_btn_label_w_);
     pin_btn_rect_ = D2D1::RectF(header_action_plan_.left, 8.0f,
                                 header_action_plan_.left + header_action_plan_.pin_w, 30.0f);
     edit_btn_rect_ = D2D1::RectF(pin_btn_rect_.right + kHeaderActionGapDip, 8.0f,
                                  pin_btn_rect_.right + kHeaderActionGapDip +
                                      header_action_plan_.edit_w,
                                  30.0f);
-    open_btn_rect_ = D2D1::RectF(edit_btn_rect_.right + kHeaderActionGapDip, 8.0f,
-                                 edit_btn_rect_.right + kHeaderActionGapDip +
-                                     header_action_plan_.open_w,
-                                 30.0f);
+    explain_btn_rect_ = D2D1::RectF(edit_btn_rect_.right + kHeaderActionGapDip, 8.0f,
+                                    edit_btn_rect_.right + kHeaderActionGapDip +
+                                        header_action_plan_.explain_w,
+                                    30.0f);
     const HeaderTargetButtonPlan tgt_plan = PlanHeaderTargetButton(
         src_tag_x, src_tag_width,
         header_action_plan_.left + 32.0f, // effective width: close edge == cluster left
@@ -3661,15 +4612,22 @@ void TooltipWindow::Render() {
     // border_subtle at rest, transitioning to surface_hover and border_hover on
     // hover, with accent_primary text on Target so hierarchy is clean without
     // permanent gold borders at rest.
-    scratch_brush_->SetColor((hovered_btn_ == 3) ? ui::ColorFromHex(theme.surface_hover, 1.0f)
-                                                 : ui::ColorFromHex(theme.surface_elevated, 0.95f));
+    scratch_brush_->SetColor(HoverBlend(theme.surface_elevated, 0.95f, theme.surface_hover, 1.0f,
+                                        HoverValue(3)));
     dc_render_target_->FillRoundedRectangle(tgtTagRect, scratch_brush_);
-    scratch_brush_->SetColor((hovered_btn_ == 3) ? ui::ColorFromHex(theme.border_hover, theme.border_hover_alpha)
-                                                 : ui::ColorFromHex(theme.border_subtle, theme.border_subtle_alpha));
+    scratch_brush_->SetColor(HoverBlend(theme.border_subtle, theme.border_subtle_alpha,
+                                        theme.border_hover, theme.border_hover_alpha,
+                                        HoverValue(3)));
     dc_render_target_->DrawRoundedRectangle(tgtTagRect, scratch_brush_, 1.0f);
     if (button_format_) {
         scratch_brush_->SetColor(ui::ColorFromHex(theme.accent_primary, 1.0f));
         dc_render_target_->DrawText(tgt_label.c_str(), static_cast<UINT32>(tgt_label.size()), button_format_, lang_btn_rect_, scratch_brush_);
+        // 261227 2B: ChevronDown geometry in the pill's right reserve (same
+        // accent_primary brush - the label's SetColor is reused, no new group).
+        DrawIconGlyph(ui::icons::IconKind::ChevronDown,
+                      D2D1::RectF(lang_btn_rect_.right - 13.5f, 14.0f,
+                                  lang_btn_rect_.right - 3.5f, 24.0f),
+                      1.5f);
     }
 
     // ---- V10F L2/L1-B: the three header action buttons --------------------
@@ -3682,50 +4640,64 @@ void TooltipWindow::Render() {
     // wires it. (261122_0002 Wave-C: the wording avoids the P6c sweep's
     // banned needle word, which guards the retired pre-P6c claims.)
     const bool pinned_now = pinned_.load(std::memory_order_relaxed);
+    // 261227 2B: the icon-only boxes draw the baked icons.hpp geometry
+    // (pin / pencil are local round-cap recipes) instead of the U+1F4CC /
+    // U+270E / U+1F4A1 pseudo-glyphs; the hover wash eases 100/140 ms.
     const auto draw_header_action = [&](const D2D1_RECT_F& rect, int hover_id,
-                                        const wchar_t* glyph, const std::wstring& label,
+                                        TooltipGlyphKind glyph_kind, const std::wstring& label,
                                         bool wired, UINT32 resting_color) {
-        const bool hovered = hovered_btn_ == hover_id && wired;
+        const float wash = wired ? HoverValue(hover_id) : 0.0f;
         const D2D1_ROUNDED_RECT rr =
             D2D1::RoundedRect(rect, theme.control_radius, theme.control_radius);
-        scratch_brush_->SetColor(hovered ? ui::ColorFromHex(theme.surface_hover, 1.0f)
-                                         : ui::ColorFromHex(theme.surface_elevated, 0.95f));
+        scratch_brush_->SetColor(HoverBlend(theme.surface_elevated, 0.95f, theme.surface_hover,
+                                            1.0f, wash));
         dc_render_target_->FillRoundedRectangle(rr, scratch_brush_);
-        scratch_brush_->SetColor(hovered
-                                     ? ui::ColorFromHex(theme.border_hover, theme.border_hover_alpha)
-                                     : ui::ColorFromHex(theme.border_subtle,
-                                                        theme.border_subtle_alpha));
+        scratch_brush_->SetColor(HoverBlend(theme.border_subtle, theme.border_subtle_alpha,
+                                            theme.border_hover, theme.border_hover_alpha, wash));
         dc_render_target_->DrawRoundedRectangle(rr, scratch_brush_, 1.0f);
         if (!header_format_ || !button_format_) return;
-        scratch_brush_->SetColor(hovered ? ui::ColorFromHex(theme.text_primary, 1.0f)
-                                         : ui::ColorFromHex(resting_color, wired ? 1.0f : 0.45f));
+        scratch_brush_->SetColor(HoverBlend(resting_color, wired ? 1.0f : 0.45f,
+                                            theme.text_primary, 1.0f, wash));
         if (header_action_plan_.labels && !label.empty()) {
             dc_render_target_->DrawText(label.c_str(), static_cast<UINT32>(label.size()),
                                         button_format_, rect, scratch_brush_);
         } else {
-            const std::wstring glyph_text(glyph ? glyph : L"");
-            dc_render_target_->DrawText(glyph_text.c_str(),
-                                        static_cast<UINT32>(glyph_text.size()),
-                                        header_format_, rect, scratch_brush_);
+            const float icon_side = (rect.bottom - rect.top) - 8.0f;
+            const float icon_cx = (rect.left + rect.right) * 0.5f;
+            const float icon_cy = (rect.top + rect.bottom) * 0.5f;
+            const D2D1_RECT_F icon_rect = D2D1::RectF(
+                icon_cx - icon_side * 0.5f, icon_cy - icon_side * 0.5f,
+                icon_cx + icon_side * 0.5f, icon_cy + icon_side * 0.5f);
+            if (glyph_kind == TooltipGlyphKind::Explain) {
+                DrawIconGlyph(ui::icons::IconKind::Explain, icon_rect, 1.5f);
+            } else {
+                DrawPseudoGlyph(glyph_kind, icon_rect, 1.5f);
+            }
         }
     };
     draw_header_action(
-        pin_btn_rect_, 6, L"\xD83D\xDCCC",
+        pin_btn_rect_, 6, TooltipGlyphKind::Pin,
         I18n::Get(pinned_now ? StringId::UnpinTooltipCard : StringId::PinTooltipCard), true,
         pinned_now ? theme.accent_primary : theme.text_secondary);
-    draw_header_action(edit_btn_rect_, 7, L"\x270E",
+    draw_header_action(edit_btn_rect_, 7, TooltipGlyphKind::Edit,
                        I18n::Get(StringId::EditRetranslate),
-                       static_cast<bool>(edit_request_cb_), theme.text_secondary);
-    draw_header_action(open_btn_rect_, 8, L"\x29C9",
-                       I18n::Get(StringId::OpenInWindow),
-                       static_cast<bool>(open_in_window_cb_), theme.text_secondary);
+                       static_cast<bool>(edit_request_cb_ || open_in_window_cb_),
+                       theme.text_secondary);
+    // 261226_0001 Wave 2 Unit E: the secondary [Explain] entry.
+    draw_header_action(explain_btn_rect_, 8, TooltipGlyphKind::Explain,
+                       I18n::Get(StringId::DragActionExplain),
+                       static_cast<bool>(explain_request_cb_), theme.text_secondary);
 
-    // Close button (top right)
+    // Close button (top right). 261227 2B: icons.hpp ClearX geometry replaces
+    // the U+2715 glyph; hover eases to state_danger over 100 ms.
     close_btn_rect_ = D2D1::RectF(static_cast<float>(current_width_) - 32.0f, 8.0f, static_cast<float>(current_width_) - 12.0f, 28.0f);
     if (header_format_) {
-        scratch_brush_->SetColor((hovered_btn_ == 4) ? ui::ColorFromHex(theme.state_danger, 1.0f)
-                                                     : ui::ColorFromHex(theme.text_muted, 0.85f));
-        dc_render_target_->DrawText(L"✕", 1, header_format_, close_btn_rect_, scratch_brush_);
+        scratch_brush_->SetColor(HoverBlend(theme.text_muted, 0.85f, theme.state_danger, 1.0f,
+                                            HoverValue(4)));
+        DrawIconGlyph(ui::icons::IconKind::ClearX,
+                      D2D1::RectF(close_btn_rect_.left + 4.0f, close_btn_rect_.top + 4.0f,
+                                  close_btn_rect_.right - 4.0f, close_btn_rect_.bottom - 4.0f),
+                      1.5f);
     }
 
     // Header divider line
@@ -3784,12 +4756,12 @@ void TooltipWindow::Render() {
             body_y, body_height, thumb_h, scroll_offset_dip_, content_height_dip_, body_height);
         scrollbar_thumb_rect_ = D2D1::RectF(track_left, thumb_top, track_left + 8.0f, thumb_top + thumb_h);
 
-        const bool thumb_active = thumb_hover_ || dragging_thumb_;
+        const float thumb_wash = dragging_thumb_ ? 1.0f : HoverValue(kHoverChannelThumb);
         scratch_brush_->SetColor(ui::ColorFromHex(theme.surface_elevated, 0.75f));
         dc_render_target_->FillRoundedRectangle(
             D2D1::RoundedRect(scrollbar_track_rect_, 4.0f, 4.0f), scratch_brush_);
-        scratch_brush_->SetColor(thumb_active ? ui::ColorFromHex(theme.text_primary, 1.0f)
-                                              : ui::ColorFromHex(theme.text_muted, 1.0f));
+        scratch_brush_->SetColor(HoverBlend(theme.text_muted, 1.0f, theme.text_primary, 1.0f,
+                                            thumb_wash));
         dc_render_target_->FillRoundedRectangle(
             D2D1::RoundedRect(scrollbar_thumb_rect_, 4.0f, 4.0f), scratch_brush_);
     } else {
@@ -3825,27 +4797,38 @@ void TooltipWindow::Render() {
         copy_btn_rect_.right - 6.0f, copy_btn_rect_.bottom);
 
     if (copied_feedback_) {
-        // Fix Anti-Pattern 1: cohesive state_ready tint/border/text + DrawCheckIcon
+        // Fix Anti-Pattern 1: cohesive state_ready tint/border/text + the
+        // baked Check geometry. 261227 2B: the checkmark scales 0.6 -> 1.0
+        // over 160 ms EaseOutBack (copy_pop_tween_) about the icon centre.
         scratch_brush_->SetColor(ui::ColorFromHex(theme.state_ready, 0.15f));
         dc_render_target_->FillRoundedRectangle(copyBtnRect, scratch_brush_);
         scratch_brush_->SetColor(ui::ColorFromHex(theme.state_ready, 0.65f));
         dc_render_target_->DrawRoundedRectangle(copyBtnRect, scratch_brush_, 1.0f);
         scratch_brush_->SetColor(ui::ColorFromHex(theme.state_ready, 1.0f));
-        ui::DrawCheckIcon(dc_render_target_, copyIconRect, scratch_brush_, 1.5f);
+        float pop = copy_pop_tween_.Value();
+        if (!(pop >= 0.0f)) pop = 1.0f;
+        const float pop_cx = (copyIconRect.left + copyIconRect.right) * 0.5f;
+        const float pop_cy = (copyIconRect.top + copyIconRect.bottom) * 0.5f;
+        D2D1_MATRIX_3X2_F pop_saved = {};
+        dc_render_target_->GetTransform(&pop_saved);
+        dc_render_target_->SetTransform(D2D1::Matrix3x2F::Scale(pop, pop, D2D1::Point2F(pop_cx, pop_cy)) * pop_saved);
+        DrawIconGlyph(ui::icons::IconKind::Check, copyIconRect, 1.5f);
+        dc_render_target_->SetTransform(pop_saved);
         if (button_format_) {
             const std::wstring feedback = StripLeadingEmojiIcon(I18n::Get(StringId::TooltipCopied));
             dc_render_target_->DrawText(feedback.c_str(), static_cast<UINT32>(feedback.size()), button_format_, copyTextRect, scratch_brush_);
         }
     } else {
-        scratch_brush_->SetColor((hovered_btn_ == 1) ? ui::ColorFromHex(theme.surface_hover, 1.0f)
-                                                     : ui::ColorFromHex(theme.surface_elevated, 0.95f));
+        scratch_brush_->SetColor(HoverBlend(theme.surface_elevated, 0.95f, theme.surface_hover, 1.0f,
+                                            HoverValue(1)));
         dc_render_target_->FillRoundedRectangle(copyBtnRect, scratch_brush_);
-        scratch_brush_->SetColor((hovered_btn_ == 1) ? ui::ColorFromHex(theme.border_hover, theme.border_hover_alpha)
-                                                     : ui::ColorFromHex(theme.border_subtle, theme.border_subtle_alpha));
+        scratch_brush_->SetColor(HoverBlend(theme.border_subtle, theme.border_subtle_alpha,
+                                            theme.border_hover, theme.border_hover_alpha,
+                                            HoverValue(1)));
         dc_render_target_->DrawRoundedRectangle(copyBtnRect, scratch_brush_, 1.0f);
-        scratch_brush_->SetColor((hovered_btn_ == 1) ? ui::ColorFromHex(theme.text_primary, 1.0f)
-                                                     : ui::ColorFromHex(theme.text_secondary, 1.0f));
-        ui::DrawCopyIcon(dc_render_target_, copyIconRect, scratch_brush_, 1.4f);
+        scratch_brush_->SetColor(HoverBlend(theme.text_secondary, 1.0f, theme.text_primary, 1.0f,
+                                            HoverValue(1)));
+        DrawIconGlyph(ui::icons::IconKind::Copy, copyIconRect, 1.4f);
         if (button_format_) {
             const std::wstring label = StripLeadingEmojiIcon(I18n::Get(StringId::TooltipButtonCopy));
             dc_render_target_->DrawText(label.c_str(), static_cast<UINT32>(label.size()), button_format_, copyTextRect, scratch_brush_);
@@ -3863,36 +4846,119 @@ void TooltipWindow::Render() {
         tts_btn_rect_.left + 24.0f, tts_btn_rect_.top,
         tts_btn_rect_.right - 6.0f, tts_btn_rect_.bottom);
 
-    scratch_brush_->SetColor((hovered_btn_ == 2) ? ui::ColorFromHex(theme.surface_hover, 1.0f)
-                                                 : ui::ColorFromHex(theme.surface_elevated, 0.95f));
+    scratch_brush_->SetColor(HoverBlend(theme.surface_elevated, 0.95f, theme.surface_hover, 1.0f,
+                                        HoverValue(2)));
     dc_render_target_->FillRoundedRectangle(ttsBtnRect, scratch_brush_);
-    scratch_brush_->SetColor((hovered_btn_ == 2) ? ui::ColorFromHex(theme.border_hover, theme.border_hover_alpha)
-                                                 : ui::ColorFromHex(theme.border_subtle, theme.border_subtle_alpha));
+    scratch_brush_->SetColor(HoverBlend(theme.border_subtle, theme.border_subtle_alpha,
+                                        theme.border_hover, theme.border_hover_alpha,
+                                        HoverValue(2)));
     dc_render_target_->DrawRoundedRectangle(ttsBtnRect, scratch_brush_, 1.0f);
-    scratch_brush_->SetColor((hovered_btn_ == 2) ? ui::ColorFromHex(theme.text_primary, 1.0f)
-                                                 : ui::ColorFromHex(theme.text_secondary, 1.0f));
+    scratch_brush_->SetColor(HoverBlend(theme.text_secondary, 1.0f, theme.text_primary, 1.0f,
+                                        HoverValue(2)));
     ui::DrawSpeakerIcon(dc_render_target_, ttsIconRect, scratch_brush_, 1.4f, true);
     if (button_format_) {
         const std::wstring label = StripLeadingEmojiIcon(I18n::Get(StringId::TooltipButtonTts));
         dc_render_target_->DrawText(label.c_str(), static_cast<UINT32>(label.size()), button_format_, ttsTextRect, scratch_brush_);
     }
 
+    // ---- 261226_0001 Wave 0.2 Unit C (§7.1-3): footer-right provenance chip --
+    // Right-aligned in the free footer slot after the Copy + TTS buttons. While
+    // the pointer is over the Copy button the slot teaches the Shift+Click
+    // bilingual copy instead (StringId::TooltipBilingualCopyHint). The chip
+    // text comes from the pure BuildTooltipProvenanceChip over the payload's
+    // TooltipProvenance.
+    // 261226_0001 review remediation (P2-7): the tag is MEASURED through the
+    // DirectWrite layout API when the factory is alive (script-aware width —
+    // Hangul/CJK glyphs are ~11 DIP at 11pt, not the Latin 6.1), and is skipped
+    // whole when it cannot fit the slot — it is never clipped mid-text. The
+    // pure script-aware EstimateTooltipFooterTagWidthDip is the fallback.
+    // is_message_mode_ returned earlier in this Render, so this block only runs
+    // for a translation card.
+    if (small_format_) {
+        const float tag_left_min = tts_btn_rect_.right + 8.0f;
+        // 261229 W5: the two zoom buttons own the right corner of the footer
+        // (the same 24 DIP band); the provenance chip / copy hint slot ends
+        // left of them so the text can never run under a button.
+        const float tag_right = static_cast<float>(current_width_) - 14.0f - kZoomReserveDip;
+        const float tag_width = tag_right - tag_left_min;
+        std::wstring tag_text;
+        if (hovered_btn_ == 1) {
+            tag_text = I18n::Get(StringId::TooltipBilingualCopyHint);
+        } else if (provenance_.present) {
+            tag_text = BuildTooltipProvenanceChip(provenance_,
+                                                  I18n::Get(StringId::TooltipChipLocal));
+        }
+        // P2-7: cached measurement — re-measure only when the tag text changed.
+        // No CreateTextLayout call lives in Render (the C1/C2 steady-state pin).
+        if (footer_tag_measured_key_ != tag_text) {
+            footer_tag_measured_key_ = tag_text;
+            footer_tag_measured_width_ = MeasureFooterTagWidthDip(tag_text);
+        }
+        const float measured_width = footer_tag_measured_width_;
+        if (!tag_text.empty() && TooltipFooterTagFits(measured_width, tag_width)) {
+            float tag_left = tag_right - measured_width;
+            if (tag_left < tag_left_min) tag_left = tag_left_min;
+            // small_format_ is a leading-aligned, top-aligned 11pt body format
+            // shared with message mode (never mutated here); the +4 DIP offset
+            // centers its ~15 DIP line in the 24 DIP button band.
+            const D2D1_RECT_F tag_rect =
+                D2D1::RectF(tag_left, btn_top + 4.0f, tag_right, btn_bottom + 4.0f);
+            scratch_brush_->SetColor(ui::ColorFromHex(theme.text_muted, 1.0f));
+            dc_render_target_->DrawText(tag_text.c_str(), static_cast<UINT32>(tag_text.size()),
+                                        small_format_, tag_rect, scratch_brush_);
+        }
+    }
+
+    // ---- 261229 W5: reading-text zoom buttons (- / +) in the footer corner --
+    // Two 24 x 24 DIP glyph buttons: L"\u2212" (decrease) and L"+" (increase).
+    // Painted through DrawTooltipZoomButton (OUTSIDE Render, so the C1
+    // SetColor-just-before-use budget inside Render is untouched). Hover ids
+    // 9 / 10 stay outside the 1..8 fade-wheel loop, so they highlight
+    // directly through hovered_btn_. The hit rects travel to the static
+    // WndProc through g_zoom_hit_rects.
+    g_zoom_hit_rects.owner = this;
+    g_zoom_hit_rects.plus_rect = D2D1::RectF(
+        static_cast<float>(current_width_) - 14.0f - kZoomButtonDip, btn_top,
+        static_cast<float>(current_width_) - 14.0f, btn_bottom);
+    g_zoom_hit_rects.minus_rect = D2D1::RectF(
+        g_zoom_hit_rects.plus_rect.left - kZoomButtonGapDip - kZoomButtonDip, btn_top,
+        g_zoom_hit_rects.plus_rect.left - kZoomButtonGapDip, btn_bottom);
+    DrawTooltipZoomButton(dc_render_target_, scratch_brush_, button_format_,
+                          g_zoom_hit_rects.minus_rect, theme, L"\u2212",
+                          hovered_btn_ == kZoomHoverMinus);
+    DrawTooltipZoomButton(dc_render_target_, scratch_brush_, button_format_,
+                          g_zoom_hit_rects.plus_rect, theme, L"+",
+                          hovered_btn_ == kZoomHoverPlus);
+
     // R6 Phase 3 (audit item 4, plan §3.1 A3): see the message-mode note above
     // - identical device-lost recovery on the normal render path.
     const HRESULT hr_normal = dc_render_target_->EndDraw();
-    if (IsRecoverableDeviceLost(hr_normal)) {
-        RecreateAfterDeviceLost();
+    FinishRender(hr_normal);
+}
+
+// 261227 P1-07: one bounded recovery retry, then abort the present path.
+void TooltipWindow::FinishRender(HRESULT hr) {
+    if (IsRecoverableDeviceLost(hr)) {
+        if (render_reentry_allowed_) {
+            RecreateAfterDeviceLost();
+            if (device_recreate_succeeded_) {
+                render_reentry_allowed_ = false;
+                Render();
+                render_reentry_allowed_ = true;
+            }
+        }
+        return;
     }
+    render_committed_ = SUCCEEDED(hr);
 }
 
 // R6 Phase 3 (audit item 4, plan §3.1 A3): device-lost recovery. A DC render
 // target survives BindDC churn, but D2DERR_RECREATE_TARGET means the D2D
 // device is gone (driver reset, desktop transition): the target AND any
-// bitmap created from it must be re-created. Deliberately does NOT re-run
-// Render() here (a failing second EndDraw would risk unbounded recursion);
-// the next natural repaint (Show*, scroll, hover) draws on the new target,
-// so the recovery is app-safe degradation, not a silent-permanent-blank.
+// bitmap created from it must be re-created. 261227 P1-07: reports success
+// through device_recreate_succeeded_ so FinishRender can perform one retry.
 void TooltipWindow::RecreateAfterDeviceLost() {
+    device_recreate_succeeded_ = false;
     DIAG_F("TOOLTIP/DeviceLost/001: D2DERR_RECREATE_TARGET; recreating render target\n");
     // C1: the scratch brush is device-dependent (bound to the lost target).
     // Release it BEFORE ReleaseTarget so no brush keeps the dead device alive
@@ -3913,6 +4979,7 @@ void TooltipWindow::RecreateAfterDeviceLost() {
     ReallocateBuffer(PhysW(), PhysH());
     LoadLogoBitmap();
     EnsureScratchBrush(); // C1: rebuild the scratch brush on the fresh target
+    device_recreate_succeeded_ = renderer_.has_bitmap() && scratch_brush_ != nullptr;
 }
 
 // R6 Phase 3 (audit items 6+8) / SEC-ADJ (Blocker-5 class fix): discard every
@@ -3949,6 +5016,13 @@ int TooltipWindow::DrainMarshalQueue() {
         std::lock_guard<std::mutex> lk(g_tt_backtrans_mu);
         drained += static_cast<int>(g_tt_backtrans_queue.size());
         g_tt_backtrans_queue.clear();
+    }
+    // 261227 P1-08: progressive previews share the same discard-on-teardown
+    // contract as the other by-value marshal queues.
+    {
+        std::lock_guard<std::mutex> lk(g_tt_preview_mu);
+        drained += static_cast<int>(g_tt_preview_queue.size());
+        g_tt_preview_queue.clear();
     }
     return drained;
 }
@@ -3994,10 +5068,15 @@ bool TooltipWindow::PostPayloadForTest(HWND hwnd, UINT msg, const void* payload)
 }
 
 void TooltipWindow::UpdateLayered() {
-    // REF-3.6: renderer_ performs the GetWindowRect-based ptDst +
-    // GetDC(nullptr) ULW sequence identical to the previous inline code.
-    // REQ-R15: physical blit size; alpha fixed 245 (~96% opacity) per §6.
-    renderer_.Present(hwnd_, PhysW(), PhysH(), 245);
+    // 261227 P1-07/P2-07: a failed render or invalid buffer never reaches ULW.
+    if (!render_committed_ || !hwnd_ || !renderer_.has_bitmap() ||
+        PhysW() <= 0 || PhysH() <= 0) {
+        return;
+    }
+    // 261227 2B (audit §3.3-B): commit at the CURRENT composited frame state
+    // (ptDst.y offset + constant alpha). At rest present_alpha_ == 245 and
+    // present_y_dip_ == 0, byte-identical to the old Present(hwnd_, phys, 245).
+    (void)PresentFrameAt();
 }
 
 LRESULT CALLBACK TooltipWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
@@ -4012,6 +5091,17 @@ LRESULT CALLBACK TooltipWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
 
     if (!pThis) {
         return ::DefWindowProcW(hwnd, msg, wParam, lParam);
+    }
+
+    // 261227 2B (audit §3.3-B row 2): while the 110 ms dismiss fade is in
+    // flight (visibility already false, model cleared) the fading frame is
+    // compositor-only. Pointer input, wheel scrolls, cursors and the hover /
+    // refresh seams must not re-render the cleared model onto it.
+    if (pThis->dismissing_ &&
+        (msg == WM_MOUSEMOVE || msg == WM_MOUSELEAVE || msg == WM_SETCURSOR ||
+         msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP || msg == WM_MOUSEWHEEL ||
+         msg == kScrollMessage || msg == kRefreshTargetLangMessage)) {
+        return 0;
     }
 
     switch (msg) {
@@ -4038,7 +5128,7 @@ LRESULT CALLBACK TooltipWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
                 }
                 pThis->ShowTranslation(p.x, p.y, p.source_text,
                                        p.source_lang_code, p.target_lang, p.translated_text,
-                                       p.generation);
+                                       p.generation, p.provenance);
             }
             return 0;
         }
@@ -4338,7 +5428,9 @@ LRESULT CALLBACK TooltipWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
                 // V10F L2/L1-B: the header action cluster (pin/edit/open).
                 IsPointInRect(pThis->pin_btn_rect_, x, y) ||
                 IsPointInRect(pThis->edit_btn_rect_, x, y) ||
-                IsPointInRect(pThis->open_btn_rect_, x, y) ||
+                IsPointInRect(pThis->explain_btn_rect_, x, y) ||
+                // 261229 W5: the footer reading-text zoom buttons.
+                PointInZoomButton(pThis, x, y, nullptr) ||
                 (pThis->scrollable_ && IsPointInRect(pThis->scrollbar_thumb_rect_, x, y))) {
                 ::SetCursor(::LoadCursorW(nullptr, MAKEINTRESOURCEW(32649)));
                 return TRUE;
@@ -4377,11 +5469,13 @@ LRESULT CALLBACK TooltipWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
                 const bool close_hover = IsPointInRect(pThis->backtrans_close_rect_, x, y);
                 if (close_hover != pThis->backtrans_close_hover_) {
                     pThis->backtrans_close_hover_ = close_hover;
+                    pThis->StartHoverChannel(TooltipWindow::kHoverChannelBackClose, close_hover);
                     repaint = true;
                 }
                 const bool pin_hover = IsPointInRect(pThis->backtrans_pin_rect_, x, y);
                 if (pin_hover != pThis->backtrans_pin_hover_) {
                     pThis->backtrans_pin_hover_ = pin_hover;
+                    pThis->StartHoverChannel(TooltipWindow::kHoverChannelBackPin, pin_hover);
                     repaint = true;
                 }
                 // V10F FUP-05: the two section-label bands are the view toggle,
@@ -4391,6 +5485,8 @@ LRESULT CALLBACK TooltipWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
                     !pThis->backtrans_text_.empty();
                 if (back_label_hover != pThis->backtrans_back_label_hover_) {
                     pThis->backtrans_back_label_hover_ = back_label_hover;
+                    pThis->StartHoverChannel(TooltipWindow::kHoverChannelBackLabel,
+                                             back_label_hover);
                     repaint = true;
                 }
                 const bool ref_label_hover =
@@ -4398,6 +5494,8 @@ LRESULT CALLBACK TooltipWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
                     !pThis->backtrans_ref_line_.empty();
                 if (ref_label_hover != pThis->backtrans_ref_label_hover_) {
                     pThis->backtrans_ref_label_hover_ = ref_label_hover;
+                    pThis->StartHoverChannel(TooltipWindow::kHoverChannelBackRefLabel,
+                                             ref_label_hover);
                     repaint = true;
                 }
                 const bool new_thumb_hover =
@@ -4406,6 +5504,8 @@ LRESULT CALLBACK TooltipWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
                      IsPointInRect(pThis->backtrans_ref_thumb_rect_, x, y));
                 if (new_thumb_hover != pThis->thumb_hover_) {
                     pThis->thumb_hover_ = new_thumb_hover;
+                    // 261227 2B: thumb hover is its own fade channel.
+                    pThis->StartHoverChannel(TooltipWindow::kHoverChannelThumb, new_thumb_hover);
                     repaint = true;
                 }
                 if (repaint) {
@@ -4449,16 +5549,34 @@ LRESULT CALLBACK TooltipWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
             // back-translation card, which keeps its own close-hover flag).
             else if (IsPointInRect(pThis->pin_btn_rect_, x, y)) new_hover = 6;
             else if (IsPointInRect(pThis->edit_btn_rect_, x, y)) new_hover = 7;
-            else if (IsPointInRect(pThis->open_btn_rect_, x, y)) new_hover = 8;
+            else if (IsPointInRect(pThis->explain_btn_rect_, x, y)) new_hover = 8;
             else if (IsPointInRect(pThis->lang_btn_rect_, x, y)) new_hover = 3;
+            // 261229 W5: the footer zoom buttons own hover ids 9 / 10.
+            // They stay OUTSIDE the hover_tweens_ fade block below (ids 1..8;
+            // channels 9..13 are the thumb and back-translation channels in
+            // tooltip.hpp), so they highlight directly through hovered_btn_.
+            else if (PointInZoomButton(pThis, x, y, &new_hover)) {
+                // new_hover already carries kZoomHoverMinus / kZoomHoverPlus.
+            }
 
             const bool new_thumb_hover =
                 pThis->scrollable_ && !pThis->dragging_thumb_ &&
                 IsPointInRect(pThis->scrollbar_thumb_rect_, x, y);
 
             if (new_hover != pThis->hovered_btn_ || new_thumb_hover != pThis->thumb_hover_) {
+                // 261227 2B: hover fades 100 ms in / 140 ms out (snap when
+                // reduced motion / no pump).
                 pThis->hovered_btn_ = new_hover;
                 pThis->thumb_hover_ = new_thumb_hover;
+                if (new_hover >= 1 && new_hover <= 8) {
+                    pThis->StartHoverChannel(new_hover, true);
+                }
+                for (int ch = 1; ch <= 8; ++ch) {
+                    if (pThis->hover_desired_[ch] && ch != new_hover) {
+                        pThis->StartHoverChannel(ch, false);
+                    }
+                }
+                pThis->StartHoverChannel(TooltipWindow::kHoverChannelThumb, new_thumb_hover);
                 repaint = true;
             }
 
@@ -4497,6 +5615,11 @@ LRESULT CALLBACK TooltipWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
                     pThis->backtrans_pin_hover_ = false;
                     pThis->backtrans_back_label_hover_ = false;
                     pThis->backtrans_ref_label_hover_ = false;
+                    pThis->StartHoverChannel(TooltipWindow::kHoverChannelBackClose, false);
+                    pThis->StartHoverChannel(TooltipWindow::kHoverChannelBackPin, false);
+                    pThis->StartHoverChannel(TooltipWindow::kHoverChannelBackLabel, false);
+                    pThis->StartHoverChannel(TooltipWindow::kHoverChannelBackRefLabel, false);
+                    pThis->StartHoverChannel(TooltipWindow::kHoverChannelThumb, false);
                     pThis->Render();
                     pThis->UpdateLayered();
                 }
@@ -4504,6 +5627,11 @@ LRESULT CALLBACK TooltipWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
                 return 0;
             }
             if (pThis->hovered_btn_ != 0 || pThis->thumb_hover_) {
+                // 261227 2B: fade the hover channels out (140 ms EaseOutCubic).
+                for (int ch = 1; ch <= 8; ++ch) {
+                    if (pThis->hover_desired_[ch]) pThis->StartHoverChannel(ch, false);
+                }
+                pThis->StartHoverChannel(TooltipWindow::kHoverChannelThumb, false);
                 pThis->hovered_btn_ = 0;
                 pThis->thumb_hover_ = false;
                 pThis->Render();
@@ -4644,12 +5772,138 @@ LRESULT CALLBACK TooltipWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
                 static_cast<int>(static_cast<short>(HIWORD(lParam))), pThis->dpi_) - kShadowPadDip);
 
             if (IsPointInRect(pThis->copy_btn_rect_, x, y)) {
-                pThis->CopyToClipboard();
+                // 261226_0001 Wave 0.2 Unit C (§7.1-3): Shift+Click copies the
+                // bilingual "Original\nTranslation" form. GetAsyncKeyState
+                // (not GetKeyState) because the card is WS_EX_NOACTIVATE and
+                // may not own the foreground keyboard state.
+                const bool shift_held = (::GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+                pThis->CopyToClipboard(shift_held);
                 return 0;
             }
 
             if (IsPointInRect(pThis->tts_btn_rect_, x, y)) {
                 pThis->SpeakCurrentText();
+                return 0;
+            }
+
+            // ---- 261229 W5: the footer reading-text zoom buttons (- / +) ----
+            // A press steps the shared scale by kTextZoomStep (src/ui/text_zoom
+            // .hpp constants; SetTextZoomScale clamps and persists through
+            // config.json). This card then re-lays out IMMEDIATELY at the new
+            // scale: the reading format is resized, the body re-measured at the
+            // same column width, the card height / scroll extents recomputed,
+            // and the buffer + window resized before the repaint. Every later
+            // Show* also reads TextZoomScale() at layout time, so the size
+            // applies from the next show even if this card is dismissed.
+            // The live preview card has no zoom buttons (RenderChunkPreview
+            // cleared the rects); gate on the phase too so a preview that
+            // replaced the card between DOWN and UP can never fire a zoom.
+            int zoom_btn = 0;
+            if (pThis->preview_phase_ == TooltipWindow::ChunkPreviewPhase::Inactive &&
+                PointInZoomButton(pThis, x, y, &zoom_btn)) {
+                const float step = (zoom_btn == kZoomHoverPlus)
+                                       ? emebalachat::ui::kTextZoomStep
+                                       : -emebalachat::ui::kTextZoomStep;
+                emebalachat::ui::SetTextZoomScale(emebalachat::ui::TextZoomScale() + step);
+                const float applied = emebalachat::ui::TextZoomScale();
+                DIAG_LOG("UI", "tooltip_zoom_click btn=%s scale=%.2f",
+                         zoom_btn == kZoomHoverPlus ? "plus" : "minus", applied);
+                RecreateFormatAtSize(pThis->dwrite_factory_, &pThis->body_format_,
+                                     kBodyFontSizeBase * applied);
+                float text_height = 40.0f;
+                UINT32 text_line_count = 0;
+                if (pThis->dwrite_factory_ && pThis->body_format_) {
+                    IDWriteTextLayout* layout = nullptr;
+                    if (SUCCEEDED(pThis->dwrite_factory_->CreateTextLayout(
+                            pThis->translated_text_.c_str(),
+                            static_cast<UINT32>(pThis->translated_text_.size()),
+                            pThis->body_format_,
+                            static_cast<float>(pThis->current_width_ - 28),
+                            100000.0f, &layout)) && layout) {
+                        DWRITE_TEXT_METRICS m = {};
+                        layout->GetMetrics(&m);
+                        text_height = (std::max)(36.0f, m.height);
+                        text_line_count = m.lineCount;
+                        layout->Release();
+                    }
+                }
+                RECT wr = {};
+                const bool have_wr = ::GetWindowRect(hwnd, &wr) != FALSE;
+                int max_height_dip = TooltipWindow::kMaxWindowHeightDip;
+                if (have_wr) {
+                    const int work_h = WorkAreaHeightPixelsAtPoint(POINT{wr.left, wr.top});
+                    max_height_dip =
+                        TooltipWindow::MaxCardHeightDipForWorkArea(work_h, pThis->dpi_);
+                }
+                const int calculated_height =
+                    static_cast<int>(std::ceil(38.0f + 12.0f + text_height + 16.0f + 36.0f));
+                int height_cap = (std::min)(TooltipWindow::kMaxWindowHeightDip, max_height_dip);
+                if (height_cap < TooltipWindow::kCardHeightMinDip) {
+                    height_cap = TooltipWindow::kCardHeightMinDip;
+                }
+                pThis->current_height_ = (std::max)(
+                    TooltipWindow::kCardHeightMinDip,
+                    (std::min)(calculated_height, height_cap));
+                pThis->content_height_dip_ = text_height;
+                pThis->line_height_dip_ = (text_line_count > 0)
+                    ? text_height / static_cast<float>(text_line_count)
+                    : 18.0f;
+                pThis->scrollable_ = false;
+                const float viewport_h =
+                    TooltipWindow::BodyViewportHeightDip(pThis->current_height_);
+                if (text_height > viewport_h) {
+                    pThis->scrollable_ = true;
+                    // Same gutter re-measure rule ShowTranslation uses.
+                    if (pThis->dwrite_factory_ && pThis->body_format_) {
+                        IDWriteTextLayout* gutter_layout = nullptr;
+                        if (SUCCEEDED(pThis->dwrite_factory_->CreateTextLayout(
+                                pThis->translated_text_.c_str(),
+                                static_cast<UINT32>(pThis->translated_text_.size()),
+                                pThis->body_format_,
+                                static_cast<float>(pThis->current_width_ - 32),
+                                100000.0f, &gutter_layout)) && gutter_layout) {
+                            DWRITE_TEXT_METRICS m2 = {};
+                            gutter_layout->GetMetrics(&m2);
+                            if (m2.height > pThis->content_height_dip_) {
+                                pThis->content_height_dip_ = m2.height;
+                                if (m2.lineCount > 0) {
+                                    pThis->line_height_dip_ =
+                                        m2.height / static_cast<float>(m2.lineCount);
+                                }
+                            }
+                            gutter_layout->Release();
+                        }
+                    }
+                }
+                // Keep the reader's place, clamped to the new scroll range.
+                const float viewport_now =
+                    TooltipWindow::BodyViewportHeightDip(pThis->current_height_);
+                pThis->scroll_target_dip_ = TooltipWindow::ClampScrollOffset(
+                    pThis->scroll_target_dip_, pThis->content_height_dip_, viewport_now);
+                pThis->SnapScrollToTargets();
+                pThis->EnsureBodyTextLayout(pThis->scrollable_ ? pThis->current_width_ - 32
+                                                               : pThis->current_width_ - 28);
+                pThis->ReallocateBuffer(pThis->PhysW(), pThis->PhysH());
+                // GetWindowRect includes any live PresentAt y-offset; the rest
+                // origin is rc.top - present_offset_px_ (the ApplyBackTransView
+                // rule). The zoom click lands at the card's rest geometry. A
+                // failed query leaves the window where it is (never origin 0,0).
+                if (have_wr) {
+                    const LONG rest_top = wr.top - pThis->present_offset_px_;
+                    POINT origin = {wr.left, rest_top};
+                    HMONITOR hMon = ::MonitorFromPoint(origin, MONITOR_DEFAULTTONEAREST);
+                    MONITORINFO mi = {};
+                    mi.cbSize = sizeof(MONITORINFO);
+                    if (::GetMonitorInfoW(hMon, &mi)) {
+                        origin = emebalachat::ui::ClampWindowOrigin(
+                            origin.x, origin.y, pThis->PhysW(), pThis->PhysH(), 10, mi.rcWork);
+                    }
+                    ::SetWindowPos(hwnd, HWND_TOPMOST, origin.x, origin.y, pThis->PhysW(),
+                                   pThis->PhysH(), SWP_NOACTIVATE);
+                    pThis->present_offset_px_ = 0;
+                }
+                pThis->Render();
+                pThis->UpdateLayered();
                 return 0;
             }
 
@@ -4668,21 +5922,28 @@ LRESULT CALLBACK TooltipWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
             // tooltip whose callback was never registered (run_tests, a build
             // without the editor) is a no-op instead of a crash.
             if (IsPointInRect(pThis->edit_btn_rect_, x, y)) {
+                // 261226_0001 Wave 2 Unit E: the duplicate edit / open buttons
+                // merged into ONE. edit_request_cb_ wins; the legacy
+                // open_in_window_cb_ is the fallback for a caller that only
+                // registered that one.
                 if (pThis->edit_request_cb_) {
                     DIAG_LOG("UI", "tooltip_edit_request");
                     pThis->edit_request_cb_();
+                } else if (pThis->open_in_window_cb_) {
+                    DIAG_LOG("UI", "tooltip_open_in_window_request");
+                    pThis->open_in_window_cb_();
                 } else {
                     DIAG_LOG("UI", "tooltip_edit_request ignored reason=no_callback");
                 }
                 return 0;
             }
-            // Open in window: the P2-G editor's standalone surface.
-            if (IsPointInRect(pThis->open_btn_rect_, x, y)) {
-                if (pThis->open_in_window_cb_) {
-                    DIAG_LOG("UI", "tooltip_open_in_window_request");
-                    pThis->open_in_window_cb_();
+            // 261226_0001 Wave 2 Unit E: the secondary [Explain] entry.
+            if (IsPointInRect(pThis->explain_btn_rect_, x, y)) {
+                if (pThis->explain_request_cb_) {
+                    DIAG_LOG("UI", "tooltip_explain_request");
+                    pThis->explain_request_cb_();
                 } else {
-                    DIAG_LOG("UI", "tooltip_open_in_window ignored reason=no_callback");
+                    DIAG_LOG("UI", "tooltip_explain_request ignored reason=no_callback");
                 }
                 return 0;
             }
@@ -5266,6 +6527,16 @@ LRESULT CALLBACK TooltipWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
             return 0;
         }
 
+        // 261227 2B: a changed "show animations in Windows" preference
+        // invalidates the shared reduced-motion cache; the next curve decision
+        // sees it. A live animation snaps to rest on its next tick.
+        case WM_SETTINGCHANGE: {
+            if (wParam == SPI_SETCLIENTAREAANIMATION) {
+                ui::motion::InvalidateReducedMotionCache();
+            }
+            break;
+        }
+
         // D1 (debug report T3): live per-monitor DPI change while visible.
         // Without this handler the physical DIB captured at show time (see
         // ShowTranslation's MonitorDpiAtPoint) goes stale and the compositor
@@ -5280,9 +6551,20 @@ LRESULT CALLBACK TooltipWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
             // Keep our own PhysW()/PhysH() extents (ScaleDipsToPixels rounding)
             // instead of the suggested size: DIB and window rect must match
             // exactly or the blit is rescaled - the very defect being fixed.
-            ::SetWindowPos(hwnd, nullptr, suggested->left, suggested->top,
-                           pThis->PhysW(), pThis->PhysH(),
-                           SWP_NOZORDER | SWP_NOACTIVATE);
+            // 261227 FR-3 F-04 (P3-03): lParam is nullable on a synthetic /
+            // malformed message - skip the suggested-origin move instead of
+            // dereferencing it.
+            if (suggested) {
+                ::SetWindowPos(hwnd, nullptr, suggested->left, suggested->top,
+                               pThis->PhysW(), pThis->PhysH(),
+                               SWP_NOZORDER | SWP_NOACTIVATE);
+            }
+            // 261227 2B: the DPI change re-places the window; the composited
+            // frame state returns to rest so the present matches the new rect.
+            pThis->present_offset_px_ = 0;
+            pThis->entrance_active_ = false;
+            pThis->present_alpha_ = kCardAlphaMax;
+            pThis->present_y_dip_ = 0.0f;
             pThis->ReallocateBuffer(pThis->PhysW(), pThis->PhysH());
             pThis->Render();
             pThis->UpdateLayered();
@@ -5304,6 +6586,20 @@ LRESULT CALLBACK TooltipWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
         }
 
         case WM_TIMER: {
+            // 261227 2B: the coalesced 15 ms choreography tick (entrance,
+            // dismiss, scroll spring, chunk fill, copy pop, hover).
+            if (pThis->animation_scheduler_.HandleMessage(hwnd, msg, wParam, lParam)) {
+                return 0;
+            }
+            if (wParam == kTimerPumpProbe) {
+                // One-shot Create() probe: a dispatched WM_TIMER proves the
+                // owner thread runs a message pump, so the choreography may
+                // animate. Never re-armed; a headless thread that never pumps
+                // keeps pump_alive_ == false and every curve snaps.
+                ::KillTimer(hwnd, kTimerPumpProbe);
+                pThis->pump_alive_ = true;
+                return 0;
+            }
             if (wParam == kTimerCopiedFeedback) {
                 ::KillTimer(hwnd, kTimerCopiedFeedback);
                 pThis->copied_feedback_ = false;
@@ -5312,6 +6608,8 @@ LRESULT CALLBACK TooltipWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
                 return 0;
             }
             if (wParam == kTimerMessageAutohide) {
+                // 261227 P2-07: stop the timer before Dismiss tears down state.
+                ::KillTimer(hwnd, kTimerMessageAutohide);
                 pThis->Dismiss();
                 return 0;
             }

@@ -1905,8 +1905,14 @@ std::wstring TranslationManager::Translate(
         if (consent_cfg.GetHttpConsentOrigin().empty() &&
             consent_cfg.openai.http_consent_given) {
             const std::string derived = OpenAiHttpConsentScope(openai_cfg.base_url);
+            // 261228_0001 F-09: hand the resolved request-time scope to the
+            // client's own origin gate (OpenAiConfig::http_consent_origin).
+            openai_cfg.http_consent_origin = derived;
             return !OpenAiHttpConsentOriginMatches(openai_cfg.base_url, derived);
         }
+        // 261228_0001 F-09: same bridge for the persisted origin so
+        // ChatCompletion's parity gate sees the request-time evidence.
+        openai_cfg.http_consent_origin = consent_cfg.GetHttpConsentOrigin();
         // Pure contract helper (openai_compatible_client, R1) + the persisted
         // origin accessor (config, R3); both may land after this unit.
         return !OpenAiHttpConsentOriginMatches(openai_cfg.base_url,

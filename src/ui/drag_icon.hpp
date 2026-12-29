@@ -8,10 +8,117 @@
 #include <d2d1.h>
 #include <dwrite.h>
 
+// 261227 2C (design animation audit §3.3-C): one demand-driven animation
+// cadence for the whole bar. anim_scheduler.hpp pulls motion.hpp in (Spring1D,
+// Tween, easings), so the choreography below needs nothing else.
+#include "anim_scheduler.hpp"
 #include "layered_renderer.hpp"
 #include "theme.hpp"
 
 namespace emebalachat {
+
+// ---- 261226_0001 Wave 2 Unit E (v0.10.14 blueprint §2.2): pure drag-bar
+// geometry contract -----------------------------------------------------------
+//
+// The floating drag bar gained an adjacent [Explain] half (dual-action mode).
+// Every geometric decision lives in this header as a constexpr contract so the
+// headless suite (tests/explain_spec_tests.inc, tests/explain_feature_tests.inc)
+// pins the exact rects without an HWND. All values are DIPs measured from the
+// WINDOW origin, i.e. the shadow halo pad (kShadowPadDip) is already added to
+// every rect, exactly like the v0.10.13 single-pill geometry the window code
+// has always authored at [pad, pad + kSize].
+//
+// The four DIP constants are the blueprint §2.2 names. The class-scope
+// DragIconWindow::kSize / kShadowPadDip ints stay untouched so every existing
+// pin (DragIconWindow::kSize + 2 * DragIconWindow::kShadowPadDip) keeps its
+// exact integer semantics; these are the float forms the pure contract uses.
+inline constexpr float kSize = 32.0f;
+inline constexpr float kShadowPadDip = 8.0f;
+inline constexpr float kDividerWidthDip = 1.0f;
+inline constexpr float kBarButtonWidthDip = 32.0f;
+
+// The action a click on the drag bar resolved to. The numeric values are a
+// pinned contract (0/1/2) - the action also rides DragIconWindow's callback.
+enum class DragBarAction { None = 0, Translate = 1, Explain = 2 };
+
+// A DIP rect (half-open: left/top included, right/bottom excluded).
+struct ExplainRectDip {
+    float left_dip;
+    float top_dip;
+    float right_dip;
+    float bottom_dip;
+};
+
+// The planned bar layout for one (translate_enabled, explain_enabled) pair.
+//   * both false      -> dual=false, 0x0 window, every rect zeroed (the bar
+//                        never spawns; main.cpp exits before RequestShowAt);
+//   * exactly one on  -> dual=false, 48x48 window (32x32 + 2*8 halo), the one
+//                        button at [8,8)..[40,40);
+//   * both on         -> dual=true, 81x48 window: Translate [8,40) squared,
+//                        1 DIP divider [40,41) x [15,33), Explain [41,73) x
+//                        [8,40).
+struct DragBarLayout {
+    bool dual;
+    float window_width_dip;
+    float window_height_dip;
+    ExplainRectDip bar_rect_dip;
+    ExplainRectDip translate_rect_dip;
+    ExplainRectDip divider_rect_dip;
+    ExplainRectDip explain_rect_dip;
+};
+
+constexpr DragBarLayout PlanDragBarLayout(bool translate_enabled,
+                                          bool explain_enabled) {
+    DragBarLayout l{};
+    if (!translate_enabled && !explain_enabled) {
+        return l; // 0x0 window, zeroed rects: the bar never spawns
+    }
+    const float p = kShadowPadDip;
+    const float top = p;
+    const float bottom = p + kSize;
+    if (translate_enabled && explain_enabled) {
+        const float translate_right = p + kBarButtonWidthDip; // 40
+        const float explain_left = translate_right + kDividerWidthDip; // 41
+        const float explain_right = explain_left + kBarButtonWidthDip; // 73
+        l.dual = true;
+        l.window_width_dip = explain_right + p; // 81
+        l.window_height_dip = kSize + 2.0f * p; // 48
+        l.bar_rect_dip = ExplainRectDip{p, top, explain_right, bottom};
+        l.translate_rect_dip = ExplainRectDip{p, top, translate_right, bottom};
+        l.divider_rect_dip = ExplainRectDip{translate_right, top + 7.0f,
+                                            explain_left, bottom - 7.0f};
+        l.explain_rect_dip = ExplainRectDip{explain_left, top, explain_right, bottom};
+        return l;
+    }
+    l.dual = false;
+    l.window_width_dip = kSize + 2.0f * p; // 48
+    l.window_height_dip = kSize + 2.0f * p; // 48
+    l.bar_rect_dip = ExplainRectDip{p, top, p + kSize, bottom};
+    if (translate_enabled) {
+        l.translate_rect_dip = l.bar_rect_dip;
+    } else {
+        l.explain_rect_dip = l.bar_rect_dip;
+    }
+    return l;
+}
+
+// Pure hit test: half-open rect containment, Translate before Explain, and
+// everything else (shadow halo, the 1 DIP divider, the hidden layout's zero
+// rects) answers None - which is what closes the v0.10.13 halo misclick.
+constexpr bool ExplainRectContainsDip(const ExplainRectDip& r, float x, float y) {
+    return x >= r.left_dip && x < r.right_dip && y >= r.top_dip && y < r.bottom_dip;
+}
+
+constexpr DragBarAction HitTestDragBar(const DragBarLayout& layout,
+                                       float win_x_dip, float win_y_dip) {
+    if (ExplainRectContainsDip(layout.translate_rect_dip, win_x_dip, win_y_dip)) {
+        return DragBarAction::Translate;
+    }
+    if (ExplainRectContainsDip(layout.explain_rect_dip, win_x_dip, win_y_dip)) {
+        return DragBarAction::Explain;
+    }
+    return DragBarAction::None;
+}
 
 // 261111_0001 U1 (v0.10.7, R1-D): pure staleness decision for the drag-icon
 // show slot. A show message applies only when its stamp still matches the
@@ -106,6 +213,11 @@ private:
 class DragIconWindow {
 public:
     using ClickCallback = std::function<void(int click_x, int click_y)>;
+    // 261226_0001 Wave 2 Unit E (blueprint §2.2): the dual-action seam. The
+    // window has already hidden itself when the callback runs, and it receives
+    // the half the click actually hit (never None - a halo/divider press is
+    // ignored inside WM_LBUTTONUP, the halo-misclick fix).
+    using ActionCallback = std::function<void(DragBarAction action, int click_x, int click_y)>;
 
     DragIconWindow();
     ~DragIconWindow();
@@ -119,12 +231,33 @@ public:
     // Same-thread callers run inline.
     void ShowAt(int x, int y);
     void Hide();
-    void Invalidate() { if (IsVisible()) { Render(); UpdateLayered(); } }
+    void Invalidate() { if (IsVisible()) { if (Render()) UpdateLayered(); } }
     void RefreshTheme() { Invalidate(); }
     bool IsVisible() const { return visible_.load(std::memory_order_relaxed); }
 
     HWND GetHwnd() const { return hwnd_; }
-    void SetClickCallback(ClickCallback cb) { click_cb_ = std::move(cb); }
+    // Thin Translate-only wrapper kept for source compatibility: the action
+    // seam is the one real callback, so a legacy translate-only caller and the
+    // dual bar share ONE dispatch path.
+    void SetClickCallback(ClickCallback cb) {
+        if (cb) {
+            action_cb_ = [cb](DragBarAction action, int x, int y) {
+                if (action == DragBarAction::Translate) {
+                    cb(x, y);
+                }
+            };
+        } else {
+            action_cb_ = nullptr;
+        }
+    }
+    void SetActionCallback(ActionCallback cb) { action_cb_ = std::move(cb); }
+
+    // 261226_0001 Wave 2 Unit E: the 4-state toggle truth table (blueprint
+    // §2.2). Both false plans a 0x0 hidden bar: ShowAt refuses to spawn it.
+    // GUI thread only (main.cpp calls this at startup and after a config
+    // change). A live bar is re-measured and repainted in place.
+    void SetBarModes(bool translate_enabled, bool explain_enabled);
+    const DragBarLayout& GetBarLayout() const { return layout_; }
 
     // REQ-R15 (audit §5 latent item 3): logical pill size in DIPs. The window,
     // the DIB buffer, and UpdateLayeredWindow are sized in PHYSICAL pixels of
@@ -223,7 +356,7 @@ private:
     // must not tear down a newer show that already drained.
     void HideWindow();
     void CompleteHide(uint64_t hide_token);
-    void Render();
+    bool Render(bool reentry_allowed = true);
     void UpdateLayered();
     void StartFadeoutTimer();
     void StopFadeoutTimer();
@@ -232,17 +365,41 @@ private:
     // (+ device-dependent logo bitmap) after EndDraw returns
     // D2DERR_RECREATE_TARGET, so a driver reset cannot leave the icon a
     // permanently invisible pill.
-    void RecreateAfterDeviceLost();
+    bool RecreateAfterDeviceLost();
     // REQ-R15: (re)allocate the DIB + bind the DC render target at the given
-    // physical edge size / DPI. No-op while geometry is unchanged.
-    void EnsureBuffer(UINT dpi, int phys_edge);
+    // physical size / DPI. No-op while geometry is unchanged.
+    void EnsureBuffer(UINT dpi, int phys_w, int phys_h);
     void RebindRenderTarget();
+    // 261226_0001 Wave 2 Unit E: the per-half hover tooltip + cursor helpers.
+    // `ActionAtWindowPoint` hit-tests a WM_MOUSEMOVE/WM_SETCURSOR LPARAM in the
+    // DIP space the pure contract uses.
+    DragBarAction ActionAtWindowPoint(LPARAM lParam) const;
+    void UpdateHoverTooltip(DragBarAction action);
+    void CreateHoverTooltip();
+    // 261227 2C (§3.3-C): the animation seam. BeginEntryAnimation resets every
+    // curve to its pop-in start; SyncFrameValues folds the live curve state into
+    // the frame fields Render() reads; AdvanceAnimation is the one scheduler
+    // callback per tick; PresentFrameAt blits the cached DIB at the slid screen
+    // destination (compositor-only); StartFadeOut runs the 220ms auto-fade.
+    void BeginEntryAnimation();
+    void SyncFrameValues();
+    void EnsureAnimation();
+    void StopAnimation();
+    void AdvanceAnimation(float dt_seconds);
+    bool AnimationSettled() const;
+    bool PresentFrameAt();
+    void StartFadeOut();
+    void CancelFadeOut();
+    void ReleasePress();
 
     HWND hwnd_ = nullptr;
     HINSTANCE hInstance_ = nullptr;
     DWORD gui_thread_id_ = 0; // thread that ran Create(); owns all D2D/GUI calls
     std::atomic<bool> visible_{false}; // read cross-thread via IsVisible()
-    bool is_hovered_ = false;          // WndProc (GUI thread) only
+    // 261226_0001 Wave 2 Unit E (blueprint §2.2): per-half hover state replaces
+    // the old single is_hovered_ bool. None = cursor over the halo/divider or
+    // outside a button (no highlight, arrow cursor).
+    DragBarAction hovered_action_ = DragBarAction::None; // WndProc (GUI thread) only
     BYTE alpha_ = 235;
 
     // REF-3.6: GDI DIB + memory DC + DC render-target lifetime moved to the
@@ -253,16 +410,109 @@ private:
 
     // REQ-R15: physical buffer geometry for the monitor the icon last showed on.
     UINT dpi_ = 96;
-    int phys_size_ = kSize; // physical px edge length of window/DIB
+    // 261226_0001 Wave 2 Unit E: the single int phys_size_ became a (w, h)
+    // pair because the dual bar is 81x48 DIP, not square.
+    int phys_w_ = 0; // physical px width of window/DIB
+    int phys_h_ = 0; // physical px height of window/DIB
 
     ID2D1Factory* d2d_factory_ = nullptr;
     ID2D1DCRenderTarget* dc_render_target_ = nullptr; // alias of renderer_.target()
     ID2D1Bitmap* logo_bitmap_ = nullptr;
 
-    ClickCallback click_cb_;
+    // 261226_0001 Wave 2 Unit E: the planned bar layout for the current
+    // (translate_enabled, explain_enabled) pair; defaults to the v0.10.13
+    // translate-only 48x48 bar so a caller that never calls SetBarModes keeps
+    // the pre-v0.10.14 geometry byte-identical.
+    DragBarLayout layout_ = PlanDragBarLayout(true, false);
+    HWND tooltip_hwnd_ = nullptr; // native TOOLTIPS_CLASSW for the two buttons
+    bool tooltip_added_ = false;
+    DragBarAction tooltip_action_ = DragBarAction::None;
+    // 261227 FR-3 F-02: the tooltip control keeps the lpszText POINTER
+    // (TTM_ADDTOOLW / TTM_UPDATETIPTEXTW do not copy the string, KB Q133257),
+    // so the hover hint lives in this stable member buffer (mirrors
+    // AboutWindow::support_tooltip_text_).
+    wchar_t tooltip_text_[128] = {};
+
+    ActionCallback action_cb_;
+
+    // ---- 261227 2C (design animation audit §3.3-C): overlay choreography ----
+    //
+    // Beat table (all curves from the shared header-only motion primitives):
+    //   * Spring pop-in  pop_scale_ Spring1D 0.72 -> 1.0 (k=520, zeta=0.72:
+    //                    ~4% of the travel past the mark, a ~1% scale peak,
+    //                    visually at rest ~160ms) + alpha_tween_
+    //                    0 -> 230 over 120ms EaseOutCubic + slide_tween_
+    //                    +6 -> 0 DIP over 180ms EaseOutCubic.
+    //   * Magnetic hover hover_scale_ Spring1D 1.0 <-> 1.045 (k=460,
+    //                    zeta=0.85) + hover_tween_ wash 0 -> 1 over 110ms
+    //                    EaseOutCubic (drives the translucent wash, the
+    //                    accent rim aura, the 1 DIP glyph lift and the
+    //                    dual-mode divider 1.0 -> 0.5 DIP dim).
+    //   * Press          press_tween_ 0 -> 1 over 70ms EaseOutCubic; the
+    //                    composed scale dips to kPressScale (0.94).
+    //   * Auto-fadeout   kTimerFadeout (2500ms) -> alpha 230 -> 0 + scale
+    //                    1.0 -> 0.90 over 220ms EaseInCubic, then SW_HIDE.
+    //                    A RequestShowAt mid-fade cancels it instantly (the
+    //                    entry beat restarts from the pop-in state).
+    //
+    // The scheduler owns the single coalesced ~60 FPS WM_TIMER and stops it the
+    // moment every spring/tween settles, so a resting bar costs 0 timers. With
+    // reduced motion on, every curve snaps in the same synchronous tick and the
+    // timer never arms.
+    ui::AnimationScheduler animation_scheduler_;
+    int animation_id_ = ui::AnimationScheduler::kInvalidId;
+    ui::motion::Spring1D pop_scale_{kPopStiffness, kPopDampingRatio};
+    ui::motion::Spring1D hover_scale_{kHoverStiffness, kHoverDampingRatio};
+    ui::motion::Tween alpha_tween_;
+    ui::motion::Tween hover_tween_;
+    ui::motion::Tween press_tween_;
+    ui::motion::Tween slide_tween_;
+    ui::motion::Tween fade_scale_tween_;
+    bool fading_out_ = false;     // the 220ms auto-fade is in flight
+    // 261227 2C (P3-02): TrackMouseEvent(TME_LEAVE) is armed once per hover
+    // entry instead of on every WM_MOUSEMOVE pixel.
+    bool tracking_mouse_ = false;
+    // Values Render() consumes for the frame being drawn (DIP / 0..1 / 0..255).
+    float frame_scale_ = 1.0f;
+    float frame_wash_ = 0.0f;
+    float frame_lift_dip_ = 0.0f;
+    float frame_slide_dip_ = 0.0f;
+    float frame_alpha_ = 230.0f;
+    // Last geometry the cached DIB was rasterized with, so an alpha-only frame
+    // is a PresentAt() compositor blit with zero D2D work.
+    float rendered_scale_ = -1.0f;
+    float rendered_wash_ = -1.0f;
+    float rendered_lift_dip_ = -1.0f;
+    float rendered_slide_dip_ = -1.0f;
+    // 261227 2C (§3.3-C item 6): the translate half's vector fallback glyph is
+    // the round-cap icons::AddSwap geometry, baked once per device.
+    ID2D1PathGeometry* swap_geometry_ = nullptr;
 
     static constexpr UINT_PTR kTimerFadeout = 3001;
     static constexpr DWORD kFadeoutTimeoutMs = 2500;
+    // 261227 2C: the audit's documented cadence slot for this surface. The
+    // coalesced ui::AnimationScheduler::kTimerId timer serves it now (one timer
+    // for every beat), so the id is reserved, never armed.
+    static constexpr UINT_PTR kTimerAnim = 3002;
+    static_assert(kTimerAnim != kTimerFadeout, "animation cadence ids must not alias");
+
+    // §3.3-C beat constants (DIP, seconds, scale factors).
+    static constexpr float kPopStartScale = 0.72f;
+    static constexpr float kPopStiffness = 520.0f;
+    static constexpr float kPopDampingRatio = 0.72f;
+    static constexpr float kHoverScaleTarget = 1.045f;
+    static constexpr float kHoverStiffness = 460.0f;
+    static constexpr float kHoverDampingRatio = 0.85f;
+    static constexpr float kHoverWashSeconds = 0.11f;
+    static constexpr float kPressScale = 0.94f;
+    static constexpr float kPressSeconds = 0.07f;
+    static constexpr float kEntryAlpha = 230.0f;
+    static constexpr float kEntryAlphaSeconds = 0.12f;
+    static constexpr float kEntrySlideDip = 6.0f;
+    static constexpr float kEntrySlideSeconds = 0.18f;
+    static constexpr float kFadeOutScale = 0.90f;
+    static constexpr float kFadeOutSeconds = 0.22f;
+    static constexpr float kGlyphLiftDip = 1.0f;
 };
 
 } // namespace emebalachat

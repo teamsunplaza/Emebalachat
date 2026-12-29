@@ -17,8 +17,8 @@ inline constexpr const char* kBuiltinSchematicOpenAi =
     "Output only the translation.\n"
     "- Custom placeholder note: in Custom mode, {source} expands to \"Auto Detect\" when source is Auto.";
 
-enum class Scope { Common, OpenAi, Local, UserGguf, Google };
-enum class Winner { Common, OpenAi, Profile, Local, UserGguf, Builtin, Invalid, NotApplicable };
+enum class Scope { Common, OpenAi, Local, UserGguf, Google, Explain };
+enum class Winner { Common, OpenAi, Profile, Local, UserGguf, Builtin, Invalid, NotApplicable, Explain };
 enum class Applicability { Applies, NotApplicable };
 
 struct ProfileInput {
@@ -32,6 +32,7 @@ struct ViewInput {
     SystemPromptScopeState openai;
     SystemPromptScopeState local;
     SystemPromptScopeState user_gguf;
+    std::string explain;
     const ProfileInput* active_profile = nullptr;
     std::string source_lang;
     std::string target_lang;

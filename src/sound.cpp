@@ -1,4 +1,6 @@
 #include "sound.hpp"
+// 261227 2H (design animation audit §3.4): pre-baked 44.1 kHz WAV chime bank.
+#include "sound_synth.hpp"
 
 #include <array>
 #include <atomic>
@@ -8,6 +10,7 @@
 #include <mutex> // 260922_0001 A8: queue guard
 #include <thread> // 260922_0001 A8: resident worker (was: detached jthread per beep)
 #include <windows.h>
+#include <mmsystem.h> // 261227 2H: PlaySoundW / SND_MEMORY for the synthesized chimes
 
 namespace emebalachat {
 
@@ -42,6 +45,18 @@ static_assert(kToneTable.size() == static_cast<std::size_t>(SoundType::ToggleAut
 static_assert(static_cast<std::size_t>(SoundType::Enable) == 0,
               "REF-3.7: table indexing assumes Enable is the first enum value");
 
+// 261227 2H (design animation audit §3.4): SoundType -> synthesized chime.
+// Row order mirrors SoundType (same indexing rule as kToneTable above); the
+// table is purely additive, the legacy tone rows are untouched.
+constexpr std::array<sound_synth::SoundKind, 4> kKindTable = {{
+    sound_synth::SoundKind::Enable,        // Enable:         C6 -> E6 ascending major third
+    sound_synth::SoundKind::Disable,       // Disable:        G5 -> E5 descending minor third
+    sound_synth::SoundKind::CycleLang,     // CycleLang:      A5 marimba tick
+    sound_synth::SoundKind::ToggleAutoSend // ToggleAutoSend: D6 bell ping
+}};
+static_assert(kKindTable.size() == kToneTable.size(),
+              "261227 2H: kKindTable must have exactly one chime per kToneTable row");
+
 // ---------------------------------------------------------------------------
 // 260922_0001 A8 (UI audit fix): single resident worker + serialized queue.
 //
@@ -54,18 +69,39 @@ static_assert(static_cast<std::size_t>(SoundType::Enable) == 0,
 // ShutdownSound() latches stop, wakes the worker, and joins it — bounded by
 // one in-flight Beep (<= 120 ms).
 // ---------------------------------------------------------------------------
+// 261227 2H (audit §3.4): a queued request carries the legacy kToneTable row
+// (the Beep fallback) plus the synthesized chime kind, both resolved on the
+// GUI-commit thread that called PlaySoundAsync. The freq/duration fields keep
+// the pinned fallback Beep call below byte-identical.
+struct QueuedTone {
+    DWORD freq;
+    DWORD duration;
+    sound_synth::SoundKind kind;
+};
+
 std::mutex g_queue_mu;
 std::condition_variable g_queue_cv;
-std::deque<ToneSpec> g_queue;
+std::deque<QueuedTone> g_queue;
 std::atomic<bool> g_stop{false};
 std::thread g_worker;
 std::once_flag g_worker_once;
 
+// 261227 2H (audit §3.4): blocking one-shot chime on the resident worker.
+// FALSE from PlaySoundW (no audio device, rejected buffer, ...) returns false
+// so the caller falls back to the legacy ::Beep tone.
+bool PlaySynthChime(sound_synth::SoundKind kind) {
+    if (!sound_synth::Valid(kind)) {
+        return false;
+    }
+    return ::PlaySoundW(reinterpret_cast<LPCWSTR>(sound_synth::Data(kind)), nullptr,
+                        SND_MEMORY | SND_SYNC | SND_NODEFAULT) != FALSE;
+}
+
 // Worker body: waits for work (or stop), pops the front, RELEASES the lock
-// across the blocking ::Beep, then re-acquires and loops.
+// across the blocking playback (chime, or ::Beep fallback), then loops.
 void SoundWorkerLoop() {
     for (;;) {
-        ToneSpec tone{};
+        QueuedTone tone{};
         {
             std::unique_lock<std::mutex> lock(g_queue_mu);
             g_queue_cv.wait(lock, [] {
@@ -78,8 +114,12 @@ void SoundWorkerLoop() {
             }
             tone = g_queue.front();
             g_queue.pop_front();
-        } // lock released BEFORE the blocking Beep
-        ::Beep(tone.freq, tone.duration);
+        } // lock released BEFORE the blocking playback
+        // 261227 2H (audit §3.4): soft synthesized chime first; the legacy
+        // ::Beep stays as the fallback when WinMM cannot play the WAV image.
+        if (!PlaySynthChime(tone.kind)) {
+            ::Beep(tone.freq, tone.duration);
+        }
     }
 }
 
@@ -116,7 +156,12 @@ void PlaySoundAsync(SoundType type) {
     // out-of-range (corrupt) enum value fell through with the initial
     // 1000 Hz / 100 ms, which is exactly kToneTable[Enable].
     const std::size_t idx = static_cast<std::size_t>(type);
-    const ToneSpec& tone = idx < kToneTable.size() ? kToneTable[idx] : kToneTable[0];
+    const ToneSpec& spec = idx < kToneTable.size() ? kToneTable[idx] : kToneTable[0];
+    // 261227 2H (audit §3.4): same bounds rule for the chime row; the chime
+    // kind and the legacy tone are both resolved here, on the caller's
+    // GUI-commit thread, then travel together through the existing queue.
+    const sound_synth::SoundKind kind = idx < kKindTable.size() ? kKindTable[idx] : kKindTable[0];
+    const QueuedTone tone{spec.freq, spec.duration, kind};
 
     // 260922_0001 A8: enqueue onto the resident worker instead of spawning a
     // detached thread per beep. Policy lives in sound.hpp (pure inline) so

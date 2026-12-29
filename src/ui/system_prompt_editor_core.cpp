@@ -31,6 +31,7 @@ const char* ScopeToken(Scope scope) {
     case Scope::Local: return "local";
     case Scope::UserGguf: return "user_gguf";
     case Scope::Google: return "google";
+    case Scope::Explain: return "explain";
     case Scope::Common:
     default: return "common";
     }
@@ -43,6 +44,7 @@ const char* WinnerToken(Winner winner) {
     case Winner::Profile: return "profile";
     case Winner::Local: return "local";
     case Winner::UserGguf: return "user_gguf";
+    case Winner::Explain: return "explain";
     case Winner::Invalid: return "invalid";
     case Winner::NotApplicable: return "not_applicable";
     case Winner::Builtin:
@@ -66,6 +68,26 @@ namespace {
 View BuildScopedView(const ViewInput& input) {
     View out;
     out.scope = input.scope;
+    if (input.scope == Scope::Explain) {
+        out.winner = Winner::Explain;
+        out.winner_name = "explain";
+        out.mode = input.explain.empty() ? SystemPromptMode::Builtin
+                                         : SystemPromptMode::Custom;
+        out.effective_includes_system = !input.explain.empty();
+        out.effective_text = input.explain;
+        out.effective_system_role_text = input.explain;
+        if (input.draft_present) {
+            out.has_draft = true;
+            out.draft_mode = input.draft.mode;
+            out.draft_text = input.draft.text;
+            const SystemPromptScopeState saved{
+                out.mode, input.explain, false};
+            out.draft_changed = input.draft.mode != saved.mode ||
+                                (input.draft.mode == SystemPromptMode::Custom &&
+                                 input.draft.text != saved.text);
+        }
+        return out;
+    }
     out.user_gguf_model_dependent = (input.scope == Scope::UserGguf);
     const SystemPromptScopeState profile = input.active_profile != nullptr
         ? input.active_profile->prompt : SystemPromptScopeState{};

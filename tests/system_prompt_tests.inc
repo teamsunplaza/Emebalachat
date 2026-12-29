@@ -651,7 +651,7 @@ void TestSystemPromptConfigCore() {
         repaired.SetCommonSystemPrompt(SystemPromptScopeState{});
         TEST_CHECK(!repaired.HasInvalidSystemPrompts(),
                    "SP1-06: an explicit locked repair clears the invalid state");
-        TEST_CHECK(repaired.ToJsonString().find("system_prompt") == std::string::npos,
+        TEST_CHECK(repaired.ToJsonString().find("\"system_prompt\"") == std::string::npos,
                    "SP1-05: repaired invalid override is never laundered to custom");
         SystemPromptScopeState bad_profile;
         bad_profile.mode = SystemPromptMode::Invalid;
@@ -690,7 +690,7 @@ void TestSystemPromptConfigCore() {
     {
         AppConfig cfg;
         const std::string out = cfg.ToJsonString();
-        TEST_CHECK(out.find("system_prompt") == std::string::npos,
+        TEST_CHECK(out.find("\"system_prompt\"") == std::string::npos,
                    "SP-1: default emission carries no system_prompt key (any scope)");
         TEST_CHECK(out.find("\"local\"") == std::string::npos,
                    "SP-1: default emission carries no local object");
@@ -734,7 +734,7 @@ void TestSystemPromptConfigCore() {
         AppConfig cfg;
         TEST_CHECK(cfg.FromJsonString(pre_feature), "SP-1: pre-feature file parses");
         const std::string emitted = cfg.ToJsonString();
-        TEST_CHECK(emitted.find("system_prompt") == std::string::npos,
+        TEST_CHECK(emitted.find("\"system_prompt\"") == std::string::npos,
                    "SP-1: pre-feature round trip emits NO new key (block, entry, top level)");
         TEST_CHECK(emitted.find("\"local\"") == std::string::npos &&
                        emitted.find("\"user_gguf\"") == std::string::npos,
@@ -843,12 +843,12 @@ void TestSystemPromptConfigCore() {
         custom.text = "temporary";
         cfg.SetCommonSystemPrompt(custom);
         cfg.SetLocalSystemPrompt(custom);
-        TEST_CHECK(cfg.ToJsonString().find("system_prompt") != std::string::npos,
+        TEST_CHECK(cfg.ToJsonString().find("\"system_prompt\"") != std::string::npos,
                    "SP-1: touched scopes emit their pair");
         cfg.SetCommonSystemPrompt(SystemPromptScopeState{});
         cfg.SetLocalSystemPrompt(SystemPromptScopeState{});
         const std::string reset = cfg.ToJsonString();
-        TEST_CHECK(reset.find("system_prompt") == std::string::npos &&
+        TEST_CHECK(reset.find("\"system_prompt\"") == std::string::npos &&
                        reset.find("\"local\"") == std::string::npos,
                    "SP-1: Reset-to-inherit clears the fold; the keys disappear on save");
     }
@@ -945,7 +945,7 @@ void TestSystemPromptConfigCore() {
                        round_trip.openai_prompt.mode == SystemPromptMode::Inherit &&
                        round_trip.local_prompt.mode == SystemPromptMode::Inherit &&
                        round_trip.user_gguf_prompt.mode == SystemPromptMode::Inherit &&
-                       round_trip.ToJsonString().find("system_prompt") == std::string::npos,
+                       round_trip.ToJsonString().find("\"system_prompt\"") == std::string::npos,
                    "SP1-02: all five reset scopes stay Inherit after save/load");
     }
 
@@ -1111,7 +1111,7 @@ void TestSystemPromptConfigCore() {
                        legacy.openai_profiles[0].prompt.mode == SystemPromptMode::Inherit &&
                        !legacy.openai_profiles[0].prompt.touched,
                    "SP-1: a pre-SP-1 entry loads with an untouched (Inherit) scope");
-        TEST_CHECK(legacy.ToJsonString().find("system_prompt") == std::string::npos,
+        TEST_CHECK(legacy.ToJsonString().find("\"system_prompt\"") == std::string::npos,
                    "SP-1: a pre-SP-1 entry re-emits on its historical shape");
 
         // migration: an absent library + a configured openai block synthesizes

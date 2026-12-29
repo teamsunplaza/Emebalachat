@@ -5,8 +5,10 @@
 // logic so they are unit-testable headlessly (TestBidiUtils):
 //
 //   * Locale/language direction: a static closed set {AR, FA, UR, HE, UG, PS,
-//     SD} — 7 of the 89 registry targets are RTL at 261116_0003 P3 (design
-//     [P2 §A2] fixed 4 of 37; P2 added UG, P3 added PS/SD).
+//     SD, YI, CKB, KK-ARAB} — 10 of the 107 registry targets are RTL since
+//     261203_0001 U7a (design [P2 §A2] fixed 4 of 37; P2 added UG, P3 added
+//     PS/SD, U7a added YI/CKB/KK-ARAB — the authoritative list is
+//     kRtlLanguageCodes in src/bidi_utils.cpp).
 //     Consumed by UI-chrome callers (tooltip body per target language, About
 //     body per UI locale). IsRtlLanguageCode accepts ISO codes AND English /
 //     native names by resolving through the kAllLanguages registry
@@ -41,9 +43,10 @@ enum class TextDirection { LTR, RTL };
 // LocaleToString mapping — no edit here required.
 bool IsRtlLocale(UiLocale locale);
 
-// True iff a translation-language token is RTL. Accepts the closed 7-entry set
-// {AR, FA, UR, HE, UG, PS, SD} case-insensitively AND canonical English names
-// ("Arabic") AND native names ("العربية"), resolved via the 90-row
+// True iff a translation-language token is RTL. Accepts the closed 10-entry
+// set {AR, FA, UR, HE, UG, PS, SD, YI, CKB, KK-ARAB} case-insensitively AND
+// canonical English names
+// ("Arabic") AND native names ("العربية"), resolved via the 108-row
 // kAllLanguages registry (FindLanguageByCode / FindLanguageByName in
 // src/config.cpp). Unresolvable or empty tokens are false (they normalize to
 // "AUTO"). Pure.

@@ -62,7 +62,7 @@ void TestSystemPromptUiCore() {
                    "R2-02: ResolveOpenAiModelDisplay has exactly one definition in the hub TU");
         TEST_CHECK(main_src.find("emebalachat::ResolveOpenAiModelDisplay(config)") !=
                        std::string::npos &&
-                       hub_src.find("? ResolveOpenAiModelDisplay(*g_prompt.config)") !=
+                       hub_src.find("? ResolveOpenAiModelDisplay(*ps.config)") !=
                            std::string::npos,
                    "R2-02: main and the hub fallback call the shared formatter");
         TEST_CHECK(hdr_src.find("std::string ResolveOpenAiModelDisplay(const AppConfig& config);") !=
@@ -72,17 +72,22 @@ void TestSystemPromptUiCore() {
         std::cout << "[SKIP] R2-02: formatter sources not resolvable." << std::endl;
     }
 
-    TEST_CHECK(sh::kPromptDialogWidthDlu == 460 &&
-                   sh::kPromptDialogHeightDlu == 390 &&
-                   sh::kPromptDialogHeightDlu <= 400,
-               "Wave 2B: hub system-prompt dialog fits 460x390 DLU budget (<= 400 DLU)");
-    TEST_CHECK(sh::kIdPromptTemplateItemCount == 30 &&
-                   sh::kPromptTabCount == 2 &&
-                   sh::kPromptTabEdit == 0 &&
-                   sh::kPromptTabStatus == 1 &&
-                   sh::PromptTabCaptionId(0) == StringId::SystemPromptTabEdit &&
-                   sh::PromptTabCaptionId(1) == StringId::SystemPromptTabStatus,
-               "Wave 2B: 2-tab hub prompt editor constants and tab captions are exact");
+    TEST_CHECK(sh::kPromptDialogWidthDlu == 463 &&
+                   sh::kPromptDialogHeightDlu == 410 &&
+                   sh::kPromptDialogHeightDlu <= 480,
+               "261229_0002 W8: hub prompt shell is 463x410 DLU (~810x769 DIP at 96 DPI), "
+               "the compact shell the 586 DIP content + 56 DIP footer fit");
+    // 261229 W3 (CEO decision: ONE surface, the profile editor's contract):
+    // the 2-tab hub editor is gone. 9 template items left (tab strip support
+    // never lived in DLGTEMPLATE; effective label/preview, built-in label/panel,
+    // preset-inspect label/panel, schematic preview, inspect toggle and the
+    // inherit-hint paragraph) and [Load default] joined: 40 - 9 + 1 = 32.
+    TEST_CHECK(sh::kIdPromptTemplateItemCount == 32 &&
+                   sh::kIdPromptLoadDefault != 0 &&
+                   sh::kIdPromptLoadDefault != sh::kIdPromptScroll &&
+                   sh::kIdPromptLoadDefault != sh::kIdPromptStatus,
+               "261229 W3: single-surface hub template budget (32 items) and the "
+               "[Load default] id are exact");
     TEST_CHECK(sh::DefaultSystemPromptScopeForEngine("local") == sh::SystemPromptScope::kLocal &&
                    sh::DefaultSystemPromptScopeForEngine("user_gguf") == sh::SystemPromptScope::kUserGguf &&
                    sh::DefaultSystemPromptScopeForEngine("openai") == sh::SystemPromptScope::kOpenAi &&
@@ -92,54 +97,55 @@ void TestSystemPromptUiCore() {
                    sh::DefaultSystemPromptScopeForEngine("unknown") == sh::SystemPromptScope::kCommon,
                "Wave 2B: DefaultSystemPromptScopeForEngine maps all engine tokens");
     {
-        std::set<WORD> expected_edit = {
+        // 261229 W3: the single hub page - scope row, mode row, text area,
+        // preset row (with [Load default]), fixed footer, and the left rail.
+        // The Tab-1 truth panels are NOT page ids any more.
+        const std::set<WORD> expected_ids = {
             sh::kIdPromptScopeLabel, sh::kIdPromptScope, sh::kIdPromptModelLine,
             sh::kIdPromptSummary, sh::kIdPromptDraftMarker,
-            sh::kIdPromptModeLabel, sh::kIdPromptModeCombo, sh::kIdPromptModeHint,
+            sh::kIdPromptModeCombo, sh::kIdPromptModeHint,
             sh::kIdPromptPresetLabel, sh::kIdPromptPresetCombo,
+            sh::kIdPromptLoadDefault,
             sh::kIdPromptPresetLoad, sh::kIdPromptPresetSave, sh::kIdPromptPresetClear,
             sh::kIdPromptPresetActionHint, sh::kIdPromptPresetProvenance,
             sh::kIdPromptTextLabel, sh::kIdPromptCounter, sh::kIdPromptHint,
             sh::kIdPromptEdit, sh::kIdPromptWarning,
+            sh::kIdPromptFamily, sh::kIdPromptFamilyLabel,
+            sh::kIdPromptScopeBar, sh::kIdPromptModeBar, sh::kIdPromptPurpose,
+            sh::kIdPromptLadder, sh::kIdPromptContext, sh::kIdPromptStateChip,
+            sh::kIdPromptScroll,
         };
-        std::set<WORD> expected_status = {
-            sh::kIdPromptEffectiveLabel, sh::kIdPromptEffective,
+        std::set<WORD> actual_ids;
+        for (WORD id : sh::kPromptPageControlIds) {
+            TEST_CHECK(actual_ids.insert(id).second,
+                       "261229 W3: prompt page control ids are unique");
+        }
+        TEST_CHECK(actual_ids == expected_ids &&
+                       actual_ids.size() == sh::kPromptPageControlCount,
+                   "261229 W3: the single-surface page id set matches the pinned contract exactly");
+        const WORD retired[] = {
+            sh::kIdPromptTab, sh::kIdPromptEffectiveLabel, sh::kIdPromptEffective,
             sh::kIdPromptBuiltinLabel, sh::kIdPromptBuiltinPanel,
             sh::kIdPromptPresetInspectLabel, sh::kIdPromptPresetInspect,
-            sh::kIdPromptInheritHint,
+            sh::kIdPromptInheritHint, sh::kIdPromptPreview,
+            sh::kIdPromptInspectToggle,
         };
-        std::set<WORD> actual_edit, actual_status, all_ids;
-        for (WORD id : sh::kPromptPageControlIds) {
-            TEST_CHECK(all_ids.insert(id).second,
-                       "Wave 2B R2-DS-F02: prompt page control ids are unique");
-            const int owner = sh::PromptControlTab(id);
-            if (owner == sh::kPromptTabEdit) actual_edit.insert(id);
-            if (owner == sh::kPromptTabStatus) actual_status.insert(id);
+        bool retired_ok = true;
+        for (WORD id : retired) {
+            retired_ok = retired_ok && actual_ids.count(id) == 0 &&
+                         !sh::PromptChildVisible(id);
         }
-        bool disjoint = true;
-        for (WORD id : actual_edit) {
-            if (actual_status.count(id) != 0) disjoint = false;
-        }
-        TEST_CHECK(actual_edit == expected_edit && actual_status == expected_status &&
-                       all_ids.size() == expected_edit.size() + expected_status.size() &&
-                       disjoint,
-                   "Wave 2B R2-DS-F02: independent Edit/Status id sets match exactly and are disjoint");
-        bool footer_ok = sh::PromptChildVisibleOnTab(sh::kIdPromptTab, 0) &&
-                         sh::PromptChildVisibleOnTab(sh::kIdPromptTab, 1) &&
-                         sh::PromptChildVisibleOnTab(sh::kIdPromptStatus, 0) &&
-                         sh::PromptChildVisibleOnTab(sh::kIdPromptStatus, 1) &&
-                         sh::PromptChildVisibleOnTab(sh::kIdPromptApply, 0) &&
-                         sh::PromptChildVisibleOnTab(sh::kIdPromptApply, 1) &&
-                         sh::PromptChildVisibleOnTab(sh::kIdPromptCancel, 0) &&
-                         sh::PromptChildVisibleOnTab(sh::kIdPromptCancel, 1) &&
-                         !sh::PromptChildVisibleOnTab(9999, 0) &&
-                         !sh::PromptChildVisibleOnTab(9999, 1);
-        for (WORD id : all_ids) {
-            footer_ok = footer_ok && sh::PromptChildVisibleOnTab(id, sh::PromptControlTab(id)) &&
-                        !sh::PromptChildVisibleOnTab(id, 1 - sh::PromptControlTab(id));
-        }
-        TEST_CHECK(footer_ok,
-                   "Wave 2B: PromptChildVisibleOnTab partitions independent page sets and keeps the footer");
+        TEST_CHECK(retired_ok,
+                   "261229 W3: the retired tab strip and every Tab-1 truth-panel id are "
+                   "absent from the page set and from the visibility truth");
+        bool live_ok = true;
+        for (WORD id : actual_ids) live_ok = live_ok && sh::PromptChildVisible(id);
+        TEST_CHECK(live_ok &&
+                       sh::PromptChildVisible(sh::kIdPromptStatus) &&
+                       sh::PromptChildVisible(sh::kIdPromptApply) &&
+                       sh::PromptChildVisible(sh::kIdPromptCancel) &&
+                       !sh::PromptChildVisible(9999),
+                   "261229 W3: PromptChildVisible covers every page id and the fixed footer");
     }
     {
         TemplateBuilder tb;
@@ -153,19 +159,43 @@ void TestSystemPromptUiCore() {
             const short dlg_w = static_cast<short>(req048_detail::ReadWord(base, 14));
             const short dlg_h = static_cast<short>(req048_detail::ReadWord(base, 16));
             TEST_CHECK(cdit == sh::kIdPromptTemplateItemCount &&
-                           dlg_w == 460 && dlg_h == 390 && dlg_h <= 400,
-                       "Wave 2B: DLGTEMPLATE header matches 30 items and 460x390 DLU");
+                           dlg_w == 463 && dlg_h == 410 && dlg_h <= 480,
+                       "261229_0002 W8: DLGTEMPLATE header matches 32 items and the "
+                       "463x410 compact shell");
             size_t off = 18;
             off += 2; // menu
             off += 2; // class
             req048_detail::ReadString(base, &off); // title
             off += 2; // pointsize
             req048_detail::ReadString(base, &off); // font
-            bool all_inside = true;
+            bool shell_inside = true;
+            bool right_content = false;
+            const std::set<WORD> shell_ids = {sh::kIdPromptFamily, sh::kIdPromptFamilyLabel,
+                sh::kIdPromptPurpose, sh::kIdPromptLadder, sh::kIdPromptContext, sh::kIdPromptScroll};
+            const std::set<WORD> scroll_ids = {sh::kIdPromptScopeBar, sh::kIdPromptModelLine,
+                sh::kIdPromptScopeLabel, sh::kIdPromptModeBar, sh::kIdPromptModeHint,
+                sh::kIdPromptStateChip, sh::kIdPromptTextLabel, sh::kIdPromptCounter,
+                sh::kIdPromptHint, sh::kIdPromptEdit, sh::kIdPromptWarning,
+                sh::kIdPromptPresetLabel, sh::kIdPromptPresetCombo, sh::kIdPromptLoadDefault,
+                sh::kIdPromptPresetLoad, sh::kIdPromptPresetSave, sh::kIdPromptPresetClear,
+                sh::kIdPromptPresetActionHint, sh::kIdPromptPresetProvenance,
+                sh::kIdPromptSummary, sh::kIdPromptDraftMarker,
+                sh::kIdPromptStatus, sh::kIdPromptApply, sh::kIdPromptCancel,
+                sh::kIdPromptScope, sh::kIdPromptModeCombo};
+            // 261229 W3: the retired Tab-1 ids must not appear in the template
+            // bytes at all, and the live scroll set must account for every
+            // scroll-hosted item.
+            const std::set<WORD> retired_ids = {sh::kIdPromptTab,
+                sh::kIdPromptEffectiveLabel, sh::kIdPromptEffective,
+                sh::kIdPromptBuiltinLabel, sh::kIdPromptBuiltinPanel,
+                sh::kIdPromptPresetInspectLabel, sh::kIdPromptPresetInspect,
+                sh::kIdPromptInheritHint, sh::kIdPromptPreview,
+                sh::kIdPromptInspectToggle};
             short edit_h = 0;
             bool saw_mode_combo = false;
             bool saw_preset_combo = false;
-            bool saw_preset_btns = true;
+            bool saw_load_default = false;
+            bool saw_retired = false;
             int preset_btn_count = 0;
             for (WORD i = 0; i < cdit; ++i) {
                 off += (4 - off % 4) % 4;
@@ -174,13 +204,18 @@ void TestSystemPromptUiCore() {
                 const short cx = static_cast<short>(req048_detail::ReadWord(base, off + 12));
                 const short cy = static_cast<short>(req048_detail::ReadWord(base, off + 14));
                 const WORD id = req048_detail::ReadWord(base, off + 16);
-                if (x < 0 || y < 0 || x + cx > dlg_w) all_inside = false;
-                // Combo boxes carry dropped height in DLU cy; non-combos must fit dlg_h.
                 const WORD cls = req048_detail::ReadWord(base, off + 20);
-                if (cls != req048_detail::kComboCls && y + cy > dlg_h) all_inside = false;
+                if (shell_ids.count(id) != 0 &&
+                    (x < 0 || y < 0 || x + cx > dlg_w ||
+                     (cls != req048_detail::kComboCls && y + cy > dlg_h))) {
+                    shell_inside = false;
+                }
+                if (scroll_ids.count(id) != 0) right_content = true;
+                if (retired_ids.count(id) != 0) saw_retired = true;
                 if (id == sh::kIdPromptEdit) edit_h = cy;
                 if (id == sh::kIdPromptModeCombo) saw_mode_combo = true;
                 if (id == sh::kIdPromptPresetCombo) saw_preset_combo = true;
+                if (id == sh::kIdPromptLoadDefault) saw_load_default = true;
                 if (id == sh::kIdPromptPresetLoad || id == sh::kIdPromptPresetSave ||
                     id == sh::kIdPromptPresetClear) {
                     ++preset_btn_count;
@@ -189,11 +224,42 @@ void TestSystemPromptUiCore() {
                 req048_detail::ReadString(base, &off);
                 off += 2;
             }
-            if (preset_btn_count != 3) saw_preset_btns = false;
-            TEST_CHECK(off == tb.size() && all_inside && edit_h >= 124 &&
-                           saw_mode_combo && saw_preset_combo && saw_preset_btns,
-                       "Wave 2B: template byte-walk fits 460x390 DLU, edit >= 124 DLU, and uses combo+3 shared buttons");
+            TEST_CHECK(off == tb.size() && shell_inside && right_content &&
+                           edit_h >= 160 && edit_h <= 240 && saw_mode_combo &&
+                           saw_preset_combo && preset_btn_count == 3 &&
+                           saw_load_default && !saw_retired,
+                       "261229_0002 W8: template fits the 463x410 DLU compact shell, the edit display "
+                       "height is capped at [160..240] DLU (internal scroll, was "
+                       ">= 516), [Load default] sits in the preset row, and no "
+                       "retired Tab-1 id is in the bytes");
         }
+    }
+
+    {
+        // 261229 W7: the byte-walk above pins the TEMPLATE; this pins the
+        // RUNTIME row the user actually sees (PromptLayout's place_right for
+        // the hub edit) so the authored bytes and the live layout can never
+        // drift apart again: the display stays capped at [160..240] DIP.
+        const std::string hub_src =
+            LoadSource(ResolveRepoFile(L"src/ui/settings_hub_window.cpp").c_str());
+        const std::string needle = "place_right(kIdPromptEdit, 0, 228, 500, ";
+        const std::size_t pos = hub_src.find(needle);
+        int runtime_edit_h = -1;
+        if (pos != std::string::npos) {
+            std::size_t i = pos + needle.size();
+            int value = 0;
+            bool digits = false;
+            while (i < hub_src.size() && hub_src[i] >= '0' && hub_src[i] <= '9') {
+                value = value * 10 + (hub_src[i] - '0');
+                ++i;
+                digits = true;
+            }
+            if (digits) runtime_edit_h = value;
+        }
+        TEST_CHECK(pos != std::string::npos && runtime_edit_h >= 160 &&
+                       runtime_edit_h <= 240,
+                   "261229 W7: PromptLayout caps the hub prompt edit at "
+                   "[160..240] DIP (internal scroll, was 516)");
     }
 
     TEST_CHECK(sh::kSystemPromptUiCharCap == 4000,
@@ -253,10 +319,20 @@ void TestSystemPromptUiCore() {
     const auto unknown_ui = sh::SystemPromptStateFromUiText("x", unknown_mode.mode);
     TEST_CHECK(unknown_ui.mode == unknown_mode.mode && unknown_ui.text.empty(),
                "SP round2 R2: the UI read-back cannot invent text for an unknown mode");
-    TEST_CHECK(sh::SystemPromptEffectivePanelText(
-                   cfg, nullptr,
-                   static_cast<sh::SystemPromptScope>(99)).empty(),
-               "SP round2 R2: an out-of-range effective-summary scope is a safe empty result");
+    // 261229 R3-F04: the Tab-1 truth-panel helpers were retired with the
+    // second tab — the retired renderers must stay gone (the summary-line
+    // contract they used to carry is pinned at the PromptSummaryText site).
+    {
+        const std::string hub_src = LoadSource(
+            ResolveRepoFile(L"src/ui/settings_hub_window.cpp").c_str());
+        const std::string hub_hdr = LoadSource(
+            ResolveRepoFile(L"src/ui/settings_hub_window.hpp").c_str());
+        TEST_CHECK(hub_src.find("SystemPromptEffectivePanelText(") == std::string::npos &&
+                       hub_src.find("SystemPromptBuiltinPanelText(") == std::string::npos &&
+                       hub_hdr.find("SystemPromptEffectivePanelText") == std::string::npos &&
+                       hub_hdr.find("SystemPromptBuiltinPanelText") == std::string::npos,
+                   "261229 R3-F04: the retired Tab-1 panel helpers are fully removed");
+    }
 
     // 261203_0001 SP-3a designer F2 (sp-ui-r1): the 4000 cap counts UTF-16
     // code units, never UTF-8 bytes (a full Korean prompt at the cap is 12000
@@ -281,10 +357,17 @@ void TestSystemPromptUiCore() {
                    cfg.local_prompt.mode == SystemPromptMode::Empty &&
                    cfg.user_gguf_prompt.mode == SystemPromptMode::Inherit,
                "SP-3a: one draft applies all four scopes through locked verbs");
-    const std::wstring summary = sh::SystemPromptEffectivePanelText(
-        cfg, nullptr, sh::SystemPromptScope::kUserGguf);
-    TEST_CHECK(summary.find(I18n::Get(StringId::SystemPromptScopeCommon)) != std::wstring::npos,
-               "SP-3a: core-backed effective summary names common inheritance");
+    // 261229 R3-F04: the User-GGUF inherit -> common chain is resolved by the
+    // core (spcore suites pin it); the deleted panel renderer only displayed
+    // it, so this block now asserts the single-surface summary contract at
+    // source level instead of calling the retired helper.
+    {
+        const std::string hub_src = LoadSource(
+            ResolveRepoFile(L"src/ui/settings_hub_window.cpp").c_str());
+        TEST_CHECK(hub_src.find("std::wstring PromptSummaryText(") != std::string::npos,
+                   "SP-3a/261229: the core-backed effective summary survives on the single "
+                   "surface (PromptSummaryText)");
+    }
     const std::wstring compact_auto = sh::SystemPromptCompactSummaryLine(
         cfg, sh::SystemPromptScope::kCommon, "auto");
     const std::wstring compact_google = sh::SystemPromptCompactSummaryLine(
@@ -297,7 +380,7 @@ void TestSystemPromptUiCore() {
                "Wave 2B: SystemPromptCompactSummaryLine surfaces Google non-applicability only for google engine");
     sh::SystemPromptEditorDraft cleared;
     sh::ApplySystemPromptDraft(cfg, cleared);
-    TEST_CHECK(cfg.ToJsonString().find("system_prompt") == std::string::npos,
+    TEST_CHECK(cfg.ToJsonString().find("\"system_prompt\"") == std::string::npos,
                "SP-3a: reset draft removes all persisted prompt keys");
 }
 
@@ -326,14 +409,14 @@ static bool Sp3aChildrenFit(HWND dlg) {
     RECT client{};
     ::GetClientRect(dlg, &client);
     bool ok = true;
-    struct Ctx { RECT rc; bool* ok; } ctx{client, &ok};
+    struct Ctx { RECT rc; bool* ok; HWND dlg; } ctx{client, &ok, dlg};
     ::EnumChildWindows(dlg, [](HWND child, LPARAM param) -> BOOL {
         auto* c = reinterpret_cast<Ctx*>(param);
         if ((::GetWindowLongW(child, GWL_STYLE) & WS_VISIBLE) == 0) return TRUE;
+        if (::GetParent(child) != c->dlg) return TRUE;
         RECT cr{};
         ::GetWindowRect(child, &cr);
-        ::MapWindowPoints(HWND_DESKTOP, ::GetParent(child),
-                          reinterpret_cast<POINT*>(&cr), 2);
+        ::MapWindowPoints(HWND_DESKTOP, c->dlg, reinterpret_cast<POINT*>(&cr), 2);
         if (cr.left < c->rc.left || cr.top < c->rc.top ||
             cr.right > c->rc.right || cr.bottom > c->rc.bottom) {
             *c->ok = false;
@@ -381,22 +464,6 @@ static void SpSelectPreset(HWND dlg, int slot_idx) {
 static int SpSelectedPreset(HWND dlg) {
     return static_cast<int>(::SendMessageW(
         ::GetDlgItem(dlg, sh::kIdPromptPresetCombo), CB_GETCURSEL, 0, 0));
-}
-
-static void SpSwitchTab(HWND dlg, int tab_idx) {
-    HWND tab = ::GetDlgItem(dlg, sh::kIdPromptTab);
-    TabCtrl_SetCurSel(tab, tab_idx);
-    NMHDR notice{};
-    notice.hwndFrom = tab;
-    notice.idFrom = sh::kIdPromptTab;
-    notice.code = TCN_SELCHANGE;
-    ::SendMessageW(dlg, WM_NOTIFY, sh::kIdPromptTab,
-                   reinterpret_cast<LPARAM>(&notice));
-}
-
-static int SpActiveTab(HWND dlg) {
-    HWND tab = ::GetDlgItem(dlg, sh::kIdPromptTab);
-    return tab ? TabCtrl_GetCurSel(tab) : -1;
 }
 
 static std::wstring SpComboItemText(HWND dlg, int id, int index) {
@@ -458,6 +525,83 @@ static bool Sp3aSavePng(HWND dlg, const wchar_t* path) {
     ::DeleteDC(mem);
     ::ReleaseDC(nullptr, screen);
     return ok;
+}
+
+// 261229_0002 W8: pixel-evidence sampler behind the dark-edit pin. Renders the
+// dialog into a memory DIB through the SAME WM_PRINT route as Sp3aSavePng (the
+// capture route the designer captures use), then averages the pixels inside
+// `child_id`'s client rect mapped to dialog-client coordinates. The sample
+// grid lives in the CENTER 50% of the rect so the themed frame/border pixels
+// never enter the average; the returned means are what the pin asserts on.
+struct Sp3aRgbSample {
+    int r = 0;
+    int g = 0;
+    int b = 0;
+    int samples = 0;
+};
+
+Sp3aRgbSample Sp3aSampleChildPixels(HWND dlg, WORD child_id) {
+    Sp3aRgbSample out;
+    HWND child = ::GetDlgItem(dlg, child_id);
+    RECT client{};
+    ::GetClientRect(dlg, &client);
+    if (child == nullptr || client.right <= 0 || client.bottom <= 0) return out;
+    RECT cr{};
+    ::GetWindowRect(child, &cr);
+    ::MapWindowPoints(HWND_DESKTOP, dlg, reinterpret_cast<POINT*>(&cr), 2);
+    // Center-50% inset in BOTH axes: the ctlcolor contract fills the field
+    // interior; the themed border ring is excluded from the verdict.
+    const int w = cr.right - cr.left;
+    const int h = cr.bottom - cr.top;
+    const int x0 = cr.left + w / 4;
+    const int x1 = cr.left + (3 * w) / 4;
+    const int y0 = cr.top + h / 4;
+    const int y1 = cr.top + (3 * h) / 4;
+    if (x1 <= x0 || y1 <= y0) return out;
+    HDC screen = ::GetDC(nullptr);
+    HDC mem = ::CreateCompatibleDC(screen);
+    BITMAPINFO bmi{};
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = client.right;
+    bmi.bmiHeader.biHeight = -client.bottom;
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    void* bits = nullptr;
+    HBITMAP dib = ::CreateDIBSection(screen, &bmi, DIB_RGB_COLORS, &bits, nullptr, 0);
+    if (!dib || !bits) {
+        if (dib) ::DeleteObject(dib);
+        ::DeleteDC(mem);
+        ::ReleaseDC(nullptr, screen);
+        return out;
+    }
+    HGDIOBJ old = ::SelectObject(mem, dib);
+    ::SendMessageW(dlg, WM_PRINT, reinterpret_cast<WPARAM>(mem),
+                   PRF_CLIENT | PRF_ERASEBKGND | PRF_CHILDREN);
+    GdiFlush();
+    auto* px = static_cast<const BYTE*>(bits);
+    const int stride = client.right * 4;
+    long sum_r = 0, sum_g = 0, sum_b = 0;
+    int n = 0;
+    for (int y = y0; y < y1; y += 3) {
+        for (int x = x0; x < x1; x += 3) {
+            const BYTE* p = px + y * stride + x * 4;
+            sum_b += p[0];
+            sum_g += p[1];
+            sum_r += p[2];
+            ++n;
+        }
+    }
+    ::SelectObject(mem, old);
+    ::DeleteObject(dib);
+    ::DeleteDC(mem);
+    ::ReleaseDC(nullptr, screen);
+    if (n > 0) {
+        out.r = static_cast<int>(sum_r / n);
+        out.g = static_cast<int>(sum_g / n);
+        out.b = static_cast<int>(sum_b / n);
+        out.samples = n;
+    }
+    return out;
 }
 
 void TestSystemPromptEditorMessages() {
@@ -791,18 +935,19 @@ void TestSystemPromptEditorMessages() {
             TEST_CHECK(invalid != nullptr && !::IsWindowVisible(invalid),
                        "SP round2 R2: the disk-loaded Invalid editor is created hidden");
             TEST_CHECK(SpSelectedMode(invalid) == CB_ERR &&
-                           !::IsWindowEnabled(::GetDlgItem(invalid, sh::kIdPromptEdit)),
-                       "SP round2 R2: Invalid renders CB_SETCURSEL -1 (no selection) and a disabled edit");
-            // 261205_0002 (U7) + Wave 2B: Invalid shows its mode hint on Tab 0
-            // and the full repair wording on Tab 1 + status line.
+                           (::GetWindowLongW(::GetDlgItem(invalid, sh::kIdPromptEdit),
+                                             GWL_STYLE) & ES_READONLY) != 0,
+                       "SP round2 R2: Invalid renders CB_SETCURSEL -1 (no selection) and a read-only-locked edit");
+            // 261205_0002 (U7) + 261229 W3: Invalid shows its mode hint and the
+            // repair wording on the one surface's status line (the Tab-1
+            // effective panel that also carried it is retired).
             TEST_CHECK(Sp3aText(invalid, sh::kIdPromptModeHint) ==
                            I18n::Get(StringId::SystemPromptModeHintInvalid) &&
-                       Sp3aBigText(invalid, sh::kIdPromptEffective)
-                               .find(I18n::Get(StringId::SystemPromptInvalidHint)) !=
-                           std::wstring::npos &&
                        Sp3aText(invalid, sh::kIdPromptStatus) ==
-                           I18n::Get(StringId::SystemPromptInvalidHint),
-                       "SP round2 R2: Invalid shows the dedicated repair wording");
+                           I18n::Get(StringId::SystemPromptInvalidHint) &&
+                       ::GetDlgItem(invalid, sh::kIdPromptEffective) == nullptr,
+                       "SP round2 R2: Invalid shows the dedicated repair wording on the "
+                       "single surface");
             TEST_CHECK(Sp3aSavePng(invalid, L"docs/261203_0001_session_bugfix-v01012/"
                                           L"sp-r2-invalid-ko.png"),
                        "SP round2 R2: the Invalid state rendered offscreen");
@@ -842,9 +987,10 @@ void TestSystemPromptEditorMessages() {
         sh::CloseSystemPromptEditorForTest();
     }
 
-    // ---- 261205_0002 Option A S4/S7: hub prompt editor v2 — truth panels,
-    // dynamic caption, draft marker, fold notice, preset bank lifecycle and
-    // the Advanced status line (all headless, hidden HWNDs only). ----
+    // ---- 261205_0002 Option A S4/S7, re-based by 261229 W3: the single-surface
+    // hub prompt editor - compact summary, dynamic caption, draft marker, fold
+    // notice, the [Load default] verb, the preset bank lifecycle and the
+    // Advanced status line (all headless, hidden HWNDs only). ----
     I18n::SetLocale(UiLocale::Korean);
     {
         auto v2_token = [](StringId id, const wchar_t* tok, const std::wstring& v) {
@@ -869,55 +1015,40 @@ void TestSystemPromptEditorMessages() {
         };
         v2_actions.confirm_overwrite = [&](int) { return v2_confirm; };
 
-        // Panels on first open: the built-in panel is the core's exact
-        // built-in output and the effective panel names the saved winner.
+        // 261229 W3: ONE surface. The three read-only truth panels are gone;
+        // the compact summary line is the one place the saved winner/mode is
+        // named on the page.
         HWND v2 = sh::CreateSystemPromptEditorForTest(v2_cfg, v2_actions,
                                                       sh::SystemPromptScope::kLocal,
                                                       nullptr);
         TEST_CHECK(v2 != nullptr, "S4: the v2 editor is created hidden");
         if (v2) {
-            TEST_CHECK(Sp3aBigText(v2, sh::kIdPromptBuiltinPanel) ==
-                           sh::SystemPromptBuiltinPanelText(
-                               v2_cfg, sh::SystemPromptScope::kLocal) &&
-                           Sp3aBigText(v2, sh::kIdPromptBuiltinPanel)
-                                   .find(I18n::Get(StringId::SystemPromptBuiltinNoSystem)) !=
+            TEST_CHECK(::GetDlgItem(v2, sh::kIdPromptTab) == nullptr &&
+                           ::GetDlgItem(v2, sh::kIdPromptBuiltinPanel) == nullptr &&
+                           ::GetDlgItem(v2, sh::kIdPromptBuiltinLabel) == nullptr &&
+                           ::GetDlgItem(v2, sh::kIdPromptEffective) == nullptr &&
+                           ::GetDlgItem(v2, sh::kIdPromptEffectiveLabel) == nullptr &&
+                           ::GetDlgItem(v2, sh::kIdPromptPresetInspect) == nullptr &&
+                           ::GetDlgItem(v2, sh::kIdPromptPresetInspectLabel) == nullptr &&
+                           ::GetDlgItem(v2, sh::kIdPromptInspectToggle) == nullptr &&
+                           ::GetDlgItem(v2, sh::kIdPromptPreview) == nullptr &&
+                           ::GetDlgItem(v2, sh::kIdPromptInheritHint) == nullptr,
+                       "261229 W3: the hub editor creates no tab strip and no Tab-1 truth panel");
+            const std::wstring summary = Sp3aText(v2, sh::kIdPromptSummary);
+            TEST_CHECK(summary == sh::SystemPromptCompactSummaryLine(
+                                      v2_cfg, sh::SystemPromptScope::kLocal, std::string()) &&
+                           summary.find(I18n::Get(StringId::SystemPromptScopeCommon)) !=
+                               std::wstring::npos &&
+                           summary.find(I18n::Get(StringId::SystemPromptModeCustom)) !=
                                std::wstring::npos,
-                       "S4: the built-in panel is the core's exact no-system + user-instruction output");
-            const std::wstring eff = Sp3aBigText(v2, sh::kIdPromptEffective);
-            TEST_CHECK(eff == sh::SystemPromptEffectivePanelText(
-                                  v2_cfg, nullptr, sh::SystemPromptScope::kLocal) &&
-                           eff.find(I18n::Get(StringId::SystemPromptScopeCommon)) !=
-                               std::wstring::npos,
-                       "S4: the effective panel names the saved winner exactly as the core reports");
-            // With the saved common Custom winning the local chain the panel
-            // shows the RENDERED system text (never the no-system marker).
-            TEST_CHECK(eff.find(L"공통") != std::wstring::npos ||
-                           eff.find(I18n::Get(StringId::SystemPromptModeCustom)) !=
-                               std::wstring::npos,
-                       "S4: a winning custom system is shown as rendered text");
-            {
-                AppConfig v2_clean;
-                const std::wstring eff_clean = sh::SystemPromptEffectivePanelText(
-                    v2_clean, nullptr, sh::SystemPromptScope::kLocal);
-                TEST_CHECK(eff_clean.find(I18n::Get(StringId::SystemPromptNoSystemShort)) !=
-                               std::wstring::npos,
-                           "S4: an all-inherit local chain reports the no-system truth");
-            }
+                       "S4/261229 W3: the compact summary names the saved winner and mode "
+                       "exactly as the core reports");
             TEST_CHECK(SpComboItemText(v2, sh::kIdPromptModeCombo, 3) ==
                            I18n::Get(StringId::SystemPromptModeBuiltinNoSystem),
                        "S4/G4: the Builtin combo item is the no-system variant on Local");
-            TEST_CHECK(Sp3aBigText(v2, sh::kIdPromptBuiltinPanel)
-                               .find(I18n::Get(StringId::SystemPromptGoogleNotApplicable)) !=
-                           std::wstring::npos,
-                       "S4/U5: Tab 1 built-in panel states Google non-applicability");
             TEST_CHECK(Sp3aChildrenFit(v2),
-                       "S4/Wave 2B: every visible child on Tab 0 fits the 460x390 DLU dialog at the "
+                       "S4/261229 W3: every visible child fits the single surface at the "
                        "current DPI");
-            SpSwitchTab(v2, sh::kPromptTabStatus);
-            TEST_CHECK(SpActiveTab(v2) == sh::kPromptTabStatus && Sp3aChildrenFit(v2),
-                       "Wave 2B: every visible child on Tab 1 fits the 460x390 DLU dialog at the "
-                       "current DPI");
-            SpSwitchTab(v2, sh::kPromptTabEdit);
             TEST_CHECK(Sp3aSavePng(v2, L"docs/261205_0002_session_v01012-completion/"
                                        L"spv2-editor-ko-96.png"),
                        "S4: the Korean first-open editor rendered offscreen");
@@ -932,35 +1063,20 @@ void TestSystemPromptEditorMessages() {
                 TEST_CHECK(common != nullptr,
                            "S4 R1-03: Common first-open editor is created hidden");
                 if (common) {
-                    const std::wstring builtin = Sp3aBigText(common, sh::kIdPromptBuiltinPanel);
-                    const std::wstring effective = Sp3aBigText(common, sh::kIdPromptEffective);
-                    TEST_CHECK(builtin.find(I18n::Get(StringId::SystemPromptScopeOpenAi)) !=
-                                   std::wstring::npos &&
-                               builtin.find(I18n::Get(StringId::SystemPromptScopeLocal)) !=
-                                   std::wstring::npos &&
-                               effective.find(I18n::Get(StringId::SystemPromptScopeOpenAi)) !=
-                                   std::wstring::npos &&
-                               effective.find(I18n::Get(StringId::SystemPromptScopeLocal)) !=
-                                   std::wstring::npos &&
-                               effective.find(L"system: ") != std::wstring::npos &&
-                               effective.find(L"user: ") != std::wstring::npos,
-                           "S4 R1-03: Common first-open panels name both actual routes");
-                    TEST_CHECK(builtin.find(I18n::Get(StringId::SystemPromptSchematicTag)) !=
-                                   std::wstring::npos &&
-                               builtin.find(sh::ToUtf16(
-                                   sh::system_prompt_editor_core::kBuiltinSchematicOpenAi)) !=
-                                   std::wstring::npos &&
-                               builtin.find(I18n::Get(StringId::SystemPromptBuiltinNoSystem)) !=
-                                   std::wstring::npos &&
-                               builtin.find(sh::ToUtf16(
-                                   sh::system_prompt_editor_core::kOfficialHymt3UserReference)) !=
-                                   std::wstring::npos &&
-                               effective.find(sh::ToUtf16(BuildOpenAiSystemPrompt(
-                                   common_cfg.type_source_language,
-                                   common_cfg.type_target_language))) != std::wstring::npos &&
-                               effective.find(I18n::Get(StringId::SystemPromptNoSystemShort)) !=
-                                   std::wstring::npos,
-                           "S4 R1-03: Common built-in panel contains OpenAI schematic and local no-system truth");
+                    // 261229 W3: the Common route truth lives in the pure core
+                    // helpers now (pinned above); the page itself carries the
+                    // summary line and the [Load default] verb only.
+                    TEST_CHECK(::GetDlgItem(common, sh::kIdPromptBuiltinPanel) == nullptr &&
+                                   ::GetDlgItem(common, sh::kIdPromptEffective) == nullptr &&
+                                   !Sp3aText(common, sh::kIdPromptSummary).empty(),
+                               "S4 R1-03/261229 W3: Common first open exposes the summary line "
+                               "and no Tab-1 panel");
+                    TEST_CHECK(Sp3aText(common, sh::kIdPromptLoadDefault) ==
+                                       I18n::Get(StringId::SystemPromptLoadDefault) &&
+                                   ::IsWindowEnabled(::GetDlgItem(
+                                       common, sh::kIdPromptLoadDefault)),
+                               "261229 W3: [Load default] is live on Common (its OpenAI route "
+                               "carries the built-in default)");
                 }
                 sh::CloseSystemPromptEditorForTest();
             }
@@ -1248,6 +1364,29 @@ void TestSystemPromptEditorMessages() {
             ::SendMessageW(v2, WM_COMMAND, MAKEWPARAM(sh::kIdPromptApply, BN_CLICKED), 0);
             TEST_CHECK(v2_cfg.openai_prompt.text == "프리셋 본문 {target}",
                        "S7: Apply is what persists a loaded preset draft");
+            // 261229 W3: [Load default] on the hub fills THIS scope's built-in
+            // default prompt (the OpenAI built-in the removed Tab-1 panel used
+            // to show) as a Custom draft - no save, no bank change.
+            {
+                const int v2_saves_before_default = v2_saves;
+                const std::wstring builtin_default = sh::ToUtf16(BuildOpenAiSystemPrompt(
+                    v2_cfg.type_source_language, v2_cfg.type_target_language));
+                TEST_CHECK(::IsWindowEnabled(::GetDlgItem(v2, sh::kIdPromptLoadDefault)),
+                           "261229 W3: hub [Load default] is live on the OpenAI scope");
+                ::SendMessageW(v2, WM_COMMAND,
+                               MAKEWPARAM(sh::kIdPromptLoadDefault, BN_CLICKED), 0);
+                TEST_CHECK(Sp3aBigText(v2, sh::kIdPromptEdit) == builtin_default &&
+                               SpSelectedMode(v2) == 1 &&
+                               v2_saves == v2_saves_before_default &&
+                               v2_cfg.openai_prompt.text == "프리셋 본문 {target}" &&
+                               v2_cfg.system_prompt_presets[0].text == "프리셋 본문 {target}",
+                           "261229 W3: hub [Load default] stages the scope built-in as a Custom "
+                           "draft without saving or touching the preset bank");
+                // Restore the saved bytes so the rest of this S7 flow keeps its
+                // original draft state.
+                ::SendMessageW(::GetDlgItem(v2, sh::kIdPromptEdit), WM_SETTEXT, 0,
+                               reinterpret_cast<LPARAM>(L"프리셋 본문 {target}"));
+            }
             SpSelectScope(v2, 2);
             SpSelectMode(v2, 1);
             ::SendMessageW(::GetDlgItem(v2, sh::kIdPromptEdit), WM_SETTEXT, 0,
@@ -1635,9 +1774,10 @@ void TestSystemPromptEditorMessages() {
             SetHubActions(saved_actions);
         }
 
-        // ---- Wave 2B: 2-tab layout, visibility, mode hints, tab-switch draft
-        // preservation, active-engine default scope, untruncated Tab 1 preset
-        // inspect, Cancel->Close flip, and Apply-error reveal back to Tab 0. ----
+        // ---- Shielded sub-block: single-surface visibility, mode hints, draft
+        // preservation across a scope round trip, active-engine default scope,
+        // the [Load default] resolver gate, Cancel->Close flip, and Apply
+        // errors staying on the one surface. ----
         {
             AppConfig w2b_cfg;
             SystemPromptPresetEntry long_slot;
@@ -1664,35 +1804,26 @@ void TestSystemPromptEditorMessages() {
 
             HWND w2b = sh::CreateSystemPromptEditorForTest(
                 w2b_cfg, w2b_actions, sh::SystemPromptScope::kLocal);
-            TEST_CHECK(w2b != nullptr, "Wave 2B: 2-tab editor opens hidden");
+            TEST_CHECK(w2b != nullptr, "261229 W3: the single-surface editor opens hidden");
             if (w2b) {
-                HWND tab = ::GetDlgItem(w2b, sh::kIdPromptTab);
-                TEST_CHECK(tab != nullptr &&
-                               TabCtrl_GetItemCount(tab) == 2 &&
-                               SpActiveTab(w2b) == sh::kPromptTabEdit,
-                           "Wave 2B: editor has exactly 2 tabs and opens on Tab 0 (Edit)");
-
-                auto verify_tab_visibility = [&](int expected_tab, bool model_visible) {
-                    bool ok = true;
-                    for (WORD id : sh::kPromptPageControlIds) {
-                        HWND ctrl = ::GetDlgItem(w2b, id);
-                        if (!ctrl) { ok = false; continue; }
-                        const bool vis = (::GetWindowLongW(ctrl, GWL_STYLE) & WS_VISIBLE) != 0;
-                        const bool want = (id == sh::kIdPromptModelLine)
-                            ? (expected_tab == sh::kPromptTabEdit && model_visible)
-                            : sh::PromptChildVisibleOnTab(id, expected_tab);
-                        if (vis != want) ok = false;
+                TEST_CHECK(::GetDlgItem(w2b, sh::kIdPromptTab) == nullptr,
+                           "261229 W3: the hub editor creates no tab strip (one editing surface)");
+                bool live_present = true;
+                for (WORD id : sh::kPromptPageControlIds) {
+                    if (::GetDlgItem(w2b, id) == nullptr && id != sh::kIdPromptScopeLabel &&
+                        id != sh::kIdPromptSummary) {
+                        live_present = false;
                     }
-                    for (WORD fid : {sh::kIdPromptStatus, sh::kIdPromptApply, sh::kIdPromptCancel}) {
-                        HWND ctrl = ::GetDlgItem(w2b, fid);
-                        if (!ctrl || (::GetWindowLongW(ctrl, GWL_STYLE) & WS_VISIBLE) == 0) {
-                            ok = false;
-                        }
+                }
+                for (WORD fid : {sh::kIdPromptStatus, sh::kIdPromptApply, sh::kIdPromptCancel}) {
+                    HWND ctrl = ::GetDlgItem(w2b, fid);
+                    if (!ctrl || (::GetWindowLongW(ctrl, GWL_STYLE) & WS_VISIBLE) == 0) {
+                        live_present = false;
                     }
-                    return ok;
-                };
-                TEST_CHECK(verify_tab_visibility(sh::kPromptTabEdit, true),
-                           "Wave 2B: Tab 0 shows edit controls + model line + footer and hides Tab 1");
+                }
+                TEST_CHECK(live_present,
+                           "261229 W3: every live page control and the fixed footer exist on the "
+                           "single surface");
 
                 // Mode hint updates for all 4 modes, and Builtin index 3 is preserved across scope changes.
                 SpSelectMode(w2b, 0);
@@ -1704,58 +1835,58 @@ void TestSystemPromptEditorMessages() {
                 SpSelectMode(w2b, 3);
                 const bool hint_builtin = Sp3aText(w2b, sh::kIdPromptModeHint) ==
                                           I18n::Get(StringId::SystemPromptModeHintBuiltin);
-                // Stage Custom draft and select preset slot 1 before switching tabs.
                 SpSelectMode(w2b, 1);
                 const bool hint_custom = Sp3aText(w2b, sh::kIdPromptModeHint) ==
                                          I18n::Get(StringId::SystemPromptModeHintCustom);
                 TEST_CHECK(hint_inherit && hint_custom && hint_empty && hint_builtin,
                            "Wave 2B: kIdPromptModeHint updates accurately for all 4 modes");
                 ::SendMessageW(::GetDlgItem(w2b, sh::kIdPromptEdit), WM_SETTEXT, 0,
-                               reinterpret_cast<LPARAM>(L"unsaved-tab-switch-draft"));
+                               reinterpret_cast<LPARAM>(L"unsaved-surface-draft"));
                 SpSelectPreset(w2b, 1);
                 TEST_CHECK(!Sp3aText(w2b, sh::kIdPromptDraftMarker).empty() &&
                                Sp3aText(w2b, sh::kIdPromptCancel) ==
                                    I18n::Get(StringId::DialogCancel),
                            "Wave 2B: dirty draft shows marker and Cancel button");
+                // The retired Tab-1 preset inspection no longer carries the
+                // long slot text; the selector is the one preset surface left.
+                TEST_CHECK(::GetDlgItem(w2b, sh::kIdPromptPresetInspect) == nullptr &&
+                               SpComboItemText(w2b, sh::kIdPromptPresetCombo, 1)
+                                       .find(I18n::Get(StringId::SystemPromptPresetUnnamed)) !=
+                                   std::wstring::npos &&
+                               w2b_cfg.local_prompt.text == "saved-local-prompt",
+                           "Wave 2B/261229 W3: the preset selector labels the (Unnamed) slot and "
+                           "the saved scope is untouched by browsing");
 
-                // Switch to Tab 1: Tab 0 + model line hide, Tab 1 panels show, draft not saved/overwritten.
-                SpSwitchTab(w2b, sh::kPromptTabStatus);
-                TEST_CHECK(SpActiveTab(w2b) == sh::kPromptTabStatus &&
-                               verify_tab_visibility(sh::kPromptTabStatus, false),
-                           "Wave 2B: Tab 1 hides Tab 0 controls (including model line) and shows status/defaults");
-                TEST_CHECK(Sp3aBigText(w2b, sh::kIdPromptEffective).find(L"saved-local-prompt") !=
-                               std::wstring::npos &&
-                           Sp3aBigText(w2b, sh::kIdPromptEffective).find(L"unsaved-tab-switch-draft") ==
-                               std::wstring::npos &&
-                           w2b_cfg.local_prompt.text == "saved-local-prompt",
-                           "Wave 2B: Tab 1 shows saved effective preview only (never unsaved draft)");
-                std::wstring expected_head2 =
-                    v2_token(StringId::SystemPromptPresetInspectHead, L"{i}", L"2");
-                if (const std::size_t p = expected_head2.find(L"{n}");
-                    p != std::wstring::npos) {
-                    expected_head2.replace(
-                        p, 3, I18n::Get(StringId::SystemPromptPresetUnnamed));
+                // 261229 W3: this fixture's Local scope is Custom, so the
+                // resolver yields no built-in default and [Load default] stays
+                // disabled (never invent text for a scope without one).
+                TEST_CHECK(!::IsWindowEnabled(::GetDlgItem(w2b, sh::kIdPromptLoadDefault)),
+                           "261229 W3: [Load default] is disabled on a Custom Local scope "
+                           "(no built-in default prompt)");
+
+                // 261229 R1-F04: the Explain family has no built-in default at all,
+                // so [Load default] must be disabled there too — pin the resolver's
+                // Explain -> empty branch (the family split has no runtime driver
+                // in this fixture, so the contract is pinned at source level).
+                {
+                    const std::string hub_src = LoadSource(
+                        ResolveRepoFile(L"src/ui/settings_hub_window.cpp").c_str());
+                    TEST_CHECK(hub_src.find("if (PromptIsExplain(st)) return {};") !=
+                                   std::string::npos,
+                               "261229: the [Load default] resolver returns nothing for the "
+                               "Explain family (button stays disabled)");
                 }
-                TEST_CHECK(Sp3aText(w2b, sh::kIdPromptPresetInspectLabel) ==
-                               I18n::Get(StringId::SystemPromptPresetLabel) &&
-                           Sp3aBigText(w2b, sh::kIdPromptPresetInspect).find(L"-END") !=
-                               std::wstring::npos &&
-                           Sp3aBigText(w2b, sh::kIdPromptPresetInspect).find(
-                               L"\u25B6 " + expected_head2) != std::wstring::npos &&
-                           SpComboItemText(w2b, sh::kIdPromptPresetCombo, 1)
-                                   .find(I18n::Get(StringId::SystemPromptPresetUnnamed)) !=
-                               std::wstring::npos,
-                           "Wave 2B: Tab 1 preset inspect shows untruncated slot text, selection marker, and (Unnamed)");
 
-                // Switch back to Tab 0: scope, mode, preset slot, and draft text are preserved verbatim.
-                SpSwitchTab(w2b, sh::kPromptTabEdit);
-                TEST_CHECK(SpActiveTab(w2b) == sh::kPromptTabEdit &&
-                               ::SendMessageW(::GetDlgItem(w2b, sh::kIdPromptScope),
-                                              CB_GETCURSEL, 0, 0) == 2 &&
-                               SpSelectedMode(w2b) == 1 &&
+                // A scope round trip preserves mode, preset slot, and draft text.
+                SpSelectScope(w2b, 1);
+                SpSelectScope(w2b, 2);
+                TEST_CHECK(::SendMessageW(::GetDlgItem(w2b, sh::kIdPromptScope),
+                                          CB_GETCURSEL, 0, 0) == 2 &&
                                SpSelectedPreset(w2b) == 1 &&
-                               Sp3aBigText(w2b, sh::kIdPromptEdit) == L"unsaved-tab-switch-draft",
-                           "Wave 2B: Tab 0 <-> Tab 1 switching preserves scope, mode, preset slot, and draft text");
+                               Sp3aBigText(w2b, sh::kIdPromptEdit) == L"unsaved-surface-draft" &&
+                               w2b_cfg.local_prompt.text == "saved-local-prompt",
+                           "Wave 2B: a scope round trip keeps the selector and draft text and "
+                           "never writes the saved scope");
 
                 // Scope switch with mode 3 (Builtin) preserves index 3 and updates label text.
                 SpSelectMode(w2b, 3);
@@ -1783,41 +1914,38 @@ void TestSystemPromptEditorMessages() {
                                I18n::Get(StringId::DialogCancel),
                            "Wave 2B: editing after clean Apply restores Cancel caption");
 
-                // Apply-error reveal back to Tab 0:
-                // (1) SaveFailed while on Tab 1
+                // 261229 W3: every Apply refusal lands on the SAME surface -
+                // the status band carries the honest reason and no page switch
+                // is needed (there is no second page).
+                // (1) SaveFailed
                 w2b_save_ok = false;
-                SpSwitchTab(w2b, sh::kPromptTabStatus);
-                TEST_CHECK(SpActiveTab(w2b) == sh::kPromptTabStatus,
-                           "Wave 2B: switched to Tab 1 before SaveFailed Apply");
                 ::SendMessageW(w2b, WM_COMMAND, MAKEWPARAM(sh::kIdPromptApply, BN_CLICKED), 0);
-                TEST_CHECK(SpActiveTab(w2b) == sh::kPromptTabEdit &&
-                               Sp3aText(w2b, sh::kIdPromptStatus) ==
-                                   I18n::Get(StringId::SettingsSaveFailed),
-                           "Wave 2B: SaveFailed Apply on Tab 1 reveals Tab 0 with error status");
+                TEST_CHECK(Sp3aText(w2b, sh::kIdPromptStatus) ==
+                                   I18n::Get(StringId::SettingsSaveFailed) &&
+                               ::GetDlgItem(w2b, sh::kIdPromptTab) == nullptr,
+                           "261229 W3: SaveFailed keeps the single surface with the error status");
                 w2b_save_ok = true;
 
-                // (2) TooLong while on Tab 1
+                // (2) TooLong
                 ::SendMessageW(::GetDlgItem(w2b, sh::kIdPromptEdit), EM_SETLIMITTEXT, 4002, 0);
                 std::wstring over_4000(4001, L'a');
                 ::SendMessageW(::GetDlgItem(w2b, sh::kIdPromptEdit), WM_SETTEXT, 0,
                                reinterpret_cast<LPARAM>(over_4000.c_str()));
-                SpSwitchTab(w2b, sh::kPromptTabStatus);
                 ::SendMessageW(w2b, WM_COMMAND, MAKEWPARAM(sh::kIdPromptApply, BN_CLICKED), 0);
-                TEST_CHECK(SpActiveTab(w2b) == sh::kPromptTabEdit &&
-                               Sp3aText(w2b, sh::kIdPromptStatus) ==
-                                   I18n::Get(StringId::SystemPromptTooLong),
-                           "Wave 2B: TooLong Apply on Tab 1 reveals Tab 0 with length error");
+                TEST_CHECK(Sp3aText(w2b, sh::kIdPromptStatus) ==
+                                   I18n::Get(StringId::SystemPromptTooLong) &&
+                               ::GetDlgItem(w2b, sh::kIdPromptTab) == nullptr,
+                           "261229 W3: TooLong keeps the single surface with the length error");
 
-                // (3) BankInvalid while on Tab 1
+                // (3) BankInvalid
                 ::SendMessageW(::GetDlgItem(w2b, sh::kIdPromptEdit), WM_SETTEXT, 0,
                                reinterpret_cast<LPARAM>(L"valid-again"));
                 w2b_cfg.system_prompt_presets_invalid = true;
-                SpSwitchTab(w2b, sh::kPromptTabStatus);
                 ::SendMessageW(w2b, WM_COMMAND, MAKEWPARAM(sh::kIdPromptApply, BN_CLICKED), 0);
-                TEST_CHECK(SpActiveTab(w2b) == sh::kPromptTabEdit &&
-                               Sp3aText(w2b, sh::kIdPromptStatus) ==
-                                   I18n::Get(StringId::SystemPromptInvalidHint),
-                           "Wave 2B: BankInvalid Apply on Tab 1 reveals Tab 0 with invalid hint");
+                TEST_CHECK(Sp3aText(w2b, sh::kIdPromptStatus) ==
+                                   I18n::Get(StringId::SystemPromptInvalidHint) &&
+                               ::GetDlgItem(w2b, sh::kIdPromptTab) == nullptr,
+                           "261229 W3: BankInvalid keeps the single surface with the invalid hint");
                 w2b_cfg.system_prompt_presets_invalid = false;
             }
             sh::CloseSystemPromptEditorForTest();
@@ -1901,23 +2029,21 @@ void TestSystemPromptEditorMessages() {
                 }
             }
 
-            // (4) ScopeInvalid Apply on Tab 1 reveals Tab 0
+            // (4) ScopeInvalid Apply stays on the single surface with CB_SETCURSEL -1.
             AppConfig inv_reveal_cfg;
             inv_reveal_cfg.FromJsonString(
                 "{\"system_prompt_override\":\"\",\"system_prompt\":\"broken\"}");
             HWND inv_reveal = sh::CreateSystemPromptEditorForTest(
                 inv_reveal_cfg, w2b_actions, sh::SystemPromptScope::kCommon);
             if (inv_reveal) {
-                SpSwitchTab(inv_reveal, sh::kPromptTabStatus);
-                TEST_CHECK(SpActiveTab(inv_reveal) == sh::kPromptTabStatus,
-                           "Wave 2B: Invalid editor can inspect Tab 1");
                 ::SendMessageW(inv_reveal, WM_COMMAND,
                                MAKEWPARAM(sh::kIdPromptApply, BN_CLICKED), 0);
-                TEST_CHECK(SpActiveTab(inv_reveal) == sh::kPromptTabEdit &&
-                               SpSelectedMode(inv_reveal) == CB_ERR &&
+                TEST_CHECK(SpSelectedMode(inv_reveal) == CB_ERR &&
                                Sp3aText(inv_reveal, sh::kIdPromptStatus) ==
-                                   I18n::Get(StringId::SystemPromptInvalidHint),
-                           "Wave 2B: ScopeInvalid Apply on Tab 1 reveals Tab 0 with CB_SETCURSEL -1");
+                                   I18n::Get(StringId::SystemPromptInvalidHint) &&
+                               ::GetDlgItem(inv_reveal, sh::kIdPromptTab) == nullptr,
+                           "261229 W3: ScopeInvalid Apply keeps the single surface with "
+                           "CB_SETCURSEL -1");
             }
             sh::CloseSystemPromptEditorForTest();
 
@@ -1958,10 +2084,9 @@ void TestSystemPromptEditorMessages() {
                         TEST_CHECK(Sp3aText(ed, sh::kIdPromptSummary)
                                            .find(I18n::Get(StringId::SystemPromptGoogleNotApplicable)) !=
                                        std::wstring::npos &&
-                                   Sp3aBigText(ed, sh::kIdPromptEffective)
-                                           .find(I18n::Get(StringId::SystemPromptGoogleNotApplicable)) !=
-                                       std::wstring::npos,
-                                   "Wave 2B: Google active engine surfaces non-applicability in summary and Tab 1");
+                                   ::GetDlgItem(ed, sh::kIdPromptEffective) == nullptr,
+                                   "Wave 2B/261229 W3: the Google engine surfaces "
+                                   "non-applicability on the one summary line");
                     }
                     sh::CloseSystemPromptEditorForTest();
                     ::DestroyWindow(eng_hub);

@@ -312,13 +312,16 @@ void TestP3C1TraySlimSourcePins() {
                    tray_hpp.find("BuildRecentLanguageRows(") != std::string::npos,
                "P3-C1 pin: the pure MRU helpers are declared in tray.hpp");
 
-    // --- the slim top level: exactly ten command rows in the F0..F9 order,
-    //     four separators. The 18+-row flat menu cannot come back silently.
+    // --- the slim top level (261226_0001 T1-IA, blueprint §6.2): nine command
+    //     rows - status, the three pair/engine submenus, the two daily toggles,
+    //     then the flat Settings / About / Exit - and three separators. The
+    //     Settings submenu is GONE, so no setup surface hides one level down.
     const size_t top_rows = count_of(tray_cpp, "if (!append_fixed(hMenu,") +
                              count_of(tray_cpp, "if (!menu_handles.AppendPopup(hMenu,");
     const size_t top_seps = count_of(tray_cpp, "hMenu, MF_SEPARATOR");
-    TEST_CHECK(top_rows == 10 && top_seps == 4,
-               "P3-C1 pin: the top level renders exactly 10 command rows + 4 separators");
+    TEST_CHECK(top_rows == 9 && top_seps == 3,
+               "261226 t1-ia: the top level renders exactly 9 command rows + 3 "
+               "separators (no Settings submenu)");
 
     const size_t pos_status = tray_cpp.find("ID_TRAY_STATUS, statusLabel.c_str()");
     const size_t pos_typing = tray_cpp.find("AppendPopup(hMenu, hTypingGroup, I18n::Get(StringId::MenuTypingGroup)");
@@ -326,57 +329,44 @@ void TestP3C1TraySlimSourcePins() {
     const size_t pos_engine = tray_cpp.find("AppendPopup(hMenu, hEngineMenu, I18n::Get(StringId::MenuEngine)");
     const size_t pos_autosend = tray_cpp.find("ID_TRAY_AUTOSEND, I18n::Get(StringId::MenuAutoSend)");
     const size_t pos_back = tray_cpp.find("ID_TRAY_BACK_TRANSLATE, I18n::Get(StringId::MenuBackTranslation)");
-    const size_t pos_settings = tray_cpp.find("AppendPopup(hMenu, hSettingsMenu, settingsLabel.c_str()");
-    const size_t pos_cheatsheet = tray_cpp.find("ID_TRAY_CHEATSHEET, I18n::Get(StringId::MenuCheatSheet)");
+    const size_t pos_settings = tray_cpp.find("ID_TRAY_SETTINGS_HUB, I18n::Get(StringId::MenuSettings)");
     const size_t pos_about = tray_cpp.find("ID_TRAY_ABOUT, I18n::Get(StringId::MenuAbout)");
     const size_t pos_exit = tray_cpp.find("ID_TRAY_EXIT, I18n::Get(StringId::MenuExit)");
     TEST_CHECK(pos_status != std::string::npos && pos_typing != std::string::npos &&
                    pos_tooltip != std::string::npos && pos_engine != std::string::npos &&
                    pos_autosend != std::string::npos && pos_back != std::string::npos &&
-                   pos_settings != std::string::npos && pos_cheatsheet != std::string::npos &&
+                   pos_settings != std::string::npos &&
                    pos_about != std::string::npos && pos_exit != std::string::npos,
-               "P3-C1 pin: all ten top rows are appended from hMenu");
+               "261226 t1-ia: all nine top rows are appended from hMenu");
     TEST_CHECK(pos_status < pos_typing && pos_typing < pos_tooltip &&
                    pos_tooltip < pos_engine && pos_engine < pos_autosend &&
                    pos_autosend < pos_back && pos_back < pos_settings &&
-                   pos_settings < pos_cheatsheet && pos_cheatsheet < pos_about &&
-                   pos_about < pos_exit,
-               "P3-C1 pin: the F0..F9 row order (status, typing, drag, engine, toggles, "
-               "settings, help, about, exit) holds");
+                   pos_settings < pos_about && pos_about < pos_exit,
+               "261226 t1-ia: the row order (status, typing, drag, engine, the two "
+               "daily toggles, settings, about, exit) holds");
 
-    // --- the settings container is the new home of every legacy settings
-    //     command: the hub row first, then UI 언어 ▾ + 테마 ▾ + the three
-    //     toggles + the two "내 언어" rows. Every command id survives; only
-    //     the depth changed.
-    TEST_CHECK(count_of(tray_cpp, "AppendPopup(hSettingsMenu,") == 2,
-               "P3-C1 pin: the settings container hosts exactly the UI-language and "
-               "theme submenus");
-    TEST_CHECK(tray_cpp.find("append_fixed(hSettingsMenu, MF_STRING, ID_TRAY_SETTINGS_HUB") !=
-                       std::string::npos &&
-                   tray_cpp.find("append_fixed(hSettingsMenu, MF_STRING | (sound_enabled_ ? MF_CHECKED : "
-                                 "MF_UNCHECKED), ID_TRAY_SOUND") != std::string::npos &&
-                   tray_cpp.find("append_fixed(hSettingsMenu, MF_STRING | (badge_visible_ ? MF_CHECKED : "
-                                 "MF_UNCHECKED), ID_TRAY_BADGE") != std::string::npos &&
-                   tray_cpp.find("append_fixed(hSettingsMenu, MF_STRING | (startWithWin ? MF_CHECKED : "
-                                 "MF_UNCHECKED), ID_TRAY_START_WITH_WINDOWS") !=
-                       std::string::npos &&
-                   tray_cpp.find("append_fixed(hSettingsMenu, MF_STRING, ID_TRAY_USER_LANG_ADD") !=
-                       std::string::npos &&
-                   tray_cpp.find("append_fixed(hSettingsMenu, MF_STRING, ID_TRAY_USER_LANG_MANAGE") !=
-                       std::string::npos,
-               "P3-C1 pin: the hub row and all six legacy settings commands live in the "
-               "settings container");
-    TEST_CHECK(count_of(tray_cpp, "ID_TRAY_USER_LANG_ADD,") == 1 &&
-                   count_of(tray_cpp, "ID_TRAY_USER_LANG_MANAGE,") == 1,
-               "P3-C1 pin: the two user-language rows are still appended exactly once each");
+    // --- the RETIRED settings container: every setup row it used to carry
+    //     lives in the hub now, so the submenu handle and its appends are gone.
+    TEST_CHECK(tray_cpp.find("hSettingsMenu") == std::string::npos &&
+                   tray_cpp.find("ID_TRAY_SOUND,") == std::string::npos &&
+                   tray_cpp.find("ID_TRAY_BADGE,") == std::string::npos &&
+                   tray_cpp.find("ID_TRAY_START_WITH_WINDOWS,") == std::string::npos &&
+                   tray_cpp.find("ID_TRAY_CHEATSHEET,") == std::string::npos &&
+                   tray_cpp.find("ID_TRAY_THEME_FLUENT,") == std::string::npos,
+               "261226 t1-ia: the settings submenu and its rows are retired (UI "
+               "language / theme / sound / badge / autostart / cheat sheet)");
+    TEST_CHECK(tray_cpp.find("ID_TRAY_USER_LANG_ADD,") == std::string::npos &&
+                   tray_cpp.find("ID_TRAY_USER_LANG_MANAGE,") == std::string::npos,
+               "261226 t1-ia: the two user-language rows moved to Hub > Languages");
 
     // --- the engine submenu split: the 4-way radio is the instant switch
     //     (the frozen REQ-046 ids/check marks untouched) and the OpenAI
     //     settings dialog owns its own plain row.
-    TEST_CHECK(tray_cpp.find("ID_TRAY_OPENAI_SETTINGS,") != std::string::npos &&
-                   tray_cpp.find("StringId::OpenAiSettingsAction") != std::string::npos,
-               "P3-C1 pin: the OpenAI settings row reuses OpenAiSettingsAction (no new "
-               "StringId) and carries no check geometry");
+    TEST_CHECK(tray_cpp.find("ID_TRAY_OPENAI_SETTINGS,") == std::string::npos &&
+                   tray_cpp.find("ID_TRAY_MANAGE_GGUF,") == std::string::npos &&
+                   tray_cpp.find("ID_TRAY_ENGINE_LOAD_SETTINGS,") == std::string::npos,
+               "261226 t1-ia: the engine submenu carries NO management row (the "
+               "OpenAI settings / model manager / load policy live in the hub)");
     TEST_CHECK(tray_cpp.find("callbacks_.on_select_engine(command.engine_index)") !=
                        std::string::npos &&
                    count_of(tray_sq, "callbacks_.on_select_engine(2);") == 1,

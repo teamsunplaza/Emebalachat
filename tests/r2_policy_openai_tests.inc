@@ -509,8 +509,12 @@ void TestR2OpenAiRetryScope() {
             // the same TU (the request assembler) must not satisfy the pin.
             const std::size_t loop =
                 src.find("for (size_t i = 0; i < chunks.size(); ++i) {", decl);
-            TEST_CHECK(CountOccurrences(src, "OpenAiRequestRetryState retry_state;") == 1,
-                       "R2-08: exactly one retry state per request");
+            // 261226_0001 Wave 2 Unit E: the Explain leg (ExplainCompletion) is
+            // a SECOND request body with its own request-scoped retry state; the
+            // Chat chunk loop still holds exactly one (the first occurrence the
+            // decl/loop ordering check below reads).
+            TEST_CHECK(CountOccurrences(src, "OpenAiRequestRetryState retry_state;") == 2,
+                       "R2-08: exactly one retry state per request leg (Chat + Explain)");
             TEST_CHECK(decl != std::string::npos && loop != std::string::npos &&
                            decl < loop,
                        "R2-08: the retry state is declared before the chunk loop (request scope)");

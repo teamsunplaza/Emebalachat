@@ -1034,9 +1034,30 @@ void TestReq047TwoTierGraceSplit() {
                    std::string("D9-tier (c): ") + tag + " not-held path distinguishes ERROR_FILE_NOT_FOUND");
         // Held path: waits on the mutex handle, closes it, then EXACTLY ONE
         // fresh CheckComponents between the wait and its post.
+        // 261227 FX-2: P1-04's shutdown latch adds a pre-wait early-out close
+        // (`if (setup_gate) ::CloseHandle(setup_gate); return;`), so each site
+        // now carries TWO closes: the latch early-out (thread returns without
+        // waiting) and the unconditional post-wait close. Each thread path
+        // still closes the handle exactly once — one wait, never a double
+        // close; the not-held/unknown paths own no handle (null).
         TEST_CHECK(count_occurrences(long_branch, "WaitForSingleObject(setup_gate, INFINITE)") == 1 &&
-                       count_occurrences(long_branch, "CloseHandle(setup_gate)") == 1,
-                   std::string("D9-tier (c): ") + tag + " held path waits once and closes the gate handle");
+                       count_occurrences(long_branch, "CloseHandle(setup_gate)") == 2,
+                   std::string("D9-tier (c): ") + tag + " held path waits once and closes the gate handle on every path");
+        {
+            // 261227 FX-2: the latch close precedes the wait and the second
+            // close sits between the wait and the fresh check, so neither the
+            // shutdown path nor the held path can leak or double-close.
+            const size_t fx2_wait = long_branch.find("WaitForSingleObject(setup_gate, INFINITE)");
+            const size_t fx2_pre = long_branch.find("CloseHandle(setup_gate)");
+            const size_t fx2_post = long_branch.find("CloseHandle(setup_gate)", fx2_wait);
+            const size_t fx2_check = long_branch.find("CheckComponents()", fx2_wait);
+            TEST_CHECK(fx2_wait != std::string::npos && fx2_pre != std::string::npos &&
+                           fx2_pre < fx2_wait && fx2_post != std::string::npos &&
+                           fx2_post > fx2_wait && fx2_check != std::string::npos &&
+                           fx2_post < fx2_check,
+                       std::string("D9-tier (c): ") + tag +
+                           " gate handle closes once before the wait (shutdown latch) and once after it");
+        }
         {
             const size_t wait_pos = long_branch.find("WaitForSingleObject(setup_gate, INFINITE)");
             const size_t held_post = long_branch.find("RequestEngineUnavailableModal(", wait_pos);
@@ -1317,11 +1338,11 @@ void TestReq047U1TrayGgufLabels() {
                    tray_src.find("StringId::MenuEngineUserGgufEmpty") == std::string::npos,
                "REQ-047 U1 (b): tray.cpp joins the registered stem via the ' - ' separator; the "
                "'(미등록)' placeholder is gone (REQ-050 3-1)");
-    TEST_CHECK(tray_src.find("if (!user_model_stem.empty())") != std::string::npos &&
+    TEST_CHECK(tray_src.find("if (!view.user_model_stem.empty())") != std::string::npos &&
                    tray_src.find("if (pref == 3)") == std::string::npos,
                "REQ-047 U1 (b): the checkable entry exists only while a model is registered "
                "and its stem shows under any checked engine (REQ-050 3-1/3-2)");
-    TEST_CHECK(tray_src.find("user_gguf_label += L\" - \" + ToUtf16(user_model_stem)") !=
+    TEST_CHECK(tray_src.find("user_gguf_label += L\" - \" + ToUtf16(view.user_model_stem)") !=
                    std::string::npos,
                "REQ-047 U1 (b): tray.cpp joins the dynamic label with the ' - ' separator "
                "(fix R14-10: em-dash banned in user-facing output)");

@@ -7,7 +7,12 @@
 #include "dpi.hpp"
 #include "../translation_progress.hpp"  // 261121_0002 (T4): ShowChunkProgress gate
 #include "theme.hpp"
+#include "anim_scheduler.hpp"  // 261227 2A: coalesced 15 ms choreography tick
+#include "d2d_context.hpp"     // 261227 2A: CardBrushCache (zero-COM-alloc paints)
+#include "icons.hpp"           // 261227 2A: icons::AddSwap / AddCheck baked glyphs
+#include "typography.hpp"      // 261227 2A: CloneFormatWithLocale + tnum layouts
 
+#include <limits>
 #include <cmath>
 #include <vector>
 
@@ -32,6 +37,39 @@ void BadgeReplaceAll(std::wstring& text, std::wstring_view token, const std::wst
         pos += value.size();
     }
 }
+
+// ---- 261227 2A wave-2 choreography constants (audit §3.3-A table A) -------
+constexpr float kEntranceSeconds = 0.200f;   // EaseOutQuart alpha/y/scale
+constexpr float kExitSeconds = 0.130f;       // EaseInCubic -> SW_HIDE
+constexpr float kIdleDimSeconds = 0.420f;    // 217 -> 115 EaseInOutCubic
+constexpr float kWakeSeconds = 0.140f;       // cur -> 217 EaseOutCubic
+constexpr float kWashInSeconds = 0.110f;     // zone wash in, EaseOutCubic
+constexpr float kWashOutSeconds = 0.150f;    // zone wash out, EaseOutCubic
+constexpr float kWidthSettleDip = 0.1f;      // width spring settle offset (DIP)
+constexpr float kWidthSettleVel = 1.0f;      // width spring settle velocity (DIP/s)
+constexpr float kBusyArcSeconds = 1.1f;      // orbital arc loop
+constexpr float kBusyHaloSeconds = 1.6f;     // breathing halo loop
+constexpr float kBusyShimmerSeconds = 1.8f;  // diagonal shimmer loop
+constexpr float kPi = 3.14159265358979323846f;
+
+float FeedbackDurationSeconds(BadgeFeedback feedback) {
+    switch (feedback) {
+        case BadgeFeedback::Success: return 0.380f;
+        case BadgeFeedback::Error:   return 0.320f;
+        case BadgeFeedback::Bypass:  return 0.260f;
+        default:                     return 0.300f;
+    }
+}
+
+// 261228 (review-motion.md P2 #4, amended): the zone whose hover wash is
+// currently animating. Set when a wash zone is entered, kept through the
+// 150 ms out-tween (WM_MOUSELEAVE and zone changes clear/replace
+// hovered_zone_ before the fade finishes, which used to pop the wash), and
+// cleared when the out-tween settles. GUI-thread only; the badge is one
+// process-lifetime instance (main.cpp), so this file-scope snapshot stands
+// in for the class member the recipe suggested - badge.hpp is outside this
+// unit's write set.
+BadgeZone g_active_wash_zone = BadgeZone::None;
 
 } // namespace
 
@@ -63,6 +101,7 @@ bool FloatingBadge::Create(HINSTANCE hInstance, std::wstring_view src_code, std:
         std::lock_guard<std::mutex> lock(data_mutex_);
         src_code_ = src_code;
         tgt_code_ = tgt_code;
+        status_ = EffectiveBadgeStatus(effective_active_, translating_count_);
     }
 
     // Register window class
@@ -84,7 +123,11 @@ bool FloatingBadge::Create(HINSTANCE hInstance, std::wstring_view src_code, std:
     // UpdateLayeredWindow must live in PHYSICAL pixels of the monitor it sits
     // on. The persisted position and the LL-hook coordinates are physical, so
     // all comparisons below convert the DIP extents via the target DPI.
-    if (initial_x >= 0 && initial_y >= 0) {
+    // 261227 P0-09 (c): (-1, -1) is the config's explicit "unset" sentinel
+    // (config.hpp badge_x/badge_y default to -1), not a coordinate range
+    // test. The old >= 0 guard ALSO discarded legitimate NEGATIVE coordinates
+    // saved on a secondary monitor left of / above the primary display.
+    if (!(initial_x == -1 && initial_y == -1)) {
         posX = initial_x;
         posY = initial_y;
         // Multi-monitor aware bounds clamping: find the nearest active monitor
@@ -197,6 +240,14 @@ bool FloatingBadge::Create(HINSTANCE hInstance, std::wstring_view src_code, std:
 
     LoadLogoBitmap();
 
+    // 261227 2A: choreography wiring - locale-cloned DWrite formats, the
+    // width spring at rest, and the ONE AnimationScheduler bound to this HWND
+    // (it owns no timer until a beat registers, so idle CPU stays 0%).
+    SyncFormatLocale();
+    width_spring_.ResetTo(static_cast<float>(current_width_), 0.0f,
+                          static_cast<float>(current_width_));
+    anim_scheduler_.Attach(hwnd_);
+
     // Initial render and show
     Render();
     ::ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
@@ -210,6 +261,11 @@ void FloatingBadge::Destroy() {
         ::KillTimer(hwnd_, kTimerIdle);
         ::KillTimer(hwnd_, kTimerSingleClick);
         ::KillTimer(hwnd_, kTimerDisplayChange);
+        // 261227 2A: the reduced-motion static tint timer and the scheduler's
+        // coalesced tick both die with the window.
+        ::KillTimer(hwnd_, kTimerFeedbackStatic);
+        anim_scheduler_.Detach();
+        anim_cb_id_ = 0;
         ::SetWindowLongPtrW(hwnd_, GWLP_USERDATA, 0);
         ::DestroyWindow(hwnd_);
         hwnd_ = nullptr;
@@ -218,6 +274,13 @@ void FloatingBadge::Destroy() {
     if (logo_bitmap_) { logo_bitmap_->Release(); logo_bitmap_ = nullptr; }
     if (text_format_) { text_format_->Release(); text_format_ = nullptr; }
     if (code_format_) { code_format_->Release(); code_format_ = nullptr; }
+    // 261227 2A: factory-lifetime overlay geometry + the brush cache's COM
+    // resources (geometries are device-independent; they only need the badge's
+    // own factory to outlive them, which this teardown guarantees).
+    if (busy_arc_geo_) { busy_arc_geo_->Release(); busy_arc_geo_ = nullptr; }
+    if (swap_icon_geo_) { swap_icon_geo_->Release(); swap_icon_geo_ = nullptr; }
+    if (check_icon_geo_) { check_icon_geo_->Release(); check_icon_geo_ = nullptr; }
+    brushes_.ReleaseAll();
     if (dwrite_factory_) { dwrite_factory_->Release(); dwrite_factory_ = nullptr; }
     renderer_.ReleaseTarget(&dc_render_target_);
     if (d2d_factory_) { d2d_factory_->Release(); d2d_factory_ = nullptr; }
@@ -225,31 +288,85 @@ void FloatingBadge::Destroy() {
     renderer_.FreeBuffer();
 }
 
-void FloatingBadge::SetStatus(BadgeStatus status) {
+void FloatingBadge::SetEffectiveActive(bool effective_active) {
+    {
+        std::lock_guard<std::mutex> lock(data_mutex_);
+        effective_active_ = effective_active;
+        status_ = EffectiveBadgeStatus(effective_active_, translating_count_);
+        current_alpha_ = kFullAlpha;
+    }
     if (!hwnd_) return;
-    // 260905 diagnostics: badge pill state transitions (recorded BEFORE the
-    // marshal decision so the log shows both the request and its routing).
-    DIAG_LOG("UI", "badge_status -> %s",
-             status == BadgeStatus::Active      ? "Active"
-             : status == BadgeStatus::Disabled  ? "Disabled"
-             : status == BadgeStatus::Translating ? "Translating"
-                                                 : "Unknown");
     DWORD winThreadId = ::GetWindowThreadProcessId(hwnd_, nullptr);
     if (::GetCurrentThreadId() == winThreadId) {
-        {
-            std::lock_guard<std::mutex> lock(data_mutex_);
-            status_ = status;
-            current_alpha_ = kFullAlpha;
-        }
+        // 261227 2A: a pause cancels a running feedback beat; a resume that
+        // lands back on Translating restarts the overlay clock.
+        OnStatusChangedGui();
         Render();
         ResetIdleTimer();
     } else {
-        ::PostMessageW(hwnd_, WM_BADGE_SET_STATUS, static_cast<WPARAM>(status), 0);
+        ::PostMessageW(hwnd_, WM_BADGE_SET_STATUS, 0, 0);
     }
 }
 
+FloatingBadge::BadgeTranslatingScope::BadgeTranslatingScope(FloatingBadge& badge)
+    : badge_(badge) {
+    badge_.BeginTranslating();
+}
+
+FloatingBadge::BadgeTranslatingScope::~BadgeTranslatingScope() {
+    badge_.EndTranslating();
+}
+
+void FloatingBadge::BeginTranslating() {
+    {
+        std::lock_guard<std::mutex> lock(data_mutex_);
+        if (translating_count_ < (std::numeric_limits<int>::max)()) {
+            ++translating_count_;
+        }
+        status_ = EffectiveBadgeStatus(effective_active_, translating_count_);
+        current_alpha_ = kFullAlpha;
+    }
+    if (!hwnd_) return;
+    DWORD winThreadId = ::GetWindowThreadProcessId(hwnd_, nullptr);
+    if (::GetCurrentThreadId() == winThreadId) {
+        // 261227 2A: a NEW BeginTranslating cancels any feedback beat still
+        // running (audit §3.3-A row 5) and restarts the orbital clock.
+        CancelFeedback();
+        OnStatusChangedGui();
+        Render();
+        ResetIdleTimer();
+    } else {
+        ::PostMessageW(hwnd_, WM_BADGE_SET_STATUS, 0, 0);
+    }
+}
+
+void FloatingBadge::EndTranslating() {
+    {
+        std::lock_guard<std::mutex> lock(data_mutex_);
+        if (translating_count_ > 0) {
+            --translating_count_;
+        }
+        status_ = EffectiveBadgeStatus(effective_active_, translating_count_);
+        current_alpha_ = kFullAlpha;
+    }
+    if (!hwnd_) return;
+    DWORD winThreadId = ::GetWindowThreadProcessId(hwnd_, nullptr);
+    if (::GetCurrentThreadId() == winThreadId) {
+        OnStatusChangedGui(); // 261227 2A: leaves Translating -> overlay stops
+        Render();
+        ResetIdleTimer();
+    } else {
+        ::PostMessageW(hwnd_, WM_BADGE_SET_STATUS, 0, 0);
+    }
+}
+
+BadgeStatus FloatingBadge::StatusForTest() const {
+    std::lock_guard<std::mutex> lock(data_mutex_);
+    return status_;
+}
+
 // 261121_0002 (T4 badge progress): worker-thread progress ticks, marshaled
-// with the same PostMessage discipline as SetStatus above. Both numbers ride
+// with the same PostMessage discipline as the effective-state setters above. Both numbers ride
 // in one wParam (MAKELONG(index, total)); a (0,0) payload clears the numbers
 // so the label falls back to plain "Translating". The 1200-unit chunk cap
 // makes 16-bit fields effectively unbounded, but they are clamped anyway so a
@@ -266,6 +383,7 @@ void FloatingBadge::SetProgress(std::size_t index, std::size_t total) {
             std::lock_guard<std::mutex> lock(data_mutex_);
             progress_index_ = static_cast<std::size_t>(LOWORD(payload));
             progress_total_ = static_cast<std::size_t>(HIWORD(payload));
+            status_ = EffectiveBadgeStatus(effective_active_, translating_count_);
         }
         Render();
         ResetIdleTimer(); // progress must never fade
@@ -293,6 +411,7 @@ void FloatingBadge::SetCancellingThreadSafe(bool cancelling) {
             if (!cancelling || status_ == BadgeStatus::Translating) {
                 cancelling_ = cancelling;
             }
+            status_ = EffectiveBadgeStatus(effective_active_, translating_count_);
         }
         Render();
         ResetIdleTimer(); // the cancelling label must never fade either
@@ -311,6 +430,7 @@ void FloatingBadge::SetLanguages(std::wstring_view src_code, std::wstring_view t
         std::lock_guard<std::mutex> lock(data_mutex_);
         src_code_ = src_code;
         tgt_code_ = tgt_code;
+        status_ = EffectiveBadgeStatus(effective_active_, translating_count_);
     }
     if (::GetCurrentThreadId() == winThreadId) {
         Render();
@@ -320,10 +440,22 @@ void FloatingBadge::SetLanguages(std::wstring_view src_code, std::wstring_view t
 }
 
 void FloatingBadge::SetVisible(bool visible) {
-    visible_ = visible;
+    // 261227 FR-W2-A (RW2-1-02): idempotent visibility. main.cpp's hub Apply
+    // re-asserts the persisted choice on EVERY apply (and the tray toggle can
+    // re-assert the same value), so replaying the beat here blinked the pill:
+    // UpdateAlpha(0) + a fresh 200 ms entrance on an already visible badge,
+    // and the full 130 ms exit against an already hidden one. visible_ is the
+    // explicit state mirror (written only by this function), so an unchanged
+    // request is a no-op across the alpha / entrance / exit paths below.
+    if (visible_.load(std::memory_order_relaxed) == visible) return;
+    visible_.store(visible, std::memory_order_relaxed);
     if (hwnd_) {
-        ::ShowWindow(hwnd_, visible ? SW_SHOWNOACTIVATE : SW_HIDE);
         if (visible) {
+            // 261227 2A (audit §3.3-A row 1): present the layer at alpha 0
+            // BEFORE the window appears, so the entrance fades in from a blank
+            // pill instead of flashing the previously committed frame.
+            UpdateAlpha(0);
+            ::ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
             // 261029_0001 U-I (R1-21): re-showing is the user's recovery gesture
             // after "the badge disappeared" (tray double-click / tray toggle),
             // and the env-robustness report notes that this gesture used to show
@@ -333,14 +465,22 @@ void FloatingBadge::SetVisible(bool visible) {
             // gesture cannot present an off-screen pill. No-op when the current
             // position is already inside a monitor (the common case).
             ReclampToVisibleMonitors();
-            Render();
+            BeginEntrance();
             ResetIdleTimer();
+        } else {
+            // 261227 P1-09: a hidden badge runs no animation timer. The
+            // idle-fade countdown is re-armed on the show path above.
+            ::KillTimer(hwnd_, kTimerIdle);
+            // 261227 2A: exit beat - visible_ is already false (hooks never
+            // see a stale visibility); SW_HIDE lands when the 130 ms fade
+            // settles (instant under reduced motion, inside BeginExit).
+            BeginExit();
         }
     }
 }
 
 bool FloatingBadge::IsVisible() const {
-    return visible_;
+    return visible_.load(std::memory_order_relaxed);
 }
 
 void FloatingBadge::SetPosition(int x, int y) {
@@ -455,7 +595,11 @@ int FloatingBadge::PhysH() const {
 }
 
 void FloatingBadge::RebindRenderTarget() {
-    renderer_.Rebind(PhysW(), PhysH(), dpi_, /*set_dpi=*/false);
+    // 261227 2A: bind over the LIVE DIB (max(cur, target) during a pending
+    // shrink) so the right-anchored morph card is never clipped; at rest this
+    // is PhysW() exactly.
+    const int blit_w = (buffer_px_w_ > 0) ? buffer_px_w_ : PhysW();
+    renderer_.Rebind(blit_w, PhysH(), dpi_, /*set_dpi=*/false);
 }
 
 void FloatingBadge::SetClickCallback(ActionCallback cb) {
@@ -509,6 +653,7 @@ void FloatingBadge::SetEngineTag(const wchar_t* tag) {
         std::lock_guard<std::mutex> lock(data_mutex_);
         changed = (engine_tag_ != value);
         engine_tag_ = std::move(value);
+        status_ = EffectiveBadgeStatus(effective_active_, translating_count_);
     }
     if (!hwnd_ || !changed) {
         return;
@@ -528,6 +673,7 @@ void FloatingBadge::SetAutoSendIndicator(bool on) {
         std::lock_guard<std::mutex> lock(data_mutex_);
         changed = (auto_send_indicator_ != on);
         auto_send_indicator_ = on;
+        status_ = EffectiveBadgeStatus(effective_active_, translating_count_);
     }
     if (!hwnd_ || !changed) {
         return;
@@ -612,6 +758,14 @@ void FloatingBadge::ResetIdleTimer() {
 // create and cross-DPI drags both land here).
 void FloatingBadge::ReallocateBuffer(int width, int height) {
     renderer_.ReallocateBuffer(width, height, dpi_);
+    // 261227 2A: remember the LIVE DIB extent. While a width-morph shrink is
+    // pending the buffer is max(cur, target) - UpdateAlpha/Rebind must blit at
+    // this size (Present takes the size with no DIB validation), and the
+    // shrink itself is the next reallocation to PhysW().
+    if (width > 0) {
+        buffer_px_w_ = width;
+        width_shrink_pending_ = false;
+    }
 }
 
 void FloatingBadge::LoadLogoBitmap() {
@@ -635,7 +789,12 @@ void FloatingBadge::UpdateAlpha(BYTE alpha) {
     // REQ-R15: blit at the physical buffer size; renderer_ performs the
     // GetWindowRect-based ptDst + GetDC(nullptr) ULW sequence identical to the
     // previous inline code.
-    renderer_.Present(hwnd_, PhysW(), PhysH(), current_alpha_);
+    // 261227 2A: the LIVE DIB extent, not PhysW() - while a shrink morph is
+    // pending the buffer is the larger max(cur, target), and a smaller blit
+    // size would crop the morphing card (UpdateLayeredWindow resizes the
+    // window to the passed size). At rest buffer_px_w_ == PhysW() exactly.
+    const int blit_w = (buffer_px_w_ > 0) ? buffer_px_w_ : PhysW();
+    renderer_.Present(hwnd_, blit_w, PhysH(), current_alpha_);
 }
 
 // 260922_0001 A4: reentry_allowed caps the device-lost recovery re-render at
@@ -658,6 +817,7 @@ void FloatingBadge::Render(bool reentry_allowed) {
     bool auto_send_indicator;
     {
         std::lock_guard<std::mutex> lock(data_mutex_);
+        status_ = EffectiveBadgeStatus(effective_active_, translating_count_);
         status = status_;
         src_code = src_code_;
         tgt_code = tgt_code_;
@@ -718,6 +878,11 @@ void FloatingBadge::Render(bool reentry_allowed) {
     std::wstring status_part = statusText;
     std::wstring display_label = lang_part + div_part + status_part;
 
+    // 261227 2A (audit §4.3 item 2): clone the text formats under the active
+    // UI locale (CloneFormatWithLocale) before shaping - locale is
+    // creation-only in DWrite, so a locale change swaps the format object.
+    SyncFormatLocale();
+
     // Measure exact text dimensions using DirectWrite TextLayout
     IDWriteTextLayout* textLayout = nullptr;
     DWRITE_TEXT_METRICS metrics = {};
@@ -767,6 +932,9 @@ void FloatingBadge::Render(bool reentry_allowed) {
                     layout1->Release();
                 }
             }
+            // 261227 2A (audit §4.3 item 2): tabular figures on the LAYOUT so
+            // the {c}/{t}/{n} counters hold a stable width while they tick.
+            ui::ApplyTabularFigures(textLayout);
             textLayout->GetMetrics(&metrics);
         }
     }
@@ -846,12 +1014,76 @@ void FloatingBadge::Render(bool reentry_allowed) {
 
     // If width changed or buffer unallocated, reallocate buffer and resize window
     if (dynamic_width != current_width_ || !renderer_.has_bitmap()) {
-        current_width_ = dynamic_width;
-        // REQ-R15: DIP layout width -> physical buffer & window width.
-        ReallocateBuffer(PhysW(), PhysH());
-        if (hwnd_) {
-            ::SetWindowPos(hwnd_, nullptr, 0, 0, PhysW(), PhysH(), SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        // 261227 P0-09 (b): resizing with SWP_NOMOVE kept the LEFT edge fixed,
+        // so a pill docked near the right edge of the work area pushed its
+        // right half off-screen whenever the label grew (Active -> Translating
+        // (2/5)). Anchor the RIGHT edge when the badge sits in the right half
+        // of the monitor work area, and always clamp the new extent into it.
+        const int old_w_px = PhysW();
+        current_width_ = dynamic_width; // layout truth: immediate (p3_c2 live pins)
+        // 261227 2A (audit §3.3-A pill-width row): the DIB allocates ONCE at
+        // max(cur, target) - an expand resizes immediately (the block below), a
+        // shrink defers the single window/DIB shrink to spring settle
+        // (FinishWidthShrink), and the drawn card morphs inside the buffer.
+        const int target_px = PhysW();
+        const bool morph_allowed =
+            !ui::motion::ReducedMotionEnabled() && layout_committed_;
+        if (target_px > buffer_px_w_ || !renderer_.has_bitmap() || !morph_allowed) {
+            // REQ-R15: DIP layout width -> physical buffer & window width.
+            ReallocateBuffer(PhysW(), PhysH());
+            if (hwnd_) {
+                RECT rc = {};
+                if (::GetWindowRect(hwnd_, &rc)) {
+                    const int new_w = PhysW();
+                    const int new_h = PhysH();
+                    int nx = rc.left;
+                    const POINT center = { rc.left + old_w_px / 2, (rc.top + rc.bottom) / 2 };
+                    HMONITOR hMon = ::MonitorFromPoint(center, MONITOR_DEFAULTTONEAREST);
+                    MONITORINFO mi = {};
+                    mi.cbSize = sizeof(MONITORINFO);
+                    if (::GetMonitorInfoW(hMon, &mi)) {
+                        const int work_mid_x =
+                            mi.rcWork.left + (mi.rcWork.right - mi.rcWork.left) / 2;
+                        if (rc.right > work_mid_x) {
+                            nx = rc.right - new_w; // right-edge anchor
+                        }
+                        const POINT clamped = emebalachat::ui::ClampWindowOrigin(
+                            nx, rc.top, new_w, new_h, 0, mi.rcWork);
+                        nx = clamped.x;
+                        ::SetWindowPos(hwnd_, nullptr, nx, clamped.y, new_w, new_h,
+                                       SWP_NOZORDER | SWP_NOACTIVATE);
+                    } else {
+                        ::SetWindowPos(hwnd_, nullptr, nx, rc.top, new_w, new_h,
+                                       SWP_NOZORDER | SWP_NOACTIVATE);
+                    }
+                }
+            }
+        } else if (target_px < buffer_px_w_) {
+            width_shrink_pending_ = true; // deferred: one resize on settle
+        } else {
+            width_shrink_pending_ = false; // buffer already at the target
         }
+        // Spring1D (k=380, zeta=0.92) retargets the DRAWN card width; the
+        // layout/zones above already read the final current_width_.
+        if (layout_committed_) {
+            width_spring_.SetTarget(static_cast<float>(dynamic_width));
+            if (ui::motion::ReducedMotionEnabled()) width_spring_.SnapToTarget();
+            width_morphing_ = !ui::motion::ReducedMotionEnabled() &&
+                (width_spring_.Offset() > kWidthSettleDip ||
+                 std::fabs(width_spring_.Velocity()) > kWidthSettleVel);
+            if (width_morphing_) {
+                EnsureAnimRunning();
+            } else {
+                width_spring_.SnapToTarget();
+                if (width_shrink_pending_) FinishWidthShrink(); // settle without a tick
+            }
+        } else {
+            // First layout: snap (no morph on Create's initial Render).
+            width_spring_.ResetTo(static_cast<float>(dynamic_width), 0.0f,
+                                  static_cast<float>(dynamic_width));
+            width_morphing_ = false;
+        }
+        layout_committed_ = true;
     }
 
     if (!dc_render_target_) {
@@ -864,11 +1096,43 @@ void FloatingBadge::Render(bool reentry_allowed) {
     // R2-12b (FIX-B2): the VISUAL medallion (ring included) is the layout box,
     // so the ring's outer edge and the label's start are what get balanced.
     float startX = (static_cast<float>(current_width_) - totalContentWidth) / 2.0f;
-    float dotCenterX = startX + medallionVisualW * 0.5f;
+    // 261227 2A (audit §3.3-A pill-width row): the DRAWN card eases toward the
+    // layout width through Spring1D while zones/geometry stay pinned to the
+    // final width (the p3_c2 live-layout and R1-04 pins read those). At rest
+    // draw == buffer == current_width_, so every expression below collapses to
+    // the original geometry byte-for-byte.
+    const float draw_width = DrawWidthDip();
+    const float buffer_dip = static_cast<float>(
+        emebalachat::ui::ScalePixelsToDips(buffer_px_w_, dpi_));
+    const bool width_morph_paint = draw_width < buffer_dip - 0.01f;
+    float card_left_draw;
+    float card_right_draw;
+    if (width_morph_paint && ShouldRightAnchor()) {
+        // Right edge anchored (P0-09): the card hugs the live window's right
+        // edge, so the expand and the deferred shrink both stay continuous.
+        card_right_draw = buffer_dip - static_cast<float>(kShadowPadDip) - 0.5f;
+        card_left_draw =
+            buffer_dip + static_cast<float>(kShadowPadDip) + 0.5f - draw_width;
+    } else if (width_morph_paint) {
+        card_left_draw = static_cast<float>(kShadowPadDip) + 0.5f;
+        card_right_draw = draw_width - static_cast<float>(kShadowPadDip) - 0.5f;
+    } else {
+        card_left_draw = static_cast<float>(kShadowPadDip) + 0.5f;
+        card_right_draw = static_cast<float>(current_width_) -
+                          static_cast<float>(kShadowPadDip) - 0.5f;
+    }
+    const float startX_draw = width_morph_paint
+        ? ((card_left_draw + card_right_draw) * 0.5f - totalContentWidth * 0.5f)
+        : startX;
+    float dotCenterX = startX_draw + medallionVisualW * 0.5f;
     float dotCenterY = static_cast<float>(kHeight + 2 * kShadowPadDip) / 2.0f;
 
     float textX = startX + medallionVisualW + gap;
     const float tagX = textX + textWidth + tagGap;
+    // Draw-space twins of the label origins (equal at rest; the morph paint
+    // shifts only the drawing, never the zone planner or the snapshot).
+    const float textX_draw = startX_draw + medallionVisualW + gap;
+    const float tagX_draw = textX_draw + textWidth + tagGap;
 
     // V10F P3-C2 (UX-3 Option A): derive the three hit zones from the measured
     // label runs. HitTestTextPosition returns the exact DIP offset of the arrow
@@ -878,6 +1142,9 @@ void FloatingBadge::Render(bool reentry_allowed) {
     // proportional split is the fallback when the hit test fails; the planner
     // only needs the boundaries to be monotonic.
     BadgeZoneLayout zone_layout;
+    // 261227 2A: arrow-slot centre (layout offsets, origin-relative) for the
+    // baked icons::AddSwap glyph drawn in the label pass below.
+    float arrow_center_offset = -1.0f;
     zone_layout.source_begin = static_cast<int>(std::floor(textX));
     {
         float swap_offset = -1.0f;
@@ -902,6 +1169,9 @@ void FloatingBadge::Render(bool reentry_allowed) {
                 textWidth * (static_cast<float>(display_src.size() + 1) / label_len);
             target_offset =
                 textWidth * (static_cast<float>(display_src.size() + 3) / label_len);
+        }
+        if (swap_offset >= 0.0f && target_offset > swap_offset) {
+            arrow_center_offset = (swap_offset + target_offset) * 0.5f;
         }
         zone_layout.swap_begin = static_cast<int>(std::floor(textX + swap_offset));
         zone_layout.target_begin = static_cast<int>(std::floor(textX + target_offset));
@@ -969,8 +1239,25 @@ void FloatingBadge::Render(bool reentry_allowed) {
     // alignment (textY hoisted above with the geometry snapshot).
 
     RebindRenderTarget();
+    // 261227 2A: warm the zero-COM-allocation caches and bake the overlay
+    // geometry once (factory lifetime; every getter null-checks per frame).
+    brushes_.Attach(dc_render_target_);
+    EnsureOverlayGeometries();
     dc_render_target_->BeginDraw();
     dc_render_target_->Clear(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f));
+    // 261227 2A: entrance/exit frame transform - scale + slide INSIDE the
+    // 8 DIP halo (constant DIB size; the +6 DIP slide lands while the alpha
+    // is still low, so the shadow never clips).
+    const bool frame_xform =
+        (frame_scale_ != 1.0f) || (frame_y_dip_ != 0.0f);
+    if (frame_xform) {
+        const D2D1_POINT_2F pivot = D2D1::Point2F(
+            (card_left_draw + card_right_draw) * 0.5f,
+            static_cast<float>(kHeight + 2 * kShadowPadDip) * 0.5f);
+        dc_render_target_->SetTransform(
+            D2D1::Matrix3x2F::Scale(frame_scale_, frame_scale_, pivot) *
+            D2D1::Matrix3x2F::Translation(0.0f, frame_y_dip_));
+    }
 
     // 1. Pill background: Emebala navy (brand palette, session 261029_0001) —
     //    a subtle top-to-bottom illumination over the poster navy, matching
@@ -985,9 +1272,12 @@ void FloatingBadge::Render(bool reentry_allowed) {
     // [pad, window - pad] and BOTH halo rings measure exactly
     // kShadowPadDip — the vertical band [pad, pad + kHeight] inside the
     // kHeight + 2*pad window, mirrored onto x.
+    // 261227 2A: the pill CARD paints at the morph width; the geometry
+    // snapshot above keeps the final layout for the R1-04/P3-C2 pins (both
+    // rects are identical at rest).
     const D2D1_RECT_F cardRect = D2D1::RectF(
-        geometry.pill_left, geometry.pill_top,
-        geometry.pill_right, geometry.pill_bottom);
+        card_left_draw, geometry.pill_top,
+        card_right_draw, geometry.pill_bottom);
     ui::DrawElevatedCard(
         dc_render_target_,
         cardRect,
@@ -1012,29 +1302,39 @@ void FloatingBadge::Render(bool reentry_allowed) {
     // V10F P3-C2 (UX-3 Option A): the hovered language slice gets a soft
     // surface wash drawn with the same rounded-rect vocabulary as the card (no
     // new assets). It sits UNDER the label text, so the run stays crisp.
-    if (is_hovered_) {
+    // 261228 (review-motion.md P2 #4, amended): draw while hovered OR while
+    // the 150 ms out-tween runs, and read the RETAINED wash zone -
+    // WM_MOUSELEAVE / a zone change clears or replaces hovered_zone_ before
+    // the fade finishes, which used to pop the wash instantly.
+    if (is_hovered_ || wash_running_) {
+        // 261227 2A (audit §3.3-A zone-hover row): the wash rides the DRAWN
+        // text origin and its alpha is the 110 ms in / 150 ms out tween
+        // (0 .. 0.55 surface_hover) instead of snapping to full.
+        const float wash_shift = startX_draw - startX;
+        const float wash_amount = wash_.Value();
         float wash_left = 0.0f;
         float wash_right = 0.0f;
-        switch (hovered_zone_) {
+        switch (g_active_wash_zone) {
             case BadgeZone::Source:
-                wash_left = static_cast<float>(zone_layout.source_begin);
-                wash_right = static_cast<float>(zone_layout.swap_begin);
+                wash_left = static_cast<float>(zone_layout.source_begin) + wash_shift;
+                wash_right = static_cast<float>(zone_layout.swap_begin) + wash_shift;
                 break;
             case BadgeZone::Swap:
-                wash_left = static_cast<float>(zone_layout.swap_begin);
-                wash_right = static_cast<float>(zone_layout.target_begin);
+                wash_left = static_cast<float>(zone_layout.swap_begin) + wash_shift;
+                wash_right = static_cast<float>(zone_layout.target_begin) + wash_shift;
                 break;
             case BadgeZone::Target:
-                wash_left = static_cast<float>(zone_layout.target_begin);
-                wash_right = has_tag ? tagX : (textX + textWidth);
+                wash_left = static_cast<float>(zone_layout.target_begin) + wash_shift;
+                wash_right = has_tag ? tagX_draw : (textX_draw + textWidth);
                 break;
             default:
                 break;
         }
-        if (wash_right > wash_left) {
+        if (wash_right > wash_left && wash_amount > 0.01f) {
             ID2D1SolidColorBrush* washBrush = nullptr;
             dc_render_target_->CreateSolidColorBrush(
-                ui::ColorFromHex(theme.surface_hover, 0.55f), &washBrush);
+                ui::ColorFromHex(theme.surface_hover, 0.55f * wash_amount),
+                &washBrush);
             if (washBrush) {
                 const float wash_h = 22.0f;
                 const float wash_top =
@@ -1204,6 +1504,19 @@ void FloatingBadge::Render(bool reentry_allowed) {
             DWRITE_TEXT_RANGE langRange = { 0, static_cast<UINT32>(lang_part.length()) };
             textLayout->SetDrawingEffect(langBrush, langRange);
             textLayout->SetFontWeight(DWRITE_FONT_WEIGHT_MEDIUM, langRange);
+            // 261227 2A (audit §4.3 item 3): hide the U+2192 run - the baked
+            // icons::AddSwap glyph is drawn in its place after the layout, so
+            // every metric, zone boundary and hit test stays byte-identical.
+            // The layout AddRefs the drawing effect, so the ghost releases here.
+            ID2D1SolidColorBrush* arrowGhost = nullptr;
+            dc_render_target_->CreateSolidColorBrush(
+                D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f), &arrowGhost);
+            if (arrowGhost) {
+                textLayout->SetDrawingEffect(
+                    arrowGhost,
+                    DWRITE_TEXT_RANGE{static_cast<UINT32>(display_src.size() + 1), 1});
+                arrowGhost->Release();
+            }
         }
         if (divBrush) {
             DWRITE_TEXT_RANGE divRange = {
@@ -1223,10 +1536,28 @@ void FloatingBadge::Render(bool reentry_allowed) {
         }
 
         dc_render_target_->DrawTextLayout(
-            D2D1::Point2F(textX, textY),
+            D2D1::Point2F(textX_draw, textY),
             textLayout,
             langBrush ? langBrush : statusTextBrush
         );
+
+        // 261227 2A (audit §4.3 item 3): the swap glyph is the baked
+        // icons::AddSwap path (1.5 DIP round caps/joins) centred in the arrow
+        // slot, drawn over the now-invisible U+2192 run.
+        if (swap_icon_geo_ && arrow_center_offset >= 0.0f && langBrush) {
+            const float arrow_cx = textX_draw + arrow_center_offset;
+            const float arrow_cy = textY + static_cast<float>(kHeight) * 0.5f;
+            const D2D1_RECT_F arrow_box = D2D1::RectF(
+                arrow_cx - 6.0f, arrow_cy - 6.0f, arrow_cx + 6.0f, arrow_cy + 6.0f);
+            D2D1_MATRIX_3X2_F previous = D2D1::Matrix3x2F::Identity();
+            dc_render_target_->GetTransform(&previous);
+            dc_render_target_->SetTransform(
+                ui::icons::GridMatrix(arrow_box) * previous);
+            dc_render_target_->DrawGeometry(
+                swap_icon_geo_, langBrush, ui::icons::kStrokeDip,
+                ui::icons::RoundStrokeStyle(d2d_factory_));
+            dc_render_target_->SetTransform(previous);
+        }
     }
 
     if (langBrush) langBrush->Release();
@@ -1246,13 +1577,16 @@ void FloatingBadge::Render(bool reentry_allowed) {
         // chip center at tag_top + kTagHeight/2 = 27. Drawing a chip-height
         // band at the chip origin co-centers text and chip.
         const D2D1_ROUNDED_RECT tagRr = D2D1::RoundedRect(
-            D2D1::RectF(geometry.tag_left, geometry.tag_top,
-                        geometry.tag_right, geometry.tag_bottom),
+            D2D1::RectF(tagX_draw, geometry.tag_top,
+                        tagX_draw + tagWidth, geometry.tag_bottom),
             kTagRadius, kTagRadius);
         const bool tag_hovered = is_hovered_ && hovered_zone_ == BadgeZone::Tag;
         ID2D1SolidColorBrush* tagFillBrush = nullptr;
+        // 261227 2A: the Tag zone is a wash zone too - its fill eases with the
+        // same 110/150 ms tween (0.55 .. 0.90 surface_hover).
         dc_render_target_->CreateSolidColorBrush(
-            ui::ColorFromHex(theme.surface_hover, tag_hovered ? 0.90f : 0.55f),
+            ui::ColorFromHex(theme.surface_hover,
+                             tag_hovered ? (0.55f + 0.35f * wash_.Value()) : 0.55f),
             &tagFillBrush);
         if (tagFillBrush) {
             dc_render_target_->FillRoundedRectangle(tagRr, tagFillBrush);
@@ -1286,12 +1620,25 @@ void FloatingBadge::Render(bool reentry_allowed) {
             tagLayout->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
             if (tagTextBrush) {
                 dc_render_target_->DrawTextLayout(
-                    D2D1::Point2F(geometry.tag_left, geometry.tag_text_top),
+                    D2D1::Point2F(tagX_draw, geometry.tag_text_top),
                     tagLayout, tagTextBrush);
             }
         }
         if (tagTextBrush) tagTextBrush->Release();
         if (tagLayout) tagLayout->Release();
+    }
+
+    // 261227 2A (audit §3.3-A rows 4-5): the Translating overlay runs ONLY
+    // while Translating && visible (reduced motion gets the static ring drawn
+    // inside DrawBusyOverlay); the feedback paint covers the Success ripple /
+    // crossfade and the reduced-motion static tint.
+    if (status == BadgeStatus::Translating &&
+        visible_.load(std::memory_order_relaxed)) {
+        DrawBusyOverlay(theme, dotCenterX, dotCenterY, medallionRadius, cardRect);
+    }
+    if (feedback_active_) {
+        DrawFeedbackOverlay(theme, medalFill, dotCenterX, dotCenterY,
+                            medallionRadius, cardRect);
     }
 
     // R6 Phase 3 (audit item 4, plan §3.1 A3): device-lost recovery. A driver
@@ -1304,6 +1651,11 @@ void FloatingBadge::Render(bool reentry_allowed) {
     // depth 2) and returns through that pass's own UpdateAlpha commit; a
     // failed recovery (or the already-recovering pass) SKIPS the commit so no
     // stale/blank bitmap ever reaches the layered window.
+    // 261227 2A: drop the entrance/exit transform before ending the pass (the
+    // DC target keeps its transform across frames).
+    if (frame_xform) {
+        dc_render_target_->SetTransform(D2D1::Matrix3x2F::Identity());
+    }
     const HRESULT hr = dc_render_target_->EndDraw();
     if (IsRecoverableDeviceLost(hr)) {
         if (reentry_allowed && RecreateAfterDeviceLost()) {
@@ -1326,6 +1678,8 @@ void FloatingBadge::Render(bool reentry_allowed) {
 bool FloatingBadge::RecreateAfterDeviceLost() {
     DIAG_F("BADGE/DeviceLost/001: D2DERR_RECREATE_TARGET; recreating render target\n");
     renderer_.ReleaseTarget(&dc_render_target_);
+    // 261227 2A: the brush cache held resources created from the lost target.
+    brushes_.ReleaseAll(); // rebuilt lazily by Attach() on the next Render()
     if (!d2d_factory_) {
         return false; // Create() never finished; all render paths null-guard already
     }
@@ -1336,6 +1690,726 @@ bool FloatingBadge::RecreateAfterDeviceLost() {
     ReallocateBuffer(PhysW(), PhysH());
     LoadLogoBitmap();
     return true;
+}
+
+// ---------------------------------------------------------------------------
+// 261227 2A wave-2 overlay choreography (design-animation audit §3.3-A).
+// GUI-thread-only: every entry point runs on the WndProc/timer thread; the
+// cross-thread triggers marshal through WM_BADGE_FEEDBACK (the SetLanguages
+// discipline). The ONE AnimationScheduler callback registers on demand and
+// unregisters when every channel settles, so the badge owns 0 timers (and 0%
+// CPU) outside an active beat; under reduced motion nothing registers at all
+// and every Begin* path snaps synchronously instead.
+// ---------------------------------------------------------------------------
+
+bool FloatingBadge::OnGuiThread() const {
+    if (!hwnd_) return true;
+    const DWORD window_thread = ::GetWindowThreadProcessId(hwnd_, nullptr);
+    return ::GetCurrentThreadId() == window_thread;
+}
+
+void FloatingBadge::EnsureAnimRunning() {
+    if (!hwnd_ || anim_cb_id_ != 0) return;
+    if (ui::motion::ReducedMotionEnabled()) return; // 0 timers in reduced motion
+    anim_cb_id_ = anim_scheduler_.Register([this](float dt) { OnAnimTick(dt); });
+}
+
+void FloatingBadge::OnStatusChangedGui() {
+    // 261227 2A: cancel a running feedback beat on a NEW BeginTranslating or
+    // a pause (audit §3.3-A row 5), and restart the orbital clock on the
+    // Translating edge. data_mutex_ is released BEFORE CancelFeedback because
+    // CancelFeedback may Render(), which re-enters the same mutex.
+    bool cancel = false;
+    bool translating_now = false;
+    {
+        std::lock_guard<std::mutex> lock(data_mutex_);
+        translating_now = (status_ == BadgeStatus::Translating);
+        if (translating_now != busy_armed_) {
+            if (translating_now) {
+                busy_arc_t_ = 0.0f;
+                busy_halo_t_ = 0.0f;
+                busy_shimmer_t_ = 0.0f;
+                cancel = true; // edge into Translating = a new scope began
+            }
+            busy_armed_ = translating_now;
+        }
+        if (!effective_active_) cancel = true; // pause
+    }
+    if (cancel) CancelFeedback();
+    // 261228 (FINAL-P1-03): a settled badge on a short pair (pill width
+    // pinned at the 180 DIP floor, no width morph) armed NOTHING on the
+    // Translating edge, so OnAnimTick never ran and the halo/arc/shimmer
+    // rendered frozen at t=0 for the whole scope. Arm the scheduler whenever
+    // a visible badge is translating - EnsureAnimRunning is a no-op when
+    // already registered and skips reduced motion; the auto-kill keeps the
+    // callback alive while want_busy holds.
+    if (translating_now && visible_.load(std::memory_order_relaxed)) {
+        EnsureAnimRunning();
+    }
+}
+
+void FloatingBadge::OnAnimTick(float dt) {
+    if (!hwnd_) {
+        if (anim_cb_id_ != 0) {
+            anim_scheduler_.Unregister(anim_cb_id_);
+            anim_cb_id_ = 0;
+        }
+        return;
+    }
+    const bool reduced = ui::motion::ReducedMotionEnabled();
+    const float step = reduced ? ui::AnimationScheduler::kReducedMotionFinalDtSeconds
+                               : ((dt > 0.0f) ? dt : 0.0f);
+    bool need_render = false;
+    bool alpha_only = false;
+    bool exit_finished = false;
+
+    // --- entrance / exit (full D2D redraw: the scale lives in the halo) ----
+    if (entrance_running_) {
+        enter_alpha_.Update(step);
+        enter_y_.Update(step);
+        enter_scale_.Update(step);
+        frame_scale_ = enter_scale_.Value();
+        frame_y_dip_ = enter_y_.Value();
+        current_alpha_ = static_cast<BYTE>(
+            ui::motion::Clamp(enter_alpha_.Value(), 0.0f, 255.0f) + 0.5f);
+        need_render = true;
+        if (enter_alpha_.Settled() && enter_y_.Settled() && enter_scale_.Settled()) {
+            entrance_running_ = false;
+            frame_scale_ = 1.0f;
+            frame_y_dip_ = 0.0f;
+            current_alpha_ = kFullAlpha;
+        }
+    }
+    if (exit_running_) {
+        enter_alpha_.Update(step);
+        enter_scale_.Update(step);
+        frame_scale_ = enter_scale_.Value();
+        current_alpha_ = static_cast<BYTE>(
+            ui::motion::Clamp(enter_alpha_.Value(), 0.0f, 255.0f) + 0.5f);
+        need_render = true;
+        if (enter_alpha_.Settled() && enter_scale_.Settled()) {
+            exit_running_ = false;
+            frame_scale_ = 1.0f;
+            frame_y_dip_ = 0.0f;
+            exit_finished = true; // SW_HIDE lands AFTER the final frame commits
+        }
+    }
+
+    // --- idle dim / wake: compositor-only (UpdateAlpha, zero D2D) ---------
+    if (idle_running_) {
+        current_alpha_ = static_cast<BYTE>(
+            ui::motion::Clamp(idle_alpha_.Update(step), 0.0f, 255.0f) + 0.5f);
+        alpha_only = true;
+        if (idle_alpha_.Settled()) idle_running_ = false;
+    }
+
+    // --- zone hover wash (110 ms in / 150 ms out) -------------------------
+    if (wash_running_) {
+        wash_.Update(step);
+        need_render = true;
+        if (wash_.Settled()) {
+            wash_running_ = false;
+            // 261228 (P2 #4 amended): the retained zone is dropped only when
+            // the OUT tween lands (value 0); a settled IN wash keeps it for
+            // the steady hover rect.
+            if (wash_.Value() <= 0.001f) g_active_wash_zone = BadgeZone::None;
+        }
+    }
+
+    // --- pill width morph (Spring1D k=380, zeta=0.92) ---------------------
+    if (width_morphing_) {
+        if (reduced) width_spring_.SnapToTarget();
+        else width_spring_.Update(step);
+        need_render = true;
+        if (width_spring_.Offset() <= kWidthSettleDip &&
+            std::fabs(width_spring_.Velocity()) <= kWidthSettleVel) {
+            width_morphing_ = false;
+            width_spring_.SnapToTarget();
+            if (width_shrink_pending_) FinishWidthShrink(); // the one shrink
+        }
+    }
+
+    // --- Translating Active overlay (1100/1600/1800 ms loops) -------------
+    bool translating = false;
+    {
+        std::lock_guard<std::mutex> lock(data_mutex_);
+        translating = (status_ == BadgeStatus::Translating);
+    }
+    const bool want_busy = translating &&
+                           visible_.load(std::memory_order_relaxed) && !reduced;
+    if (want_busy) {
+        busy_arc_t_ += step;
+        busy_halo_t_ += step;
+        busy_shimmer_t_ += step;
+        need_render = true;
+    }
+
+    // --- transient feedback -------------------------------------------------
+    const bool feedback_anim = feedback_active_ && !reduced;
+    bool error_shake_pending = false;
+    float error_shake_t = 0.0f;
+    if (reduced && feedback_active_) {
+        // The OS flipped to reduced motion mid-beat: hand the static tint over
+        // to the one-shot timer (the scheduler will not keep ticking).
+        if (feedback_kind_ != BadgeFeedback::Bypass) {
+            ::SetTimer(hwnd_, kTimerFeedbackStatic, kFeedbackStaticTintMs, nullptr);
+        } else {
+            feedback_active_ = false;
+        }
+        need_render = true;
+    } else if (feedback_anim) {
+        ::KillTimer(hwnd_, kTimerFeedbackStatic); // the anim beat owns it now
+        feedback_t_ += step;
+        const float duration = FeedbackDurationSeconds(feedback_kind_);
+        const bool done = feedback_t_ >= duration;
+        if (feedback_kind_ == BadgeFeedback::Error) {
+            error_shake_pending = true;
+            error_shake_t = done ? duration : feedback_t_;
+            if (done) feedback_active_ = false;
+        } else if (feedback_kind_ == BadgeFeedback::Bypass) {
+            // 217 -> 150 -> 217 over 260 ms (compositor-only fast path).
+            const float p = ui::motion::Clamp01(feedback_t_ / duration);
+            const float dip = static_cast<float>(kFullAlpha) -
+                (static_cast<float>(kFullAlpha) - 150.0f) * std::sin(kPi * p);
+            current_alpha_ = static_cast<BYTE>(dip + 0.5f);
+            alpha_only = true;
+            if (done) {
+                current_alpha_ = kFullAlpha;
+                feedback_active_ = false;
+            }
+        } else {
+            need_render = true; // Success ripple + checkmark crossfade
+            if (done) feedback_active_ = false; // final frame paints clean
+        }
+    }
+
+    // --- commit: ONE present per tick --------------------------------------
+    if (need_render) {
+        Render();
+    } else if (alpha_only) {
+        UpdateAlpha(current_alpha_);
+    }
+    // The Error shake must land AFTER the commit (a Render presents at
+    // GetWindowRect and would otherwise erase this frame's origin offset).
+    if (error_shake_pending) {
+        if (feedback_active_) PresentErrorShake(error_shake_t);
+        else PresentErrorRest();
+    }
+    if (exit_finished) FinishExit();
+
+    // --- auto-kill: 0 timers / 0% CPU once every channel has settled -------
+    const bool still_active =
+        entrance_running_ || exit_running_ || idle_running_ ||
+        wash_running_ || width_morphing_ || want_busy || feedback_anim;
+    if (!still_active && anim_cb_id_ != 0) {
+        anim_scheduler_.Unregister(anim_cb_id_);
+        anim_cb_id_ = 0;
+    }
+}
+
+void FloatingBadge::BeginEntrance() {
+    if (!hwnd_) return;
+    exit_running_ = false;
+    wash_running_ = false;
+    wash_.Start(0.0f, 0.0f, 0.0f); // a fresh pill starts with no wash
+    if (ui::motion::ReducedMotionEnabled() || !OnGuiThread()) {
+        // Instant show (audit §3.3-A row 1 reduced column): no timer, no fade.
+        entrance_running_ = false;
+        frame_scale_ = 1.0f;
+        frame_y_dip_ = 0.0f;
+        current_alpha_ = kFullAlpha;
+        Render();
+        return;
+    }
+    entrance_running_ = true;
+    enter_alpha_.Start(0.0f, static_cast<float>(kFullAlpha), kEntranceSeconds,
+                       ui::motion::Easing::kOutQuart);
+    enter_y_.Start(6.0f, 0.0f, kEntranceSeconds, ui::motion::Easing::kOutQuart);
+    enter_scale_.Start(0.94f, 1.0f, kEntranceSeconds, ui::motion::Easing::kOutQuart);
+    current_alpha_ = 0; // SetVisible presented the layer at 0 before ShowWindow
+    EnsureAnimRunning();
+}
+
+void FloatingBadge::BeginExit() {
+    if (!hwnd_) return;
+    entrance_running_ = false;
+    idle_running_ = false;
+    wash_running_ = false;
+    wash_.Start(0.0f, 0.0f, 0.0f);
+    CancelFeedback();
+    if (ui::motion::ReducedMotionEnabled() || !OnGuiThread()) {
+        // Instant hide (audit §3.3-A row 1 reduced column).
+        exit_running_ = false;
+        frame_scale_ = 1.0f;
+        frame_y_dip_ = 0.0f;
+        current_alpha_ = kFullAlpha;
+        ::ShowWindow(hwnd_, SW_HIDE);
+        return;
+    }
+    exit_running_ = true;
+    enter_alpha_.Start(static_cast<float>(current_alpha_), 0.0f, kExitSeconds,
+                       ui::motion::Easing::kInCubic);
+    enter_scale_.Start(1.0f, 0.96f, kExitSeconds, ui::motion::Easing::kInCubic);
+    enter_y_.Start(0.0f, 0.0f, kExitSeconds, ui::motion::Easing::kInCubic);
+    EnsureAnimRunning();
+}
+
+void FloatingBadge::FinishExit() {
+    // Called by OnAnimTick AFTER the final (alpha 0) frame committed.
+    current_alpha_ = kFullAlpha; // rest level for the next entrance
+    if (hwnd_) ::ShowWindow(hwnd_, SW_HIDE);
+}
+
+void FloatingBadge::BeginIdleDim() {
+    if (!hwnd_ || entrance_running_ || exit_running_) return;
+    if (ui::motion::ReducedMotionEnabled()) {
+        UpdateAlpha(kIdleAlpha); // instant snap; no timer
+        idle_running_ = false;
+        return;
+    }
+    // 420 ms EaseInOutCubic 217 -> 115, presented through UpdateAlpha only
+    // (zero D2D redraws - the audit's compositor-only fast path).
+    idle_alpha_.Start(static_cast<float>(current_alpha_),
+                      static_cast<float>(kIdleAlpha), kIdleDimSeconds,
+                      ui::motion::Easing::kInOutCubic);
+    idle_running_ = !idle_alpha_.Settled();
+    if (idle_running_) EnsureAnimRunning();
+}
+
+void FloatingBadge::BeginWake() {
+    if (!hwnd_) return;
+    if (ui::motion::ReducedMotionEnabled() ||
+        (current_alpha_ >= kFullAlpha && idle_alpha_.Settled())) {
+        current_alpha_ = kFullAlpha;
+        idle_running_ = false;
+        return;
+    }
+    // 140 ms EaseOutCubic cur -> 217, compositor-only like the dim.
+    idle_alpha_.Start(static_cast<float>(current_alpha_),
+                      static_cast<float>(kFullAlpha), kWakeSeconds,
+                      ui::motion::Easing::kOutCubic);
+    idle_running_ = !idle_alpha_.Settled();
+    if (idle_running_) EnsureAnimRunning();
+}
+
+void FloatingBadge::BeginWashForHoveredZone() {
+    if (!hwnd_) return;
+    const bool entering =
+        hovered_zone_ == BadgeZone::Source || hovered_zone_ == BadgeZone::Swap ||
+        hovered_zone_ == BadgeZone::Target || hovered_zone_ == BadgeZone::Tag;
+    // 261228 (P2 #4 amended): remember WHICH zone is washing, so the 150 ms
+    // out-tween still has a rect after hovered_zone_ is cleared (leave) or
+    // replaced (zone -> non-wash-zone move).
+    if (entering) g_active_wash_zone = hovered_zone_;
+    const float from = wash_.Value();
+    if (ui::motion::ReducedMotionEnabled()) {
+        wash_.Start(from, entering ? 1.0f : 0.0f, 0.0f); // instant wash
+        wash_running_ = false;
+        return;
+    }
+    if (entering) {
+        if (from >= 0.999f && wash_.Settled()) return; // already full
+        wash_.Start(from, 1.0f, kWashInSeconds, ui::motion::Easing::kOutCubic);
+    } else {
+        if (from <= 0.001f && wash_.Settled()) return;
+        wash_.Start(from, 0.0f, kWashOutSeconds, ui::motion::Easing::kOutCubic);
+    }
+    wash_running_ = !wash_.Settled();
+    if (wash_running_) EnsureAnimRunning();
+}
+
+void FloatingBadge::ShowFeedbackThreadSafe(BadgeFeedback feedback) {
+    if (!hwnd_) return;
+    const DWORD winThreadId = ::GetWindowThreadProcessId(hwnd_, nullptr);
+    if (::GetCurrentThreadId() == winThreadId) {
+        StartFeedback(feedback);
+    } else {
+        ::PostMessageW(hwnd_, WM_BADGE_FEEDBACK, static_cast<WPARAM>(feedback), 0);
+    }
+}
+
+void FloatingBadge::StartFeedback(BadgeFeedback feedback) {
+    if (!hwnd_) return;
+    CancelFeedback(); // a new beat replaces the old one cleanly
+    feedback_kind_ = feedback;
+    feedback_t_ = 0.0f;
+    feedback_active_ = true;
+    feedback_origin_valid_ = false;
+    if (ui::motion::ReducedMotionEnabled()) {
+        // Audit §3.3-A row 5 reduced column: static 300 ms border tint for
+        // Success/Error, no-op for Bypass; the animation scheduler stays at
+        // 0 timers, so the tint runs on its own one-shot WM_TIMER.
+        if (feedback == BadgeFeedback::Bypass) {
+            feedback_active_ = false;
+            return;
+        }
+        ::SetTimer(hwnd_, kTimerFeedbackStatic, kFeedbackStaticTintMs, nullptr);
+        Render();
+        return;
+    }
+    if (feedback == BadgeFeedback::Error) {
+        RECT rc = {};
+        if (::GetWindowRect(hwnd_, &rc)) {
+            feedback_origin_ = POINT{rc.left, rc.top};
+            feedback_origin_valid_ = true;
+        }
+    }
+    EnsureAnimRunning();
+}
+
+void FloatingBadge::CancelFeedback() {
+    if (!feedback_active_) return;
+    // A painted beat (Success ripple, or the reduced-motion tint) needs one
+    // redraw to disappear; the compositor-only beats need only their restore.
+    const bool needs_repaint =
+        feedback_kind_ == BadgeFeedback::Success ||
+        ui::motion::ReducedMotionEnabled();
+    const bool was_error =
+        (feedback_kind_ == BadgeFeedback::Error) && feedback_origin_valid_;
+    feedback_active_ = false;
+    feedback_t_ = 0.0f;
+    if (hwnd_) {
+        ::KillTimer(hwnd_, kTimerFeedbackStatic);
+        // 261227 FR-W2-A (RW2-1-03): restore BEFORE the origin flag drops -
+        // PresentErrorRest is gated on it, so clearing it first left every
+        // cancelled shake parked on its last frame's displacement.
+        if (was_error) PresentErrorRest();
+        feedback_origin_valid_ = false;
+        if (needs_repaint) Render();
+    } else {
+        feedback_origin_valid_ = false;
+    }
+}
+
+void FloatingBadge::FinishWidthShrink() {
+    // The ONE deferred resize: called when the width spring settles (or
+    // immediately from the width block when there is nothing to spring).
+    width_shrink_pending_ = false;
+    if (!hwnd_ || !renderer_.has_bitmap()) return;
+    const int target_px = PhysW();
+    if (target_px <= 0 || target_px >= buffer_px_w_) return; // nothing to shrink
+    const int old_w_px = buffer_px_w_;
+    // Same order and same P0-09 right-edge anchor + ClampWindowOrigin policy
+    // as the immediate (expand) path, so the settle resize is identical.
+    ReallocateBuffer(PhysW(), PhysH());
+    RECT rc = {};
+    if (::GetWindowRect(hwnd_, &rc)) {
+        const int new_w = PhysW();
+        const int new_h = PhysH();
+        int nx = rc.left;
+        const POINT center = {rc.left + old_w_px / 2, (rc.top + rc.bottom) / 2};
+        HMONITOR hMon = ::MonitorFromPoint(center, MONITOR_DEFAULTTONEAREST);
+        MONITORINFO mi = {};
+        mi.cbSize = sizeof(MONITORINFO);
+        if (::GetMonitorInfoW(hMon, &mi)) {
+            const int work_mid_x =
+                mi.rcWork.left + (mi.rcWork.right - mi.rcWork.left) / 2;
+            if (rc.right > work_mid_x) {
+                nx = rc.right - new_w; // right-edge anchor (P0-09)
+            }
+            const POINT clamped = emebalachat::ui::ClampWindowOrigin(
+                nx, rc.top, new_w, new_h, 0, mi.rcWork);
+            ::SetWindowPos(hwnd_, nullptr, clamped.x, clamped.y, new_w, new_h,
+                           SWP_NOZORDER | SWP_NOACTIVATE);
+        } else {
+            ::SetWindowPos(hwnd_, nullptr, nx, rc.top, new_w, new_h,
+                           SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+    }
+}
+
+float FloatingBadge::DrawWidthDip() const {
+    float width = width_spring_.Position();
+    if (!(width > 0.0f)) width = static_cast<float>(current_width_);
+    const int buffer_px = (buffer_px_w_ > 0) ? buffer_px_w_ : PhysW();
+    const float upper =
+        static_cast<float>(emebalachat::ui::ScalePixelsToDips(buffer_px, dpi_));
+    const float hi = (upper > 64.0f) ? upper : 64.0f;
+    return ui::motion::Clamp(width, 64.0f, hi);
+}
+
+bool FloatingBadge::ShouldRightAnchor() const {
+    if (!hwnd_) return false;
+    RECT rc = {};
+    if (!::GetWindowRect(hwnd_, &rc)) return false;
+    const POINT center = {rc.left + (rc.right - rc.left) / 2,
+                          (rc.top + rc.bottom) / 2};
+    HMONITOR hMon = ::MonitorFromPoint(center, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO mi = {};
+    mi.cbSize = sizeof(MONITORINFO);
+    if (!::GetMonitorInfoW(hMon, &mi)) return false;
+    const int work_mid_x =
+        mi.rcWork.left + (mi.rcWork.right - mi.rcWork.left) / 2;
+    return rc.right > work_mid_x;
+}
+
+void FloatingBadge::SyncFormatLocale() {
+    if (!dwrite_factory_) return;
+    const UiLocale locale = I18n::GetCurrentLocale();
+    const wchar_t* tag = nullptr;
+    for (const LocaleMapping& mapping : GetLocaleMappings()) {
+        if (mapping.locale == locale && mapping.bcp47_full &&
+            mapping.bcp47_full[0]) {
+            tag = mapping.bcp47_full;
+            break;
+        }
+    }
+    if (tag == nullptr) tag = L"en-US";
+    if (format_locale_tag_ == tag) return; // unchanged: never churn the COM object
+    bool primary_ok = true;
+    if (text_format_) {
+        IDWriteTextFormat* swapped = ui::CloneFormatWithLocale(text_format_, tag);
+        if (!swapped) {
+            swapped = ::emebalachat::CloneFormatWithLocale(
+                dwrite_factory_, text_format_, tag);
+        }
+        if (swapped) {
+            text_format_->Release();
+            text_format_ = swapped;
+        } else {
+            primary_ok = false;
+        }
+    }
+    if (code_format_) {
+        IDWriteTextFormat* swapped = ui::CloneFormatWithLocale(code_format_, tag);
+        if (!swapped) {
+            swapped = ::emebalachat::CloneFormatWithLocale(
+                dwrite_factory_, code_format_, tag);
+        }
+        if (swapped) {
+            code_format_->Release();
+            code_format_ = swapped;
+        }
+    }
+    if (primary_ok) format_locale_tag_ = tag;
+}
+
+void FloatingBadge::EnsureOverlayGeometries() {
+    if (!d2d_factory_) return;
+    if (!busy_arc_geo_) {
+        // 240 deg orbital sweep at r = medallionRadius(9) + 2.2, centred on
+        // the origin; the tick only rotates it (zero per-frame allocation).
+        const float radius = 9.0f + 2.2f;
+        const float to_rad = kPi / 180.0f;
+        const D2D1_POINT_2F start = D2D1::Point2F(
+            radius * std::cos(-120.0f * to_rad),
+            radius * std::sin(-120.0f * to_rad));
+        const D2D1_POINT_2F end = D2D1::Point2F(
+            radius * std::cos(120.0f * to_rad),
+            radius * std::sin(120.0f * to_rad));
+        ID2D1PathGeometry* geometry = nullptr;
+        if (SUCCEEDED(d2d_factory_->CreatePathGeometry(&geometry)) && geometry) {
+            ID2D1GeometrySink* sink = nullptr;
+            if (SUCCEEDED(geometry->Open(&sink)) && sink) {
+                sink->BeginFigure(start, D2D1_FIGURE_BEGIN_HOLLOW);
+                sink->AddArc(D2D1::ArcSegment(
+                    end, D2D1::SizeF(radius, radius), 0.0f,
+                    D2D1_SWEEP_DIRECTION_CLOCKWISE, D2D1_ARC_SIZE_LARGE));
+                sink->EndFigure(D2D1_FIGURE_END_OPEN);
+                const HRESULT hr_close = sink->Close();
+                sink->Release();
+                if (SUCCEEDED(hr_close)) {
+                    busy_arc_geo_ = geometry;
+                    geometry = nullptr;
+                }
+            } else {
+                if (sink) sink->Release();
+            }
+            if (geometry) geometry->Release();
+        }
+    }
+    if (!swap_icon_geo_) {
+        ui::icons::BakeIcon(d2d_factory_, ui::icons::IconKind::Swap, &swap_icon_geo_);
+    }
+    if (!check_icon_geo_) {
+        ui::icons::BakeIcon(d2d_factory_, ui::icons::IconKind::Check, &check_icon_geo_);
+    }
+}
+
+void FloatingBadge::DrawBusyOverlay(const ui::ThemeTokens& theme,
+                                    float center_x, float center_y,
+                                    float medal_radius,
+                                    const D2D1_RECT_F& card) {
+    if (!dc_render_target_) return;
+    const bool reduced = ui::motion::ReducedMotionEnabled();
+    const D2D1_COLOR_F busy_color = ui::ColorFromHex(theme.state_busy);
+
+    // 1) breathing halo: 1600 ms loop, alpha 0.18..0.40 (static 0.29 reduced).
+    const float halo_phase = reduced ? 0.0f
+        : (busy_halo_t_ / kBusyHaloSeconds) * 2.0f * kPi;
+    const float halo_alpha =
+        reduced ? 0.29f : (0.29f + 0.11f * std::sin(halo_phase));
+    if (ID2D1SolidColorBrush* halo = brushes_.SolidBrush(
+            D2D1::ColorF(busy_color.r, busy_color.g, busy_color.b, halo_alpha))) {
+        const float halo_r = medal_radius + 4.2f;
+        dc_render_target_->DrawEllipse(
+            D2D1::Ellipse(D2D1::Point2F(center_x, center_y), halo_r, halo_r),
+            halo, 2.0f);
+    }
+
+    // 2) orbital arc: 1100 ms loop over the baked 240 deg sweep
+    //    (r = medallionRadius + 2.2; pre-baked, zero per-frame allocation).
+    if (busy_arc_geo_) {
+        const float arc_angle = reduced ? 0.0f
+            : 360.0f * (std::fmod(busy_arc_t_, kBusyArcSeconds) / kBusyArcSeconds);
+        if (ID2D1SolidColorBrush* arc_brush = brushes_.SolidBrush(busy_color)) {
+            D2D1_MATRIX_3X2_F previous = D2D1::Matrix3x2F::Identity();
+            dc_render_target_->GetTransform(&previous);
+            // 261228 (FINAL-P1-01): row-vector order (A * B applies A first):
+            // rotate the origin-centered baked arc, THEN translate it onto the
+            // medallion center. Rotation(angle, center) * Translation(c) sent
+            // the arc center to (3cx, 3cy) at 180 degrees.
+            dc_render_target_->SetTransform(
+                D2D1::Matrix3x2F::Rotation(arc_angle) *
+                D2D1::Matrix3x2F::Translation(center_x, center_y) * previous);
+            dc_render_target_->DrawGeometry(
+                busy_arc_geo_, arc_brush, 1.6f,
+                ui::icons::RoundStrokeStyle(d2d_factory_));
+            dc_render_target_->SetTransform(previous);
+        }
+    }
+
+    // 3) diagonal clipped shimmer: 1800 ms loop at alpha 0.07 (static busy
+    //    ring only under reduced motion, so the shimmer is skipped there).
+    if (reduced) return;
+    if (ID2D1SolidColorBrush* shimmer = brushes_.SolidBrush(
+            D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.07f))) {
+        const float progress =
+            std::fmod(busy_shimmer_t_, kBusyShimmerSeconds) / kBusyShimmerSeconds;
+        const float band_x =
+            card.left - 70.0f + (card.right - card.left + 140.0f) * progress;
+        const float mid_y = (card.top + card.bottom) * 0.5f;
+        dc_render_target_->PushAxisAlignedClip(
+            card, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+        D2D1_MATRIX_3X2_F previous = D2D1::Matrix3x2F::Identity();
+        dc_render_target_->GetTransform(&previous);
+        dc_render_target_->SetTransform(
+            D2D1::Matrix3x2F::Rotation(-35.0f,
+                                        D2D1::Point2F(band_x, mid_y)) * previous);
+        dc_render_target_->FillRectangle(
+            D2D1::RectF(band_x - 16.0f, card.top - 60.0f,
+                        band_x + 16.0f, card.bottom + 60.0f),
+            shimmer);
+        dc_render_target_->SetTransform(previous);
+        dc_render_target_->PopAxisAlignedClip();
+    }
+}
+
+void FloatingBadge::DrawFeedbackOverlay(const ui::ThemeTokens& theme,
+                                        const D2D1_COLOR_F& medal_fill,
+                                        float center_x, float center_y,
+                                        float medal_radius,
+                                        const D2D1_RECT_F& card) {
+    if (!dc_render_target_ || !feedback_active_) return;
+
+    if (ui::motion::ReducedMotionEnabled()) {
+        // Reduced motion: static 300 ms border tint (Success emerald /
+        // Error danger); no ripple, no shake (audit row 5 reduced column).
+        const UINT32 tint = (feedback_kind_ == BadgeFeedback::Success)
+            ? theme.state_ready : theme.state_danger;
+        if (ID2D1SolidColorBrush* tint_brush =
+                brushes_.SolidBrush(ui::ColorFromHex(tint, 0.90f))) {
+            const D2D1_ROUNDED_RECT rr =
+                D2D1::RoundedRect(card, theme.badge_radius, theme.badge_radius);
+            dc_render_target_->DrawRoundedRectangle(rr, tint_brush, 1.5f);
+        }
+        return;
+    }
+    // Error (shake) and Bypass (alpha dip) are compositor-only beats.
+    if (feedback_kind_ != BadgeFeedback::Success) return;
+
+    const float duration = FeedbackDurationSeconds(BadgeFeedback::Success);
+    const float progress = ui::motion::Clamp01(feedback_t_ / duration);
+
+    // Emerald ripple: r 9 -> 14.5 DIP, alpha 0.75 -> 0 over 380 ms.
+    const float ripple_r = 9.0f + 5.5f * progress;
+    const float ripple_alpha = 0.75f * (1.0f - progress);
+    if (ripple_alpha > 0.004f) {
+        if (ID2D1SolidColorBrush* ripple = brushes_.SolidBrush(
+                ui::ColorFromHex(theme.state_ready, ripple_alpha))) {
+            dc_render_target_->DrawEllipse(
+                D2D1::Ellipse(D2D1::Point2F(center_x, center_y), ripple_r,
+                              ripple_r),
+                ripple, 1.6f);
+        }
+    }
+
+    // Checkmark crossfade over 180 ms: veil the medallion content out, then
+    // draw the baked icons::Check glyph in (zero per-frame allocation).
+    const float cross = ui::motion::Clamp01(feedback_t_ / 0.180f);
+    if (cross > 0.0f && check_icon_geo_) {
+        if (ID2D1SolidColorBrush* veil = brushes_.SolidBrush(
+                D2D1::ColorF(medal_fill.r, medal_fill.g, medal_fill.b, cross))) {
+            dc_render_target_->FillEllipse(
+                D2D1::Ellipse(D2D1::Point2F(center_x, center_y), medal_radius,
+                              medal_radius),
+                veil);
+        }
+        if (ID2D1SolidColorBrush* check = brushes_.SolidBrush(
+                D2D1::ColorF(1.0f, 1.0f, 1.0f, cross))) {
+            const D2D1_RECT_F box = D2D1::RectF(
+                center_x - 6.5f, center_y - 6.5f, center_x + 6.5f,
+                center_y + 6.5f);
+            D2D1_MATRIX_3X2_F previous = D2D1::Matrix3x2F::Identity();
+            dc_render_target_->GetTransform(&previous);
+            dc_render_target_->SetTransform(
+                ui::icons::GridMatrix(box) * previous);
+            dc_render_target_->DrawGeometry(
+                check_icon_geo_, check, ui::icons::kStrokeDip,
+                ui::icons::RoundStrokeStyle(d2d_factory_));
+            dc_render_target_->SetTransform(previous);
+        }
+    }
+}
+
+// 261227 FR-W2-A (RW2-1-03): re-anchor the beat's rest origin on the LIVE
+// window rect. The shake is the last mover between frames, so a live rect that
+// is not (origin + the offset this beat last applied) means another path
+// relocated the window mid-beat - a right-anchored width morph, a drag, a
+// WM_DPICHANGED or the monitor re-clamp. Adopt that position as the new base
+// instead of letting the final present snap the window back to beat start.
+void FloatingBadge::RebaseFeedbackOrigin() {
+    if (!hwnd_ || !feedback_origin_valid_) return;
+    RECT rc = {};
+    if (!::GetWindowRect(hwnd_, &rc)) return;
+    const POINT live = { rc.left, rc.top };
+    if (live.x != feedback_origin_.x + feedback_dx_px_ ||
+        live.y != feedback_origin_.y) {
+        feedback_origin_ = live; // external move: this is the real rest origin
+        feedback_dx_px_ = 0;
+    }
+}
+
+void FloatingBadge::PresentErrorShake(float t_seconds) {
+    if (!hwnd_ || !feedback_origin_valid_ || buffer_px_w_ <= 0) return;
+    RebaseFeedbackOrigin();
+    const float t = ui::motion::Clamp(t_seconds, 0.0f, 0.320f);
+    // dx = 4.5 * exp(-6t) * sin(2*pi*3.5*t) DIP (audit §3.3-A row 5).
+    const float dx_dip =
+        4.5f * std::exp(-6.0f * t) * std::sin(2.0f * kPi * 3.5f * t);
+    const int dx_px = static_cast<int>(std::lround(
+        static_cast<double>(dx_dip) * static_cast<double>(dpi_) / 96.0));
+    POINT pt = feedback_origin_;
+    pt.x += dx_px;
+    // Compositor-only: the WINDOW ORIGIN moves through PresentAt, so the
+    // whole shadow halo travels intact (zero clip, zero D2D redraw).
+    if (renderer_.PresentAt(hwnd_, pt, static_cast<UINT>(buffer_px_w_),
+                            static_cast<UINT>(PhysH()), current_alpha_)) {
+        feedback_dx_px_ = dx_px; // only a committed frame owns the offset
+    }
+}
+
+void FloatingBadge::PresentErrorRest() {
+    if (!hwnd_ || !feedback_origin_valid_) return;
+    // 261227 FR-W2-A: commit the FINAL position once, at the current origin -
+    // never the stale beat-start capture - so a width-morph anchor, drag or
+    // DPI move made during the 320 ms survives the restore.
+    RebaseFeedbackOrigin();
+    renderer_.PresentAt(hwnd_, feedback_origin_,
+                        static_cast<UINT>(buffer_px_w_),
+                        static_cast<UINT>(PhysH()), current_alpha_);
+    feedback_origin_valid_ = false;
+    feedback_dx_px_ = 0;
 }
 
 LRESULT CALLBACK FloatingBadge::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
@@ -1456,8 +2530,17 @@ LRESULT CALLBACK FloatingBadge::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
                 }
                 if (!self->is_hovered_) {
                     self->is_hovered_ = true;
-                    self->current_alpha_ = kFullAlpha;
+                    // 261227 2A: 140 ms wake (cur -> 217, compositor-only)
+                    // plus the 110 ms wash-in when the first hover lands on a
+                    // wash zone; the hover border still needs the Render below.
+                    self->BeginWake();
+                    self->BeginWashForHoveredZone();
                     self->Render(); // Re-render hover border & restore full opacity on hover
+                    // 261227 P1-09: the pointer owns the pill while hovered -
+                    // kill the idle fade timer ONCE here instead of re-arming it
+                    // on every mouse pixel (WM_MOUSELEAVE re-arms the countdown
+                    // through ResetIdleTimer() below).
+                    ::KillTimer(hwnd, kTimerIdle);
 
                     TRACKMOUSEEVENT tme = {};
                     tme.cbSize = sizeof(TRACKMOUSEEVENT);
@@ -1465,9 +2548,11 @@ LRESULT CALLBACK FloatingBadge::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
                     tme.hwndTrack = hwnd;
                     ::TrackMouseEvent(&tme);
                 } else if (zone_changed) {
+                    // 261227 2A: (re)target the wash tween for the new zone
+                    // (110 ms in on a wash zone, 150 ms out otherwise).
+                    self->BeginWashForHoveredZone();
                     self->Render(); // V10F P3-C2: redraw the zone hover wash
                 }
-                self->ResetIdleTimer();
             }
             return 0;
         }
@@ -1512,6 +2597,9 @@ LRESULT CALLBACK FloatingBadge::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
                     ::SetTimer(hwnd, kTimerSingleClick, self->single_click_delay_ms_, nullptr);
                 }
             }
+            // 261227 P1-09: the press ended - restart the one-shot idle-fade
+            // countdown from here (a press that outlived the timer killed it).
+            self->ResetIdleTimer();
             return 0;
         }
 
@@ -1532,6 +2620,8 @@ LRESULT CALLBACK FloatingBadge::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
             if (!BadgeZoneIsImmediate(self->press_zone_) && self->double_click_callback_) {
                 self->double_click_callback_();
             }
+            // 261227 P1-09: the interaction ended - restart the idle-fade countdown.
+            self->ResetIdleTimer();
             return 0;
         }
 
@@ -1545,9 +2635,12 @@ LRESULT CALLBACK FloatingBadge::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
         case WM_BADGE_SET_STATUS: {
             {
                 std::lock_guard<std::mutex> lock(self->data_mutex_);
-                self->status_ = static_cast<BadgeStatus>(wParam);
+                self->status_ = EffectiveBadgeStatus(self->effective_active_, self->translating_count_);
                 self->current_alpha_ = kFullAlpha;
             }
+            // 261227 2A: posted BeginTranslating/pause path - cancel feedback
+            // on the Translating/pause edges and restart the orbital clock.
+            self->OnStatusChangedGui();
             self->Render();
             self->ResetIdleTimer();
             return 0;
@@ -1569,6 +2662,18 @@ LRESULT CALLBACK FloatingBadge::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
             return 0;
         }
 
+        // 261227 2A (audit §3.3-A transient-feedback row): WM_USER + 207 -
+        // one-shot Success/Error/Bypass beat. The payload is the BadgeFeedback
+        // enum in wParam (validated fail-soft); status_ is never touched, and
+        // a new BeginTranslating/pause cancels the beat through
+        // OnStatusChangedGui / CancelFeedback.
+        case WM_BADGE_FEEDBACK: {
+            if (wParam <= static_cast<WPARAM>(BadgeFeedback::Bypass)) {
+                self->StartFeedback(static_cast<BadgeFeedback>(wParam));
+            }
+            return 0;
+        }
+
         // 261121_0002 (T4 badge progress): progress tick / cancel flag. Both
         // restore full opacity like WM_BADGE_SET_STATUS (a progress run must
         // never sit at the faded 20% alpha), then re-render and restart the
@@ -1578,6 +2683,7 @@ LRESULT CALLBACK FloatingBadge::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
                 std::lock_guard<std::mutex> lock(self->data_mutex_);
                 self->progress_index_ = static_cast<std::size_t>(LOWORD(wParam));
                 self->progress_total_ = static_cast<std::size_t>(HIWORD(wParam));
+                self->status_ = EffectiveBadgeStatus(self->effective_active_, self->translating_count_);
                 self->current_alpha_ = kFullAlpha;
             }
             self->Render();
@@ -1597,6 +2703,7 @@ LRESULT CALLBACK FloatingBadge::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
                 // any other status here is a stale straggler — drop it
                 // entirely (no flag, no alpha bump). The set-false clear
                 // always applies.
+                self->status_ = EffectiveBadgeStatus(self->effective_active_, self->translating_count_);
                 if (wParam == 0 || self->status_ == BadgeStatus::Translating) {
                     self->cancelling_ = (wParam != 0);
                     self->current_alpha_ = kFullAlpha;
@@ -1610,8 +2717,8 @@ LRESULT CALLBACK FloatingBadge::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
         case WM_MOUSELEAVE: {
             self->is_hovered_ = false;
             self->hovered_zone_ = BadgeZone::None;
+            self->BeginWashForHoveredZone(); // 261227 2A: 150 ms wash-out
             self->Render();
-            self->is_hovered_ = false;
             self->ResetIdleTimer();
             return 0;
         }
@@ -1637,6 +2744,12 @@ LRESULT CALLBACK FloatingBadge::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
         }
 
         case WM_TIMER: {
+            // 261227 2A: the coalesced 15 ms choreography tick (auto-kills
+            // when every beat has settled). HandleMessage owns its own timer
+            // id only, so every arm below is untouched.
+            if (self->anim_scheduler_.HandleMessage(hwnd, msg, wParam, lParam)) {
+                return 0;
+            }
             if (wParam == kTimerSingleClick) {
                 ::KillTimer(hwnd, kTimerSingleClick);
                 if (self->click_callback_) {
@@ -1646,15 +2759,48 @@ LRESULT CALLBACK FloatingBadge::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
                 // If idle for 5 seconds, not hovered, and not mouse-down, fade to
                 // the 45% rest level (V10F P3-C2: 20% left the new zone
                 // affordances illegible over a dark editor).
-                if (!self->is_hovered_ && !self->is_mouse_down_ &&
-                    self->current_alpha_ > kIdleAlpha) {
-                    self->UpdateAlpha(kIdleAlpha);
+                // 261228 (NEW-1): never dim mid-translation. A scope longer
+                // than kIdleTimeoutMs with no progress ticks used to fade the
+                // busy badge to kIdleAlpha; skip the fade while Translating.
+                // The one-shot KillTimer below still runs, and ResetIdleTimer
+                // at the EndTranslating / progress edges re-arms the count.
+                bool translating_now = false;
+                {
+                    std::lock_guard<std::mutex> lock(self->data_mutex_);
+                    translating_now =
+                        (self->status_ == BadgeStatus::Translating);
                 }
+                if (!translating_now && !self->is_hovered_ &&
+                    !self->is_mouse_down_ &&
+                    self->current_alpha_ > kIdleAlpha) {
+                    // 261227 2A (audit §3.3-A idle row): the 420 ms dim runs
+                    // through the compositor-only fast path (UpdateAlpha +
+                    // ULW, zero D2D redraw). The pinned instant floor snap
+                    // stays for reduced motion, which snaps instead of easing.
+                    if (ui::motion::ReducedMotionEnabled()) {
+                        self->UpdateAlpha(kIdleAlpha);
+                    } else {
+                        self->BeginIdleDim();
+                    }
+                }
+                // 261227 P1-09: the idle fade is ONE-SHOT. Once it has fired
+                // (alpha settled at kIdleAlpha, or hover/press owns the pill)
+                // stop the timer instead of re-firing every kIdleTimeoutMs
+                // forever - including while the badge is hidden.
+                // ResetIdleTimer() re-arms it on the next interaction
+                // (show / mouse leave / press / state change).
+                ::KillTimer(hwnd, kTimerIdle);
             } else if (wParam == kTimerDisplayChange) {
                 // 261029_0001 U-I (R1-21): the topology burst has settled -
                 // re-clamp once, through the same routine Create/drag use.
                 ::KillTimer(hwnd, kTimerDisplayChange);
                 self->ReclampToVisibleMonitors();
+            } else if (wParam == kTimerFeedbackStatic) {
+                // 261227 2A: the reduced-motion static feedback tint expires
+                // after 300 ms (the animation scheduler runs 0 timers here).
+                ::KillTimer(hwnd, kTimerFeedbackStatic);
+                self->feedback_active_ = false;
+                self->Render();
             }
             return 0;
         }
@@ -1677,6 +2823,16 @@ LRESULT CALLBACK FloatingBadge::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
             return 0;
         }
 
+        // 261227 2A: keep the reduced-motion cache in step with the OS
+        // "show animations in Windows" toggle (motion.hpp contract), so the
+        // choreography snaps or resumes without a restart.
+        case WM_SETTINGCHANGE: {
+            if (wParam == SPI_SETCLIENTAREAANIMATION) {
+                emebalachat::ui::motion::InvalidateReducedMotionCache();
+            }
+            return ::DefWindowProcW(hwnd, msg, wParam, lParam);
+        }
+
         // 260922_0001 A3 (fix plan §5 A3): live per-monitor DPI change. The
         // badge used to re-scale only during cross-DPI drags (WM_MOUSEMOVE
         // path) or at the next state change, so a display-scaling change on a
@@ -1692,9 +2848,13 @@ LRESULT CALLBACK FloatingBadge::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
             // rounding) instead of the suggested size: DIB and window rect
             // must match exactly or the blit is rescaled — the very defect
             // being fixed (tooltip.cpp:2174-2176 contract).
-            ::SetWindowPos(hwnd, nullptr, suggested->left, suggested->top,
-                           self->PhysW(), self->PhysH(),
-                           SWP_NOZORDER | SWP_NOACTIVATE);
+            // 261227 P3-03: lParam is nullable on a synthetic / malformed
+            // message - skip the suggested-origin move instead of dereferencing.
+            if (suggested) {
+                ::SetWindowPos(hwnd, nullptr, suggested->left, suggested->top,
+                               self->PhysW(), self->PhysH(),
+                               SWP_NOZORDER | SWP_NOACTIVATE);
+            }
             self->ReallocateBuffer(self->PhysW(), self->PhysH());
             // Render() terminates in UpdateAlpha(current_alpha_), so the
             // re-blit happens inside this call (no separate Present needed);

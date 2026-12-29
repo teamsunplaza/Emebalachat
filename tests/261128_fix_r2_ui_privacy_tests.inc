@@ -168,29 +168,29 @@ void TestFixR2UiPrivacy() {
     {
         // The failure row is Advanced-owned: from any other page the reveal is
         // tab 3; from Advanced itself nothing needs to switch (-1).
-        TEST_CHECK(sh::HubRevealTabForError(sh::kIdSamplingStatus, 0) == 3 &&
-                       sh::HubRevealTabForError(sh::kIdSamplingStatus, 1) == 3 &&
-                       sh::HubRevealTabForError(sh::kIdSamplingStatus, 2) == 3,
+        TEST_CHECK(sh::HubRevealTabForError(sh::kIdSamplingStatus, 0) == 5 &&
+                       sh::HubRevealTabForError(sh::kIdSamplingStatus, 1) == 5 &&
+                       sh::HubRevealTabForError(sh::kIdSamplingStatus, 2) == 5,
                    "fix-r2: a policy-sync failure from General/Engines/Languages "
                    "reveals the Advanced tab");
-        TEST_CHECK(sh::HubRevealTabForError(sh::kIdSamplingStatus, 3) == -1,
+        TEST_CHECK(sh::HubRevealTabForError(sh::kIdSamplingStatus, 5) == -1,
                    "fix-r2: already on Advanced -> no page switch is needed");
         // A strip that answers -1 (or is missing) still reveals: an invisible
         // page cannot state the reason.
-        TEST_CHECK(sh::HubRevealTabForError(sh::kIdSamplingStatus, -1) == 3,
+        TEST_CHECK(sh::HubRevealTabForError(sh::kIdSamplingStatus, -1) == 5,
                    "fix-r2: an unknown current tab reveals Advanced rather than "
                    "leaving the failure unread");
         // The same rule drives the fold-refusal focus: the quad and preset
         // radios are Advanced, the engine combo Engines, the hotkey edits
         // General.
-        TEST_CHECK(sh::HubRevealTabForError(sh::kIdTemperature, 0) == 3 &&
-                       sh::HubRevealTabForError(sh::kIdRepPenalty, 2) == 3 &&
-                       sh::HubRevealTabForError(sh::kIdPresetCustom, 1) == 3 &&
-                       sh::HubRevealTabForError(sh::kIdActiveEngineCombo, 0) == 1 &&
+        TEST_CHECK(sh::HubRevealTabForError(sh::kIdTemperature, 0) == 5 &&
+                       sh::HubRevealTabForError(sh::kIdRepPenalty, 2) == 5 &&
+                       sh::HubRevealTabForError(sh::kIdPresetCustom, 1) == 5 &&
+                       sh::HubRevealTabForError(sh::kIdActiveEngineCombo, 0) == 2 &&
                        sh::HubRevealTabForError(sh::kIdHotkeyToggle, 1) == 0,
                    "fix-r2: every refused field reveals its own owning page");
         TEST_CHECK(sh::HubRevealTabForError(sh::kIdHotkeyToggle, 0) == -1 &&
-                       sh::HubRevealTabForError(sh::kIdActiveEngineCombo, 1) == -1,
+                       sh::HubRevealTabForError(sh::kIdActiveEngineCombo, 2) == -1,
                    "fix-r2: a field already on the showing page needs no switch");
         TEST_CHECK(sh::HubRevealTabForError(IDOK, 0) == -1 &&
                        sh::HubRevealTabForError(sh::kIdTab, 0) == -1,
@@ -347,14 +347,14 @@ void TestFixR2UiPrivacy() {
                 TEST_CHECK(tab != nullptr,
                            "fix-r2 R2-01: the runtime tab strip materialized");
                 if (tab != nullptr) {
-                    ::SendMessageW(tab, TCM_SETCURSEL, 1, 0);
+                    ::SendMessageW(tab, TCM_SETCURSEL, 2, 0); // 261226 t1-ia: Engines
                     NMHDR hdr = {};
                     hdr.hwndFrom = tab;
                     hdr.idFrom = sh::kIdTab;
                     hdr.code = TCN_SELCHANGE;
                     ::SendMessageW(dlg, WM_NOTIFY, static_cast<WPARAM>(sh::kIdTab),
                                    reinterpret_cast<LPARAM>(&hdr));
-                    TEST_CHECK(R2TabSel(dlg) == 1 &&
+                    TEST_CHECK(R2TabSel(dlg) == 2 &&
                                    R2ControlShown(dlg, sh::kIdActiveEngineCombo) &&
                                    !R2ControlShown(dlg, sh::kIdAutoSend) &&
                                    !R2ControlShown(dlg, sh::kIdSamplingStatus),
@@ -596,7 +596,7 @@ void TestFixR2UiPrivacy() {
             // helper, so the count is 12 (10 fields + the status row twice:
             // the sampling-sync arm and the config-save arm since the
             // final-completion caption).
-            TEST_CHECK(CountOccurrences(hub_cpp, "RevealAndFocus(dlg, kId") == 12 &&
+            TEST_CHECK(CountOccurrences(hub_cpp, "RevealAndFocus(dlg, kId") == 13 &&
                            hub_cpp.find("::SetFocus(::GetDlgItem(dlg, kIdTemperature))") ==
                                std::string::npos &&
                            hub_cpp.find(
@@ -1437,6 +1437,56 @@ void TestFixR2UiPrivacy() {
                            std::string::npos,
                        "fix-r5 R5-08: the CHANGELOG quotes the narrowed caption");
         }
+    }
+
+    // ---- 261226_0001 review remediation (F-04): the badge checkbox is a
+    // DRAFT, and the flag has other writers while the hub is open (a tray
+    // double-click persists it). The apply used to write the stale seed back,
+    // silently reverting the newer action.
+    {
+        const emebalachat::HubActions saved = emebalachat::GetHubActions();
+        {
+            emebalachat::HubActions actions;
+            actions.apply_extra = [](const sh::HubExtraSettings&) {};
+            actions.after_apply = [](const sh::HubApplyResult&) {};
+            actions.save_config = [](emebalachat::AppConfig&) { return true; };
+            emebalachat::SetHubActions(std::move(actions));
+        }
+
+        // (a) UNTOUCHED checkbox adopts the LIVE value.
+        {
+            emebalachat::AppConfig cfg; // badge seed = true
+            emebalachat::HubRuntimeState runtime;
+            HWND dlg = emebalachat::CreateSettingsHubForTest(cfg, runtime);
+            TEST_CHECK(dlg != nullptr && ::IsWindow(dlg),
+                       "F-04: the hidden hub opens with the seeded badge state");
+            if (dlg != nullptr) {
+                cfg.SetBadgeVisible(false); // the tray double-click meanwhile
+                ::SendMessageW(dlg, WM_COMMAND, MAKEWPARAM(IDOK, BN_CLICKED), 0);
+                TEST_CHECK(cfg.GetSnapshot().badge_visible == false,
+                           "F-04: an UNTOUCHED badge checkbox never reverts the "
+                           "outside flip on [OK]");
+            }
+        }
+
+        // (b) A TOUCHED checkbox keeps the user's intent (no over-correction).
+        {
+            emebalachat::AppConfig cfg;
+            cfg.SetBadgeVisible(false); // seed the dialog with false
+            emebalachat::HubRuntimeState runtime;
+            HWND dlg = emebalachat::CreateSettingsHubForTest(cfg, runtime);
+            if (dlg != nullptr) {
+                if (HWND box = ::GetDlgItem(dlg, sh::kIdBadge)) {
+                    ::SendMessageW(box, BM_CLICK, 0, 0); // user checks it
+                }
+                ::SendMessageW(dlg, WM_COMMAND, MAKEWPARAM(IDOK, BN_CLICKED), 0);
+                TEST_CHECK(cfg.GetSnapshot().badge_visible == true,
+                           "F-04: a TOUCHED badge checkbox still writes the user's "
+                           "choice");
+            }
+        }
+
+        emebalachat::SetHubActions(saved);
     }
 
     if (g_failed_count == failures_before) {

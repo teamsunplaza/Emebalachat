@@ -405,21 +405,32 @@ void TestReq052HfUiFixes() {
                        src.find("st->hf_connect = connect.get();") != std::string::npos,
                    "REQ-052: the worker publishes its connect/request handles "
                    "into the dialog state");
-        // (3) cancel: close BEFORE join (source order inside the IDCANCEL arm —
-        // the cancel flag store is the only st->cancel.store(true) in the file).
+        // (3) cancel: close BEFORE the asynchronous completion handler joins.
+        // 261227 4F: IDCANCEL now enters Cancelling and returns to the GUI pump.
         {
             const size_t pos_cancel = src.find("st->cancel.store(true)");
             const size_t pos_close = src.find("WinHttpCloseHandle(abort_request)");
-            const size_t pos_join =
-                pos_cancel == std::string::npos
-                    ? std::string::npos
-                    : src.find("HfJoinWorker(st);", pos_cancel);
+            const size_t cancel_case = src.rfind("case IDCANCEL:", pos_cancel);
+            const size_t cancel_end = src.find("case WM_CTLCOLORDLG:", cancel_case);
+            const std::string cancel_arm = cancel_case == std::string::npos ||
+                cancel_end == std::string::npos ? std::string{} :
+                src.substr(cancel_case, cancel_end - cancel_case);
+            const size_t done_case = src.find("case kHfMsgDone: {");
+            const size_t done_join = src.find("HfJoinWorker(st);", done_case);
             TEST_CHECK(pos_cancel != std::string::npos &&
                            pos_close != std::string::npos &&
-                           pos_join != std::string::npos &&
-                           pos_cancel < pos_close && pos_close < pos_join,
-                       "REQ-052: IDCANCEL closes the published handles before "
-                       "joining the worker (abort, not a 60s freeze)");
+                           pos_cancel < pos_close &&
+                           cancel_arm.find("HfAddDialogState::Phase::Cancelling") !=
+                               std::string::npos &&
+                           cancel_arm.find("HfJoinWorker(st);") == std::string::npos,
+                       "REQ-052 / 261227 4F: IDCANCEL aborts I/O and enters "
+                       "Cancelling without joining on the GUI thread");
+            TEST_CHECK(done_case != std::string::npos && done_join != std::string::npos &&
+                           done_case < done_join &&
+                           src.find("st->phase == HfAddDialogState::Phase::Cancelling",
+                                    done_join) != std::string::npos,
+                       "REQ-052 / 261227 4F: kHfMsgDone joins the worker and "
+                       "closes the Cancelling phase");
         }
         // (4) 64-bit Content-Length: no FLAG_NUMBER on the content-length
         // query (the status-code query legitimately keeps its own), and the
@@ -433,6 +444,13 @@ void TestReq052HfUiFixes() {
                        src.find("parsed * 10ull") != std::string::npos,
                    "REQ-052: Content-Length is queried as text and parsed to a "
                    "64-bit value");
+        // 261227 4F: the decimal multiply must reject uint64 wraparound.
+        TEST_CHECK(src.find("std::numeric_limits<unsigned long long>::max()") !=
+                       std::string::npos &&
+                   src.find("(std::numeric_limits<unsigned long long>::max() -") !=
+                       std::string::npos,
+                   "REQ-052 / 261227 4F: Content-Length parsing checks uint64 "
+                   "overflow before multiplication");
         // (5) orphan file: registered through the shared identity helper with
         // an honest HfDone status (HfDone is also the done-handler notice, so
         // >= 2 uses).
@@ -451,6 +469,11 @@ void TestReq052HfUiFixes() {
                        count_occ("I18n::Get(StringId::DialogCancel)") >= 2,
                    "REQ-052: rename OK/Cancel reuse the generic DialogOk/"
                    "DialogCancel pair (HF dialog + rename dialog)");
+        // 261227 4F: rename validation stays inline and long ids scroll.
+        TEST_CHECK(src.find("tb.AddItem(EDT | ES_AUTOHSCROLL") != std::string::npos &&
+                   src.find("st->invalid = true;") != std::string::npos,
+                   "REQ-052 / 261227 4F: rename edit auto-scrolls and invalid "
+                   "names stay in the open dialog with inline feedback");
     }
 
     if (g_failed_count == failures_before) {

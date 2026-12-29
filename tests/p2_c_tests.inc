@@ -134,10 +134,10 @@ void TestP2CTooltipSurface() {
                    "P2-C (3): the 360 DIP tier falls back to icon-only buttons");
         TEST_CHECK(icons.pin_w == TT::kHeaderActionIconDip &&
                        icons.edit_w == TT::kHeaderActionIconDip &&
-                       icons.open_w == TT::kHeaderActionIconDip,
+                       icons.explain_w == TT::kHeaderActionIconDip,
                    "P2-C (3): the icon fallback boxes are 20 DIP each");
-        TEST_CHECK(icons.open_w > 0.0f &&
-                       (icons.left + icons.pin_w + icons.edit_w + icons.open_w +
+        TEST_CHECK(icons.explain_w > 0.0f &&
+                       (icons.left + icons.pin_w + icons.edit_w + icons.explain_w +
                         2.0f * TT::kHeaderActionGapDip) ==
                            close_left - TT::kHeaderCloseGapDip,
                    "P2-C (3): the cluster's right edge keeps the 8 DIP gap to the close button");
@@ -150,9 +150,9 @@ void TestP2CTooltipSurface() {
         TEST_CHECK(labelled.labels,
                    "P2-C (3): the wide tier draws the localized labels");
         TEST_CHECK(labelled.edit_w == 90.0f + TT::kHeaderActionLabelPadDip &&
-                       labelled.open_w == 66.0f + TT::kHeaderActionLabelPadDip,
+                       labelled.explain_w == 66.0f + TT::kHeaderActionLabelPadDip,
                    "P2-C (3): a labelled button is its measured label + padding");
-        TEST_CHECK(labelled.left + labelled.pin_w + labelled.edit_w + labelled.open_w +
+        TEST_CHECK(labelled.left + labelled.pin_w + labelled.edit_w + labelled.explain_w +
                            2.0f * TT::kHeaderActionGapDip ==
                        588.0f - TT::kHeaderCloseGapDip,
                    "P2-C (3): a labelled cluster keeps the same 8 DIP gap to the close button");
@@ -292,9 +292,11 @@ void TestP2CTooltipSurface() {
                            hpp.find("void SetOpenInWindowCallback(std::function<void()> cb)") !=
                                std::string::npos,
                        "P2-C (6): the two editor hand-off seams are declared");
+            // 261226_0001 Wave 2 Unit E: the duplicate edit/open buttons merged
+            // into ONE (edit/retranslate) and the Explain entry took the slot.
             TEST_CHECK(cpp.find("StringId::EditRetranslate") != std::string::npos &&
-                           cpp.find("StringId::OpenInWindow") != std::string::npos,
-                       "P2-C (6): both header buttons use the shipped i18n ids");
+                           cpp.find("StringId::DragActionExplain") != std::string::npos,
+                       "P2-C (6): the merged edit button and the Explain entry use the shipped i18n ids");
             TEST_CHECK(cpp.find("if (pThis->edit_request_cb_) {") != std::string::npos &&
                            cpp.find("if (pThis->open_in_window_cb_) {") != std::string::npos,
                        "P2-C (6): both callbacks are invoked behind a null guard");

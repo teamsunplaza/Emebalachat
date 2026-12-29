@@ -167,6 +167,92 @@ void TestReq053TrayToggleDebounce() {
     const TrayToggleDecision dbl_armed = TrayToggleDebounceStateMachine(kDbl, true);
     TEST_CHECK(dbl_armed.action == TrayToggleAction::kCancelTimer && !dbl_armed.timer_pending,
                "REQ-053: DBLCLK cancels the pending arm");
+    // 261226_0001 remediation (F-02a / F-02b): ONE gesture, ONE action in every
+    // band. The arm is capped at 300ms while the OS keeps its own (larger)
+    // window, so a pair whose interval sits in (300ms, GetDoubleClickTime()]
+    // commits the single toggle at the cap and then Windows delivers DBLCLK +
+    // the pair's TRAILING UP. Both of those used to add an action (the badge
+    // flip, then a re-armed second toggle). The production pair now runs the
+    // shared transition function with the carried sequence term.
+    {
+        const unsigned long long os_window = 500; // the classic Windows value
+
+        // The pure predicate the DBLCLK arm consults (F-02a).
+        TEST_CHECK(TrayDoubleClickAddsAction(false, 0, os_window),
+                   "F-02a: a pair inside the OS window with no landed toggle "
+                   "commits the badge action");
+        TEST_CHECK(!TrayDoubleClickAddsAction(true, 300, os_window) &&
+                       !TrayDoubleClickAddsAction(true, 401, os_window) &&
+                       !TrayDoubleClickAddsAction(true, 500, os_window),
+                   "F-02a: (300ms, 500ms] after a landed toggle adds NO badge "
+                   "action");
+        TEST_CHECK(TrayDoubleClickAddsAction(true, 501, os_window),
+                   "F-02a: past the OS window it is a new gesture");
+        TEST_CHECK(TrayToggleArmMs(500) == 300 && TrayToggleArmMs(900) == 300 &&
+                       TrayToggleArmMs(200) == 200,
+                   "F-02a: the arm stays min(GetDoubleClickTime(), 300ms)");
+
+        // The FULL {UP, [EXP], DBLCLK, UP} sequence per band (F-02b).
+        struct PairBandResult {
+            int toggles = 0;
+            int badges = 0;
+        };
+        const auto run_pair = [&](bool cap_fires, bool dblclk_sent,
+                                  unsigned long long since_landed) {
+            PairBandResult out;
+            bool pending = false;
+            bool seq = false;
+            bool landed = false;
+            const auto feed = [&](TrayToggleEvent ev) {
+                const TrayToggleDecision d =
+                    TrayToggleDebounceStateMachine(ev, pending, seq);
+                pending = d.timer_pending;
+                seq = d.sequence_dblclk;
+                if (d.action == TrayToggleAction::kToggleNow) {
+                    ++out.toggles;
+                    landed = true;
+                }
+                return d.action;
+            };
+            (void)feed(TrayToggleEvent::kLeftButtonUp);
+            if (cap_fires) (void)feed(TrayToggleEvent::kTimerExpired);
+            if (dblclk_sent) {
+                (void)feed(TrayToggleEvent::kLeftButtonDblClk);
+                if (TrayDoubleClickAddsAction(landed, since_landed, os_window)) {
+                    ++out.badges;
+                }
+            }
+            // The trailing UP always follows the pair.
+            (void)feed(TrayToggleEvent::kLeftButtonUp);
+            if (!dblclk_sent) {
+                // No DBLCLK: this UP is a NEW single click.
+                (void)feed(TrayToggleEvent::kTimerExpired);
+            }
+            return out;
+        };
+
+        // <300ms: the pair completes before the cap -> badge only.
+        {
+            const PairBandResult r = run_pair(false, true, 0);
+            TEST_CHECK(r.toggles == 0 && r.badges == 1,
+                       "F-02b (<300ms): exactly ONE action - the badge flip");
+        }
+        // (300,500]: the cap landed the toggle -> that one action only, and the
+        // trailing UP is consumed (the regression this pass fixes).
+        for (const unsigned long long since : {301ull, 401ull, 500ull}) {
+            const PairBandResult r = run_pair(true, true, since);
+            TEST_CHECK(r.toggles == 1 && r.badges == 0,
+                       "F-02b (300,500]ms: exactly ONE action - the single "
+                       "toggle; the trailing UP is swallowed");
+        }
+        // >500ms: two independent single clicks (no DBLCLK from the shell).
+        {
+            const PairBandResult r = run_pair(true, false, 0);
+            TEST_CHECK(r.toggles == 2 && r.badges == 0,
+                       "F-02b (>500ms): two independent single clicks");
+        }
+    }
+
     const TrayToggleDecision dbl_idle = TrayToggleDebounceStateMachine(kDbl, false);
     TEST_CHECK(dbl_idle.action == TrayToggleAction::kCancelTimer && !dbl_idle.timer_pending,
                "REQ-053: DBLCLK with no arm is still a (harmless) cancel");
@@ -328,8 +414,9 @@ void TestReq053AboutFeatureLayout() {
                "REQ-053 pin: Render fills the metrics from IDWriteTextLayout::GetMetrics");
     TEST_CHECK(abt.find("const float base = plan.next_free_y + kIntroShift;") != std::string::npos,
                "REQ-053 pin: the bottom-section anchors derive from plan.next_free_y (+shift)");
-    TEST_CHECK(Req053Count(abt, ", D2D1_DRAW_TEXT_OPTIONS_CLIP);") == 2,
-               "REQ-053 pin: the feature-block CLIP + the REQ-UC status CLIP are the only two");
+    // 261226_0001 fix5b: the tutorial-rewatch row label adds the third CLIP.
+    TEST_CHECK(Req053Count(abt, ", D2D1_DRAW_TEXT_OPTIONS_CLIP);") == 3,
+               "REQ-053 pin: the feature-block CLIP + the REQ-UC status CLIP + the fix5b row label CLIP are the only three");
 
     if (g_failed_count == failures_before) {
         std::cout << "[PASS] REQ-053 About feature-block layout plan passed." << std::endl;
@@ -456,19 +543,30 @@ void TestReq053DeviceLostRecovery() {
     // RecreateAfterDeviceLost body: two failures (no factory / CreateTarget
     // failed) report false; the success tail reallocates + reloads the logo
     // and reports true.
+    // 261227 2A-pin: the body used to be bounded by WndProc, but the wave-2
+    // choreography methods (OnGuiThread .. PresentErrorRest) now sit between
+    // them; bound by the NEXT FloatingBadge:: member definition instead so the
+    // two return-count pins below still slice exactly the recovery routine
+    // (bounded retry / abort-present semantics unchanged in badge.cpp).
     const size_t recreate_def = badge.find("bool FloatingBadge::RecreateAfterDeviceLost() {");
-    const size_t next_fn = badge.find("LRESULT CALLBACK FloatingBadge::WndProc", recreate_def);
+    const size_t def_line_end = (recreate_def != std::string::npos)
+        ? badge.find('\n', recreate_def) : std::string::npos;
+    const size_t next_fn = (def_line_end != std::string::npos)
+        ? badge.find("FloatingBadge::", def_line_end) : std::string::npos;
     if (recreate_def != std::string::npos && next_fn != std::string::npos && next_fn > recreate_def) {
         const std::string body = badge.substr(recreate_def, next_fn - recreate_def);
+        // 261227 2A-pin: both recreation-failure paths report false.
         TEST_CHECK(Req053Count(body, "return false;") == 2,
                    "REQ-053 pin: both recreation-failure paths (null factory / CreateTarget) "
                    "report false");
+        // 261227 2A-pin: the success tail reallocates + reloads the logo and
+        // reports true (the one pass allowed to present again).
         TEST_CHECK(Req053Count(body, "return true;") == 1 &&
                        body.find("ReallocateBuffer(PhysW(), PhysH());") != std::string::npos &&
                        body.find("LoadLogoBitmap();") != std::string::npos,
                    "REQ-053 pin: the success tail reallocates + reloads the logo and reports true");
     } else {
-        TEST_CHECK(false, "REQ-053 pin: the RecreateAfterDeviceLost body is bounded by the WndProc");
+        TEST_CHECK(false, "REQ-053 pin: the RecreateAfterDeviceLost body is bounded by the next member definition");
     }
 
     if (g_failed_count == failures_before) {
@@ -603,7 +701,7 @@ void TestReq053OpenAiButtonDisablePins() {
     const size_t done_restore = osw.find("::EnableWindow(::GetDlgItem(dlg, IDC_FETCH_BTN), TRUE);",
                                          stale_restore + 1);
     const size_t refill =
-        osw.find("RefillOpenAiModelCombo(dlg, result.catalog.models);", done_restore);
+        osw.find("RefillOpenAiModelCombo(dlg, st);", done_restore);
     TEST_CHECK(stale_restore < done_restore && done_restore != std::string::npos &&
                    refill != std::string::npos && done_restore < refill,
                "REQ-053 pin: the completion restore precedes the combo refill");
@@ -619,8 +717,8 @@ void TestReq053OpenAiButtonDisablePins() {
     // section ids; 261121_0002 removed the 1 dead SEC-M1
     // translate_truncated_notice id and added the 5 progress/cancel ids).
     volatile int enum_count = static_cast<int>(StringId::EnumCount);
-    TEST_CHECK(enum_count == 353,
-               "REQ-053 pin: StringId::EnumCount is 353 (the tracked REQ-060 total + the v0.10.5 theme strings + the 5 261108_0002 WS3 back-translation ids + the 4 261121_0001 v0.10.9 U-C reasoning/back-trans section ids + the 3 261111_0001 U6 user-model ids + the 2 261116_0003 P5 language-picker ids + the 1 261116_0003 P6a flat-menu search-row id + the 1 261116_0003 P7 engine-chip count id + the 23 261116_0003 P9b-1 user-language ids + the 2 261116_0003 P9c-1b OpenAI declaration checklist ids + the 1 261116_0003 P9b-3 U5 picker AUTO chip id - the 1 dead 261121_0002 SEC-M1 translate_truncated_notice id + the 5 261121_0002 progress/cancel ids + the 6 261122_0001 B-U2 OpenAI profile ids + the 8 261122_0002 Phase-2 translation-card editor ids + the 7 261122_0002 Phase-3 settings-window redesign ids + the 19 261122_0002 Phase-3 micro-pass ids + the 1 261123_0001 user-model load-failure hint id + the 1 261123_0001 Unit-C local-context checkbox id + the 2 261124_0001 model-load-failed ids + the 18 261128_0001 sampling-i18n ids + the 1 261128_0001 fix-r1 hotkey section-header id + the 4 261128_0001 fix-r1-remaining ids + the 1 261128_0001 final-completion save-failure id; A6 added no strings, FIX-WS3B added one; 261204 SP1-09 added one, 261205_0002 added the support id, the 27 prompt-editor-v2 ids, and the S6 model-identity id; 261206_0001 Wave 1C added 20 ids)");
+    TEST_CHECK(enum_count == 471,
+               "REQ-053 pin: StringId::EnumCount is 364 (the tracked REQ-060 total + the v0.10.5 theme strings + the 5 261108_0002 WS3 back-translation ids + the 4 261121_0001 v0.10.9 U-C reasoning/back-trans section ids + the 3 261111_0001 U6 user-model ids + the 2 261116_0003 P5 language-picker ids + the 1 261116_0003 P6a flat-menu search-row id + the 1 261116_0003 P7 engine-chip count id + the 23 261116_0003 P9b-1 user-language ids + the 2 261116_0003 P9c-1b OpenAI declaration checklist ids + the 1 261116_0003 P9b-3 U5 picker AUTO chip id - the 1 dead 261121_0002 SEC-M1 translate_truncated_notice id + the 5 261121_0002 progress/cancel ids + the 6 261122_0001 B-U2 OpenAI profile ids + the 8 261122_0002 Phase-2 translation-card editor ids + the 7 261122_0002 Phase-3 settings-window redesign ids + the 19 261122_0002 Phase-3 micro-pass ids + the 1 261123_0001 user-model load-failure hint id + the 1 261123_0001 Unit-C local-context checkbox id + the 2 261124_0001 model-load-failed ids + the 18 261128_0001 sampling-i18n ids + the 1 261128_0001 fix-r1 hotkey section-header id + the 4 261128_0001 fix-r1-remaining ids + the 1 261128_0001 final-completion save-failure id; A6 added no strings, FIX-WS3B added one; 261204 SP1-09 added one, 261205_0002 added the support id, the 27 prompt-editor-v2 ids, and the S6 model-identity id; 261206_0001 Wave 1C added 20 ids)");
     TEST_CHECK(Req053Count(osw, "260922_0001 A6") >= 4,
                "REQ-053 pin: the A6 tag annotates the busy-feedback sites");
 

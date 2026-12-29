@@ -855,8 +855,10 @@ static void TestPaletteProducerSeedSourcePins() {
     TEST_CHECK(PaletteProducerCount(tray_cpp, "req.source_code=src;") == 0 &&
                    PaletteProducerCount(tray_cpp, "req.target_code=tgt;") == 0,
                "L-08 source pins: the tray no longer seeds unconditionally raw");
-    TEST_CHECK(PaletteProducerCount(tray_cpp, "ui_lang_req.source_code=I18n::LocaleToString(") == 1,
-               "L-02 source pins: the UI-locale seed path stays untouched");
+    // 261226_0001 T1-IA: the tray no longer builds a UI-locale picker request -
+    // Hub > General owns that row and its seed.
+    TEST_CHECK(PaletteProducerCount(tray_cpp, "ui_lang_req.source_code=I18n::LocaleToString(") == 0,
+               "261226 t1-ia L-02 source pins: the retired tray seed is gone");
 
     TEST_CHECK(PaletteProducerCount(palette_cpp,
                                     "MeasureHeaderTextCx(w.header,compose(variant))") == 1 &&

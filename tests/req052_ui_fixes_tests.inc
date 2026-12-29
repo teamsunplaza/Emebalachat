@@ -369,20 +369,19 @@ void TestReq052AboutWindowFixes() {
          p = abt.find(", D2D1_DRAW_TEXT_OPTIONS_CLIP);", p + 1)) {
         ++clips;
     }
-    TEST_CHECK(clips == 2,
-               "REQ-052 pin: exactly two clipped draws (feature blocks + 2-line status)");
+    // 261226_0001 fix5b: the tutorial-rewatch row label clips like the
+    // account row, so the count moves 2 -> 3.
+    TEST_CHECK(clips == 3,
+               "REQ-052 pin: exactly three clipped draws (feature blocks + 2-line status + the fix5b rewatch row label)");
 
-    // Reset confirm: MB_YESNO gate, decline arm, no new StringIds.
-    TEST_CHECK(abt.find("confirm_pending_ = true;") != std::string::npos &&
-                   abt.find("MB_YESNO | MB_ICONWARNING | MB_SETFOREGROUND") != std::string::npos &&
-                   abt.find("confirm_pending_ = false;") != std::string::npos &&
-                   abt.find("if (confirm != IDYES) {") != std::string::npos,
-               "REQ-052 pin: the destructive reset is confirm-gated (Yes runs the "
-               "callback, anything else leaves state untouched)");
-    TEST_CHECK(abt.find("std::wstring confirm_body = I18n::Get(StringId::AboutResetButton);") !=
-                   std::string::npos,
-               "REQ-052 pin: the confirm message reuses AboutResetButton + '?' "
-               "(no new StringIds)");
+    // Reset confirm: the gate moved with the button. 261226_0001 review
+    // remediation retired the About pill, so the card carries NO confirm flow
+    // (the MB_YESNO gate + the AboutResetButton message live once, in the hub
+    // danger-zone action main.cpp wires).
+    TEST_CHECK(abt.find("MB_YESNO | MB_ICONWARNING | MB_SETFOREGROUND") ==
+                   std::string::npos &&
+                   abt.find("confirm_pending_ = true;") == std::string::npos,
+               "261226 t1-ia: the About card carries no reset confirm any more");
 
     // Both dismissal paths hold off while the modal box is up.
     const size_t dismiss_pos = abt.find("case kDismissMessage: {");

@@ -1,3 +1,10 @@
+// 261227 4-kitfix: kit cursor fixed (MAKEINTRESOURCEW) — the per-TU UNICODE
+// opt-in that unit 4F added here is removed; the project builds non-UNICODE
+// with explicit-W APIs, so TU-local UNICODE would be an inconsistent contract.
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+
 #include "gguf_model_manager_window.hpp"
 
 #include "../diag_logger.hpp" // REQ-047 D3 §C.4-style control/IO verification logging
@@ -7,6 +14,8 @@
 #include "../model_downloader.hpp" // 261128_0001 R1-09: BuildUserGgufModelEntry (balanced profile seed)
 #include "../unicode_utils.hpp"
 #include "theme.hpp"         // 261128_0001 (core-dialog chrome): active theme tokens
+#include "dialog_chrome_kit.hpp" // 261227 4F: shared secondary-dialog chrome
+#include "dpi.hpp"           // 261227 4F: DPI relayout and work-area clamping
 #include "window_chrome.hpp" // 261128_0001: shared fail-soft dark dialog chrome
 
 #include <algorithm>
@@ -16,6 +25,7 @@
 #include <cwchar>   // REQ-060: std::swprintf (duplicate-warning human size)
 #include <filesystem>
 #include <fstream>
+#include <limits>   // 261227 4F: Content-Length overflow gate
 #include <memory>
 #include <mutex>
 #include <string>
@@ -31,6 +41,21 @@
 #pragma comment(lib, "comctl32.lib") // REQ-050: progress bar (msctls_progress32)
 
 namespace emebalachat {
+
+// 261228 FINAL-P1-14: the OPEN GGUF manager dialog's HWND and its reload
+// wake-up id — external linkage ON PURPOSE: main.cpp's
+// CompleteUserGgufRegistration (the kMsgGgufCopyDone drain) posts to them.
+// The async file-picker registration completes AFTER the manager's
+// [파일에서 추가…] callback already returned, so that arm's own reload runs
+// before the registry write lands; the completion posts a pure (0,0)
+// kMsgGgufManagerReload here and GgufManagerProc reloads the list. The id is
+// WM_APP+0x12: 0x10/0x11 are this TU's HF worker messages (posted to the HF
+// dialog window, a different HWND), and nothing else posts to the manager
+// window. GUI-thread only by contract: GgufManagerProc sets the HWND in
+// WM_INITDIALOG and clears it in WM_DESTROY; the poster re-checks IsWindow +
+// the owning thread id before posting.
+extern HWND g_live_gguf_manager_hwnd = nullptr;
+extern const UINT kMsgGgufManagerReload = WM_APP + 0x12;
 
 namespace {
 
@@ -59,7 +84,9 @@ enum : WORD {
 enum : WORD {
     IDC_MGR_DUP_WARN = 4120,
     IDC_MGR_DEDUPE,
+    IDC_MGR_STATUS = 4122,
 };
+constexpr UINT_PTR kGgufStatusTimerId = 4123;
 
 // Control IDs (rename prompt dialog).
 enum : WORD {
@@ -84,6 +111,7 @@ enum : WORD {
 // kHfMsgDone:     wParam = 0 download complete / 1 failed / 2 cancelled.
 constexpr UINT kHfMsgProgress = WM_APP + 0x10;
 constexpr UINT kHfMsgDone = WM_APP + 0x11;
+constexpr UINT_PTR kHfDoneTimerId = 0x4F04; // 261227 FR-W4-3: show HfDone before close
 
 // REQ-050: 20 GB sanity cap for a user-provided model download (a resolve
 // URL that claims more is almost certainly wrong or hostile; the bootstrap
@@ -102,7 +130,14 @@ std::string ManagerModelStem(const std::string& file) {
     return stem;
 }
 
-struct ManagerDialogState {
+struct GgufDialogFontState {
+    HFONT original_font = nullptr;
+    HFONT dialog_font = nullptr;
+    UINT creation_dpi = 96;
+    UINT dpi = 96;
+};
+
+struct ManagerDialogState : GgufDialogFontState {
     AppConfig* config = nullptr;          // REQ-048 R2-D: user_model_id tracking
     TranslationManager* engine = nullptr; // REQ-048 R2-D: delete -> Auto re-point
     // REQ-050: the file-picker registration pipeline (main.cpp callback).
@@ -110,11 +145,28 @@ struct ManagerDialogState {
     engine_host_registry::Registry registry;
     std::vector<std::string> user_ids; // ListBox row i -> registry user-model id
     bool registry_changed = false;
+    // 261227 P1-17: set once WM_INITDIALOG's ApplyGgufDarkChrome pass has run.
+    // While it is false a duplicate-warning pair created inside that pass is
+    // themed by the init pass itself; after it turns true, a late-created pair
+    // re-applies the chrome in ApplyDuplicateWarning instead of staying on the
+    // classic theme for the rest of the dialog's life.
+    bool chrome_applied = false;
+    // 261227 4F: owned row typography for the 42-DIP two-line list painter.
+    HFONT id_font = nullptr;
+    HFONT mono_font = nullptr;
+    // 261227 FR-W4-3 P2-01: transient routine-success status row.
+    std::wstring status_text;
+    ULONGLONG status_deadline = 0;
+    UINT_PTR status_timer = 0;
 };
 
-struct RenameDialogState {
+struct RenameDialogState : GgufDialogFontState {
     std::wstring initial; // pre-fill (current id)
     std::wstring result;  // out: edit content on IDOK
+    // 261227 4F: validation stays inside the prompt instead of reopening it.
+    const engine_host_registry::Registry* registry = nullptr;
+    std::string current_id;
+    bool invalid = false;
 };
 
 // ---- 261128_0001 (core-dialog chrome): shared fail-soft dark dialog chrome
@@ -146,11 +198,12 @@ ui::chrome::DarkDialogBrushes& HfAddDarkBrushes() {
     return brushes;
 }
 
-// The dark chrome in one place, applied at the END of each WM_INITDIALOG so
-// every control (template and runtime-created: the HF progress bar, the
-// duplicate-warning pair) joins the DarkMode_Explorer tree walk. Colors ride
-// the ACTIVE theme; each dialog is modal and created fresh per open.
+// The legacy dark chrome in one place, applied before the shared kit so every
+// template and runtime-created control joins the DarkMode_Explorer tree walk.
+// Colors ride the ACTIVE theme; each dialog is modal and created fresh per open.
 void ApplyGgufDarkChrome(HWND dlg, ui::chrome::DarkDialogBrushes& brushes) {
+    // 261227 4F: system High Contrast owns the palette and native painting.
+    if (ui::chrome::ShouldUseSystemHighContrastColors()) return;
     const ui::ThemeTokens& t = ui::GetActiveTheme();
     brushes.SetColors(GgufGdiColor(t.surface_card),
                       GgufGdiColor(t.surface_elevated),
@@ -171,6 +224,605 @@ std::wstring GetCtrlText(HWND dlg, int id) {
     return s;
 }
 
+// 261227 4F: shared chrome helpers and the manager's native LISTBOX painter.
+namespace {
+
+namespace dialogchrome = emebalachat::ui::dialogchrome;
+
+constexpr UINT_PTR kGgufListSubclass = 0x4F01;
+constexpr UINT_PTR kGgufEmptySubclass = 0x4F02;
+constexpr UINT_PTR kGgufStatusSubclass = 0x4F03;
+constexpr int kGgufRowHeightDip = 42;
+
+LRESULT CALLBACK GgufStatusPillProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
+                                    UINT_PTR sub, DWORD_PTR ref);
+
+HFONT GgufCreateFont(UINT dpi, bool mono, bool bold) {
+    const int height = -::MulDiv(mono ? 9 : 10, static_cast<int>(dpi), 72);
+    return ::CreateFontW(height, 0, 0, 0, bold ? FW_SEMIBOLD : FW_NORMAL,
+                         FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                         OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                         CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE,
+                         mono ? L"Consolas" : L"Segoe UI");
+}
+
+BOOL CALLBACK GgufApplyFontProc(HWND child, LPARAM font) {
+    ::SendMessageW(child, WM_SETFONT, font, TRUE);
+    return TRUE;
+}
+
+// 261227 FR-W4-3: MapDialogRect uses the dialog's own WM_GETFONT result. Keep
+// that face and every child on the same fresh creation-DPI-based scale.
+void GgufRefreshDialogFont(HWND dlg, GgufDialogFontState* st, UINT dpi) {
+    if (st == nullptr || dpi < 96) return;
+    if (st->original_font == nullptr) {
+        st->original_font = reinterpret_cast<HFONT>(
+            ::SendMessageW(dlg, WM_GETFONT, 0, 0));
+        st->creation_dpi = dpi;
+    }
+    if (st->dialog_font != nullptr && st->dpi == dpi) return;
+    LOGFONTW lf{};
+    if (st->original_font == nullptr ||
+        ::GetObjectW(st->original_font, sizeof(lf), &lf) == 0) return;
+    lf.lfHeight = ::MulDiv(lf.lfHeight, static_cast<int>(dpi),
+                           static_cast<int>(st->creation_dpi));
+    HFONT scaled = ::CreateFontIndirectW(&lf);
+    if (scaled == nullptr) return;
+    HFONT previous = st->dialog_font;
+    st->dialog_font = scaled;
+    st->dpi = dpi;
+    ::SendMessageW(dlg, WM_SETFONT, reinterpret_cast<WPARAM>(scaled), TRUE);
+    ::EnumChildWindows(dlg, GgufApplyFontProc, reinterpret_cast<LPARAM>(scaled));
+    ::SetWindowPos(dlg, nullptr, 0, 0, 0, 0,
+                   SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE |
+                       SWP_FRAMECHANGED);
+    if (previous != nullptr) ::DeleteObject(previous);
+}
+
+void GgufRestoreDialogFont(HWND dlg, GgufDialogFontState* st) {
+    if (st == nullptr) return;
+    if (st->original_font != nullptr) {
+        ::SendMessageW(dlg, WM_SETFONT,
+                       reinterpret_cast<WPARAM>(st->original_font), FALSE);
+    }
+    ::EnumChildWindows(dlg, GgufApplyFontProc,
+                       reinterpret_cast<LPARAM>(st->original_font));
+    if (st->dialog_font != nullptr) ::DeleteObject(st->dialog_font);
+    st->dialog_font = nullptr;
+}
+
+void GgufRunDpiFallbackRelayout(HWND dlg, dialogchrome::DialogRelayoutFn hook,
+                                UINT dpi) {
+    const auto kit = dialogchrome::StateMap().find(dlg);
+    if (!ui::chrome::ShouldUseSystemHighContrastColors() &&
+        kit != dialogchrome::StateMap().end() && kit->second.installed) {
+        return; // DialogChromeProc already ran the single normal relayout.
+    }
+    RECT rc{};
+    ::GetClientRect(dlg, &rc);
+    if (dialogchrome::RelayoutMap().find(dlg) ==
+        dialogchrome::RelayoutMap().end()) {
+        if (hook != nullptr) {
+            hook(dlg, static_cast<int>(rc.right), static_cast<int>(rc.bottom), dpi);
+        }
+        return;
+    }
+    dialogchrome::RunRelayoutHook(dlg, static_cast<int>(rc.right),
+                                  static_cast<int>(rc.bottom), dpi);
+}
+
+void GgufRefreshManagerFonts(ManagerDialogState* st, UINT dpi) {
+    if (st == nullptr || ui::chrome::ShouldUseSystemHighContrastColors()) return;
+    if (st->id_font != nullptr) {
+        ::DeleteObject(st->id_font);
+        st->id_font = nullptr;
+    }
+    if (st->mono_font != nullptr) {
+        ::DeleteObject(st->mono_font);
+        st->mono_font = nullptr;
+    }
+    st->id_font = GgufCreateFont(dpi, false, true);
+    st->mono_font = GgufCreateFont(dpi, true, false);
+}
+
+void GgufConfigureManagerList(HWND list) {
+    if (list == nullptr || ui::chrome::ShouldUseSystemHighContrastColors()) return;
+    const UINT dpi = dialogchrome::DpiOfWindow(list);
+    ::SendMessageW(list, LB_SETITEMHEIGHT, 0,
+                   static_cast<LPARAM>(dialogchrome::ScaleDip(kGgufRowHeightDip, dpi)));
+    ::InvalidateRect(list, nullptr, TRUE);
+}
+
+void GgufEnsureStatusRow(HWND dlg) {
+    if (::GetDlgItem(dlg, IDC_MGR_STATUS) != nullptr) return;
+    RECT rc{8, 102, 276, 111};
+    ::MapDialogRect(dlg, &rc);
+    HWND status = ::CreateWindowExW(
+        0, L"STATIC", nullptr, WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS |
+                                   SS_LEFT | SS_CENTERIMAGE,
+        rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top, dlg,
+        reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_MGR_STATUS)),
+        ::GetModuleHandleW(nullptr), nullptr);
+    if (status == nullptr) {
+        DIAG_F("UI/GgufManager/024: status row creation failed\n");
+        return;
+    }
+    if (HFONT font = reinterpret_cast<HFONT>(
+            ::SendMessageW(dlg, WM_GETFONT, 0, 0))) {
+        ::SendMessageW(status, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
+    }
+}
+
+void GgufShowStatusToast(HWND dlg, ManagerDialogState* st, std::wstring text) {
+    if (st == nullptr || text.empty()) return;
+    GgufEnsureStatusRow(dlg);
+    st->status_text = std::move(text);
+    st->status_deadline = ::GetTickCount64() + 2600;
+    if (st->status_timer == 0) {
+        st->status_timer = ::SetTimer(dlg, kGgufStatusTimerId, 120, nullptr);
+    }
+    if (HWND status = ::GetDlgItem(dlg, IDC_MGR_STATUS)) {
+        ::SetWindowTextW(status, st->status_text.c_str());
+        ::ShowWindow(status, SW_SHOW);
+        if (!ui::chrome::ShouldUseSystemHighContrastColors()) {
+            ::SetWindowSubclass(status, GgufStatusPillProc, kGgufStatusSubclass,
+                                static_cast<DWORD_PTR>(
+                                    dialogchrome::StatusPillKind::Ready));
+        }
+        ::InvalidateRect(status, nullptr, TRUE);
+    }
+}
+
+void GgufStopStatusToast(HWND dlg, ManagerDialogState* st) {
+    if (st == nullptr) return;
+    if (st->status_timer != 0) {
+        ::KillTimer(dlg, st->status_timer);
+        st->status_timer = 0;
+    }
+    st->status_text.clear();
+    st->status_deadline = 0;
+    if (HWND status = ::GetDlgItem(dlg, IDC_MGR_STATUS)) {
+        ::SetWindowTextW(status, L"");
+        ::ShowWindow(status, SW_HIDE);
+    }
+}
+
+void GgufDrawText(HDC dc, HFONT font, const std::wstring& text, const RECT& box,
+                  UINT32 ink, UINT flags, bool rtl) {
+    if (dc == nullptr || text.empty()) return;
+    HGDIOBJ old_font = font != nullptr ? ::SelectObject(dc, font) : nullptr;
+    const int old_mode = ::SetBkMode(dc, TRANSPARENT);
+    const COLORREF old_color = ::SetTextColor(dc, ui::GdiOf(ink));
+    RECT rc = box;
+    ::DrawTextW(dc, text.c_str(), -1, &rc,
+                flags | DT_NOPREFIX | (rtl ? DT_RTLREADING : 0u));
+    ::SetTextColor(dc, old_color);
+    ::SetBkMode(dc, old_mode);
+    if (old_font != nullptr) ::SelectObject(dc, old_font);
+}
+
+int GgufMeasureText(HDC dc, HFONT font, const std::wstring& text) {
+    if (dc == nullptr || text.empty()) return 0;
+    HGDIOBJ old_font = font != nullptr ? ::SelectObject(dc, font) : nullptr;
+    SIZE size{};
+    ::GetTextExtentPoint32W(dc, text.c_str(), static_cast<int>(text.size()), &size);
+    if (old_font != nullptr) ::SelectObject(dc, old_font);
+    return size.cx;
+}
+
+const engine_host_registry::ModelEntry* GgufModelForRow(
+        HWND list, ManagerDialogState* st, int row) {
+    if (list == nullptr || st == nullptr || row < 0) return nullptr;
+    const LPARAM data = ::SendMessageW(list, LB_GETITEMDATA,
+                                       static_cast<WPARAM>(row), 0);
+    if (data < 0 || static_cast<size_t>(data) >= st->user_ids.size()) return nullptr;
+    return st->registry.FindModel(st->user_ids[static_cast<size_t>(data)]);
+}
+
+bool GgufModelActive(const ManagerDialogState* st, const std::string& id) {
+    return st != nullptr && st->config != nullptr &&
+           st->config->user_model_id == id &&
+           st->config->engine_type == "user_gguf";
+}
+
+bool GgufPaintManagerList(HWND list, HDC out) {
+    dialogchrome::ControlPaintScope scope(out);
+    if (!scope.Begin(list)) return false;
+    dialogchrome::ChromePaint& p = scope.paint;
+    const ui::ThemeTokens& t = *p.t;
+    auto* st = reinterpret_cast<ManagerDialogState*>(
+        ::GetWindowLongPtrW(::GetParent(list), GWLP_USERDATA));
+    if (st == nullptr) return false;
+
+    const bool rtl = dialogchrome::IsRtl(list);
+    const int selected = static_cast<int>(::SendMessageW(list, LB_GETCURSEL, 0, 0));
+    const int count = static_cast<int>(::SendMessageW(list, LB_GETCOUNT, 0, 0));
+    const int top = static_cast<int>(::SendMessageW(list, LB_GETTOPINDEX, 0, 0));
+    const UINT32 selected_fill =
+        ui::BlendOver(t.accent_primary, 0.14f, t.surface_card);
+
+    p.FillRectRgb(p.client, t.surface_card);
+    for (int row = top; row < count; ++row) {
+        RECT rc{};
+        if (::SendMessageW(list, LB_GETITEMRECT, static_cast<WPARAM>(row),
+                           reinterpret_cast<LPARAM>(&rc)) == FALSE) {
+            continue;
+        }
+        if (rc.bottom <= p.client.top) continue;
+        if (rc.top >= p.client.bottom) break;
+        if (row == selected) p.FillRectRgb(rc, selected_fill);
+    }
+
+    p.BeginDraw();
+    for (int row = top; row < count; ++row) {
+        RECT rc{};
+        if (::SendMessageW(list, LB_GETITEMRECT, static_cast<WPARAM>(row),
+                           reinterpret_cast<LPARAM>(&rc)) == FALSE) {
+            continue;
+        }
+        if (rc.bottom <= p.client.top) continue;
+        if (rc.top >= p.client.bottom) break;
+        if (row > top) {
+            p.Line(rc.left + dialogchrome::ScaleDip(8, p.dpi), rc.top,
+                   rc.right - dialogchrome::ScaleDip(8, p.dpi), rc.top,
+                   ui::BlendOver(t.border_subtle, t.border_subtle_alpha,
+                                 t.surface_card), 1);
+        }
+        if (row == selected && ::GetFocus() == list) {
+            p.StrokeRound(rc, dialogchrome::ScaleDip(4, p.dpi),
+                          t.focus_ring, dialogchrome::ScaleDip(1, p.dpi));
+        }
+    }
+    p.EndDraw();
+
+    const int inset = dialogchrome::ScaleDip(8, p.dpi);
+    const int pill_height = dialogchrome::ScaleDip(16, p.dpi);
+    const int pill_gap = dialogchrome::ScaleDip(6, p.dpi);
+    const HFONT ui_font = p.res->ui_font();
+    for (int row = top; row < count; ++row) {
+        RECT rc{};
+        if (::SendMessageW(list, LB_GETITEMRECT, static_cast<WPARAM>(row),
+                           reinterpret_cast<LPARAM>(&rc)) == FALSE) {
+            continue;
+        }
+        if (rc.bottom <= p.client.top) continue;
+        if (rc.top >= p.client.bottom) break;
+        const auto* model = GgufModelForRow(list, st, row);
+        if (model == nullptr) continue;
+
+        RECT content = rc;
+        ::InflateRect(&content, -inset, -dialogchrome::ScaleDip(3, p.dpi));
+        RECT top_line{content.left, content.top, content.right,
+                      content.top + pill_height};
+        RECT bottom_line{content.left, top_line.bottom + dialogchrome::ScaleDip(2, p.dpi),
+                         content.right, content.bottom};
+        const bool active = GgufModelActive(st, model->id);
+        const std::wstring active_text =
+            active ? I18n::Get(StringId::GgufManagerActiveSuffix) : std::wstring{};
+        const std::wstring residency =
+            I18n::Get(ManagerPolicySuffixId(model->resource.eviction));
+        const std::wstring filename =
+            model->files.empty() ? std::wstring{} : ToUtf16(model->files[0]);
+
+        RECT active_pill{};
+        if (active) {
+            int width = GgufMeasureText(p.dc, ui_font, active_text) +
+                        dialogchrome::ScaleDip(16, p.dpi);
+            width = (std::min)(width,
+                static_cast<int>(content.right - content.left) * 2 / 3);
+            active_pill = top_line;
+            if (rtl) {
+                // 261228 FINAL-P1-14: anchor the pill to content.left FIRST.
+                // The old right-edge anchoring made
+                // top_line.left = active_pill.right + pill_gap land past
+                // content.right, so the line rect inverted (left > right) and
+                // every RTL row drew no text.
+                active_pill.right = active_pill.left + width;
+                top_line.left = active_pill.right + pill_gap;
+            } else {
+                active_pill.left = active_pill.right - width;
+                top_line.right = active_pill.left - pill_gap;
+            }
+        }
+        RECT residency_pill = bottom_line;
+        int residency_width = GgufMeasureText(p.dc, ui_font, residency) +
+                              dialogchrome::ScaleDip(16, p.dpi);
+        residency_width = (std::min)(residency_width,
+            static_cast<int>(content.right - content.left) * 2 / 3);
+        if (rtl) {
+            // 261228 FINAL-P1-14: same left-edge anchor as the active pill —
+            // the residency line must start AFTER the pill, never before it.
+            residency_pill.right = residency_pill.left + residency_width;
+            bottom_line.left = residency_pill.right + pill_gap;
+        } else {
+            residency_pill.left = residency_pill.right - residency_width;
+            bottom_line.right = residency_pill.left - pill_gap;
+        }
+
+        GgufDrawText(p.dc, st->id_font, ToUtf16(model->id), top_line,
+                     t.text_primary, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS |
+                         (rtl ? DT_RIGHT : DT_LEFT), rtl);
+        GgufDrawText(p.dc, st->mono_font, filename, bottom_line,
+                     t.text_secondary, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS |
+                         (rtl ? DT_RIGHT : DT_LEFT), rtl);
+        if (active) {
+            dialogchrome::DrawStatusPill(p.dc, active_pill,
+                dialogchrome::StatusPillKind::Ready, active_text.c_str(), t, p.dpi);
+        }
+        dialogchrome::DrawStatusPill(p.dc, residency_pill,
+            dialogchrome::StatusPillKind::Neutral, residency.c_str(), t, p.dpi);
+    }
+    return true;
+}
+
+LRESULT CALLBACK GgufListProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
+                              UINT_PTR sub, DWORD_PTR /*ref*/) {
+    if (msg == WM_NCDESTROY) {
+        ::RemoveWindowSubclass(hwnd, GgufListProc, sub);
+        return ::DefSubclassProc(hwnd, msg, wp, lp);
+    }
+    if (ui::chrome::ShouldUseSystemHighContrastColors()) {
+        return ::DefSubclassProc(hwnd, msg, wp, lp);
+    }
+    switch (msg) {
+    case WM_ERASEBKGND: {
+        dialogchrome::DialogChromeState& state = dialogchrome::EnsureState(hwnd);
+        if (state.resources.Acquire(state.tokens, state.dpi)) {
+            RECT rc{};
+            ::GetClientRect(hwnd, &rc);
+            if (HBRUSH brush = state.resources.Brush(state.tokens.surface_card)) {
+                ::FillRect(reinterpret_cast<HDC>(wp), &rc, brush);
+                return 1;
+            }
+        }
+        break;
+    }
+    case WM_PAINT: {
+        PAINTSTRUCT ps{};
+        HDC dc = ::BeginPaint(hwnd, &ps);
+        const bool painted = GgufPaintManagerList(hwnd, dc);
+        ::EndPaint(hwnd, &ps);
+        return painted ? 0 : ::DefSubclassProc(hwnd, msg, wp, lp);
+    }
+    case WM_PRINTCLIENT:
+        return GgufPaintManagerList(hwnd, reinterpret_cast<HDC>(wp))
+                   ? 0 : ::DefSubclassProc(hwnd, msg, wp, lp);
+    case WM_SETFOCUS:
+    case WM_KILLFOCUS:
+        ::InvalidateRect(hwnd, nullptr, TRUE);
+        break;
+    default:
+        break;
+    }
+    return ::DefSubclassProc(hwnd, msg, wp, lp);
+}
+
+bool GgufPaintEmptyState(HWND hwnd, HDC out) {
+    dialogchrome::ControlPaintScope scope(out);
+    if (!scope.Begin(hwnd)) return false;
+    dialogchrome::ChromePaint& p = scope.paint;
+    const ui::ThemeTokens& t = *p.t;
+    p.FillRectRgb(p.client, t.surface_card);
+    const int inset = dialogchrome::ScaleDip(8, p.dpi);
+    RECT card = p.client;
+    ::InflateRect(&card, -inset, -inset);
+    const int radius = dialogchrome::ScaleDip(
+        dialogchrome::DialogControlRadiusDip(t), p.dpi);
+    const int diameter = dialogchrome::ScaleDip(36, p.dpi);
+    RECT badge{(p.Width() - diameter) / 2,
+               card.top + dialogchrome::ScaleDip(8, p.dpi),
+               (p.Width() + diameter) / 2,
+               card.top + dialogchrome::ScaleDip(8, p.dpi) + diameter};
+    p.BeginDraw();
+    p.FillRound(card, radius, t.surface_elevated);
+    p.StrokeRound(card, radius, t.border_subtle, 1);
+    p.FillEllipse(badge, t.accent_subtle);
+    p.EndDraw();
+    GgufDrawText(p.dc, p.res->ui_font(), L"+", badge, t.accent_primary,
+                 DT_SINGLELINE | DT_CENTER | DT_VCENTER, false);
+    wchar_t text[512] = {};
+    ::GetWindowTextW(hwnd, text, 511);
+    RECT label{card.left + dialogchrome::ScaleDip(12, p.dpi),
+               badge.bottom + dialogchrome::ScaleDip(8, p.dpi),
+               card.right - dialogchrome::ScaleDip(12, p.dpi), card.bottom};
+    GgufDrawText(p.dc, p.res->ui_font(), text, label, t.text_secondary,
+                 DT_CENTER | DT_VCENTER | DT_WORDBREAK, false);
+    return true;
+}
+
+LRESULT CALLBACK GgufEmptyStateProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
+                                    UINT_PTR sub, DWORD_PTR /*ref*/) {
+    if (msg == WM_NCDESTROY) {
+        ::RemoveWindowSubclass(hwnd, GgufEmptyStateProc, sub);
+        return ::DefSubclassProc(hwnd, msg, wp, lp);
+    }
+    if (ui::chrome::ShouldUseSystemHighContrastColors()) {
+        return ::DefSubclassProc(hwnd, msg, wp, lp);
+    }
+    switch (msg) {
+    case WM_ERASEBKGND: {
+        dialogchrome::DialogChromeState& state = dialogchrome::EnsureState(hwnd);
+        if (state.resources.Acquire(state.tokens, state.dpi)) {
+            RECT rc{};
+            ::GetClientRect(hwnd, &rc);
+            if (HBRUSH brush = state.resources.Brush(state.tokens.surface_card)) {
+                ::FillRect(reinterpret_cast<HDC>(wp), &rc, brush);
+                return 1;
+            }
+        }
+        break;
+    }
+    case WM_PAINT: {
+        PAINTSTRUCT ps{};
+        HDC dc = ::BeginPaint(hwnd, &ps);
+        const bool painted = GgufPaintEmptyState(hwnd, dc);
+        ::EndPaint(hwnd, &ps);
+        return painted ? 0 : ::DefSubclassProc(hwnd, msg, wp, lp);
+    }
+    case WM_PRINTCLIENT:
+        return GgufPaintEmptyState(hwnd, reinterpret_cast<HDC>(wp))
+                   ? 0 : ::DefSubclassProc(hwnd, msg, wp, lp);
+    default:
+        break;
+    }
+    return ::DefSubclassProc(hwnd, msg, wp, lp);
+}
+
+bool GgufPaintStatusPill(HWND hwnd, HDC out,
+                         dialogchrome::StatusPillKind requested_kind =
+                             dialogchrome::StatusPillKind::Neutral) {
+    dialogchrome::ControlPaintScope scope(out);
+    if (!scope.Begin(hwnd)) return false;
+    dialogchrome::ChromePaint& p = scope.paint;
+    const ui::ThemeTokens& t = *p.t;
+    p.FillRectRgb(p.client, p.state->plate_rgb);
+    wchar_t text[512] = {};
+    ::GetWindowTextW(hwnd, text, 511);
+    if (text[0] == L'\0') return true;
+    dialogchrome::StatusPillKind kind = requested_kind;
+    if (kind == dialogchrome::StatusPillKind::Neutral) {
+        if (std::wstring(text) == I18n::Get(StringId::HfInvalidUrl) ||
+            std::wstring(text) == I18n::Get(StringId::HfFailed)) {
+            kind = dialogchrome::StatusPillKind::Danger;
+        } else if (std::wstring(text) == I18n::Get(StringId::HfDone)) {
+            kind = dialogchrome::StatusPillKind::Ready;
+        } else {
+            kind = dialogchrome::StatusPillKind::Warning;
+        }
+    }
+    dialogchrome::DrawStatusPill(p.dc, p.client, kind, text, t, p.dpi);
+    return true;
+}
+
+LRESULT CALLBACK GgufStatusPillProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
+                                    UINT_PTR sub, DWORD_PTR ref) {
+    if (msg == WM_NCDESTROY) {
+        ::RemoveWindowSubclass(hwnd, GgufStatusPillProc, sub);
+        return ::DefSubclassProc(hwnd, msg, wp, lp);
+    }
+    if (ui::chrome::ShouldUseSystemHighContrastColors()) {
+        return ::DefSubclassProc(hwnd, msg, wp, lp);
+    }
+    switch (msg) {
+    case WM_ERASEBKGND: {
+        dialogchrome::DialogChromeState& state = dialogchrome::EnsureState(hwnd);
+        if (state.resources.Acquire(state.tokens, state.dpi)) {
+            RECT rc{};
+            ::GetClientRect(hwnd, &rc);
+            if (HBRUSH brush = state.resources.Brush(state.plate_rgb)) {
+                ::FillRect(reinterpret_cast<HDC>(wp), &rc, brush);
+                return 1;
+            }
+        }
+        break;
+    }
+    case WM_PAINT: {
+        PAINTSTRUCT ps{};
+        HDC dc = ::BeginPaint(hwnd, &ps);
+        const bool painted = GgufPaintStatusPill(
+            hwnd, dc, static_cast<dialogchrome::StatusPillKind>(ref));
+        ::EndPaint(hwnd, &ps);
+        return painted ? 0 : ::DefSubclassProc(hwnd, msg, wp, lp);
+    }
+    case WM_PRINTCLIENT:
+        return GgufPaintStatusPill(
+                   hwnd, reinterpret_cast<HDC>(wp),
+                   static_cast<dialogchrome::StatusPillKind>(ref))
+               ? 0 : ::DefSubclassProc(hwnd, msg, wp, lp);
+    case WM_SETTEXT:
+        ::InvalidateRect(hwnd, nullptr, TRUE);
+        break;
+    default:
+        break;
+    }
+    return ::DefSubclassProc(hwnd, msg, wp, lp);
+}
+
+void GgufSubclassButton(HWND dlg, int id, dialogchrome::PushKind kind) {
+    if (ui::chrome::ShouldUseSystemHighContrastColors()) return;
+    if (HWND button = ::GetDlgItem(dlg, id)) {
+        dialogchrome::SubclassPushButton(button, kind);
+    }
+}
+
+void GgufSubclassEdit(HWND dlg, int id) {
+    if (ui::chrome::ShouldUseSystemHighContrastColors()) return;
+    if (HWND edit = ::GetDlgItem(dlg, id)) {
+        dialogchrome::SubclassEditFrame(edit);
+    }
+}
+
+void GgufClampDialog(HWND dlg) {
+    RECT wr{};
+    if (::GetWindowRect(dlg, &wr) == FALSE) return;
+    MONITORINFO mi{};
+    mi.cbSize = sizeof(mi);
+    const HMONITOR monitor = ::MonitorFromWindow(dlg, MONITOR_DEFAULTTONEAREST);
+    if (monitor == nullptr || ::GetMonitorInfoW(monitor, &mi) == FALSE) return;
+    const POINT origin = ui::ClampWindowOrigin(
+        wr.left, wr.top, wr.right - wr.left, wr.bottom - wr.top,
+        dialogchrome::ScaleDip(8, dialogchrome::DpiOfWindow(dlg)), mi.rcWork);
+    if (origin.x != wr.left || origin.y != wr.top) {
+        ::SetWindowPos(dlg, nullptr, origin.x, origin.y, 0, 0,
+                       SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSIZE);
+    }
+}
+
+void GgufMoveDluItem(HWND dlg, int id, const RECT& dlu) {
+    if (HWND child = ::GetDlgItem(dlg, id)) {
+        RECT rc = dlu;
+        ::MapDialogRect(dlg, &rc);
+        ::SetWindowPos(child, nullptr, rc.left, rc.top, rc.right - rc.left,
+                       rc.bottom - rc.top, SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+}
+
+void GgufRenameRelayout(HWND dlg, int /*cx*/, int /*cy*/, UINT dpi) {
+    auto* st = reinterpret_cast<RenameDialogState*>(
+        ::GetWindowLongPtrW(dlg, GWLP_USERDATA));
+    GgufRefreshDialogFont(dlg, st, dpi);
+    GgufMoveDluItem(dlg, IDC_RENAME_PROMPT, {8, 5, 212, 14});
+    GgufMoveDluItem(dlg, IDC_RENAME_EDIT, {8, 16, 212, 28});
+    GgufMoveDluItem(dlg, IDOK, {110, 34, 158, 47});
+    GgufMoveDluItem(dlg, IDCANCEL, {164, 34, 212, 47});
+    ::RedrawWindow(dlg, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN);
+}
+
+void GgufHfRelayout(HWND dlg, int /*cx*/, int /*cy*/, UINT dpi) {
+    auto* st = reinterpret_cast<GgufDialogFontState*>(
+        ::GetWindowLongPtrW(dlg, GWLP_USERDATA));
+    GgufRefreshDialogFont(dlg, st, dpi);
+    GgufMoveDluItem(dlg, IDC_HF_URL_LABEL, {8, 6, 148, 15});
+    GgufMoveDluItem(dlg, IDC_HF_URL_EDIT, {8, 17, 254, 29});
+    GgufMoveDluItem(dlg, IDC_HF_PROGRESS, kHfProgressRectDlu);
+    GgufMoveDluItem(dlg, IDC_HF_STATUS, {8, 52, 254, 61});
+    GgufMoveDluItem(dlg, IDOK, {118, 68, 182, 81});
+    GgufMoveDluItem(dlg, IDCANCEL, {190, 68, 254, 81});
+    ::RedrawWindow(dlg, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN);
+}
+
+void GgufManagerRelayout(HWND dlg, int /*cx*/, int /*cy*/, UINT dpi) {
+    auto* st = reinterpret_cast<ManagerDialogState*>(
+        ::GetWindowLongPtrW(dlg, GWLP_USERDATA));
+    GgufRefreshDialogFont(dlg, st, dpi);
+    GgufRefreshManagerFonts(st, dpi);
+    GgufConfigureManagerList(::GetDlgItem(dlg, IDC_MGR_LIST));
+    GgufMoveDluItem(dlg, IDC_MGR_ADD_FILE, {8, 5, 139, 18});
+    GgufMoveDluItem(dlg, IDC_MGR_ADD_HF, {145, 5, 276, 18});
+    GgufMoveDluItem(dlg, IDC_MGR_LIST, {8, 22, 276, 80});
+    GgufMoveDluItem(dlg, IDC_MGR_EMPTY, {8, 22, 276, 80});
+    GgufMoveDluItem(dlg, IDC_MGR_RENAME, {8, 86, 68, 99});
+    GgufMoveDluItem(dlg, IDC_MGR_DELETE, {76, 86, 136, 99});
+    GgufMoveDluItem(dlg, IDC_MGR_ACTIVATE, {144, 86, 206, 99});
+    GgufMoveDluItem(dlg, IDCANCEL, {212, 86, 274, 99});
+    GgufMoveDluItem(dlg, IDC_MGR_DUP_WARN, kDupWarningLabelRectDlu);
+    GgufMoveDluItem(dlg, IDC_MGR_DEDUPE, kDupWarningButtonRectDlu);
+    GgufMoveDluItem(dlg, IDC_MGR_STATUS, {8, 102, 276, 111});
+    ::RedrawWindow(dlg, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN);
+}
+
+} // namespace
+
 // REQ-048 R2-D: the list shows exactly the origin != "bundled" entries
 // (UserModelsOf), so row i of the ListBox maps to user_ids[i]. The empty
 // state hides the list, shows the static placeholder, and (through
@@ -183,6 +835,8 @@ void SyncManagerActionButtons(HWND dlg, ManagerDialogState* st);
 void RebuildManagerList(HWND dlg, ManagerDialogState* st) {
     HWND list = ::GetDlgItem(dlg, IDC_MGR_LIST);
     if (!list) return;
+    // 261227 4F: fixed 42-DIP rows back the two-line native-list painter.
+    GgufConfigureManagerList(list);
     ::SendMessageW(list, LB_RESETCONTENT, 0, 0);
     st->user_ids.clear();
     const auto users = UserModelsOf(st->registry);
@@ -565,6 +1219,14 @@ void ApplyDuplicateWarning(HWND dlg, ManagerDialogState* st) {
     // through MapDialogRect (CreateWindowExW takes pixels), system STATIC /
     // BUTTON classes need no comctl registration.
     HINSTANCE inst = ::GetModuleHandleW(nullptr);
+    // 261227 P1-17: the dialog font (WM_GETFONT on the shell, the same
+    // EnsureRuntimeButton / CreateOpenAiPromptStrip idiom as the sibling
+    // dialogs). Template items inherit it from the DLGTEMPLATE; a control
+    // created here does NOT, so without the explicit WM_SETFONT the pair
+    // rendered in the bitmap SYSTEM_FONT (the "bold 1985" look).
+    const HFONT dlg_font = reinterpret_cast<HFONT>(
+        ::SendMessageW(dlg, WM_GETFONT, 0, 0));
+    bool created = false;
     auto ensure = [&](WORD id, LPCWSTR cls, DWORD style,
                       const RECT& dlu) -> HWND {
         if (HWND existing = ::GetDlgItem(dlg, id)) {
@@ -572,10 +1234,18 @@ void ApplyDuplicateWarning(HWND dlg, ManagerDialogState* st) {
         }
         RECT rc = dlu;
         ::MapDialogRect(dlg, &rc);
-        return ::CreateWindowExW(0, cls, nullptr, style, rc.left, rc.top,
-                                 rc.right - rc.left, rc.bottom - rc.top, dlg,
-                                 reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),
-                                 inst, nullptr);
+        HWND ctl = ::CreateWindowExW(0, cls, nullptr, style, rc.left, rc.top,
+                                     rc.right - rc.left, rc.bottom - rc.top, dlg,
+                                     reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),
+                                     inst, nullptr);
+        if (ctl != nullptr) {
+            created = true;
+            if (dlg_font != nullptr) {
+                ::SendMessageW(ctl, WM_SETFONT,
+                               reinterpret_cast<WPARAM>(dlg_font), TRUE);
+            }
+        }
+        return ctl;
     };
     HWND warn = ensure(IDC_MGR_DUP_WARN, L"STATIC",
                        WS_CHILD | WS_VISIBLE | SS_LEFT | SS_CENTERIMAGE,
@@ -604,6 +1274,33 @@ void ApplyDuplicateWarning(HWND dlg, ManagerDialogState* st) {
         // the button stays gray until one registration is removed.
         ::EnableWindow(dedupe, targets > 0 ? TRUE : FALSE);
         ::ShowWindow(dedupe, SW_SHOW);
+    }
+    // 261227 P1-17: post-init dark chrome. ApplyGgufDarkChrome runs once at
+    // the END of WM_INITDIALOG, so a pair created AFTER that pass (an
+    // add/delete mutation through RefreshManagerView) never joined the
+    // DarkMode_Explorer tree walk and stayed on the light classic theme.
+    // Re-apply the file's single chrome entry point only then: during
+    // WM_INITDIALOG chrome_applied is still false and the init pass that
+    // follows already walks the tree, and once the pair exists every later
+    // call finds it through GetDlgItem (created stays false), so this runs at
+    // most once per dialog open. The theme colors are re-read (an active theme
+    // switch between the open and the mutation is picked up), and the whole
+    // child tree is repainted because the pair is created WS_VISIBLE (the
+    // hub's live theme-refresh pairing, settings_hub_window.cpp:7235-7239).
+    // High Contrast is left to the system palette (audit guardrail 1.2), which
+    // is exactly what an unthemed control already renders as.
+    if (created && st != nullptr && st->chrome_applied &&
+        !ui::chrome::ShouldUseSystemHighContrastColors()) {
+        ApplyGgufDarkChrome(dlg, ManagerDarkBrushes());
+        // 261227 4F: late-created warning controls join the shared chrome too.
+        if (warn) {
+            ::SetWindowSubclass(warn, GgufStatusPillProc, kGgufStatusSubclass,
+                               static_cast<DWORD_PTR>(
+                                   dialogchrome::StatusPillKind::Warning));
+        }
+        GgufSubclassButton(dlg, IDC_MGR_DEDUPE,
+                           dialogchrome::PushKind::Danger);
+        ::RedrawWindow(dlg, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN);
     }
     if (!warn || !dedupe) {
         DIAG_F("UI/GgufManager/017: duplicate-warning control creation failed "
@@ -661,9 +1358,7 @@ void ActivateSelectedUserModel(HWND dlg, ManagerDialogState* st) {
         // REQ-051 U-2: the display stem rides the switch.
         st->engine->SetUserModelDisplayStem(stem);
         st->config->SaveToFile();
-        ::MessageBoxW(dlg, I18n::Get(StringId::GgufManagerActivated).c_str(),
-                      I18n::Get(StringId::GgufManagerTitle).c_str(),
-                      MB_OK | MB_ICONINFORMATION);
+        GgufShowStatusToast(dlg, st, I18n::Get(StringId::GgufManagerActivated));
         DIAG_F("UI/GgufManager/022: activated registered model "
                "(id_len=%zu)\n", id.size());
     }
@@ -780,8 +1475,7 @@ void RunDuplicateCleanup(HWND dlg, ManagerDialogState* st) {
     op.fFlags = FOF_ALLOWUNDO | FOF_NO_UI | FOF_WANTNUKEWARNING; // Bin; nuke needs a user-confirmed warning
     const int rc = ::SHFileOperationW(&op);
     if (rc == 0 && !op.fAnyOperationsAborted) {
-        ::MessageBoxW(dlg, I18n::Get(StringId::GgufManagerDedupeDone).c_str(),
-                      title.c_str(), MB_OK | MB_ICONINFORMATION);
+        GgufShowStatusToast(dlg, st, I18n::Get(StringId::GgufManagerDedupeDone));
         DIAG_F("UI/GgufManager/018: duplicate cleanup moved %zu file(s) to the "
                "Recycle Bin\n", targets.size());
     } else if (rc != 0) {
@@ -803,23 +1497,80 @@ INT_PTR CALLBACK RenameModelProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_INITDIALOG: {
         auto* st = reinterpret_cast<RenameDialogState*>(lp);
         ::SetWindowLongPtrW(dlg, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(st));
+        st->creation_dpi = dialogchrome::DpiOfWindow(dlg);
+        st->dpi = st->creation_dpi;
+        GgufRefreshDialogFont(dlg, st, st->dpi);
         if (HWND edit = ::GetDlgItem(dlg, IDC_RENAME_EDIT)) {
             ::SetWindowTextW(edit, st->initial.c_str());
             ::SendMessageW(edit, EM_SETSEL, 0, -1); // pre-select: typing replaces
         } else {
             DIAG_F("UI/GgufManager/005: IDC_RENAME_EDIT control missing after dialog init\n");
         }
-        // 261128_0001 (core-dialog chrome): applied LAST in WM_INITDIALOG so
-        // every control is inside the DarkMode_Explorer tree walk.
+        // 261128_0001 (core-dialog chrome): applied before the 261227 4F kit
+        // so every control is inside the DarkMode_Explorer tree walk.
         ApplyGgufDarkChrome(dlg, RenameDarkBrushes());
+        // 261227 4F: shared chrome is installed after all template controls exist.
+        if (!ui::chrome::ShouldUseSystemHighContrastColors()) {
+            const ui::ThemeTokens& t = ui::GetActiveTheme();
+            dialogchrome::ApplyDialogChrome(dlg, t, t.chrome.dwm_corner_preference);
+            GgufSubclassButton(dlg, IDOK, dialogchrome::PushKind::Primary);
+            GgufSubclassButton(dlg, IDCANCEL, dialogchrome::PushKind::Normal);
+            GgufSubclassEdit(dlg, IDC_RENAME_EDIT);
+            dialogchrome::SetDialogRelayoutHook(dlg, GgufRenameRelayout);
+            GgufClampDialog(dlg);
+        }
         return TRUE;
     }
+    case WM_DPICHANGED:
+        // 261227 FR-W4-3: normal chrome owns one relayout; fallback covers HC.
+        GgufRunDpiFallbackRelayout(dlg, GgufRenameRelayout, HIWORD(wp));
+        GgufClampDialog(dlg);
+        return FALSE;
     case WM_COMMAND:
         switch (LOWORD(wp)) {
+        case IDC_RENAME_EDIT:
+            if (HIWORD(wp) == EN_CHANGE) {
+                auto* st = reinterpret_cast<RenameDialogState*>(
+                    ::GetWindowLongPtrW(dlg, GWLP_USERDATA));
+                if (st != nullptr && st->invalid) {
+                    st->invalid = false;
+                    if (HWND prompt = ::GetDlgItem(dlg, IDC_RENAME_PROMPT)) {
+                        ::SetWindowTextW(prompt,
+                            I18n::Get(StringId::GgufManagerRenameBody).c_str());
+                        ::InvalidateRect(prompt, nullptr, TRUE);
+                    }
+                }
+                return TRUE;
+            }
+            break;
         case IDOK: {
             auto* st = reinterpret_cast<RenameDialogState*>(
                 ::GetWindowLongPtrW(dlg, GWLP_USERDATA));
+            if (st == nullptr) return FALSE;
             st->result = GetCtrlText(dlg, IDC_RENAME_EDIT);
+            const std::string new_id = ToUtf8(st->result);
+            if (new_id == st->current_id) {
+                ::EndDialog(dlg, IDCANCEL);
+                return TRUE;
+            }
+            const GgufModelIdError verr = st->registry != nullptr
+                ? ValidateUserModelId(new_id, *st->registry, st->current_id)
+                : GgufModelIdError::Empty;
+            if (verr != GgufModelIdError::Ok) {
+                st->invalid = true;
+                if (HWND prompt = ::GetDlgItem(dlg, IDC_RENAME_PROMPT)) {
+                    ::SetWindowTextW(prompt,
+                        I18n::Get(StringId::GgufManagerRenameInvalid).c_str());
+                    ::InvalidateRect(prompt, nullptr, TRUE);
+                }
+                if (HWND edit = ::GetDlgItem(dlg, IDC_RENAME_EDIT)) {
+                    ::SetFocus(edit);
+                    ::SendMessageW(edit, EM_SETSEL, 0, -1);
+                }
+                DIAG_F("UI/GgufManager/006: rename rejected inline (len=%zu err=%d)\n",
+                       new_id.size(), static_cast<int>(verr));
+                return TRUE;
+            }
             ::EndDialog(dlg, IDOK);
             return TRUE;
         }
@@ -833,21 +1584,28 @@ INT_PTR CALLBACK RenameModelProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_CTLCOLORBTN:
     case WM_CTLCOLOREDIT:
     case WM_CTLCOLORLISTBOX: {
-        // 261128_0001 (core-dialog chrome): the shared dark brush set
-        // (surface_card face, surface_elevated fields, theme text colors)
-        // layered on DarkMode_Explorer — zero owner draw, the controls stay
-        // native (v6 IME/UIA preserved).
+        if (ui::chrome::ShouldUseSystemHighContrastColors()) return FALSE;
         HBRUSH brush =
             RenameDarkBrushes().HandleCtlColor(msg, reinterpret_cast<HDC>(wp), reinterpret_cast<HWND>(lp));
         if (brush == nullptr) {
             return FALSE;
         }
+        auto* st = reinterpret_cast<RenameDialogState*>(
+            ::GetWindowLongPtrW(dlg, GWLP_USERDATA));
+        if (msg == WM_CTLCOLORSTATIC && st != nullptr && st->invalid &&
+            reinterpret_cast<HWND>(lp) == ::GetDlgItem(dlg, IDC_RENAME_PROMPT)) {
+            ::SetTextColor(reinterpret_cast<HDC>(wp),
+                           GgufGdiColor(ui::GetActiveTheme().danger_ink));
+        }
         return reinterpret_cast<INT_PTR>(brush);
     }
     case WM_DESTROY:
-        // 261128_0001 (core-dialog chrome): release the dark brush set with
-        // the window (each nested dialog owns its own holder).
         RenameDarkBrushes().Reset();
+        if (auto* st = reinterpret_cast<RenameDialogState*>(
+                ::GetWindowLongPtrW(dlg, GWLP_USERDATA))) {
+            dialogchrome::SetDialogRelayoutHook(dlg, nullptr);
+            GgufRestoreDialogFont(dlg, st);
+        }
         return FALSE;
     }
     return FALSE;
@@ -867,7 +1625,8 @@ void BuildGgufRenameTemplate(TemplateBuilder& tb) {
 
     tb.AddItem(LBL, 8, 5, 204, 9, IDC_RENAME_PROMPT, STATIC_CLS,
                I18n::Get(StringId::GgufManagerRenameBody));
-    tb.AddItem(EDT, 8, 16, 204, 12, IDC_RENAME_EDIT, EDIT_CLS, L"");
+    // 261227 4F: long ids scroll inside the field instead of being clipped.
+    tb.AddItem(EDT | ES_AUTOHSCROLL, 8, 16, 204, 12, IDC_RENAME_EDIT, EDIT_CLS, L"");
     // REQ-052: localized captions (the generic DialogOk/DialogCancel pair) —
     // the pre-fix hardcoded English literals stayed English in every
     // non-English UI.
@@ -877,121 +1636,108 @@ void BuildGgufRenameTemplate(TemplateBuilder& tb) {
                I18n::Get(StringId::DialogCancel));
 }
 
-// Runs the rename prompt loop for `old_id` until the user cancels, enters a
-// valid new id, or the write fails. Returns true when a rename was applied
-// and persisted (caller sets registry_changed + refreshes the list);
-// `applied_new_id` receives the persisted id so the caller can re-select it.
+// Opens the rename prompt once. Validation is inline in RenameModelProc, so an
+// invalid id never closes and reopens the modal loop. Returns true only after a
+// fresh-registry rename transaction has persisted.
 bool RunRenameFlow(HWND dlg, ManagerDialogState* st, const std::string& old_id,
                    std::string* applied_new_id) {
     const std::wstring title = I18n::Get(StringId::GgufManagerTitle);
-    std::wstring last_input = ToUtf16(old_id);
-    for (;;) {
-        RenameDialogState rs;
-        rs.initial = last_input;
-        const std::wstring dlg_title = I18n::Get(StringId::GgufManagerRenameTitle);
-        TemplateBuilder tb;
-        tb.Begin(dlg_title, 220, 54, /*itemCount=*/4);
-        BuildGgufRenameTemplate(tb);
-        const INT_PTR rc = ::DialogBoxIndirectParamW(
-            ::GetModuleHandleW(nullptr), tb.Get(), dlg, RenameModelProc,
-            reinterpret_cast<LPARAM>(&rs));
-        if (rc != IDOK) {
-            return false; // Cancel (or dialog failure): nothing applied
-        }
-        last_input = rs.result;
-        const std::string new_id = ToUtf8(rs.result);
-        if (new_id == old_id) {
-            return false; // no-op rename
-        }
-        const GgufModelIdError verr =
-            ValidateUserModelId(new_id, st->registry, old_id);
-        if (verr != GgufModelIdError::Ok) {
-            // Re-prompt: the edit re-opens pre-filled with the rejected input.
-            ::MessageBoxW(dlg, I18n::Get(StringId::GgufManagerRenameInvalid).c_str(),
-                          title.c_str(), MB_OK | MB_ICONWARNING);
-            DIAG_F("UI/GgufManager/006: rename rejected (old=%s len=%zu err=%d)\n",
-                   old_id.c_str(), new_id.size(), static_cast<int>(verr));
-            continue;
-        }
-        // M1-09 A-5: mutate the FRESH in-gate document (never a snapshot
-        // copy), so a concurrent edit is seen instead of clobbered. The
-        // dialog's in-memory copy is refreshed from the persisted document
-        // only after the write lands (state == disk stays the invariant).
-        // A damaged fresh document, an id taken concurrently, or a source
-        // entry deleted concurrently all Abort with the disk untouched.
-        std::filesystem::path models_dir;
-        if (!ManagerRegistryDirLoud(dlg, &models_dir)) {
-            return false;
-        }
-        enum class RenameGate { Wrote, IdTaken, EntryMissing, Damaged };
-        RenameGate gate = RenameGate::Wrote;
-        engine_host_registry::Registry persisted;
-        const auto outcome = engine_host_registry::UpdateRegistryTransaction(
-            models_dir,
-            [&](engine_host_registry::Registry& fresh,
-                engine_host_registry::LoadStatus status) {
-                using MV = engine_host_registry::MergeVerdict;
-                if (status != engine_host_registry::LoadStatus::Ok &&
-                    status != engine_host_registry::LoadStatus::Missing) {
-                    gate = RenameGate::Damaged;
-                    return MV::Abort; // damaged fresh doc: never overwritten
-                }
-                if (fresh.FindModel(new_id) != nullptr) {
-                    gate = RenameGate::IdTaken; // taken after the UI-copy check
-                    return MV::Abort;
-                }
-                if (!RenameUserModelEntry(fresh, old_id, new_id)) {
-                    gate = RenameGate::EntryMissing;
-                    return MV::Abort;
-                }
-                persisted = fresh;
-                return MV::Write;
-            });
-        if (gate == RenameGate::Damaged) {
-            ::MessageBoxW(dlg, I18n::Get(StringId::GgufManagerErrRegistryDamaged).c_str(),
-                          title.c_str(), MB_OK | MB_ICONERROR);
-            DIAG_F("UI/GgufManager/015: rename refused (damaged registry, disk untouched)\n");
-            return false;
-        }
-        if (gate == RenameGate::IdTaken) {
-            // Same surface as the up-front validation; re-prompt so the user
-            // can pick another id (the loop re-opens with this input).
-            ::MessageBoxW(dlg, I18n::Get(StringId::GgufManagerRenameInvalid).c_str(),
-                          title.c_str(), MB_OK | MB_ICONWARNING);
-            DIAG_F("UI/GgufManager/016: rename rejected (id taken concurrently new=%s len=%zu)\n",
-                   new_id.c_str(), new_id.size());
-            continue;
-        }
-        if (gate == RenameGate::EntryMissing) {
-            // Concurrent delete: the UI copy still shows the row, but the
-            // disk document no longer owns it; nothing is persisted.
-            DIAG_F("UI/GgufManager/007: rename lost the source entry (id=%s)\n",
-                   old_id.c_str());
-            return false;
-        }
-        if (!ReportRegistryWriteFailure(dlg, outcome)) {
-            return false;
-        }
-        st->registry = std::move(persisted);
-        // REQ-048 R2-D: keep config's engine binding intact across renames.
-        if (st->config->user_model_id == old_id) {
-            st->config->SetUserModelId(new_id);
-            st->config->SaveToFile();
-        }
-        ::MessageBoxW(dlg, I18n::Get(StringId::GgufManagerDone).c_str(),
-                      title.c_str(), MB_OK | MB_ICONINFORMATION);
-        DIAG_F("UI/GgufManager/010: renamed model %s -> %s\n",
-               old_id.c_str(), new_id.c_str());
-        *applied_new_id = new_id;
-        return true;
+    RenameDialogState rs;
+    rs.initial = ToUtf16(old_id);
+    rs.registry = &st->registry;
+    rs.current_id = old_id;
+    const std::wstring dlg_title = I18n::Get(StringId::GgufManagerRenameTitle);
+    TemplateBuilder tb;
+    tb.Begin(dlg_title, 220, 54, /*itemCount=*/4);
+    BuildGgufRenameTemplate(tb);
+    const INT_PTR rc = ::DialogBoxIndirectParamW(
+        ::GetModuleHandleW(nullptr), tb.Get(), dlg, RenameModelProc,
+        reinterpret_cast<LPARAM>(&rs));
+    if (rc != IDOK) {
+        return false; // Cancel, no-op, or dialog failure: nothing applied
     }
+    const std::string new_id = ToUtf8(rs.result);
+    if (new_id == old_id) return false;
+    const GgufModelIdError verr =
+        ValidateUserModelId(new_id, st->registry, old_id);
+    if (verr != GgufModelIdError::Ok) {
+        DIAG_F("UI/GgufManager/006: rename rejected after inline validation (len=%zu err=%d)\n",
+               new_id.size(), static_cast<int>(verr));
+        return false;
+    }
+    // M1-09 A-5: mutate the FRESH in-gate document (never a snapshot
+    // copy), so a concurrent edit is seen instead of clobbered. The
+    // dialog's in-memory copy is refreshed from the persisted document
+    // only after the write lands (state == disk stays the invariant).
+    std::filesystem::path models_dir;
+    if (!ManagerRegistryDirLoud(dlg, &models_dir)) {
+        return false;
+    }
+    enum class RenameGate { Wrote, IdTaken, EntryMissing, Damaged };
+    RenameGate gate = RenameGate::Wrote;
+    engine_host_registry::Registry persisted;
+    const auto outcome = engine_host_registry::UpdateRegistryTransaction(
+        models_dir,
+        [&](engine_host_registry::Registry& fresh,
+            engine_host_registry::LoadStatus status) {
+            using MV = engine_host_registry::MergeVerdict;
+            if (status != engine_host_registry::LoadStatus::Ok &&
+                status != engine_host_registry::LoadStatus::Missing) {
+                gate = RenameGate::Damaged;
+                return MV::Abort; // damaged fresh doc: never overwritten
+            }
+            if (fresh.FindModel(new_id) != nullptr) {
+                gate = RenameGate::IdTaken; // taken after the UI-copy check
+                return MV::Abort;
+            }
+            if (!RenameUserModelEntry(fresh, old_id, new_id)) {
+                gate = RenameGate::EntryMissing;
+                return MV::Abort;
+            }
+            persisted = fresh;
+            return MV::Write;
+        });
+    if (gate == RenameGate::Damaged) {
+        ::MessageBoxW(dlg, I18n::Get(StringId::GgufManagerErrRegistryDamaged).c_str(),
+                      title.c_str(), MB_OK | MB_ICONERROR);
+        DIAG_F("UI/GgufManager/015: rename refused (damaged registry, disk untouched)\n");
+        return false;
+    }
+    if (gate == RenameGate::IdTaken) {
+        ::MessageBoxW(dlg, I18n::Get(StringId::GgufManagerRenameInvalid).c_str(),
+                      title.c_str(), MB_OK | MB_ICONWARNING);
+        DIAG_F("UI/GgufManager/016: rename rejected (id taken concurrently new=%s len=%zu)\n",
+               new_id.c_str(), new_id.size());
+        return false;
+    }
+    if (gate == RenameGate::EntryMissing) {
+        DIAG_F("UI/GgufManager/007: rename lost the source entry (id=%s)\n",
+               old_id.c_str());
+        return false;
+    }
+    if (!ReportRegistryWriteFailure(dlg, outcome)) {
+        return false;
+    }
+    st->registry = std::move(persisted);
+    if (st->config->user_model_id == old_id) {
+        st->config->SetUserModelId(new_id);
+        st->config->SaveToFile();
+    }
+    GgufShowStatusToast(dlg, st, I18n::Get(StringId::GgufManagerDone));
+    DIAG_F("UI/GgufManager/010: renamed model %s -> %s\n",
+           old_id.c_str(), new_id.c_str());
+    *applied_new_id = new_id;
+    return true;
 }
 
 // ==================== REQ-050: Hugging Face add dialog =====================
 
-struct HfAddDialogState {
+struct HfAddDialogState : GgufDialogFontState {
     AppConfig* config = nullptr;
     TranslationManager* engine = nullptr;
+    // 261227 4F: cancel is a visible phase; the GUI never joins on IDCANCEL.
+    enum class Phase { Idle, Downloading, Cancelling };
+    Phase phase = Phase::Idle;
     // The download pumps on a worker thread; joined on EVERY dialog exit path
     // before EndDialog, so this state (the caller's stack) can never dangle.
     std::atomic<bool> cancel{false};
@@ -1347,8 +2093,16 @@ void HfDownloadWorker(HWND dlg, HfAddDialogState* st) {
                             len_ok = false;
                             break;
                         }
-                        parsed = parsed * 10ull +
-                                 static_cast<unsigned long long>(*p - L'0');
+                        const unsigned long long digit =
+                            static_cast<unsigned long long>(*p - L'0');
+                        // 261227 4F: reject wraparound before it can make a
+                        // hostile length look smaller than the 20 GB cap.
+                        if (parsed > (std::numeric_limits<unsigned long long>::max() -
+                                      digit) / 10ull) {
+                            len_ok = false;
+                            break;
+                        }
+                        parsed = parsed * 10ull + digit;
                     }
                     if (len_ok) {
                         advertised = parsed;
@@ -1861,12 +2615,25 @@ bool HfRegisterDownloaded(HWND dlg, HfAddDialogState* st) {
 // Re-enable the form after a failed download so the user can fix the URL
 // (or cancel); the status line already carries the reason.
 void HfResetForRetry(HWND dlg, HfAddDialogState* st) {
-    (void)st;
     if (HWND e = ::GetDlgItem(dlg, IDC_HF_URL_EDIT)) {
         ::EnableWindow(e, TRUE);
     }
     if (HWND b = ::GetDlgItem(dlg, IDOK)) {
         ::EnableWindow(b, TRUE);
+    }
+    // 261228 P2-10: reset the progress bar for the retry — a failed
+    // determinate run left PBS_MARQUEE cleared with the position stuck at the
+    // last percent, so the next attempt began from that stale bar. Re-arm the
+    // fresh-dialog marquee state (V10F G2 contract: the next run's first
+    // percent tick clears the style exactly once).
+    if (HWND prog = ::GetDlgItem(dlg, IDC_HF_PROGRESS)) {
+        ::SendMessageW(prog, PBM_SETRANGE32, 0, 100);
+        ::SendMessageW(prog, PBM_SETPOS, 0, 0);
+        LONG_PTR style = ::GetWindowLongPtrW(prog, GWL_STYLE);
+        ::SetWindowLongPtrW(prog, GWL_STYLE,
+                            style | static_cast<LONG_PTR>(PBS_MARQUEE));
+        st->marquee_active = true;
+        ::SendMessageW(prog, PBM_SETMARQUEE, TRUE, 50);
     }
 }
 
@@ -1877,6 +2644,9 @@ INT_PTR CALLBACK HfAddProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_INITDIALOG: {
         st = reinterpret_cast<HfAddDialogState*>(lp);
         ::SetWindowLongPtrW(dlg, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(st));
+        st->creation_dpi = dialogchrome::DpiOfWindow(dlg);
+        st->dpi = st->creation_dpi;
+        GgufRefreshDialogFont(dlg, st, st->dpi);
         if (!::GetDlgItem(dlg, IDC_HF_URL_EDIT)) {
             DIAG_F("UI/HfAdd/005: IDC_HF_URL_EDIT control missing after dialog init\n");
         }
@@ -1913,12 +2683,43 @@ INT_PTR CALLBACK HfAddProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
             // first determinate tick clears that style exactly once.
             st->marquee_active = true;
         }
-        // 261128_0001 (core-dialog chrome): applied LAST in WM_INITDIALOG —
+        // 261128_0001 (core-dialog chrome): applied before the 261227 4F kit,
         // AFTER the runtime msctls_progress32 exists, so it joins the
         // DarkMode_Explorer tree walk.
         ApplyGgufDarkChrome(dlg, HfAddDarkBrushes());
+        // 261227 4F: shared chrome, semantic status pill, and DPI relayout.
+        if (!ui::chrome::ShouldUseSystemHighContrastColors()) {
+            const ui::ThemeTokens& t = ui::GetActiveTheme();
+            dialogchrome::ApplyDialogChrome(dlg, t, t.chrome.dwm_corner_preference);
+            GgufSubclassButton(dlg, IDOK, dialogchrome::PushKind::Primary);
+            GgufSubclassButton(dlg, IDCANCEL, dialogchrome::PushKind::Normal);
+            GgufSubclassEdit(dlg, IDC_HF_URL_EDIT);
+            if (HWND status = ::GetDlgItem(dlg, IDC_HF_STATUS)) {
+                // 261228 P2-10: Neutral, not Warning — this row narrates the
+                // download state (idle / downloading% / failed), it is not a
+                // warning surface.
+                ::SetWindowSubclass(status, GgufStatusPillProc,
+                                    kGgufStatusSubclass,
+                                    static_cast<DWORD_PTR>(
+                                        dialogchrome::StatusPillKind::Neutral));
+            }
+            dialogchrome::SetDialogRelayoutHook(dlg, GgufHfRelayout);
+            GgufClampDialog(dlg);
+        }
         return TRUE;
     }
+    case WM_DPICHANGED:
+        // 261227 FR-W4-3: normal chrome owns one relayout; fallback covers HC.
+        GgufRunDpiFallbackRelayout(dlg, GgufHfRelayout, HIWORD(wp));
+        GgufClampDialog(dlg);
+        return FALSE;
+    case WM_TIMER:
+        if (wp == kHfDoneTimerId) {
+            ::KillTimer(dlg, kHfDoneTimerId);
+            ::EndDialog(dlg, IDOK);
+            return TRUE;
+        }
+        return FALSE;
     case kHfMsgProgress: {
         // REQ-052: decode through the helper — the raw WORD->int cast turned
         // the (WORD)-1 marquee sentinel into 65535 ("(65535%)").
@@ -1968,23 +2769,36 @@ INT_PTR CALLBACK HfAddProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case kHfMsgDone: {
         const int code = static_cast<int>(wp);
-        HfJoinWorker(st); // join first: the worker is finished, this is cheap
+        HfJoinWorker(st); // join first: the worker posted completion, this is cheap
         if (HWND prog = ::GetDlgItem(dlg, IDC_HF_PROGRESS)) {
             ::SendMessageW(prog, PBM_SETMARQUEE, FALSE, 0);
         }
+        // 261227 4F: cancellation closes only after the worker reports done.
+        if (st->phase == HfAddDialogState::Phase::Cancelling || code == 2) {
+            std::error_code cancel_ec;
+            std::filesystem::remove(st->worker_tmp, cancel_ec);
+            st->phase = HfAddDialogState::Phase::Idle;
+            ::EndDialog(dlg, IDCANCEL);
+            return TRUE;
+        }
+        st->phase = HfAddDialogState::Phase::Idle;
         if (code == 0) {
             // Registration runs HERE, on the GUI thread — never on the
             // worker (it touches config, MessageBox and the registry).
             if (HfRegisterDownloaded(dlg, st)) {
-                ::MessageBoxW(dlg, I18n::Get(StringId::HfDone).c_str(),
-                              I18n::Get(StringId::HfAddTitle).c_str(),
-                              MB_OK | MB_ICONINFORMATION);
-                ::EndDialog(dlg, IDOK);
+                if (HWND status = ::GetDlgItem(dlg, IDC_HF_STATUS)) {
+                    ::SetWindowTextW(status, I18n::Get(StringId::HfDone).c_str());
+                    ::InvalidateRect(status, nullptr, TRUE);
+                }
+                if (HWND download = ::GetDlgItem(dlg, IDOK)) {
+                    ::EnableWindow(download, FALSE);
+                }
+                if (::SetTimer(dlg, kHfDoneTimerId, 900, nullptr) == 0) {
+                    ::EndDialog(dlg, IDOK);
+                }
             } else {
                 HfResetForRetry(dlg, st);
             }
-        } else if (code == 2) {
-            ::EndDialog(dlg, IDCANCEL); // user cancel: temp already deleted
         } else {
             if (HWND s = ::GetDlgItem(dlg, IDC_HF_STATUS)) {
                 ::SetWindowTextW(s, I18n::Get(StringId::HfFailed).c_str());
@@ -2025,6 +2839,7 @@ INT_PTR CALLBACK HfAddProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
                 break;
             }
             st->cancel.store(false);
+            st->phase = HfAddDialogState::Phase::Downloading;
             st->worker_url = ToUtf16(resolve_url);
             st->worker_filename = std::move(filename);
             st->worker_tmp = engine_host_registry::DefaultModelsDir() /
@@ -2045,18 +2860,13 @@ INT_PTR CALLBACK HfAddProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
         }
         case IDCANCEL:
             if (st->worker_running) {
-                // Ask the worker to stop, ABORT the in-flight I/O, and only
-                // then wait for it. REQ-052: the pre-fix code joined directly,
-                // so a worker blocked in WinHttpReadData sat until the 60s
-                // receive timeout — a ~60s GUI freeze. WinHTTP documents
-                // WinHttpCloseHandle from another thread as the abort for a
-                // pending operation; the slot-clear protocol (HfClearSlot)
-                // makes each close exactly-once, and the worker breaks out of
-                // its loop on the very next failed call (the cancel poll sits
-                // at the loop top, so a handle is never used after this
-                // close). If the download actually finished in the meantime,
-                // the completed temp is discarded — the user explicitly asked
-                // to cancel.
+                // 261227 4F: enter Cancelling and return to the GUI pump. The
+                // kHfMsgDone handler performs the only join, after the worker
+                // has observed cancellation and posted completion.
+                if (st->phase == HfAddDialogState::Phase::Cancelling) {
+                    return TRUE;
+                }
+                st->phase = HfAddDialogState::Phase::Cancelling;
                 st->cancel.store(true);
                 HINTERNET abort_request = nullptr;
                 HINTERNET abort_connect = nullptr;
@@ -2073,14 +2883,14 @@ INT_PTR CALLBACK HfAddProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
                 if (abort_connect) {
                     ::WinHttpCloseHandle(abort_connect);
                 }
-                HfJoinWorker(st);
-                // REQ-052: when the cancel click wins the race against
-                // kHfMsgDone, the completed temp would otherwise linger as
-                // <name>.download (the worker only deletes it on a
-                // failure/cancel exit, and the done handler that consumes it
-                // never runs).
-                std::error_code cancel_ec;
-                std::filesystem::remove(st->worker_tmp, cancel_ec);
+                if (HWND status = ::GetDlgItem(dlg, IDC_HF_STATUS)) {
+                    ::SetWindowTextW(status,
+                        I18n::Get(StringId::CancellingProgress).c_str());
+                }
+                if (HWND cancel = ::GetDlgItem(dlg, IDCANCEL)) {
+                    ::EnableWindow(cancel, FALSE);
+                }
+                return TRUE;
             }
             ::EndDialog(dlg, IDCANCEL);
             return TRUE;
@@ -2091,10 +2901,8 @@ INT_PTR CALLBACK HfAddProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_CTLCOLORBTN:
     case WM_CTLCOLOREDIT:
     case WM_CTLCOLORLISTBOX: {
-        // 261128_0001 (core-dialog chrome): the shared dark brush set
-        // (surface_card face, surface_elevated fields, theme text colors)
-        // layered on DarkMode_Explorer — zero owner draw, the controls stay
-        // native (v6 IME/UIA preserved).
+        // 261227 4F: High Contrast keeps the system control colors.
+        if (ui::chrome::ShouldUseSystemHighContrastColors()) return FALSE;
         HBRUSH brush =
             HfAddDarkBrushes().HandleCtlColor(msg, reinterpret_cast<HDC>(wp), reinterpret_cast<HWND>(lp));
         if (brush == nullptr) {
@@ -2106,6 +2914,12 @@ INT_PTR CALLBACK HfAddProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
         // 261128_0001 (core-dialog chrome): release the dark brush set with
         // the window (each nested dialog owns its own holder).
         HfAddDarkBrushes().Reset();
+        ::KillTimer(dlg, kHfDoneTimerId);
+        if (auto* destroyed_st = reinterpret_cast<HfAddDialogState*>(
+                ::GetWindowLongPtrW(dlg, GWLP_USERDATA))) {
+            dialogchrome::SetDialogRelayoutHook(dlg, nullptr);
+            GgufRestoreDialogFont(dlg, destroyed_st);
+        }
         return FALSE;
     }
     return FALSE;
@@ -2118,6 +2932,9 @@ INT_PTR CALLBACK GgufManagerProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_INITDIALOG: {
         st = reinterpret_cast<ManagerDialogState*>(lp);
         ::SetWindowLongPtrW(dlg, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(st));
+        // 261228 FINAL-P1-14: publish the live HWND for main.cpp's async
+        // registration completion (cleared in WM_DESTROY below).
+        g_live_gguf_manager_hwnd = dlg;
         if (!::GetDlgItem(dlg, IDC_MGR_LIST)) {
             DIAG_F("UI/GgufManager/011: IDC_MGR_LIST control missing after dialog init\n");
         }
@@ -2127,6 +2944,12 @@ INT_PTR CALLBACK GgufManagerProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
         if (!::GetDlgItem(dlg, IDC_MGR_ADD_HF)) {
             DIAG_F("UI/GgufManager/016: IDC_MGR_ADD_HF control missing after dialog init\n");
         }
+        // 261227 FR-W4-3: initialize the shell font and lightweight status row
+        // before runtime controls are mapped or chrome walks the tree.
+        st->creation_dpi = dialogchrome::DpiOfWindow(dlg);
+        st->dpi = st->creation_dpi;
+        GgufRefreshDialogFont(dlg, st, st->dpi);
+        GgufEnsureStatusRow(dlg);
         if (HWND b = ::GetDlgItem(dlg, IDC_MGR_ADD_FILE)) {
             // REQ-050: without the main.cpp pipeline callback the button has
             // nothing to run — disable rather than dead-click.
@@ -2147,12 +2970,64 @@ INT_PTR CALLBACK GgufManagerProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
         // REQ-060: duplicate scan + top-row warning swap (a no-op leaving the
         // dialog in its REQ-050 shape when the store is clean).
         ApplyDuplicateWarning(dlg, st);
-        // 261128_0001 (core-dialog chrome): applied LAST in WM_INITDIALOG —
+        // 261128_0001 (core-dialog chrome): applied before the 261227 4F kit,
         // AFTER ApplyDuplicateWarning's runtime warning pair exists, so it
         // joins the DarkMode_Explorer tree walk.
         ApplyGgufDarkChrome(dlg, ManagerDarkBrushes());
+        // 261227 4F: shared chrome is the final pre-paint pass.
+        if (!ui::chrome::ShouldUseSystemHighContrastColors()) {
+            const ui::ThemeTokens& t = ui::GetActiveTheme();
+            dialogchrome::ApplyDialogChrome(dlg, t, t.chrome.dwm_corner_preference);
+            GgufRefreshManagerFonts(st, dialogchrome::DpiOfWindow(dlg));
+            GgufConfigureManagerList(::GetDlgItem(dlg, IDC_MGR_LIST));
+            if (HWND list = ::GetDlgItem(dlg, IDC_MGR_LIST)) {
+                ::SetWindowSubclass(list, GgufListProc, kGgufListSubclass, 0);
+            }
+            if (HWND empty = ::GetDlgItem(dlg, IDC_MGR_EMPTY)) {
+                ::SetWindowSubclass(empty, GgufEmptyStateProc,
+                                    kGgufEmptySubclass, 0);
+            }
+            if (HWND warning = ::GetDlgItem(dlg, IDC_MGR_DUP_WARN)) {
+                ::SetWindowSubclass(warning, GgufStatusPillProc,
+                                    kGgufStatusSubclass,
+                                    static_cast<DWORD_PTR>(
+                                        dialogchrome::StatusPillKind::Warning));
+            }
+            GgufSubclassButton(dlg, IDC_MGR_ADD_FILE,
+                               dialogchrome::PushKind::Normal);
+            GgufSubclassButton(dlg, IDC_MGR_ADD_HF,
+                               dialogchrome::PushKind::Normal);
+            GgufSubclassButton(dlg, IDC_MGR_RENAME,
+                               dialogchrome::PushKind::Normal);
+            GgufSubclassButton(dlg, IDC_MGR_DELETE,
+                               dialogchrome::PushKind::Danger);
+            GgufSubclassButton(dlg, IDC_MGR_ACTIVATE,
+                               dialogchrome::PushKind::Primary);
+            GgufSubclassButton(dlg, IDC_MGR_DEDUPE,
+                               dialogchrome::PushKind::Danger);
+            GgufSubclassButton(dlg, IDCANCEL,
+                               dialogchrome::PushKind::Normal);
+            dialogchrome::SetDialogRelayoutHook(dlg, GgufManagerRelayout);
+            GgufClampDialog(dlg);
+        }
+        // 261227 P1-17: from here on, a late-created warning pair re-applies
+        // the chrome inside ApplyDuplicateWarning (this init pass just ran).
+        st->chrome_applied = true;
         return TRUE;
     }
+    case WM_DPICHANGED:
+        // 261227 FR-W4-3: normal chrome owns one relayout; fallback covers HC.
+        GgufRunDpiFallbackRelayout(dlg, GgufManagerRelayout, HIWORD(wp));
+        GgufClampDialog(dlg);
+        return FALSE;
+    case WM_TIMER:
+        if (st != nullptr && wp == kGgufStatusTimerId) {
+            if (::GetTickCount64() >= st->status_deadline) {
+                GgufStopStatusToast(dlg, st);
+            }
+            return TRUE;
+        }
+        return FALSE;
     case WM_COMMAND:
         switch (LOWORD(wp)) {
         case IDC_MGR_ADD_FILE: {
@@ -2195,6 +3070,9 @@ INT_PTR CALLBACK GgufManagerProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
             // Ctrl+click deselection) drives the action-button set.
             if (HIWORD(wp) == LBN_SELCHANGE) {
                 SyncManagerActionButtons(dlg, st);
+                if (HWND list = ::GetDlgItem(dlg, IDC_MGR_LIST)) {
+                    ::InvalidateRect(list, nullptr, TRUE);
+                }
                 return TRUE;
             }
             // 261111_0001 U6 (v0.10.7, R1 P1-1): LBN_DBLCLK ACTIVATES the
@@ -2314,9 +3192,7 @@ INT_PTR CALLBACK GgufManagerProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
             // V10F (G1): removing a registration can dissolve a duplicate
             // group (the warning must clear) or change the cleanup target set.
             RefreshManagerView(dlg, st);
-            ::MessageBoxW(dlg, I18n::Get(StringId::GgufManagerDone).c_str(),
-                          I18n::Get(StringId::GgufManagerTitle).c_str(),
-                          MB_OK | MB_ICONINFORMATION);
+            GgufShowStatusToast(dlg, st, I18n::Get(StringId::GgufManagerDone));
             DIAG_F("UI/GgufManager/014: deleted model registration id=%s (file kept on disk)\n",
                    old_id.c_str());
             return TRUE;
@@ -2353,15 +3229,30 @@ INT_PTR CALLBACK GgufManagerProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
             return TRUE;
         }
         return FALSE;
+    case kMsgGgufManagerReload: {
+        // 261228 FINAL-P1-14: an async file-picker registration completed
+        // while this dialog was open — the [파일에서 추가…] arm's own reload
+        // ran when its callback returned, BEFORE the registry write landed in
+        // CompleteUserGgufRegistration (which posts this (0,0) wake-up).
+        // Same reload contract as that arm: registry_changed for the
+        // caller's tray refresh, loud abort on a damaged registry, rebuild +
+        // duplicate warning in one RefreshManagerView step.
+        if (st == nullptr) return TRUE;
+        st->registry_changed = true;
+        if (!LoadManagerRegistry(dlg, st)) {
+            ::EndDialog(dlg, IDCANCEL);
+            return TRUE;
+        }
+        RefreshManagerView(dlg, st);
+        return TRUE;
+    }
     case WM_CTLCOLORDLG:
     case WM_CTLCOLORSTATIC:
     case WM_CTLCOLORBTN:
     case WM_CTLCOLOREDIT:
     case WM_CTLCOLORLISTBOX: {
-        // 261128_0001 (core-dialog chrome): the shared dark brush set
-        // (surface_card face, surface_elevated fields, theme text colors)
-        // layered on DarkMode_Explorer — zero owner draw, the controls stay
-        // native (v6 IME/UIA preserved).
+        // 261227 4F: High Contrast keeps the system control colors.
+        if (ui::chrome::ShouldUseSystemHighContrastColors()) return FALSE;
         HBRUSH brush =
             ManagerDarkBrushes().HandleCtlColor(msg, reinterpret_cast<HDC>(wp), reinterpret_cast<HWND>(lp));
         if (brush == nullptr) {
@@ -2370,9 +3261,34 @@ INT_PTR CALLBACK GgufManagerProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
         return reinterpret_cast<INT_PTR>(brush);
     }
     case WM_DESTROY:
+        // 261228 FINAL-P1-14: unpublish the live HWND first — a late async
+        // completion post then fails its IsWindow guard instead of landing on
+        // a dialog that is going away.
+        if (g_live_gguf_manager_hwnd == dlg) {
+            g_live_gguf_manager_hwnd = nullptr;
+        }
         // 261128_0001 (core-dialog chrome): release the dark brush set with
         // the window (each nested dialog owns its own holder).
         ManagerDarkBrushes().Reset();
+        // 261227 4F: release the list-row typography with the dialog.
+        if (st != nullptr) {
+            if (st->status_timer != 0) {
+                ::KillTimer(dlg, st->status_timer);
+                st->status_timer = 0;
+            }
+            st->status_text.clear();
+            st->status_deadline = 0;
+            dialogchrome::SetDialogRelayoutHook(dlg, nullptr);
+            GgufRestoreDialogFont(dlg, st);
+            if (st->id_font != nullptr) {
+                ::DeleteObject(st->id_font);
+                st->id_font = nullptr;
+            }
+            if (st->mono_font != nullptr) {
+                ::DeleteObject(st->mono_font);
+                st->mono_font = nullptr;
+            }
+        }
         return FALSE;
     }
     return FALSE;
@@ -2907,13 +3823,17 @@ void BuildGgufManagerTemplate(TemplateBuilder& tb) {
     // REQ-050: top row — the two add methods. (REQ-060: while a duplicate
     // warning is active the runtime pair in ApplyDuplicateWarning hides these
     // and shows the warning label + [중복 정리] button in their place.)
-    tb.AddItem(BTN, 8, 5, 110, 13, IDC_MGR_ADD_FILE, BTN_CLS,
+    // 261227 P1-17: REQ-060 widened the shell 242 -> 284 DLU for the fourth
+    // action button but left this row and the list at the old x=234 edge, so
+    // the right 50 DLU of the top row and list rendered as dead grey. Both
+    // now stop at 276, the same 8-DLU margin the action row uses.
+    tb.AddItem(BTN, 8, 5, 131, 13, IDC_MGR_ADD_FILE, BTN_CLS,
                I18n::Get(StringId::GgufManagerAddFile));
-    tb.AddItem(BTN, 124, 5, 110, 13, IDC_MGR_ADD_HF, BTN_CLS,
+    tb.AddItem(BTN, 145, 5, 131, 13, IDC_MGR_ADD_HF, BTN_CLS,
                I18n::Get(StringId::GgufManagerAddHf));
     // REQ-050: shifted 6 -> 22 DLU (below the add row).
-    tb.AddItem(LBX, 8, 22, 226, 58, IDC_MGR_LIST, LIST_CLS, L"");
-    tb.AddItem(LBL, 8, 22, 226, 58, IDC_MGR_EMPTY, STATIC_CLS,
+    tb.AddItem(LBX, 8, 22, 268, 58, IDC_MGR_LIST, LIST_CLS, L"");
+    tb.AddItem(LBL, 8, 22, 268, 58, IDC_MGR_EMPTY, STATIC_CLS,
                I18n::Get(StringId::GgufManagerEmpty));
     // REQ-060: the action row now carries four buttons (shell widened to
     // 284 DLU): Rename / Delete keep their widths, the activate button owns
@@ -3007,6 +3927,12 @@ bool ShowHfAddDialog(HWND parent, AppConfig& config, TranslationManager& engine)
     (void)rc; // registered carries the meaning
     // The worker is joined on every exit path (cancel + done handlers)
     // BEFORE EndDialog, so no thread can outlive this stack state.
+    // 261228 P2-10: post-modal safety join — if any exit path ever missed the
+    // join, `st` (this stack frame) would dangle under a live worker, so join
+    // here before returning no matter which path closed the dialog.
+    if (st.worker.joinable()) {
+        HfJoinWorker(&st);
+    }
     return st.registered;
 }
 

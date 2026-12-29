@@ -234,15 +234,19 @@ void TestTranslationProgressCancel() {
                        "261121_0002 pin: the gate clears inject_enter (the Enter is held)");
         }
 
-        // Task-end clear: progress + cancelling are reset BEFORE the status.
+        // Task-end clear: progress + cancelling reset before the RAII translating
+        // scope ends, so no stale count/cancel overlay reaches the next task.
         const size_t progress_clear = worker_src.find("badge_.SetProgress(0, 0);");
         const size_t cancelling_clear = worker_src.find("badge_.SetCancellingThreadSafe(false);");
-        const size_t status_active = worker_src.find("badge_.SetStatus(BadgeStatus::Active);");
+        const size_t translating_scope = worker_src.find("BadgeTranslatingScope badge_translating(badge_);");
+        const size_t task_end_landmark = worker_src.find("bool pasted = false;", translating_scope);
         TEST_CHECK(progress_clear != std::string::npos && cancelling_clear != std::string::npos &&
-                       status_active != std::string::npos && progress_clear < status_active &&
-                       cancelling_clear < status_active,
-                   "261121_0002 pin: the task-end path clears progress/cancelling BEFORE the "
-                   "status reset");
+                       translating_scope != std::string::npos && task_end_landmark != std::string::npos &&
+                       translating_scope < progress_clear && progress_clear < cancelling_clear &&
+                       cancelling_clear < task_end_landmark &&
+                       worker_src.find("badge_.SetStatus(BadgeStatus::Active);") == std::string::npos,
+                   "261226_0001 pin: progress/cancelling clear after scope entry and before the "
+                       "task-end landmark, so moving them past task end fails");
 
         // One-shot hint: ShowChunkProgress gate + latch consumed once.
         const size_t tick_pos = worker_src.find("void PipelineWorker::OnFirstMultiChunkTick");

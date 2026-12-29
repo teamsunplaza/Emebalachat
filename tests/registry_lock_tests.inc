@@ -49,8 +49,11 @@
 //      that scope; the fixed `tmp += L".tmp"` leaf form is gone; and the
 //      header declares the transaction/gate seam with the documented budget.
 //
-// Staging: one directory tree under the system temp dir, never
-// %LOCALAPPDATA%\Emebala. Removed on entry and exit.
+// Staging: one PROCESS-UNIQUE directory tree under the system temp dir
+// (`...emebala_m109_registry_lock_test_<pid>`), never %LOCALAPPDATA%\Emebala.
+// Every reset removes it, VERIFIES it is gone (bounded 500/1000/2000 ms
+// retry), and only then recreates it empty - 261226_0001 tests hardening.
+// Removed on exit.
 // ---------------------------------------------------------------------------
 
 #include <fstream>
@@ -91,6 +94,43 @@ bool M109WriteBytes(const std::filesystem::path& p, std::string_view bytes) {
     if (!out) return false;
     out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
     return static_cast<bool>(out);
+}
+
+// 261226_0001 (tests hardening, ctest-diag §Hardening 1): the stage store reset
+// must never swallow a failure. `fs::remove_all` reports a transient AV /
+// OneDrive / indexer lock on registry.json (or the .registry.lock leaf) through
+// its error_code; the pre-hardening reset ignored it, so the previous round's
+// rows survived and the next burst appended on top (CI signatures: "50/60
+// present", "33/48 present"). Contract: remove, VERIFY the directory is gone,
+// recreate it empty; a locked reset retries with the project's bounded
+// 500/1000/2000 ms backoff, and a reset that still cannot reach a clean state
+// returns false so the caller FAILS loudly instead of writing into a dirty
+// store. M109ResetHardeningPins() pins this shape.
+bool M109ResetStoreDir(const std::filesystem::path& dir, std::string* why) {
+    namespace fs = std::filesystem;
+    constexpr DWORD kRetryBackoffMs[] = {500, 1000, 2000};
+    constexpr int kAttempts = 4; // the first try + the three bounded retries
+    std::string last = "not attempted";
+    for (int attempt = 0; attempt < kAttempts; ++attempt) {
+        if (attempt > 0) ::Sleep(kRetryBackoffMs[attempt - 1]);
+        std::error_code ec;
+        fs::remove_all(dir, ec);
+        if (ec) last = "remove_all failed: " + ec.message();
+        std::error_code exists_ec;
+        if (fs::exists(dir, exists_ec) || exists_ec) {
+            if (exists_ec) last = "exists probe failed: " + exists_ec.message();
+            else last = "the stage directory survived remove_all";
+            continue;
+        }
+        std::error_code mk_ec;
+        fs::create_directories(dir, mk_ec);
+        std::error_code dir_ec;
+        if (!mk_ec && fs::is_directory(dir, dir_ec) && !dir_ec) return true;
+        last = mk_ec ? "create_directories failed: " + mk_ec.message()
+                     : "the recreated stage is not a directory";
+    }
+    if (why != nullptr) *why = last;
+    return false;
 }
 
 ehr::ModelEntry M109MakeUserEntry(const std::string& id, const std::string& file) {
@@ -217,9 +257,15 @@ void M109CrossThread(const std::filesystem::path& stage) {
     constexpr int kPerThread = 12;
     int rounds_ok = 0;
     for (int round = 0; round < 3; ++round) {
-        std::error_code ec;
-        fs::remove_all(dir, ec);
-        fs::create_directories(dir, ec);
+        std::string reset_why;
+        if (!M109ResetStoreDir(dir, &reset_why)) {
+            TEST_CHECK(false,
+                       ("M1-09 (2) round " + std::to_string(round) +
+                        ": the per-round store reset could not clear a stale store (" +
+                        reset_why + "); the burst was NOT run on a dirty store")
+                           .c_str());
+            return;
+        }
 
         const int failed = M109AppendThreads(dir, kThreads, kPerThread);
         TEST_CHECK(failed == 0,
@@ -918,18 +964,107 @@ void M109StructuralPins() {
     }
 }
 
+// ---- 14) tests-hardening regression pins (261226_0001) --------------------
+// The reset sites can only stay honest while the suite's reset goes through one
+// verifying helper. This pin reads THIS file: no bare swallow, the GONE
+// verification, the bounded backoff, and both call sites - so a future edit
+// cannot quietly restore the `remove_all; create_directories` form that
+// produced the "50/60 present" CI signature.
+void M109ResetHardeningPins() {
+    const std::filesystem::path inc = ResolveRepoFile(L"tests\\registry_lock_tests.inc");
+    TEST_CHECK(!inc.empty(), "M1-09 (14): the suite source resolves");
+    if (inc.empty()) return;
+    const std::string src = M109ReadSource(inc);
+    TEST_CHECK(!src.empty(), "M1-09 (14): the suite source is readable");
+
+    // (a) the old swallow shape is GONE: `remove_all(dir, ec)` directly
+    // followed by `fs::create_directories(dir, ec)` with no verification
+    // between them. Every needle is assembled from fragments so this pin's own
+    // text can never be the match.
+    const std::string swallow_head = std::string("remove_") + "all(dir, ec);";
+    const std::string recreate_head =
+        std::string("f") + "s::create_" + "directories(dir, ec);";
+    std::size_t swallowed = 0;
+    for (std::size_t at = src.find(swallow_head); at != std::string::npos;
+         at = src.find(swallow_head, at + swallow_head.size())) {
+        std::size_t p = at + swallow_head.size();
+        while (p < src.size() && (src[p] == ' ' || src[p] == '\n' || src[p] == '\r' ||
+                                  src[p] == '\t')) {
+            ++p;
+        }
+        if (src.compare(p, recreate_head.size(), recreate_head) == 0) ++swallowed;
+    }
+    TEST_CHECK(swallowed == 0,
+               ("M1-09 (14): no reset site recreates directly after remove_all (found " +
+                std::to_string(swallowed) + ")")
+                   .c_str());
+
+    // (b) that one call verifies the directory is GONE and retries with the
+    // project's 500/1000/2000 ms backoff before reporting failure.
+    const auto helper_at = src.find("bool M109ResetStoreDir(");
+    TEST_CHECK(helper_at != std::string::npos,
+               "M1-09 (14): the verified stage-reset helper is defined");
+    if (helper_at != std::string::npos) {
+        const auto helper_end = src.find("\n}\n", helper_at);
+        TEST_CHECK(helper_end != std::string::npos,
+                   "M1-09 (14): the reset helper body closes");
+        if (helper_end != std::string::npos) {
+            const std::string body = src.substr(helper_at, helper_end - helper_at);
+            TEST_CHECK(body.find("fs::exists(") != std::string::npos,
+                       "M1-09 (14): the reset verifies the directory is GONE after remove_all");
+            TEST_CHECK(body.find("500, 1000, 2000") != std::string::npos,
+                       "M1-09 (14): the retry backoff is the 500/1000/2000 ms ladder");
+            TEST_CHECK(body.find("return false;") != std::string::npos,
+                       "M1-09 (14): an unrecoverable reset reports failure to its caller");
+        }
+    }
+
+    // (c) BOTH reset sites call the helper. Bodies are extracted so this pin's
+    // own text cannot satisfy the needles.
+    const auto thread_at = src.find("void M109CrossThread(");
+    TEST_CHECK(thread_at != std::string::npos &&
+                   src.find("\n}\n", thread_at) != std::string::npos &&
+                   src.substr(thread_at, src.find("\n}\n", thread_at) - thread_at)
+                           .find("M109ResetStoreDir(dir") != std::string::npos,
+               "M1-09 (14): the per-round store reset goes through the helper");
+    const auto suite_at = src.find("void TestM109RegistryLock(");
+    TEST_CHECK(suite_at != std::string::npos &&
+                   src.find("\n}\n", suite_at) != std::string::npos,
+               "M1-09 (14): the suite entry body closes");
+    if (suite_at != std::string::npos) {
+        const auto suite_end = src.find("\n}\n", suite_at);
+        if (suite_end != std::string::npos) {
+            const std::string body = src.substr(suite_at, suite_end - suite_at);
+            TEST_CHECK(body.find("M109ResetStoreDir(stage") != std::string::npos,
+                       "M1-09 (14): the suite-entry stage reset goes through the helper");
+            TEST_CHECK(body.find("emebala_m109_registry_lock_test_") != std::string::npos &&
+                           body.find("GetCurrentProcessId()") != std::string::npos,
+                       "M1-09 (14): the stage path is process-unique (PID suffix)");
+        }
+    }
+}
+
 void TestM109RegistryLock() {
     std::cout << "[RUN] Testing 261203_0001 M1-09 (A-1) registry gate + "
                  "transaction..." << std::endl;
     const int failures_before = g_failed_count;
     namespace fs = std::filesystem;
 
+    // 261226_0001 tests hardening: the stage is process-unique so a leftover or
+    // concurrent run can never share (or append into) this store, and entry
+    // goes through the verified reset instead of a swallowed remove_all.
     const fs::path stage =
-        fs::temp_directory_path() / "emebala_m109_registry_lock_test";
-    std::error_code sec;
-    fs::remove_all(stage, sec);
-    fs::create_directories(stage, sec);
-    TEST_CHECK(!sec && fs::exists(stage), "M1-09: temp stage created");
+        fs::temp_directory_path() /
+        ("emebala_m109_registry_lock_test_" + std::to_string(::GetCurrentProcessId()));
+    std::string reset_why;
+    if (!M109ResetStoreDir(stage, &reset_why)) {
+        TEST_CHECK(false,
+                   ("M1-09: the temp stage reset failed (" + reset_why +
+                    "); the suite does not run on a dirty stage")
+                       .c_str());
+        return;
+    }
+    TEST_CHECK(fs::exists(stage), "M1-09: temp stage created (process-unique)");
 
     M109GateExclusivity(stage);
     M109CrossThread(stage);
@@ -941,7 +1076,9 @@ void TestM109RegistryLock() {
     M109Identities(stage);
     M109WrapperParity(stage);
     M109StructuralPins();
+    M109ResetHardeningPins();
 
+    std::error_code sec;
     fs::remove_all(stage, sec);
 
     std::cout << "  m1-09 registry gate/transaction: "

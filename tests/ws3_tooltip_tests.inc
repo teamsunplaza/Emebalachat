@@ -687,6 +687,7 @@ void TestWs3BackTransMarshalSeam() {
     // Same-thread call runs inline (no deadlock, model updated).
     tooltip.ShowBackTranslationThreadSafe(L"안녕하세요", L"Hello", L"KO", L"EN",
                                           false, nullptr, nullptr);
+    ParkOffscreenForTest(tooltip.GetHwnd());
     TEST_CHECK(tooltip.IsVisible(), "WS3 marshal: the card is visible after a show");
     TEST_CHECK(tooltip.IsBackTranslationMode(), "WS3 marshal: the card reports back-translation mode");
     TEST_CHECK(tooltip.GetBackTransText() == L"Hello",
@@ -732,6 +733,7 @@ void TestWs3BackTransMarshalSeam() {
         const std::wstring short_original = L"짧은 원문 첫 줄\n둘째 줄\n셋째 줄";
         tooltip.ShowBackTranslationThreadSafe(short_original, long_back, L"KO", L"EN",
                                               false, nullptr, nullptr);
+        ParkOffscreenForTest(tooltip.GetHwnd());
         TEST_CHECK(tooltip.IsBackTranslationMode(), "WS3 marshal: the long fixture shows");
         TEST_CHECK(tooltip.IsScrollableForTest(),
                    "WS3 marshal (v0.10.9): a long back-translation enables scrolling");
@@ -764,6 +766,7 @@ void TestWs3BackTransMarshalSeam() {
     // An exact round trip still shows the original (defect 3-5a).
     tooltip.ShowBackTranslationThreadSafe(L"Hello", L"Hello", L"EN", L"KO",
                                           true, nullptr, nullptr);
+    ParkOffscreenForTest(tooltip.GetHwnd());
     TEST_CHECK(tooltip.IsBackTransMatched(), "WS3 marshal: the matched verdict reaches the model");
     TEST_CHECK(tooltip.GetBackTransReferenceLine() == L"Hello",
                "WS3 marshal (v0.10.9): an exact round trip STILL shows the original");
@@ -779,6 +782,7 @@ void TestWs3BackTransMarshalSeam() {
         TEST_CHECK(tooltip.GetBackTransText() == L"Hello",
                    "WS3 marshal: an unpumped off-thread show leaves the model alone");
         PumpThreadMessagesOnce();
+        ParkOffscreenForTest(tooltip.GetHwnd());
         TEST_CHECK(tooltip.GetBackTransText() == L"source text",
                    "WS3 marshal: the WndProc drained the queue and applied the payload");
         TEST_CHECK(tooltip.IsBackTransMatched(),
@@ -797,6 +801,7 @@ void TestWs3BackTransMarshalSeam() {
         producer.join();
         tooltip.DismissThreadSafe();
         PumpThreadMessagesOnce();
+        ParkOffscreenForTest(tooltip.GetHwnd());
         TEST_CHECK(!tooltip.IsVisible(), "WS3 marshal: DismissThreadSafe hides the card");
         TEST_CHECK(!tooltip.IsBackTranslationMode(),
                    "WS3 marshal: DismissThreadSafe leaves back-translation mode");
@@ -829,8 +834,10 @@ void TestWs3BackTransMarshalSeam() {
     // rule) and restores the 360 DIP translation width.
     {
         tooltip.ShowBackTranslationThreadSafe(L"a", L"b", L"KO", L"EN", false, nullptr, nullptr);
+        ParkOffscreenForTest(tooltip.GetHwnd());
         TEST_CHECK(tooltip.IsBackTranslationMode(), "WS3 marshal: fixture shows the card again");
         tooltip.ShowTranslation(200, 200, L"src", "KO", "English", L"translated");
+        ParkOffscreenForTest(tooltip.GetHwnd());
         TEST_CHECK(!tooltip.IsBackTranslationMode(),
                    "WS3 marshal: the next translation dismisses the back-translation card");
         TEST_CHECK(tooltip.GetTranslatedText() == L"translated",
@@ -1116,11 +1123,14 @@ void TestWs3BackTransStructuralPins() {
                "WS3 pin: the card has its own render body");
     TEST_CHECK(cpp.find("StringId::BackTranslateHeader") != std::string::npos,
                "WS3 pin: the card header comes from the i18n table");
-    // Every card format is created exactly once, in Create().
-    TEST_CHECK(Ws3TipCount(cpp, "&backtrans_body_format_") == 1,
-               "WS3 pin: the body format is created exactly once (Create)");
-    TEST_CHECK(Ws3TipCount(cpp, "&backtrans_ref_format_") == 1,
-               "WS3 pin: the [원문] format is created exactly once (Create)");
+    // Every card format is created once in Create() and recreated only by the
+    // 261229 W5 text-zoom path (RecreateFormatAtSize) - never per render.
+    TEST_CHECK(Ws3TipCount(cpp, "&backtrans_body_format_") == 2,
+               "WS3 pin: the body format is created once, recreated on text zoom "
+               "(Create + RecreateFormatAtSize)");
+    TEST_CHECK(Ws3TipCount(cpp, "&backtrans_ref_format_") == 2,
+               "WS3 pin: the [원문] format is created once, recreated on text zoom "
+               "(Create + RecreateFormatAtSize)");
     TEST_CHECK(Ws3TipCount(cpp, "&backtrans_section_format_") == 1,
                "WS3 pin (v0.10.9): the section-header format is created exactly once (Create)");
     TEST_CHECK(cpp.find("DWRITE_FONT_WEIGHT_SEMI_BOLD,") != std::string::npos,

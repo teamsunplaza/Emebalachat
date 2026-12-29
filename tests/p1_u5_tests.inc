@@ -159,16 +159,18 @@ void TestP1U5TrayPaletteGuards() {
         // BUG-02: the single click routes through the debounce machine and
         // arms kTimerTrayToggle; the toggle itself stays in the WM_TIMER arm.
         const std::size_t up_pos = main_src.find("TrayToggleEvent::kLeftButtonUp");
-        const std::size_t arm_pos =
-            main_src.find("SetTimer(hwnd, kTimerTrayToggle, ::GetDoubleClickTime(), nullptr)");
+        // 261226_0001 T1-IA: the arm is capped at min(GetDoubleClickTime(), 300ms).
+        const std::size_t arm_pos = main_src.find("TrayToggleArmMs(::GetDoubleClickTime())");
         TEST_CHECK(up_pos != std::string::npos && arm_pos != std::string::npos &&
                        up_pos < arm_pos,
                    "P1-U5 (3) BUG-02: WM_LBUTTONUP arms the debounce timer via the state machine");
         TEST_CHECK(main_src.find("TrayToggleEvent::kTimerExpired") != std::string::npos,
                    "P1-U5 (3) BUG-02: the timer expiry still performs the toggle");
-        TEST_CHECK(main_src.find("g_pBadge->SetVisible(!g_pBadge->IsVisible())") !=
-                       std::string::npos,
-                   "P1-U5 (3) BUG-02 zero-loss: double-click still toggles badge visibility only");
+        TEST_CHECK(main_src.find("g_pTray->ToggleBadgeVisibility()") !=
+                       std::string::npos &&
+                       main_src.find("trayCallbacks.on_toggle_badge = [&]()") !=
+                           std::string::npos,
+                   "P1-U5 (3) BUG-02 zero-loss: double-click routes through the shared persisted badge toggle");
 
         // D1: the drag-icon press ownership flag (reset / press-time store /
         // release-time consult).
@@ -207,8 +209,10 @@ void TestP1U5TrayPaletteGuards() {
                    "P1-U5 (3) FUP-03: the source pick clears the carry on AUTO");
 
         // BUG-08 call site: the locked verb, not a direct member write.
-        TEST_CHECK(main_src.find("config.SetEngineHostConfig(out);") != std::string::npos,
-                   "P1-U5 (3) BUG-08: the engine-host settings write uses the locked verb");
+        // 261226_0001 T1-IA: the retired REQ-060 dialog owned that call site; the
+        // hub's warmup combo owns it now (one surface, same locked verb).
+        TEST_CHECK(main_src.find("config.SetEngineHostConfig(out);") == std::string::npos,
+                   "261226 t1-ia (3) BUG-08: the retired engine-host dialog write is gone");
 
         // BUG-09/RISK-01: pipeline cancel + tray/config retired before the
         // bounded worker joins; the TerminateProcess backstop stays inside

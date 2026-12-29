@@ -8,6 +8,7 @@
 #include <cwctype>
 #include <imm.h> // ImmGetContext/ImmGetCompositionStringW (imm32.lib already linked)
 #include <mutex>
+#include <shellapi.h> // 261229 W6: DragQueryFileW for the CF_HDROP explain capture
 #include <thread>
 #include <unordered_map>
 #include <windows.h>
@@ -467,6 +468,63 @@ const wchar_t* const kConsoleWindowClasses[] = {
     L"org.wezfurlong.wezterm"         // WezTerm (winit-registered class)
 };
 
+// 261227 FR-1 (R1 P1): the first-run "Try it here" sandbox card's window class
+// (main.cpp kFirstRunSandboxClass, created by CreateFirstRunSandboxWindow).
+// The card has NO Enter handler of its own: its documented and ONLY path to a
+// translation is this process's global WH_KEYBOARD_LL Enter hook. It is
+// therefore the single own-process window the blanket exclusion below must
+// leave alone. Windows compares class names case-insensitively, so the match
+// folds case through the same ExeNameEqualsCi helper the tables use.
+constexpr wchar_t kFirstRunSandboxWindowClass[] = L"Emebalachat_TryItSandbox";
+
+bool IsFirstRunSandboxWindow(HWND hwnd) {
+    if (!hwnd) {
+        return false;
+    }
+    auto class_is = [](HWND w, const wchar_t* expected) -> bool {
+        wchar_t cls[64] = {};
+        // Local query, no cross-thread send (hook-thread safe).
+        if (::GetClassNameW(w, cls, static_cast<int>(sizeof(cls) / sizeof(cls[0]))) == 0) {
+            return false;
+        }
+        return ExeNameEqualsCi(cls, std::wstring_view(expected));
+    };
+    auto class_is_sandbox = [&class_is](HWND w) -> bool {
+        return class_is(w, kFirstRunSandboxWindowClass);
+    };
+    if (class_is_sandbox(hwnd)) {
+        // 261227 FR-W5 (5C P2-2): the hook hands over the foreground top-level
+        // card, so the card's class alone cannot tell the practice EDIT from
+        // the Close BUTTON. Read the owning GUI thread's focus (read-only
+        // query, hook-thread safe) and withhold the carve-out while the Close
+        // button holds focus, so its Enter reaches WM_COMMAND instead of
+        // PostTask. No focused descendant keeps the card as the target.
+        const DWORD tid = ::GetWindowThreadProcessId(hwnd, nullptr);
+        if (tid != 0) {
+            GUITHREADINFO gti = {};
+            gti.cbSize = sizeof(gti);
+            if (::GetGUIThreadInfo(tid, &gti) != FALSE && gti.hwndFocus != nullptr) {
+                const HWND focus_root = ::GetAncestor(gti.hwndFocus, GA_ROOT);
+                if ((focus_root != nullptr ? focus_root : gti.hwndFocus) == hwnd &&
+                    class_is(gti.hwndFocus, L"Button")) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+    // The hook hands over the foreground HWND (the top-level card), but the
+    // capture path may be driven with the focused child: promote to the
+    // top-level frame exactly like IsConsoleCaptureUnsafe does. Only the
+    // practice EDIT descendant is the translation target; the Close BUTTON
+    // is not.
+    const HWND root = ::GetAncestor(hwnd, GA_ROOT);
+    if (root == nullptr || root == hwnd || !class_is_sandbox(root)) {
+        return false;
+    }
+    return class_is(hwnd, L"Edit");
+}
+
 } // namespace
 
 bool IsChatAppExeNameForEnterTranslation(std::wstring_view basename) {
@@ -540,6 +598,30 @@ AppCategory ClassifyAppWindow(HWND hwnd) {
 }
 
 bool IsEnterTranslateExcludedApp(HWND hwnd) {
+    // 261227 P1-05: the global WH_KEYBOARD_LL Enter interception must never
+    // fire inside Emebala Chat's OWN windows (translation editor, user-
+    // language dialogs, OpenAI/GGUF settings windows): an Enter typed there
+    // would otherwise be swallowed into the in-place translation pipeline
+    // against the dialog's own input. Every window owned by THIS process is
+    // excluded up front. GetWindowThreadProcessId is a cheap local query (no
+    // cross-thread send), safe on the hook thread. The owned language picker
+    // is already handled earlier by DecideOwnedPickerKeyAction; this gate
+    // covers every other own-process surface. pid==0 (dead hwnd) falls
+    // through to the existing fail-open resolution below.
+    // 261227 FR-1 (R1 P1): EXCEPT the first-run "Try it here" sandbox card
+    // (kFirstRunSandboxWindowClass, main.cpp). That card is a deliberate
+    // translation TARGET - it has no Enter handler of its own and the global
+    // hook is its only path to a translation - so the blanket own-process rule
+    // would silently kill first-run onboarding. Checked first, class-based.
+    if (hwnd) {
+        if (!IsFirstRunSandboxWindow(hwnd)) {
+            DWORD owner_pid = 0;
+            ::GetWindowThreadProcessId(hwnd, &owner_pid);
+            if (owner_pid != 0 && owner_pid == ::GetCurrentProcessId()) {
+                return true;
+            }
+        }
+    }
     // V10F FUP-01: consoles/terminals join the editor exclusion. A console
     // surface interprets the CategoryB capture's synthetic Ctrl+C chords as
     // SIGINT (up to 3 interrupts per Enter), and the swallowed bare/IME Enter
@@ -743,6 +825,40 @@ std::wstring GetClipboardText(DWORD timeout_ms) {
     std::wstring result;
     ReadClipboardUnicodeText(result); // W1/A2: shared reader (assign-only-on-success preserved)
     return result;
+}
+
+std::wstring GetClipboardDroppedFile(DWORD timeout_ms) {
+    // 261229 W6 (vision explain): CF_UNICODETEXT is empty for a file drop (the
+    // user selected/dropped a file), so the Explain capture cannot see it
+    // through GetClipboardText; the path list lives under CF_HDROP instead.
+    // Exactly ONE file is returned: zero or many files have no single
+    // unambiguous payload and keep the caller's text-only behavior. Read-only
+    // (GetClipboardData borrows the handle; the clipboard keeps ownership).
+    ScopedClipboard clip(nullptr, timeout_ms);
+    if (!clip) {
+        return {};
+    }
+    if (!::IsClipboardFormatAvailable(CF_HDROP)) {
+        return {};
+    }
+    const HDROP drop = static_cast<HDROP>(::GetClipboardData(CF_HDROP));
+    if (!drop) {
+        return {};
+    }
+    if (::DragQueryFileW(drop, 0xFFFFFFFFu, nullptr, 0) != 1) {
+        return {};
+    }
+    const UINT needed = ::DragQueryFileW(drop, 0, nullptr, 0);
+    if (needed == 0) {
+        return {};
+    }
+    std::wstring path(static_cast<size_t>(needed) + 1, L'\0');
+    const UINT copied = ::DragQueryFileW(drop, 0, path.data(), needed + 1);
+    if (copied == 0 || copied > needed) {
+        return {};
+    }
+    path.resize(copied);
+    return path;
 }
 
 // Windows Clipboard Monitor exclusion format IDs (prevents temporary text leaking into Win+V History or Cloud)

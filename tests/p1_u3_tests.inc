@@ -259,7 +259,7 @@ void TestP1U3DialogSeams() {
             }
         }
         // The LIVE branch still owns the restore (before the refill).
-        const std::size_t refill_at = src_norm.find("RefillOpenAiModelCombo(dlg, result.catalog.models)");
+        const std::size_t refill_at = src_norm.find("RefillOpenAiModelCombo(dlg, st)");
         TEST_CHECK(refill_at != std::string::npos &&
                        src_norm.rfind("EnableWindow(::GetDlgItem(dlg, IDC_FETCH_BTN), TRUE)",
                                       refill_at) != std::string::npos,

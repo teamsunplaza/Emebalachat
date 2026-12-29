@@ -58,12 +58,12 @@ AppName=Emebala Chat
 ; promoted to 0.10.13 on 2026-12-09 (session 261209_0001, trailing context
 ; output-boundary fix); the bundled engine binaries change, so the revision
 ; bumps to ".r22"; see CHANGELOG).
-AppVersion=0.10.13
+AppVersion=0.10.14
 AppPublisher=Team Sunplaza
 DefaultDirName={autopf}\Emebalachat
 DefaultGroupName=Emebalachat
 OutputDir=output
-OutputBaseFilename=Emebalachat_Setup_0.10.13
+OutputBaseFilename=Emebalachat_Setup_0.10.14
 WizardStyle=modern
 WizardSizePercent=110
 Compression=lzma2/ultra64
@@ -862,9 +862,9 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 ; ------------------------------------------------------------------------
 [CustomMessages]
 english.UserPathFallbackWarning=The installer could not determine your own user profile folder, so the shared Emebala data will be stored under the administrator profile instead. Emebala Chat may re-download the AI model the first time you run it.
-korean.UserPathFallbackWarning=설치 프로그램이 사용자님의 프로필 폸더를 확인할 수 없어 공유 Emebala 데이터가 관리자 프로필 아래에 저장됩니다. Emebala Chat을 처음 실행할 때 AI 모델을 다시 다운로드할 수 있습니다.
+korean.UserPathFallbackWarning=설치 프로그램이 사용자님의 프로필 폴더를 확인할 수 없어 공유 Emebala 데이터가 관리자 프로필 아래에 저장됩니다. Emebala Chat을 처음 실행할 때 AI 모델을 다시 다운로드할 수 있습니다.
 english.ModelTargetDirError=The installer could not create the shared model folder. The AI model and the model registry were not installed. You can re-run the installer to try again.
-korean.ModelTargetDirError=설치 프로그램이 공유 모델 폸더를 만들지 못했습니다. AI 모델과 모델 레지스트리가 설치되지 않았습니다. 설치 프로그램을 다시 실행하여 다시 시도할 수 있습니다.
+korean.ModelTargetDirError=설치 프로그램이 공유 모델 폴더를 만들지 못했습니다. AI 모델과 모델 레지스트리가 설치되지 않았습니다. 설치 프로그램을 다시 실행하여 다시 시도할 수 있습니다.
 
 ; ------------------------------------------------------------------------
 ; [UninstallDelete] - Clean up extra files on uninstall
@@ -1008,6 +1008,9 @@ const
 // orphan context closers, so the shipped orchestrator + worker binaries are
 // rebuilt and the revision bumps to .r22. The stamp disambiguates this engine
 // from every 0.10.12 .r21 rebuild in the field.
+// 261226_0001 (v0.10.14): the shared engine binaries are UNCHANGED (no
+// engine-repo edits this release), so ENGINE_REVISION stays ".r22"; only the
+// AppVersion half of ENGINE_BUNDLED_VERSION moves (0.10.13.r22 -> 0.10.14.r22).
 #define ENGINE_REVISION ".r22"
   ENGINE_BUNDLED_VERSION = '{#SetupSetting("AppVersion")}{#ENGINE_REVISION}';
 

@@ -5,13 +5,12 @@
 #include "../i18n.hpp"
 #include "../unicode_utils.hpp"
 #include "settings_hub_window.hpp" // 261203_0001 SP-3b: the SP-3a pure system-prompt
-                                   // helpers (NormalizeSystemPromptUiState /
-                                   // SystemPromptStateFromText / the 4000 UI cap)
-#include "system_prompt_editor_core.hpp" // 261205_0002 S5: shared effective/built-in truth
+                                   // helpers + (261226_0001 D3) the unified
+                                   // SystemPromptDialogProc profile-surface entry
 #include "theme.hpp"          // 261128_0001 (core-dialog chrome): active theme tokens
 #include "window_chrome.hpp"  // 261128_0001: shared fail-soft dark dialog chrome
-
-#include <commctrl.h> // Wave 2C: SysTabControl32 (WC_TABCONTROLW) for 2-tab prompt editor
+#include "dialog_chrome_kit.hpp" // 261227 4G: shared Wave-4 control chrome
+#include "dpi.hpp"               // 261227 4G: multi-monitor origin clamp
 
 #include <algorithm>
 #include <atomic>
@@ -36,10 +35,13 @@
 #ifndef EM_SETCUEBANNER
 #define EM_SETCUEBANNER 0x1501
 #endif
+// 261226_0001 F8: the combo-box form (a cue banner on an editable COMBOBOX is
+// set with CB_SETCUEBANNER, not EM_SETCUEBANNER).
+#ifndef CB_SETCUEBANNER
+#define CB_SETCUEBANNER 0x1703
+#endif
 
 namespace emebalachat {
-
-namespace spcore = system_prompt_editor_core;
 
 // ---- 261116_0003 P9c-1b: the declaration checklist's pure folds -----------
 // Defined BEFORE the dialog proc (which calls them). Namespace scope, like
@@ -153,8 +155,10 @@ std::vector<std::string> PlanReasoningEffortItems(
     }
     if (items.size() == 1) {
         // Nothing usable was advertised: the standard list in the
-        // OpenAI-documented order (none < minimal < low < medium < high).
-        for (const char* value : {"none", "minimal", "low", "medium", "high"}) {
+        // OpenAI-documented order plus the 261229_0002 Wave-5 top rungs
+        // (none < minimal < low < medium < high < xhigh < max).
+        for (const char* value : {"none", "minimal", "low", "medium", "high",
+                                  "xhigh", "max"}) {
             items.emplace_back(value);
         }
     }
@@ -700,6 +704,39 @@ bool ResolveOpenAiProfileKeyPair(std::string& key_edit, const OpenAiConfig& exis
     return true;
 }
 
+// 261122_0001 B-U6fix (design item 2): push the opened-list width plan onto the
+// live control. Measuring happens with the combo's OWN font (WM_GETFONT — the
+// DS_SETFONT dialog font the template installs), so the plan matches what the
+// list will actually render; the plan itself is the pure helper above. The
+// control ignores CB_SETDROPPEDWIDTH on a style that cannot drop down, so this
+// is safe on every path that reaches here. Failure to obtain a DC keeps the OS
+// default list width (the closed box) — never a hard error, never a shorter
+// list than the box.
+void ApplyOpenAiProfileDroppedWidth(HWND combo,
+                                    const std::vector<std::string>& labels) {
+    RECT rc{};
+    if (!::GetClientRect(combo, &rc)) return;
+    const int combo_width_px = rc.right - rc.left;
+    HDC dc = ::GetDC(combo);
+    if (!dc) return;
+    HFONT font = reinterpret_cast<HFONT>(::SendMessageW(combo, WM_GETFONT, 0, 0));
+    HGDIOBJ old_font = font ? ::SelectObject(dc, font) : nullptr;
+    const int width_px = PlanOpenAiProfileDroppedWidth(
+        labels, combo_width_px,
+        [dc](std::wstring_view text) -> int {
+            if (text.empty()) return 0;
+            SIZE sz{};
+            if (!::GetTextExtentPoint32W(dc, text.data(), static_cast<int>(text.size()),
+                                         &sz)) {
+                return 0; // measure failure: the plan keeps the closed-box floor
+            }
+            return static_cast<int>(sz.cx);
+        });
+    if (old_font) ::SelectObject(dc, old_font);
+    ::ReleaseDC(combo, dc);
+    ::SendMessageW(combo, CB_SETDROPPEDWIDTH, static_cast<WPARAM>(width_px), 0);
+}
+
 namespace {
 
 // Control IDs.
@@ -740,13 +777,39 @@ enum : WORD {
     IDC_TEMP_MODE,
     IDC_TEMP_VALUE,
     IDC_TEMP_WARN,
+    // 261226_0001 F8 (v0.10.14 fix unit): the unified window's section map —
+    // four section headers, the Explain model combo (+ its cue), and the
+    // inline connection-status line. Appended AFTER every existing id so the
+    // pinned numeric ids 100..121 (and the SP strip's 130/131) stay untouched.
+    IDC_SECTION_CONNECTION,
+    IDC_SECTION_TRANSLATE_MODEL,
+    IDC_SECTION_EXPLAIN_MODEL,
+    IDC_STATIC_EXPLAIN_MODEL,
+    IDC_EXPLAIN_COMBO,
+    IDC_EXPLAIN_HINT,
+    IDC_SECTION_PARAMETERS,
+    IDC_FETCH_STATUS,
     // 261203_0001 SP-3b: the per-profile system-prompt strip — a push button
     // that opens the prompt editor and a static showing the staged mode. The
     // controls are created AT RUNTIME (the REQ-048 template pin freezes the
-    // 24-item template and its geometry), so their ids live past the pinned
-    // 100..121 template range on purpose (the header constants).
+    // template and its geometry), so their ids live past the pinned 100..129
+    // template range on purpose (the header constants).
     IDC_SP_PROMPT_BTN = kOpenAiPromptStripBtnId,
     IDC_SP_PROMPT_MODE = kOpenAiPromptStripModeId,
+    // 261229_0002 Wave 5 (settings-wave): the Explain leg's own 추론 강도 +
+    // 온도 rows — the per-purpose split. Appended AFTER the strip's pinned
+    // 130/131 so every pinned numeric id (100..129, 130/131) stays untouched:
+    // 132 = IDC_EXPLAIN_REASONING_LABEL, 133 = IDC_EXPLAIN_REASONING_COMBO,
+    // 134 = IDC_EXPLAIN_TEMP_LABEL, 135 = IDC_EXPLAIN_TEMP_MODE,
+    // 136 = IDC_EXPLAIN_TEMP_VALUE, 137 = IDC_EXPLAIN_TEMP_WARN. The
+    // translate pair's ids (112/113 + 118..121) MOVE into the 번역 모델
+    // section but keep their numbers.
+    IDC_EXPLAIN_REASONING_LABEL,
+    IDC_EXPLAIN_REASONING_COMBO,  // CBS_DROPDOWNLIST (closed like the translate leg)
+    IDC_EXPLAIN_TEMP_LABEL,
+    IDC_EXPLAIN_TEMP_MODE,        // CBS_DROPDOWNLIST (Auto/Custom)
+    IDC_EXPLAIN_TEMP_VALUE,
+    IDC_EXPLAIN_TEMP_WARN,
 };
 
 // 261121_0001 U-H (contract C4): the by-value payload of the model fetch — the
@@ -894,6 +957,30 @@ struct OpenAiDialogState {
     // button then opens the editor MODELESS (hidden) instead of entering the
     // nested modal loop, which would block a headless test runner forever.
     bool test_modeless = false;
+    // 261226_0001 F8: the model-id history this dialog offers (seeded from the
+    // owning AppConfig's normalized "openai_model_history" plus the active and
+    // stored profile models), and the ids the last fetch returned. Both combos'
+    // item source is the union planner over these two vectors. GUI thread only.
+    std::vector<std::string> model_history;
+    std::vector<std::string> fetched_models;
+    // 261226_0001 F8: the Explain model as the dialog opened (from the owning
+    // AppConfig through the prompt context; "" = follow the translate model).
+    // GUI thread only.
+    std::string explain_model;
+    // 261226_0001 F8: the vertical scroll offset in px (0 = design size). The
+    // dialog is ONE window taller than a small screen can show, so WM_INITDIALOG
+    // clamps the frame to the work area and the scrollbar carries the rest.
+    int scroll_y = 0;
+    bool scroll_ready = false;
+    bool temperature_clamped = false; // 261227 4G: inline 0..2 EN_CHANGE hint
+    // 261229_0002 Wave 5: the Explain leg's own reasoning combo state — the
+    // reasoning_effort / reasoning_items / reasoning_effort_pending mirror for
+    // IDC_EXPLAIN_REASONING_COMBO (same pending-restore semantics, keyed to the
+    // RESOLVED explain model: the override when set, else the translate model).
+    // GUI thread only.
+    std::string explain_reasoning_effort;
+    std::vector<std::string> explain_reasoning_items;
+    bool explain_reasoning_effort_pending = false;
 };
 
 std::wstring GetCtrlText(HWND dlg, int id) {
@@ -911,6 +998,9 @@ void SetCtrlText(HWND dlg, int id, std::wstring_view text) {
         ::SetWindowTextW(c, std::wstring(text).c_str());
     }
 }
+
+// 261227 4G: forward declaration for the inline temperature hint.
+void UpdateOpenAiTemperatureHint(HWND dlg, OpenAiDialogState* st);
 
 // 261128_0001 (T14): the temperature row's control state. `form.send`
 // selects the mode combo item (0 = Auto / 1 = Custom), seeds the value edit,
@@ -930,6 +1020,10 @@ void SyncTemperatureControls(HWND dlg, const OpenAiTemperatureForm& form) {
                     I18n::Get(StringId::OpenAiTemperatureReasoningWarning));
         ::ShowWindow(warn, form.send ? SW_SHOW : SW_HIDE);
     }
+    // 261227 4G: keep the warning row in sync with mode and clamp state.
+    auto* st = reinterpret_cast<OpenAiDialogState*>(
+        ::GetWindowLongPtrW(dlg, GWLP_USERDATA));
+    UpdateOpenAiTemperatureHint(dlg, st);
 }
 
 // Reads the row back: the combo selection IS the mode (a closed list can
@@ -941,6 +1035,57 @@ OpenAiTemperatureForm ReadTemperatureForm(HWND dlg) {
     }
     form.value = ParseOpenAiTemperatureField(GetCtrlText(dlg, IDC_TEMP_VALUE));
     return form;
+}
+
+// 261227 4G: the temperature row reports clamping in place, without a modal
+// loop. The numeric range is locale-independent; the existing reasoning warning
+// remains the normal Custom-mode hint.
+void UpdateOpenAiTemperatureHint(HWND dlg, OpenAiDialogState* st) {
+    if (st == nullptr) return;
+    const std::wstring text = GetCtrlText(dlg, IDC_TEMP_VALUE);
+    wchar_t* end = nullptr;
+    const double parsed = std::wcstod(text.c_str(), &end);
+    st->temperature_clamped = end != text.c_str() && std::isfinite(parsed) &&
+                              (parsed < 0.0 || parsed > 2.0);
+    const bool custom = ::SendMessageW(::GetDlgItem(dlg, IDC_TEMP_MODE), CB_GETCURSEL, 0, 0) == 1;
+    if (HWND warn = ::GetDlgItem(dlg, IDC_TEMP_WARN)) {
+        SetCtrlText(dlg, IDC_TEMP_WARN,
+                    st->temperature_clamped
+                        ? std::wstring(L"0..2")
+                        : I18n::Get(StringId::OpenAiTemperatureReasoningWarning));
+        ::ShowWindow(warn, custom || st->temperature_clamped ? SW_SHOW : SW_HIDE);
+        ::InvalidateRect(warn, nullptr, TRUE);
+    }
+}
+
+// 261227 4G: one writer for the connection card's status text.
+void SetOpenAiStatus(HWND dlg, std::wstring_view text) {
+    SetCtrlText(dlg, IDC_FETCH_STATUS, text);
+    if (HWND status = ::GetDlgItem(dlg, IDC_FETCH_STATUS)) {
+        ::InvalidateRect(status, nullptr, TRUE);
+    }
+}
+
+// 261227 4G: live URL validation feeds the same card the fetch result uses.
+void UpdateOpenAiUrlStatus(HWND dlg, OpenAiDialogState* st) {
+    if (st == nullptr) return;
+    if (st->fetch_button_busy) {
+        SetOpenAiStatus(dlg, I18n::Get(StringId::OpenAiFetchModels));
+        return;
+    }
+    const std::wstring url = GetCtrlText(dlg, IDC_BASE_URL);
+    if (url.empty()) {
+        SetOpenAiStatus(dlg, L"");
+        return;
+    }
+    const OpenAiUrlSecurity security = ClassifyOpenAiBaseUrl(ToUtf8(url));
+    if (security == OpenAiUrlSecurity::Invalid) {
+        SetOpenAiStatus(dlg, I18n::Get(StringId::OpenAiInvalidBaseUrl));
+    } else if (security == OpenAiUrlSecurity::Http) {
+        SetOpenAiStatus(dlg, I18n::Get(StringId::OpenAiHttpWarningTitle));
+    } else {
+        SetOpenAiStatus(dlg, L"");
+    }
 }
 
 // REQ-050 (auto-fetch): debounce timer for the model-list auto-fetch. The
@@ -1083,52 +1228,70 @@ bool KeyAvailableForFetch(HWND dlg, const OpenAiConfig* cfg) {
     return !cfg->api_key_dpapi.empty();
 }
 
-// REQ-052 (async fetch): the combo refill, extracted UNCHANGED from the old
-// synchronous DoFetchModels tail — this is the same post-success logic, now
-// executed by the GUI completion handler instead of inline after the
-// network call returned on the GUI thread.
-// REQ-051 (Symptom C): the refill no longer clobbers the current model —
-// it pins the combo's current text (saved model or user-typed) via
-// PlanOpenAiComboSelection: exact match -> select it; absent -> append it
-// and select the append; empty fetch -> the combo is left completely
+// REQ-052 (async fetch) + 261226_0001 F8: ONE combo refill, used by the model
+// combo and the Explain combo. REQ-051 (Symptom C): the refill never clobbers
+// the current model — it pins the combo's current text (saved model or
+// user-typed) via PlanOpenAiComboSelection: exact match -> select it; absent ->
+// append it and select the append; empty list -> the combo is left completely
 // untouched so the injected current-model text stays visible.
-void RefillOpenAiModelCombo(HWND dlg, const std::vector<std::string>& models) {
-    if (models.empty()) {
-        // REQ-051 (Symptom C): fetch failed / empty — do NOT reset the
-        // combo (CB_RESETCONTENT would also wipe the edit text on this
-        // CBS_DROPDOWN control, hiding the injected current-model text).
-        // Leaving the list + text intact keeps the in-use model visible
-        // and selectable; the manual-fetch button still surfaces the
-        // failure notice, the silent auto path stays silent.
-        return;
-    }
-    HWND combo = ::GetDlgItem(dlg, IDC_MODEL_COMBO);
-    if (!combo) return;
-    // REQ-051 (Symptom C): capture the current-model text BEFORE the
-    // reset — after CB_RESETCONTENT the edit text is gone.
-    const std::string target = ToUtf8(GetCtrlText(dlg, IDC_MODEL_COMBO));
+void RefillOpenAiComboItems(HWND combo, const std::vector<std::string>& models,
+                            const std::string& target) {
+    if (!combo || models.empty()) return;
     ::SendMessageW(combo, CB_RESETCONTENT, 0, 0);
     std::vector<std::pair<int, std::string>> items;
     items.reserve(models.size());
     for (const auto& m : models) {
         const int idx = static_cast<int>(::SendMessageW(
-            combo, CB_ADDSTRING, 0,
-            reinterpret_cast<LPARAM>(ToUtf16(m).c_str())));
+            combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(ToUtf16(m).c_str())));
         if (idx >= 0) items.emplace_back(idx, m);
     }
-    // REQ-051 (Symptom C): select the saved/current model when the list
-    // holds it; otherwise append the current text and select THAT (the
-    // pre-REQ-051 code unconditionally selected index 0, clobbering the
-    // saved model). Correctness of the selection beats everything else.
     const OpenAiComboSelection plan = PlanOpenAiComboSelection(items, target);
     if (plan.insert_target) {
         const int idx = static_cast<int>(::SendMessageW(
-            combo, CB_ADDSTRING, 0,
-            reinterpret_cast<LPARAM>(ToUtf16(target).c_str())));
+            combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(ToUtf16(target).c_str())));
         if (idx >= 0) ::SendMessageW(combo, CB_SETCURSEL, idx, 0);
     } else if (plan.select_index >= 0) {
         ::SendMessageW(combo, CB_SETCURSEL, plan.select_index, 0);
     }
+}
+
+// 261226_0001 F8: both model combos render the SAME item source (the history
+// union the last fetch returned). `models` is the freshly fetched list the
+// completion handler stored in st->fetched_models; the union planner is the
+// pure helper BuildOpenAiModelComboItems.
+void RefillOpenAiModelCombo(HWND dlg, OpenAiDialogState* st) {
+    if (!dlg || !st) return;
+    const std::vector<std::string> items =
+        BuildOpenAiModelComboItems(st->model_history, st->fetched_models);
+    // The current text is captured BEFORE the refill resets either combo, so a
+    // typed deployment name (or the saved model) survives the repopulation.
+    const std::string model_target = ToUtf8(GetCtrlText(dlg, IDC_MODEL_COMBO));
+    const std::string explain_target = ToUtf8(GetCtrlText(dlg, IDC_EXPLAIN_COMBO));
+    RefillOpenAiComboItems(::GetDlgItem(dlg, IDC_MODEL_COMBO), items, model_target);
+    RefillOpenAiComboItems(::GetDlgItem(dlg, IDC_EXPLAIN_COMBO), items, explain_target);
+}
+
+// 261226_0001 F8: merge ids into the dialog's history (cap / trim / dedupe —
+// the SAME NormalizeOpenAiModelHistory rule the config load and the locked verb
+// apply) and persist the result through the owning config when the caller
+// threaded one in (the 261205_0002 prompt context: the live AppConfig plus its
+// single save writer). A fetch completion persists immediately — the list is
+// worth keeping even if the user cancels the dialog; IDOK persists the on-screen
+// picks through the verb only, and the caller's own save carries them to disk.
+void MergeOpenAiModelHistory(HWND dlg, OpenAiDialogState* st,
+                             const std::vector<std::string>& models,
+                             bool persist_now = false) {
+    if (!st) return;
+    std::vector<std::string> merged = st->model_history;
+    merged.insert(merged.end(), models.begin(), models.end());
+    st->model_history = NormalizeOpenAiModelHistory(std::move(merged));
+    AppConfig* live = st->prompt_context.config;
+    if (live == nullptr) return;
+    live->SetOpenAiModelHistory(st->model_history);
+    if (persist_now && st->prompt_context.save_config) {
+        st->prompt_context.save_config(*live);
+    }
+    (void)dlg;
 }
 
 // 261121_0001 U-H: the efforts `model` advertised in the last completed fetch,
@@ -1218,38 +1381,89 @@ void RefreshReasoningCombo(HWND dlg, OpenAiDialogState* st,
     st->reasoning_effort_pending = pending;
 }
 
-// 261122_0001 B-U6fix (design item 2): push the opened-list width plan onto the
-// live control. Measuring happens with the combo's OWN font (WM_GETFONT — the
-// DS_SETFONT dialog font the template installs), so the plan matches what the
-// list will actually render; the plan itself is the pure helper above. The
-// control ignores CB_SETDROPPEDWIDTH on a style that cannot drop down, so this
-// is safe on every path that reaches here. Failure to obtain a DC keeps the OS
-// default list width (the closed box) — never a hard error, never a shorter
-// list than the box.
-void ApplyOpenAiProfileDroppedWidth(HWND combo,
-                                    const std::vector<std::string>& labels) {
-    RECT rc{};
-    if (!::GetClientRect(combo, &rc)) return;
-    const int combo_width_px = rc.right - rc.left;
-    HDC dc = ::GetDC(combo);
-    if (!dc) return;
-    HFONT font = reinterpret_cast<HFONT>(::SendMessageW(combo, WM_GETFONT, 0, 0));
-    HGDIOBJ old_font = font ? ::SelectObject(dc, font) : nullptr;
-    const int width_px = PlanOpenAiProfileDroppedWidth(
-        labels, combo_width_px,
-        [dc](std::wstring_view text) -> int {
-            if (text.empty()) return 0;
-            SIZE sz{};
-            if (!::GetTextExtentPoint32W(dc, text.data(), static_cast<int>(text.size()),
-                                         &sz)) {
-                return 0; // measure failure: the plan keeps the closed-box floor
-            }
-            return static_cast<int>(sz.cx);
-        });
-    if (old_font) ::SelectObject(dc, old_font);
-    ::ReleaseDC(combo, dc);
-    ::SendMessageW(combo, CB_SETDROPPEDWIDTH, static_cast<WPARAM>(width_px), 0);
+// 261229_0002 Wave 5: the Explain leg's own reasoning combo — the translate
+// machinery above mirrored for IDC_EXPLAIN_REASONING_COMBO. The list belongs
+// to the RESOLVED explain model (the override text when set, else the
+// translate model), so both combos repopulate together (model change, explain
+// edit, fetch completion). The same pure planner owns the value/pending
+// reconciliation, so the F-4 semantics (a saved value the current list cannot
+// show survives to the save path) hold unchanged.
+std::string ExplainReasoningEffortSelection(HWND dlg, const OpenAiDialogState* st) {
+    HWND combo = ::GetDlgItem(dlg, IDC_EXPLAIN_REASONING_COMBO);
+    if (!combo) return st->explain_reasoning_effort;
+    const LRESULT sel = ::SendMessageW(combo, CB_GETCURSEL, 0, 0);
+    if (sel < 0 || static_cast<std::size_t>(sel) >= st->explain_reasoning_items.size()) {
+        return st->explain_reasoning_effort;
+    }
+    return st->explain_reasoning_items[static_cast<std::size_t>(sel)];
 }
+
+void RefreshExplainReasoningCombo(HWND dlg, OpenAiDialogState* st) {
+    HWND combo = ::GetDlgItem(dlg, IDC_EXPLAIN_REASONING_COMBO);
+    if (!combo) return;
+    const std::string previous = st->explain_reasoning_effort;
+    const std::string explain_model = ToUtf8(GetCtrlText(dlg, IDC_EXPLAIN_COMBO));
+    const std::string model = explain_model.empty()
+        ? ToUtf8(GetCtrlText(dlg, IDC_MODEL_COMBO))
+        : explain_model;
+    const std::vector<std::string>* advertised =
+        FindAdvertisedReasoningEfforts(st->catalog, model);
+    const std::vector<std::string> no_efforts;
+    std::vector<std::string> items =
+        PlanReasoningEffortItems(advertised ? *advertised : no_efforts);
+    int select = 0;
+    std::string effective = previous;
+    bool pending = st->explain_reasoning_effort_pending;
+    PlanOpenAiReasoningComboPopulate(items, previous,
+                                     st->explain_reasoning_effort_pending,
+                                     select, effective, pending);
+    ::SendMessageW(combo, CB_RESETCONTENT, 0, 0);
+    for (const std::string& value : items) {
+        const std::wstring label = value.empty()
+            ? I18n::Get(StringId::OpenAiReasoningServerDefault)
+            : ToUtf16(value);
+        ::SendMessageW(combo, CB_ADDSTRING, 0,
+                       reinterpret_cast<LPARAM>(label.c_str()));
+    }
+    ::SendMessageW(combo, CB_SETCURSEL, static_cast<WPARAM>(select), 0);
+    if (select == 0 && !previous.empty()) {
+        DIAG_F("UI/OpenAiSettings/012: the explain combo cannot show the current "
+               "reasoning effort; it fell back to the server default%s\n",
+               pending ? " (the saved value is kept for the save path)" : "");
+    }
+    st->explain_reasoning_items = std::move(items);
+    st->explain_reasoning_effort = std::move(effective);
+    st->explain_reasoning_effort_pending = pending;
+}
+
+// 261229_0002 Wave 5: the Explain leg's temperature row — the T14 form mirror
+// for IDC_EXPLAIN_TEMP_MODE / IDC_EXPLAIN_TEMP_VALUE. The reasoning-model
+// warning reuses the translate row's string (the omission rule is the same);
+// the clamp hint rides the value edit's cue banner at WM_INITDIALOG.
+void SyncExplainTemperatureControls(HWND dlg, const OpenAiTemperatureForm& form) {
+    if (HWND mode = ::GetDlgItem(dlg, IDC_EXPLAIN_TEMP_MODE)) {
+        ::SendMessageW(mode, CB_SETCURSEL, form.send ? 1 : 0, 0);
+    }
+    SetCtrlText(dlg, IDC_EXPLAIN_TEMP_VALUE, FormatOpenAiTemperatureField(form.value));
+    if (HWND value = ::GetDlgItem(dlg, IDC_EXPLAIN_TEMP_VALUE)) {
+        ::EnableWindow(value, form.send ? TRUE : FALSE);
+    }
+    if (HWND warn = ::GetDlgItem(dlg, IDC_EXPLAIN_TEMP_WARN)) {
+        SetCtrlText(dlg, IDC_EXPLAIN_TEMP_WARN,
+                    I18n::Get(StringId::OpenAiTemperatureReasoningWarning));
+        ::ShowWindow(warn, form.send ? SW_SHOW : SW_HIDE);
+    }
+}
+
+OpenAiTemperatureForm ReadExplainTemperatureForm(HWND dlg) {
+    OpenAiTemperatureForm form;
+    if (HWND mode = ::GetDlgItem(dlg, IDC_EXPLAIN_TEMP_MODE)) {
+        form.send = ::SendMessageW(mode, CB_GETCURSEL, 0, 0) == 1;
+    }
+    form.value = ParseOpenAiTemperatureField(GetCtrlText(dlg, IDC_EXPLAIN_TEMP_VALUE));
+    return form;
+}
+
 
 // 261122_0001 B-U4 (design item 9.2): (re)populate the profile picker from the
 // WORKING library. `select_index >= profiles.size()` leaves the picker
@@ -1277,6 +1491,10 @@ void RefillOpenAiProfileCombo(HWND dlg, OpenAiDialogState* st, std::size_t selec
     if (select_index < st->profiles.size()) {
         ::SendMessageW(combo, CB_SETCURSEL, static_cast<WPARAM>(select_index), 0);
     }
+    // 261227 4G: an empty library exposes its empty state through the disabled
+    // destructive action instead of a clickable no-op.
+    ::EnableWindow(::GetDlgItem(dlg, IDC_PROFILE_DEL_BTN),
+                   select_index < st->profiles.size() ? TRUE : FALSE);
     // 261122_0001 B-U6fix (design item 2): EVERY rebuild re-plans the opened
     // list's width, so a [저장]/[삭제] that changed the longest name is reflected
     // the next time the list drops open. The closed box may truncate a name
@@ -1353,12 +1571,17 @@ void ApplyOpenAiProfileSelection(HWND dlg, OpenAiDialogState* st) {
     if (HWND model_combo = ::GetDlgItem(dlg, IDC_MODEL_COMBO)) {
         ::SendMessageW(model_combo, CB_RESETCONTENT, 0, 0);
     }
+    // 261226_0001 F8: the previous endpoint's fetched list is retired with the
+    // catalog; the history (global, endpoint-independent) stays and refills both
+    // combos below, so a previously used model is still one click away.
+    st->fetched_models.clear();
     st->catalog = OpenAiModelCatalog{};
     ++st->fetch_generation;
     st->fetch_button_busy = false;
     ::EnableWindow(::GetDlgItem(dlg, IDC_FETCH_BTN), TRUE);
     SetCtrlText(dlg, IDC_BASE_URL, ToUtf16(profile.cfg.base_url));
     SetCtrlText(dlg, IDC_MODEL_COMBO, ToUtf16(profile.cfg.model));
+    RefillOpenAiModelCombo(dlg, st);
     if (pair_adopted) {
         SetCtrlText(dlg, IDC_API_KEY, ToUtf16(MaskOpenAiApiKey(key)));
     }
@@ -1511,18 +1734,21 @@ bool DoFetchModels(HWND dlg, OpenAiDialogState* st) {
     // above, so they keep the button enabled with their existing notice.
     st->fetch_button_busy = true;
     ::EnableWindow(::GetDlgItem(dlg, IDC_FETCH_BTN), FALSE);
+    // 261227 4G: the connection card reports the in-flight state.
+    SetOpenAiStatus(dlg, I18n::Get(StringId::OpenAiFetchModels));
     return true;
 }
 
 // ---- 261203_0001 SP-3b: the per-profile system-prompt strip + editor ------
-// The strip is created AT RUNTIME below the template's action row. Geometry
-// contract, stated once (261205_0002 R1-13): the REQ-048 byte pin freezes
-// BuildOpenAiTemplate at 24 items / 492x236 DLU and every template row keeps
-// those DLU coordinates; GrowOpenAiDialogForPromptStrip adds the strip's height
-// BELOW them by growing only the outer frame. The editor is a native-control
-// dialog — the SP-3a hub editor carries the identical four modes and the
-// identical 4000 UTF-16-unit cap (SystemPromptStateFromText /
-// kSystemPromptUiCharCap), so both surfaces fold a read-back the same way.
+// The strip's three controls are created AT RUNTIME at fixed DLU coordinates
+// inside the template's own height. Geometry contract, stated once (261205_0002
+// R1-13, amended by 261226_0001 F8): the REQ-048 byte pin freezes
+// BuildOpenAiTemplate's item set / 492x356 DLU shell and every template row
+// keeps those DLU coordinates; the strip sits at kSpStrip* (above the action
+// row) with no runtime shell growth. The editor is a native-control dialog —
+// the SP-3a hub editor carries the identical four modes and the identical 4000
+// UTF-16-unit cap (SystemPromptStateFromText / kSystemPromptUiCharCap), so both
+// surfaces fold a read-back the same way.
 
 // Defined below (the 261128 chrome block): forward declarations so the editor
 // proc can share the dialog's brush set.
@@ -1602,24 +1828,14 @@ RECT OpenAiMapDluRect(HWND dlg, short x, short y, short w, short h) {
 }
 
 // The strip's exact DLU geometry (fixed coordinates; see the header contract).
-constexpr short kSpStripLabelX = 8, kSpStripLabelY = 234, kSpStripLabelW = 114;
-constexpr short kSpStripModeX = 130, kSpStripModeY = 234, kSpStripModeW = 180;
-constexpr short kSpStripBtnX = 314, kSpStripBtnY = 232, kSpStripBtnW = 170;
-constexpr short kSpStripBottomDlu = 254; // shell height WITH the strip
-
-// Grows the shell so the runtime strip fits below the unchanged action row
-// (the geometry contract is stated once at the strip section header above).
-void GrowOpenAiDialogForPromptStrip(HWND dlg) {
-    RECT want{0, 0, 492, kSpStripBottomDlu};
-    ::MapDialogRect(dlg, &want);
-    RECT wr{};
-    RECT cr{};
-    if (!::GetWindowRect(dlg, &wr) || !::GetClientRect(dlg, &cr)) return;
-    const int frame_w = (wr.right - wr.left) - (cr.right - cr.left);
-    const int frame_h = (wr.bottom - wr.top) - (cr.bottom - cr.top);
-    ::SetWindowPos(dlg, nullptr, 0, 0, want.right + frame_w, want.bottom + frame_h,
-                   SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
-}
+// 261226_0001 F8: the strip moved INSIDE the template height (the shell is the
+// full 354 DLU now), so the runtime controls are placed directly — no shell
+// growth. Same fixed DLU coordinates as every other row.
+// 261229_0002 W8: the strip rides just above the action row in the grown
+// 390-DLU shell (the declaration hint ends at 344; action row 372).
+constexpr short kSpStripLabelX = 8, kSpStripLabelY = 352, kSpStripLabelW = 114;
+constexpr short kSpStripModeX = 130, kSpStripModeY = 352, kSpStripModeW = 180;
+constexpr short kSpStripBtnX = 314, kSpStripBtnY = 350, kSpStripBtnW = 170;
 
 // The strip's mode read-out writer (WM_INITDIALOG, the profile-pick refill,
 // and the editor's kOpenAiMsgPromptApplied notification).
@@ -1657,7 +1873,6 @@ void SyncOpenAiPromptStrip(HWND dlg, const SystemPromptScopeState& form,
 // chrome pin: chrome applies LAST). Fixed DLU coordinates, native classes —
 // v6 IME/UIA and the zero-owner-draw invariant are preserved.
 void CreateOpenAiPromptStrip(HWND dlg) {
-    GrowOpenAiDialogForPromptStrip(dlg);
     HFONT font = reinterpret_cast<HFONT>(::SendMessageW(dlg, WM_GETFONT, 0, 0));
     const RECT label = OpenAiMapDluRect(dlg, kSpStripLabelX, kSpStripLabelY,
                                         kSpStripLabelW, 9);
@@ -1693,897 +1908,19 @@ void CreateOpenAiPromptStrip(HWND dlg) {
     }
 }
 
-// 261203_0001 SP-3b: the prompt EDITOR's dialog ids live in the header (the
-// kIdPrompt* posture — the suite drives the real controls by id).
-
-struct OpenAiPromptEditorState {
-    SystemPromptScopeState seed;
-    SystemPromptScopeState draft;
-    SystemPromptScopeState* out_state = nullptr;
-    bool* out_applied = nullptr;
-    HWND parent = nullptr;
-    HWND hwnd = nullptr;
-    bool modeless = false;
-    bool syncing = false;
-    int active_tab = 0;
-    int selected_preset_slot = 0;
-    OpenAiProfilePromptContext context;
-    std::unique_ptr<AppConfig> owned_config;
-    int preset_origin = -1;
-};
-
-// One editor instance at a time (the modal parent allows exactly one, and the
-// test seam closes before it creates), GUI thread only — the g_prompt posture.
-OpenAiPromptEditorState g_sp_ed;
-
-std::wstring SpEditorText() {
-    HWND edit = ::GetDlgItem(g_sp_ed.hwnd, kIdSpEdit);
-    const int count = edit ? ::GetWindowTextLengthW(edit) : 0;
-    std::wstring text(static_cast<std::size_t>(count), L'\0');
-    if (count > 0) {
-        ::GetWindowTextW(edit, text.data(), count + 1);
-    }
-    return text;
-}
-
-std::wstring SpPromptReplaceToken(std::wstring text, std::wstring_view token,
-                                  std::wstring_view value) {
-    if (token.empty()) return text;
-    const std::size_t pos = text.find(token);
-    if (pos != std::wstring::npos) text.replace(pos, token.size(), value);
-    return text;
-}
-
-std::wstring SpPromptPresetToken(std::wstring text, int slot) {
-    return SpPromptReplaceToken(std::move(text), L"{n}",
-                                std::to_wstring(slot + 1));
-}
-
-spcore::ProfileInput SpPromptProfileInput(const OpenAiProfilePromptContext& context) {
-    spcore::ProfileInput profile;
-    profile.prompt = g_sp_ed.seed;
-    if (!context.profile_name.empty()) {
-        profile.name = context.profile_name;
-    } else {
-        // 261205_0002 fix round 1 (R1-08): the name may come only from the
-        // REGISTERED owner (OpenAiSettingsProc's provenance tag), never from a
-        // raw reinterpret of an unknown parent's window user data. An
-        // unregistered parent resolves to nullptr and yields an empty name.
-        profile.name = SpPromptActiveProfileName(
-            OpenAiDialogStateForParent(g_sp_ed.parent));
-    }
-    return profile;
-}
-
-spcore::View SpPromptBuildView() {
-    const AppConfig fallback;
-    const AppConfig& config = g_sp_ed.context.config != nullptr
-        ? *g_sp_ed.context.config : fallback;
-    spcore::ViewInput input;
-    input.scope = spcore::Scope::OpenAi;
-    input.common = config.common_system_prompt;
-    input.openai = config.openai_prompt;
-    input.source_lang = config.type_source_language;
-    input.target_lang = config.type_target_language;
-    const spcore::ProfileInput profile = SpPromptProfileInput(g_sp_ed.context);
-    input.active_profile = &profile;
-    input.draft_present = true;
-    input.draft = g_sp_ed.draft;
-    return spcore::BuildView(input);
-}
-
-std::wstring SpPromptWinnerLabel(const spcore::View& view) {
-    switch (view.winner) {
-    case spcore::Winner::Common: return I18n::Get(StringId::SystemPromptScopeCommon);
-    case spcore::Winner::OpenAi: return I18n::Get(StringId::SystemPromptScopeOpenAi);
-    case spcore::Winner::Profile: {
-        std::wstring name = ToUtf16(view.winner_name);
-        if (name.empty()) name = I18n::Get(StringId::SystemPromptScopeOpenAi);
-        return SpPromptReplaceToken(I18n::Get(StringId::SystemPromptWinnerProfile),
-                                    L"{n}", name);
-    }
-    case spcore::Winner::Builtin: return I18n::Get(StringId::SystemPromptModeBuiltin);
-    case spcore::Winner::Invalid: return I18n::Get(StringId::SystemPromptInvalidShort);
-    case spcore::Winner::NotApplicable:
-        return I18n::Get(StringId::SystemPromptGoogleNotApplicable);
-    default: return I18n::Get(StringId::SystemPromptScopeOpenAi);
-    }
-}
-
-std::wstring SpPromptModeLabel(SystemPromptMode mode) {
-    switch (mode) {
-    case SystemPromptMode::Custom: return I18n::Get(StringId::SystemPromptModeCustom);
-    case SystemPromptMode::Empty: return I18n::Get(StringId::SystemPromptModeEmpty);
-    case SystemPromptMode::Builtin: return I18n::Get(StringId::SystemPromptModeBuiltin);
-    case SystemPromptMode::Invalid: return I18n::Get(StringId::SystemPromptInvalidShort);
-    case SystemPromptMode::Inherit:
-    default: return I18n::Get(StringId::SystemPromptModeInherit);
-    }
-}
-
-StringId SpEditorModeHintId(SystemPromptMode mode) {
-    switch (mode) {
-    case SystemPromptMode::Custom: return StringId::SystemPromptModeHintCustom;
-    case SystemPromptMode::Empty: return StringId::SystemPromptModeHintEmpty;
-    case SystemPromptMode::Builtin: return StringId::SystemPromptModeHintBuiltin;
-    case SystemPromptMode::Invalid: return StringId::SystemPromptModeHintInvalid;
-    case SystemPromptMode::Inherit:
-    default: return StringId::SystemPromptModeHintInherit;
-    }
-}
-
-std::wstring SpPromptSummaryText() {
-    const spcore::View view = SpPromptBuildView();
-    const AppConfig fallback;
-    const AppConfig& config = g_sp_ed.context.config != nullptr
-        ? *g_sp_ed.context.config : fallback;
-    const std::wstring src = ToUtf16(
-        config.type_source_language.empty() ? "Auto Detect" : config.type_source_language);
-    const std::wstring dst = ToUtf16(
-        config.type_target_language.empty() ? "English" : config.type_target_language);
-    std::wstring summary = SpPromptReplaceToken(
-        I18n::Get(StringId::SystemPromptEffective), L"{s}", SpPromptWinnerLabel(view));
-    summary += L" \u00b7 " + SpPromptModeLabel(view.mode) + L" \u00b7 " + src + L" \u2192 " + dst;
-    return summary;
-}
-
-std::wstring SpPromptEffectiveText() {
-    const spcore::View view = SpPromptBuildView();
-    const AppConfig fallback;
-    const AppConfig& config = g_sp_ed.context.config != nullptr
-        ? *g_sp_ed.context.config : fallback;
-    const std::wstring src = ToUtf16(
-        config.type_source_language.empty() ? "Auto Detect" : config.type_source_language);
-    const std::wstring dst = ToUtf16(
-        config.type_target_language.empty() ? "English" : config.type_target_language);
-    std::wstring out = SpPromptReplaceToken(
-        I18n::Get(StringId::SystemPromptEffective), L"{s}", SpPromptWinnerLabel(view));
-    out += L"\r\n" + I18n::Get(StringId::SystemPromptModeLabel) + L": " +
-           SpPromptModeLabel(view.mode);
-    out += L"\r\n" + src + L" \u2192 " + dst;
-    if (view.invalid) {
-        return out + L"\r\n\r\n" + I18n::Get(StringId::SystemPromptInvalidHint);
-    }
-    out += L"\r\n\r\nsystem:\r\n";
-    if (!view.effective_system_role_text.empty()) {
-        out += ToUtf16(view.effective_system_role_text);
-    } else if (view.effective_includes_system) {
-        out += ToUtf16(view.effective_text);
-    } else {
-        out += I18n::Get(StringId::SystemPromptNoSystemShort);
-    }
-    out += L"\r\n\r\nuser:\r\n";
-    const std::wstring user_role = !view.effective_user_role_text.empty()
-        ? ToUtf16(view.effective_user_role_text)
-        : L"<source>";
-    out += user_role;
-    // 261207_0001 CR-GLM-04: the preview `<source>` token is a SAMPLE
-    // STAND-IN, not literal wire content. Label it with the established
-    // explanatory tag so the "actual effective preview" panel cannot be
-    // read as literal request bytes.
-    if (user_role == L"<source>") {
-        out += L" ";
-        out += I18n::Get(StringId::SystemPromptSchematicTag);
-    }
-    return out;
-}
-
-std::wstring SpPromptBuiltinText() {
-    const std::wstring text = ToUtf16(SpPromptBuildView().builtin_system_text);
-    return text.empty() ? I18n::Get(StringId::SystemPromptModeBuiltin) : text;
-}
-
-std::wstring SpPromptBuiltinSectionText() {
-    const spcore::View view = SpPromptBuildView();
-    std::wstring out = I18n::Get(StringId::SystemPromptBuiltinPanelLabel) +
-                       L"\r\nsystem:\r\n" + SpPromptBuiltinText();
-    if (!view.builtin_user_instruction.empty()) {
-        out += L"\r\n\r\nuser:\r\n" + ToUtf16(view.builtin_user_instruction);
-    }
-    const std::wstring schematic = !view.builtin_schematic_openai.empty()
-        ? ToUtf16(view.builtin_schematic_openai)
-        : ToUtf16(spcore::kBuiltinSchematicOpenAi);
-    out += L"\r\n\r\n[" + I18n::Get(StringId::SystemPromptSchematicTag) + L"]\r\n" +
-           schematic;
-    // 261207_0001 CR-MIMO-04: the inheritance order is shown ONCE per window
-    // by the localized SystemPromptInheritHint (kIdSpInheritHint, spec 4.2);
-    // the former hardcoded English inheritance-chain line duplicated it and
-    // broke the trailing-default i18n rule.
-    out += L"\r\n\r\n" + I18n::Get(StringId::SystemPromptGoogleNotApplicable);
-    return out;
-}
-
-std::wstring SpPromptProvenanceText() {
-    const AppConfig fallback;
-    const AppConfig& config = g_sp_ed.context.config != nullptr
-        ? *g_sp_ed.context.config : fallback;
-    std::string text;
-    if (g_sp_ed.draft.mode == SystemPromptMode::Custom) text = g_sp_ed.draft.text;
-    for (std::size_t i = 0; i < config.system_prompt_presets.size(); ++i) {
-        const SystemPromptPresetEntry& entry = config.system_prompt_presets[i];
-        if (!entry.invalid && !entry.text.empty() && entry.text == text) {
-            return SpPromptReplaceToken(I18n::Get(StringId::SystemPromptPresetLoadedFrom),
-                                        L"{n}", std::to_wstring(i + 1));
-        }
-    }
-    if (g_sp_ed.preset_origin >= 0) {
-        return SpPromptReplaceToken(I18n::Get(StringId::SystemPromptPresetModifiedFrom),
-                                    L"{n}", std::to_wstring(g_sp_ed.preset_origin + 1));
-    }
-    return I18n::Get(StringId::SystemPromptPresetProvenanceNone);
-}
-
-std::wstring SpPromptPresetDisplayName(const SystemPromptPresetEntry& entry) {
-    if (entry.invalid) {
-        return I18n::Get(StringId::SystemPromptInvalidShort);
-    }
-    if (entry.name.empty() && entry.text.empty()) {
-        return I18n::Get(StringId::SystemPromptPresetEmpty);
-    }
-    if (entry.name.empty()) {
-        return I18n::Get(StringId::SystemPromptPresetUnnamed);
-    }
-    return ToUtf16(entry.name);
-}
-
-std::wstring SpPromptPresetComboLabel(const SystemPromptPresetEntry& entry, int slot) {
-    const std::wstring status_name = SpPromptPresetDisplayName(entry);
-    std::wstring tmpl = I18n::Get(StringId::SystemPromptPresetSlotLabel);
-    if (tmpl.find(L"{i}") != std::wstring::npos &&
-        tmpl.find(L"{n}") != std::wstring::npos) {
-        tmpl = SpPromptReplaceToken(std::move(tmpl), L"{i}", std::to_wstring(slot + 1));
-        return SpPromptReplaceToken(std::move(tmpl), L"{n}", status_name);
-    }
-    if (tmpl.find(L"{i}") != std::wstring::npos) {
-        return SpPromptReplaceToken(std::move(tmpl), L"{i}", std::to_wstring(slot + 1)) +
-               L" \u2014 " + status_name;
-    }
-    return std::to_wstring(slot + 1) + L". " + status_name;
-}
-
-int SpSelectedPresetSlot(HWND dlg) {
-    HWND combo = ::GetDlgItem(dlg, kIdSpPresetCombo);
-    const LRESULT sel = combo ? ::SendMessageW(combo, CB_GETCURSEL, 0, 0) : CB_ERR;
-    if (sel >= 0 && sel < static_cast<LRESULT>(kSystemPromptPresetSlots)) {
-        return static_cast<int>(sel);
-    }
-    if (g_sp_ed.selected_preset_slot >= 0 &&
-        g_sp_ed.selected_preset_slot < static_cast<int>(kSystemPromptPresetSlots)) {
-        return g_sp_ed.selected_preset_slot;
-    }
-    return 0;
-}
-
-void SpEditorRefreshTruth(HWND dlg, bool refill_preset_combo = true) {
-    if (::GetDlgItem(dlg, kIdSpSummary) != nullptr) {
-        ::SetWindowTextW(::GetDlgItem(dlg, kIdSpSummary), SpPromptSummaryText().c_str());
-    }
-    if (::GetDlgItem(dlg, kIdSpBuiltinPanel) != nullptr) {
-        ::SetWindowTextW(::GetDlgItem(dlg, kIdSpBuiltinPanel),
-                         SpPromptBuiltinSectionText().c_str());
-    }
-    ::SetWindowTextW(::GetDlgItem(dlg, kIdSpEffectivePanel), SpPromptEffectiveText().c_str());
-    // 261207_0001 SR-DS-L2: the plaintext/per-request disclosure is
-    // CONDITIONAL for Google. Google never receives the prompt, so when the
-    // Google engine is active the disclosure carries the explicit Google
-    // non-applicability note; the full no-secrets warning is shown verbatim
-    // in every case and is never weakened.
-    {
-        const AppConfig* warn_cfg = g_sp_ed.context.config;
-        const bool google_active =
-            warn_cfg != nullptr && warn_cfg->engine_type == "google";
-        ::SetWindowTextW(::GetDlgItem(dlg, kIdSpWarning),
-            (google_active
-                 ? I18n::Get(StringId::SystemPromptPlaintextWarning) + L"\r\n" +
-                       I18n::Get(StringId::SystemPromptGoogleNotApplicable)
-                 : I18n::Get(StringId::SystemPromptPlaintextWarning))
-                .c_str());
-    }
-    const bool dirty = !SystemPromptStatesEqual(g_sp_ed.draft, g_sp_ed.seed);
-    ::SetWindowTextW(::GetDlgItem(dlg, kIdSpDraftMarker),
-                     dirty ? I18n::Get(StringId::SystemPromptUnsavedDraft).c_str() : L"");
-    ::SetWindowTextW(::GetDlgItem(dlg, kIdSpPresetProvenance),
-                     SpPromptProvenanceText().c_str());
-    const AppConfig fallback;
-    const AppConfig& config = g_sp_ed.context.config != nullptr
-        ? *g_sp_ed.context.config : fallback;
-    int selected_slot = g_sp_ed.selected_preset_slot;
-    if (selected_slot < 0 || selected_slot >= static_cast<int>(kSystemPromptPresetSlots)) {
-        selected_slot = 0;
-        g_sp_ed.selected_preset_slot = 0;
-    }
-    if (refill_preset_combo) {
-        if (HWND combo = ::GetDlgItem(dlg, kIdSpPresetCombo)) {
-            ::SendMessageW(combo, CB_RESETCONTENT, 0, 0);
-            std::vector<std::string> combo_labels;
-            combo_labels.reserve(kSystemPromptPresetSlots);
-            for (std::size_t slot = 0; slot < kSystemPromptPresetSlots; ++slot) {
-                const std::wstring wide = SpPromptPresetComboLabel(
-                    config.system_prompt_presets[slot], static_cast<int>(slot));
-                ::SendMessageW(combo, CB_ADDSTRING, 0,
-                               reinterpret_cast<LPARAM>(wide.c_str()));
-                combo_labels.push_back(ToUtf8(wide));
-            }
-            ::SendMessageW(combo, CB_SETCURSEL, static_cast<WPARAM>(selected_slot), 0);
-            ApplyOpenAiProfileDroppedWidth(combo, combo_labels);
-        }
-    }
-    const SystemPromptPresetEntry& active_entry =
-        config.system_prompt_presets[static_cast<std::size_t>(selected_slot)];
-    ::EnableWindow(::GetDlgItem(dlg, kIdSpPresetLoad),
-                   (!active_entry.invalid && !active_entry.text.empty()) ? TRUE : FALSE);
-    ::EnableWindow(::GetDlgItem(dlg, kIdSpPresetSave), TRUE);
-    ::EnableWindow(::GetDlgItem(dlg, kIdSpPresetClear), TRUE);
-    std::wstring inspect;
-    for (std::size_t slot = 0; slot < kSystemPromptPresetSlots; ++slot) {
-        const SystemPromptPresetEntry& entry = config.system_prompt_presets[slot];
-        if (slot > 0) inspect += L"\r\n\r\n";
-        if (static_cast<int>(slot) == selected_slot) {
-            inspect += L"\u25b6 ";
-        }
-        const std::wstring name = SpPromptPresetDisplayName(entry);
-        inspect += SpPromptReplaceToken(
-            SpPromptReplaceToken(I18n::Get(StringId::SystemPromptPresetInspectHead),
-                                 L"{i}", std::to_wstring(slot + 1)), L"{n}", name);
-        inspect += L"\r\n";
-        inspect += entry.invalid ? I18n::Get(StringId::SystemPromptInvalidShort)
-            : entry.text.empty() ? I18n::Get(StringId::SystemPromptPresetEmpty)
-                                 : ToUtf16(entry.text);
-    }
-    ::SetWindowTextW(::GetDlgItem(dlg, kIdSpPresetInspect), inspect.c_str());
-}
-
-void SpEditorSelectMode(HWND dlg, SystemPromptMode mode) {
-    HWND combo = ::GetDlgItem(dlg, kIdSpModeCombo);
-    if (!combo) return;
-    const int sel = (mode == SystemPromptMode::Invalid)
-        ? -1
-        : static_cast<int>(mode);
-    ::SendMessageW(combo, CB_SETCURSEL, static_cast<WPARAM>(sel), 0);
-}
-
-// 261203_0001 SP-3b round3 (F3-01): the combo read-back reports WHETHER a valid
-// mode is selected. An explicit Inherit pick and "no selection at all" (-1)
-// are different answers — only the first one means Inherit.
-SystemPromptMode SpEditorReadMode(HWND dlg, bool& has_sel) {
-    HWND combo = ::GetDlgItem(dlg, kIdSpModeCombo);
-    const LRESULT sel = combo ? ::SendMessageW(combo, CB_GETCURSEL, 0, 0) : CB_ERR;
-    if (sel >= 0 && sel <= 3) {
-        has_sel = true;
-        return static_cast<SystemPromptMode>(sel);
-    }
-    has_sel = false;
-    return SystemPromptMode::Inherit;
-}
-
-// 261203_0001 SP-3b round3 (F3-01): the staged mode rule. An unselected combo
-// on an Invalid seed stays Invalid (never folded to Inherit); picking 0..3 in
-// the mode combo is the explicit repair and wins.
-SystemPromptMode SpEditorStagedMode(HWND dlg) {
-    bool has_sel = false;
-    const SystemPromptMode mode = SpEditorReadMode(dlg, has_sel);
-    if (!has_sel && g_sp_ed.seed.mode == SystemPromptMode::Invalid) {
-        return SystemPromptMode::Invalid;
-    }
-    return mode;
-}
-
-void SpEditorSetStatus(HWND dlg, std::wstring_view text) {
-    ::SetWindowTextW(::GetDlgItem(dlg, kIdSpStatus), std::wstring(text).c_str());
-}
-
-void SpEditorUpdateModeHint(HWND dlg, SystemPromptMode mode) {
-    if (HWND hint = ::GetDlgItem(dlg, kIdSpModeHint)) {
-        ::SetWindowTextW(hint, I18n::Get(SpEditorModeHintId(mode)).c_str());
-    }
-}
-
-void ShowSpTab(HWND dlg, int tab) {
-    g_sp_ed.active_tab = (tab == 1) ? 1 : 0;
-    if (g_sp_ed.active_tab == 1) {
-        SpEditorRefreshTruth(dlg, false);
-    }
-    static constexpr WORD kAllEditorIds[] = {
-        kIdSpTab,
-        kIdSpSummary, kIdSpDraftMarker,
-        kIdSpModeLabel, kIdSpModeCombo, kIdSpModeHint,
-        kIdSpPresetLabel, kIdSpPresetCombo,
-        kIdSpPresetLoad, kIdSpPresetSave, kIdSpPresetClear,
-        kIdSpPresetActionHint, kIdSpPresetProvenance,
-        kIdSpTextLabel, kIdSpCounter, kIdSpHint, kIdSpEdit, kIdSpWarning,
-        kIdSpEffectiveLabel, kIdSpEffectivePanel,
-        kIdSpBuiltinLabel, kIdSpBuiltinPanel,
-        kIdSpPresetInspectLabel, kIdSpPresetInspect,
-        kIdSpInheritHint,
-        kIdSpStatus, kIdSpOk, kIdSpCancel,
-    };
-    for (const WORD id : kAllEditorIds) {
-        HWND ctrl = ::GetDlgItem(dlg, id);
-        if (ctrl != nullptr) {
-            ::ShowWindow(ctrl, SpEditorChildVisibleOnTab(id, g_sp_ed.active_tab)
-                                   ? SW_SHOW : SW_HIDE);
-        }
-    }
-    ::RedrawWindow(dlg, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN);
-}
-
-void RevealSpTab0Error(HWND dlg, WORD focus_id) {
-    if (g_sp_ed.active_tab != 0) {
-        if (HWND tab = ::GetDlgItem(dlg, kIdSpTab)) {
-            TabCtrl_SetCurSel(tab, 0);
-        }
-        ShowSpTab(dlg, 0);
-    }
-    if (HWND target = ::GetDlgItem(dlg, focus_id)) {
-        ::SetFocus(target);
-    }
-}
-
-// The counter/status refresh: the read-back runs through the SHARED
-// SystemPromptStateFromText choke, so the mode fold (Custom+"" -> Empty) and
-// the over-cap refusal are identical to the hub editor's. Round3 (F3-01): the
-// read-back uses the staged-mode rule, and an unrepaired Invalid names itself
-// on the status line instead of rendering a silently blank state.
-void SpEditorReadCurrent(HWND dlg) {
-    if (g_sp_ed.syncing) return;
-    const std::wstring text = SpEditorText();
-    const SystemPromptMode mode = SpEditorStagedMode(dlg);
-    g_sp_ed.draft = SystemPromptStateFromUiText(ToUtf8(text), mode);
-    ::SetWindowTextW(::GetDlgItem(dlg, kIdSpCounter),
-                     FormatOpenAiProfileLimitNotice(
-                         I18n::Get(StringId::SystemPromptCounter), text.size())
-                         .c_str());
-    ::EnableWindow(::GetDlgItem(dlg, kIdSpEdit), mode == SystemPromptMode::Custom ? TRUE : FALSE);
-    SpEditorUpdateModeHint(dlg, mode);
-    SpEditorRefreshTruth(dlg, false);
-    SpEditorSetStatus(dlg, mode == SystemPromptMode::Invalid
-                               ? I18n::Get(StringId::SystemPromptInvalidHint)
-                               : text.size() > kSystemPromptUiCharCap
-                                     ? I18n::Get(StringId::SystemPromptTooLong)
-                                     : std::wstring());
-}
-
-void SpEditorRefresh(HWND dlg, bool reset_draft = true) {
-    if (g_sp_ed.syncing) return;
-    g_sp_ed.syncing = true;
-    // 261205_0002 fix round 1 (R1-01): no shadow persisted-file load here. The
-    // create path already installed either the caller's live config or an
-    // EMPTY in-memory stand-in, so a refresh never reaches the user's saved
-    // config file (default tests run with zero real-user config access).
-    if (reset_draft) g_sp_ed.draft = g_sp_ed.seed;
-    SpEditorSelectMode(dlg, g_sp_ed.draft.mode);
-    SpEditorUpdateModeHint(dlg, g_sp_ed.draft.mode);
-    ::SetWindowTextW(::GetDlgItem(dlg, kIdSpEdit), ToUtf16(g_sp_ed.draft.text).c_str());
-    ::EnableWindow(::GetDlgItem(dlg, kIdSpEdit),
-                   g_sp_ed.draft.mode == SystemPromptMode::Custom ? TRUE : FALSE);
-    ::SetWindowTextW(::GetDlgItem(dlg, kIdSpCounter),
-                     FormatOpenAiProfileLimitNotice(
-                         I18n::Get(StringId::SystemPromptCounter),
-                         ToUtf16(g_sp_ed.draft.text).size())
-                         .c_str());
-    SpEditorRefreshTruth(dlg, true);
-    // Stored payloads are shown verbatim. The 4000-unit limit gates editing
-    // and apply, not display, and Invalid requires an explicit mode repair.
-    SpEditorSetStatus(dlg, g_sp_ed.draft.mode == SystemPromptMode::Invalid
-                               ? I18n::Get(StringId::SystemPromptInvalidHint)
-                               : ToUtf16(g_sp_ed.draft.text).size() > kSystemPromptUiCharCap
-                                     ? I18n::Get(StringId::SystemPromptLoadTruncated)
-                                     : std::wstring());
-    ::RedrawWindow(dlg, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN);
-    g_sp_ed.syncing = false;
-}
-
-void SpEditorClose(HWND dlg, bool applied) {
-    if (applied) {
-        const std::wstring text = SpEditorText();
-        // Round3 (F3-01): the staged-mode rule on the way out too — an unselected
-        // combo on an Invalid seed writes Invalid back (SystemPromptStateFromText
-        // preserves it), never the Inherit fold.
-        const SystemPromptScopeState state = SystemPromptStateFromText(
-            ToUtf8(text), text.size(), SpEditorStagedMode(dlg));
-        if (g_sp_ed.out_state != nullptr) {
-            *g_sp_ed.out_state = NormalizeSystemPromptUiState(state);
-        }
-        if (g_sp_ed.out_applied != nullptr) {
-            *g_sp_ed.out_applied = true;
-        }
-        if (g_sp_ed.parent != nullptr) {
-            ::PostMessageW(g_sp_ed.parent, kOpenAiMsgPromptApplied, 0, 0);
-        }
-    }
-    if (g_sp_ed.modeless) {
-        ::DestroyWindow(dlg);
-    } else {
-        ::EndDialog(dlg, applied ? IDOK : IDCANCEL);
-    }
-}
-
-// The editor's apply gate (SP-3a's PromptApply posture): an over-cap read-back
-// is REFUSED with the honest notice and the dialog stays open — the state
-// never silently truncates or resets a stored prompt.
-// Round3 (F3-01): an unrepaired Invalid staged state is REFUSED the same way
-// (the hub's PromptApply Invalid branch: notice + stay open), so one OK click
-// can neither launder Invalid into Inherit nor lift the SaveToFile refusal.
-// Selecting 0..3 in the mode combo is the explicit repair.
 // 261205_0002 fix round 1 (R1-14): the U6 fold notice is published to the
-// PARENT strip as well (SpPromptFoldNoticeSlot) — this dialog closes on the
-// same click, so a notice written only to its own status line is never
-// observable. The fold rule is the hub's exactly: a staged Custom whose text
-// is empty commits as Empty.
+// PARENT strip as well (SpPromptFoldNoticeSlot) — the unified editor closes on
+// the same click, so a notice written only to its own status line is never
+// observable. The fold rule is shared: a staged Custom whose text is empty
+// commits as Empty (261226_0001 D3: the slot stays in this TU, written by the
+// profile adapter's fold_notice_sink).
 bool& SpPromptFoldNoticeSlot() {
     static bool flag = false;
     return flag;
 }
 
-void SpEditorApply(HWND dlg) {
-    const std::wstring text = SpEditorText();
-    if (text.size() > kSystemPromptUiCharCap) {
-        RevealSpTab0Error(dlg, kIdSpEdit);
-        SpEditorSetStatus(dlg, I18n::Get(StringId::SystemPromptTooLong));
-        return;
-    }
-    if (SpEditorStagedMode(dlg) == SystemPromptMode::Invalid) {
-        RevealSpTab0Error(dlg, kIdSpModeCombo);
-        SpEditorSetStatus(dlg, I18n::Get(StringId::SystemPromptInvalidHint));
-        return;
-    }
-    // The hub's notice_fold rule exactly: a staged Custom whose text is empty
-    // FOLDS to Empty when the shared apply choke runs (the read-back path
-    // deliberately does not fold), and that fold is what the notice names.
-    const SystemPromptMode staged = SpEditorStagedMode(dlg);
-    const bool was_custom_empty = staged == SystemPromptMode::Custom && text.empty();
-    const SystemPromptScopeState folded = SystemPromptStateFromText(
-        ToUtf8(text), text.size(), staged);
-    const bool notice_fold = was_custom_empty && folded.mode == SystemPromptMode::Empty;
-    SpEditorReadCurrent(dlg);
-    SpPromptFoldNoticeSlot() = notice_fold;
-    if (notice_fold) {
-        SpEditorSetStatus(dlg, I18n::Get(StringId::SystemPromptFoldedEmpty));
-    }
-    SpEditorClose(dlg, true);
-}
-
-bool SpPromptConfirmSlotAction(int slot) {
-    if (g_sp_ed.context.confirm_overwrite) {
-        return g_sp_ed.context.confirm_overwrite(slot);
-    }
-    return ::MessageBoxW(g_sp_ed.hwnd,
-        SpPromptPresetToken(I18n::Get(StringId::SystemPromptPresetOverwriteConfirm), slot).c_str(),
-        I18n::Get(StringId::SystemPromptEditorTitle).c_str(),
-        MB_YESNO | MB_ICONQUESTION) == IDYES;
-}
-
-// 261205_0002 fix round 2 (R2-03): SpPromptPresetRestore is gone — the failed
-// write now routes through the ONE shared non-clearing verb
-// (AppConfig::RollbackSystemPromptPreset) the hub also uses. The old restore
-// re-used the repair verbs (Set/Clear), which cleared the malformed-container
-// gate and flipped the touched flag — the R1-16 sibling class on this surface.
-
-void SpPromptPresetLoad(HWND dlg, int slot) {
-    // 261205_0002 fix round 2 (R2-10): the config layer validates, the UI
-    // layer must assume nothing (parity with the hub's guards).
-    if (slot < 0 || slot >= static_cast<int>(kSystemPromptPresetSlots)) return;
-    if (g_sp_ed.context.config == nullptr) return;
-    const SystemPromptPresetEntry& entry =
-        g_sp_ed.context.config->system_prompt_presets[static_cast<std::size_t>(slot)];
-    if (entry.invalid || entry.text.empty()) return;
-    SpEditorReadCurrent(dlg);
-    g_sp_ed.draft = SystemPromptStateFromUiText(entry.text, SystemPromptMode::Custom);
-    g_sp_ed.preset_origin = slot;
-    SpEditorRefresh(dlg, false);
-}
-
-void SpPromptPresetPersist(HWND dlg, int slot, bool clear,
-                           const std::wstring& success) {
-    if (slot < 0 || slot >= static_cast<int>(kSystemPromptPresetSlots)) return;
-    AppConfig* config = g_sp_ed.context.config;
-    if (config == nullptr) return;
-    // 261205_0002 R3-02: slot bytes, touched and container-invalid are captured
-    // together under mutex_ before the tentative mutation.
-    const std::optional<SystemPromptPresetSnapshot> before =
-        config->SnapshotSystemPromptPreset(static_cast<std::size_t>(slot));
-    if (!before) return;
-    const SystemPromptPresetEntry& before_entry = before->entry;
-    if ((!before_entry.text.empty() || !before_entry.name.empty()) &&
-        !SpPromptConfirmSlotAction(slot)) return;
-    const bool changed = clear
-        ? config->ClearSystemPromptPreset(static_cast<std::size_t>(slot))
-        : [&]() {
-            SystemPromptPresetEntry entry;
-            entry.name = before_entry.name.empty()
-                ? ToUtf8(SpPromptPresetToken(
-                      I18n::Get(StringId::SystemPromptPresetDefaultName), slot))
-                : before_entry.name;
-            entry.text = ToUtf8(SpEditorText());
-            return config->SetSystemPromptPreset(static_cast<std::size_t>(slot), entry);
-        }();
-    // 261205_0002 fix round 1 (R1-01): persistence is EXPLICIT-writer-only —
-    // the shadow direct-save fallback is gone. Without a caller writer the
-    // bank change is rolled back and the save-failure notice is shown, so a
-    // default context can never claim (or perform) a persist.
-    const bool saved = changed && g_sp_ed.context.save_config != nullptr &&
-                       g_sp_ed.context.save_config(*config);
-    if (!saved) {
-        config->RollbackSystemPromptPreset(*before);
-        SpEditorSetStatus(dlg,
-            SpPromptPresetToken(I18n::Get(StringId::SystemPromptPresetSaveFailed), slot));
-    } else {
-        SpEditorSetStatus(dlg, SpPromptPresetToken(success, slot));
-    }
-    SpEditorRefreshTruth(dlg, true);
-}
-
-void SpPromptPresetSave(HWND dlg, int slot) {
-    if (slot < 0 || slot >= static_cast<int>(kSystemPromptPresetSlots)) return;
-    AppConfig* config = g_sp_ed.context.config;
-    if (config == nullptr) return;
-    SpEditorReadCurrent(dlg);
-    if (SpEditorText().size() > kSystemPromptUiCharCap) {
-        SpEditorSetStatus(dlg, I18n::Get(StringId::SystemPromptTooLong));
-        return;
-    }
-    SpPromptPresetPersist(dlg, slot, false, I18n::Get(StringId::SystemPromptPresetSaved));
-}
-
-void SpPromptPresetClear(HWND dlg, int slot) {
-    if (slot < 0 || slot >= static_cast<int>(kSystemPromptPresetSlots)) return;
-    AppConfig* config = g_sp_ed.context.config;
-    if (config == nullptr) return;
-    SpPromptPresetPersist(dlg, slot, true, I18n::Get(StringId::SystemPromptPresetCleared));
-}
-
-INT_PTR CALLBACK OpenAiProfilePromptEditorProc(HWND dlg, UINT msg, WPARAM wp,
-                                               LPARAM lp) {
-    // 261203_0001 SP-3b: message dispatch is an IF-chain on purpose. The
-    // existing suite extracts several branches from this TU by the FIRST
-    // switch label of the settings dialog's INIT / COMMAND / DESTROY handlers
-    // (REQ-045 init pins, REQ-052 timer pins, R4 F-18 teardown pins, P9c-1b
-    // (v)), and this second dialog must not introduce earlier copies of those
-    // labels — the pins would then walk THIS proc instead of the settings
-    // dialog's. The behavior is identical; only the dispatch syntax differs.
-    if (msg == WM_INITDIALOG) {
-        g_sp_ed = std::move(*reinterpret_cast<OpenAiPromptEditorState*>(lp));
-        g_sp_ed.hwnd = dlg;
-        ::SetWindowLongPtrW(dlg, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&g_sp_ed));
-
-        INITCOMMONCONTROLSEX icc{sizeof(icc), ICC_TAB_CLASSES};
-        ::InitCommonControlsEx(&icc);
-        const RECT tab_rc = OpenAiMapDluRect(dlg, 8, 4, 416, 18);
-        HWND tab = ::CreateWindowExW(
-            0, WC_TABCONTROLW, L"",
-            WS_CHILD | WS_VISIBLE | WS_TABSTOP | TCS_TABS,
-            tab_rc.left, tab_rc.top, tab_rc.right - tab_rc.left, tab_rc.bottom - tab_rc.top,
-            dlg, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdSpTab)),
-            ::GetModuleHandleW(nullptr), nullptr);
-        if (tab != nullptr) {
-            HFONT font = reinterpret_cast<HFONT>(::SendMessageW(dlg, WM_GETFONT, 0, 0));
-            if (font != nullptr) {
-                ::SendMessageW(tab, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
-            }
-            std::wstring t0 = I18n::Get(StringId::SystemPromptTabEdit);
-            std::wstring t1 = I18n::Get(StringId::SystemPromptTabStatus);
-            TCITEMW item{};
-            item.mask = TCIF_TEXT;
-            item.pszText = t0.data();
-            // Project builds without -DUNICODE: TabCtrl_InsertItem expands to
-            // TCM_INSERTITEMA and misreads TCITEMW::pszText as narrow char*.
-            ::SendMessageW(tab, TCM_INSERTITEMW, 0, reinterpret_cast<LPARAM>(&item));
-            item.pszText = t1.data();
-            ::SendMessageW(tab, TCM_INSERTITEMW, 1, reinterpret_cast<LPARAM>(&item));
-            ::SendMessageW(tab, TCM_SETCURSEL, 0, 0);
-        }
-
-        if (HWND mode_combo = ::GetDlgItem(dlg, kIdSpModeCombo)) {
-            const std::wstring m0 = I18n::Get(StringId::SystemPromptModeInherit);
-            const std::wstring m1 = I18n::Get(StringId::SystemPromptModeCustom);
-            const std::wstring m2 = I18n::Get(StringId::SystemPromptModeEmpty);
-            const std::wstring m3 = I18n::Get(StringId::SystemPromptModeBuiltin);
-            ::SendMessageW(mode_combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(m0.c_str()));
-            ::SendMessageW(mode_combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(m1.c_str()));
-            ::SendMessageW(mode_combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(m2.c_str()));
-            ::SendMessageW(mode_combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(m3.c_str()));
-        }
-
-        ::SendMessageW(::GetDlgItem(dlg, kIdSpEdit), EM_SETLIMITTEXT,
-                       kSystemPromptUiCharCap, 0);
-        SpEditorRefresh(dlg);
-        ShowSpTab(dlg, 0);
-        const ui::ThemeTokens& t = ui::GetActiveTheme();
-        OpenAiDarkBrushes().SetColors(OpenAiGdiColor(t.surface_card),
-                                      OpenAiGdiColor(t.surface_elevated),
-                                      OpenAiGdiColor(t.text_primary),
-                                      OpenAiGdiColor(t.text_secondary));
-        ui::chrome::ApplyDialogDarkChrome(dlg, OpenAiGdiColor(t.surface_canvas),
-                                          OpenAiGdiColor(t.border_outer));
-        ui::chrome::ApplyDarkExplorerThemeTree(dlg);
-        if (tab != nullptr) {
-            ui::chrome::ApplyDarkExplorerTheme(tab);
-        }
-        return TRUE;
-    }
-    if (msg == WM_NOTIFY) {
-        const auto* nm = reinterpret_cast<const NMHDR*>(lp);
-        if (nm != nullptr && nm->idFrom == kIdSpTab && nm->code == TCN_SELCHANGE) {
-            const int sel = TabCtrl_GetCurSel(nm->hwndFrom);
-            ShowSpTab(dlg, sel == 1 ? 1 : 0);
-            return TRUE;
-        }
-        return FALSE;
-    }
-    if (msg == WM_COMMAND) {
-        const WORD id = LOWORD(wp);
-        const WORD code = HIWORD(wp);
-        if (id == kIdSpEdit && code == EN_CHANGE) {
-            SpEditorReadCurrent(dlg);
-            return TRUE;
-        }
-        if (id == kIdSpModeCombo && code == CBN_SELCHANGE) {
-            SpEditorReadCurrent(dlg);
-            return TRUE;
-        }
-        if (id == kIdSpPresetCombo && code == CBN_SELCHANGE) {
-            HWND combo = ::GetDlgItem(dlg, kIdSpPresetCombo);
-            const LRESULT sel = combo ? ::SendMessageW(combo, CB_GETCURSEL, 0, 0) : CB_ERR;
-            if (sel >= 0 && sel < static_cast<LRESULT>(kSystemPromptPresetSlots)) {
-                g_sp_ed.selected_preset_slot = static_cast<int>(sel);
-                SpEditorRefreshTruth(dlg, false);
-            }
-            return TRUE;
-        }
-        if (code == BN_CLICKED) {
-            if (id == kIdSpPresetLoad) {
-                SpPromptPresetLoad(dlg, SpSelectedPresetSlot(dlg));
-                return TRUE;
-            }
-            if (id == kIdSpPresetSave) {
-                SpPromptPresetSave(dlg, SpSelectedPresetSlot(dlg));
-                return TRUE;
-            }
-            if (id == kIdSpPresetClear) {
-                SpPromptPresetClear(dlg, SpSelectedPresetSlot(dlg));
-                return TRUE;
-            }
-            if (id == kIdSpOk || id == IDOK) {
-                SpEditorApply(dlg);
-                return TRUE;
-            }
-            if (id == kIdSpCancel || id == IDCANCEL) {
-                SpEditorClose(dlg, false);
-                return TRUE;
-            }
-        }
-        return FALSE;
-    }
-    if (msg == WM_CTLCOLORDLG || msg == WM_CTLCOLORSTATIC || msg == WM_CTLCOLORBTN ||
-        msg == WM_CTLCOLOREDIT || msg == WM_CTLCOLORLISTBOX) {
-        HBRUSH brush = OpenAiDarkBrushes().HandleCtlColor(
-            msg, reinterpret_cast<HDC>(wp), reinterpret_cast<HWND>(lp));
-        if (brush == nullptr) {
-            return FALSE;
-        }
-        return reinterpret_cast<INT_PTR>(brush);
-    }
-    if (msg == WM_PRINT || msg == WM_PRINTCLIENT) {
-        // Message-only render support (the SP-3a posture): fill the face, then
-        // let the children paint into the same DC.
-        HDC dc = reinterpret_cast<HDC>(wp);
-        RECT rc{};
-        ::GetClientRect(dlg, &rc);
-        HBRUSH bg = ::CreateSolidBrush(OpenAiGdiColor(ui::GetActiveTheme().surface_canvas));
-        ::FillRect(dc, &rc, bg);
-        ::DeleteObject(bg);
-        if (msg == WM_PRINT && (lp & PRF_CHILDREN) != 0) {
-            HWND children[64] = {};
-            struct SpChildrenCtx {
-                HWND* out;
-                std::size_t count;
-            } ctx{children, 0};
-            ::EnumChildWindows(
-                dlg,
-                [](HWND child, LPARAM param) -> BOOL {
-                    auto* c = reinterpret_cast<SpChildrenCtx*>(param);
-                    if (c->count < 64) c->out[c->count++] = child;
-                    return TRUE;
-                },
-                reinterpret_cast<LPARAM>(&ctx));
-            for (std::size_t i = ctx.count; i-- > 0;) {
-                if ((::GetWindowLongW(children[i], GWL_STYLE) & WS_VISIBLE) == 0) continue;
-                RECT cr{};
-                ::GetWindowRect(children[i], &cr);
-                ::MapWindowPoints(HWND_DESKTOP, dlg, reinterpret_cast<POINT*>(&cr), 2);
-                POINT old{};
-                ::SetViewportOrgEx(dc, cr.left, cr.top, &old);
-                ::SendMessageW(children[i], WM_PRINT, wp, lp);
-                ::SetViewportOrgEx(dc, old.x, old.y, nullptr);
-            }
-        }
-        return TRUE;
-    }
-    if (msg == WM_DESTROY) {
-        g_sp_ed.hwnd = nullptr;
-        g_sp_ed.owned_config.reset();
-        g_sp_ed.context = {};
-        return TRUE;
-    }
-    return FALSE;
-}
-
-// 261206_0001 Wave 2C: 2-tab OpenAI profile prompt editor (Tab 0 Edit default,
-// Tab 1 Applied status & defaults). 27 DLGTEMPLATE items + runtime SysTabControl32,
-// 432x375 DLU.
-void BuildOpenAiProfilePromptEditorTemplate(TemplateBuilder& tb) {
-    const DWORD LBL = WS_CHILD | WS_VISIBLE;
-    const DWORD LBL_R = WS_CHILD | WS_VISIBLE | SS_RIGHT;
-    const DWORD LBL_ELLIPSIS = WS_CHILD | WS_VISIBLE | SS_NOPREFIX | SS_ENDELLIPSIS;
-    const DWORD LBL_TAB1 = WS_CHILD;
-    const DWORD BTN = WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON;
-    const DWORD COMBO_LIST = WS_CHILD | WS_VISIBLE | WS_BORDER | WS_TABSTOP |
-                             WS_VSCROLL | CBS_DROPDOWNLIST;
-    const DWORD EDT = WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_BORDER | ES_MULTILINE |
-                      ES_WANTRETURN | ES_AUTOVSCROLL | WS_VSCROLL;
-    const DWORD ROE_TAB1 = WS_CHILD | WS_TABSTOP | WS_BORDER |
-                           ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL;
-    const WORD STATIC_CLS = 0x0082;
-    const WORD BTN_CLS = 0x0080;
-    const WORD EDIT_CLS = 0x0081;
-    const WORD COMBO_CLS = 0x0085;
-
-    // ---- Tab 0: Edit (y=26..328, 17 items) ----
-    tb.AddItem(LBL_ELLIPSIS, 8, 26, 288, 12, kIdSpSummary, STATIC_CLS, L"");
-    tb.AddItem(LBL_R, 300, 26, 124, 12, kIdSpDraftMarker, STATIC_CLS, L"");
-    tb.AddItem(LBL, 8, 43, 72, 10, kIdSpModeLabel, STATIC_CLS,
-               I18n::Get(StringId::SystemPromptModeLabel));
-    tb.AddItem(COMBO_LIST, 84, 41, 340, 120, kIdSpModeCombo, COMBO_CLS, L"");
-    tb.AddItem(LBL, 8, 57, 416, 12, kIdSpModeHint, STATIC_CLS, L"");
-    tb.AddItem(LBL, 8, 75, 72, 10, kIdSpPresetLabel, STATIC_CLS,
-               I18n::Get(StringId::SystemPromptPresetLabel));
-    tb.AddItem(COMBO_LIST, 84, 73, 146, 120, kIdSpPresetCombo, COMBO_CLS, L"");
-    tb.AddItem(BTN, 234, 72, 60, 14, kIdSpPresetLoad, BTN_CLS,
-               I18n::Get(StringId::SystemPromptPresetLoadBtn));
-    tb.AddItem(BTN, 298, 72, 60, 14, kIdSpPresetSave, BTN_CLS,
-               I18n::Get(StringId::SystemPromptPresetSaveBtn));
-    tb.AddItem(BTN, 362, 72, 62, 14, kIdSpPresetClear, BTN_CLS,
-               I18n::Get(StringId::SystemPromptPresetClearBtn));
-    tb.AddItem(LBL, 8, 89, 416, 18, kIdSpPresetActionHint, STATIC_CLS,
-               I18n::Get(StringId::SystemPromptPresetHint));
-    tb.AddItem(LBL, 8, 109, 416, 10, kIdSpPresetProvenance, STATIC_CLS, L"");
-    tb.AddItem(LBL, 8, 124, 260, 10, kIdSpTextLabel, STATIC_CLS,
-               I18n::Get(StringId::SystemPromptTextLabel));
-    tb.AddItem(LBL_R, 272, 124, 152, 10, kIdSpCounter, STATIC_CLS, L"");
-    tb.AddItem(LBL, 8, 136, 416, 18, kIdSpHint, STATIC_CLS,
-               I18n::Get(StringId::SystemPromptPlaceholderHint));
-    tb.AddItem(EDT, 8, 156, 416, 132, kIdSpEdit, EDIT_CLS, L"");
-    tb.AddItem(LBL, 8, 292, 416, 34, kIdSpWarning, STATIC_CLS,
-               I18n::Get(StringId::SystemPromptPlaintextWarning));
-
-    // ---- Tab 1: Applied status & defaults (y=26..328, 7 items) ----
-    tb.AddItem(LBL_TAB1, 8, 26, 416, 10, kIdSpEffectiveLabel, STATIC_CLS,
-               I18n::Get(StringId::SystemPromptEffectivePanelLabel));
-    tb.AddItem(ROE_TAB1, 8, 38, 416, 78, kIdSpEffectivePanel, EDIT_CLS, L"");
-    tb.AddItem(LBL_TAB1, 8, 120, 416, 10, kIdSpBuiltinLabel, STATIC_CLS,
-               I18n::Get(StringId::SystemPromptPanelSchematicLabel));
-    tb.AddItem(ROE_TAB1, 8, 132, 416, 92, kIdSpBuiltinPanel, EDIT_CLS, L"");
-    tb.AddItem(LBL_TAB1, 8, 228, 416, 10, kIdSpPresetInspectLabel, STATIC_CLS,
-               I18n::Get(StringId::SystemPromptPresetLabel));
-    tb.AddItem(ROE_TAB1, 8, 240, 416, 50, kIdSpPresetInspect, EDIT_CLS, L"");
-    tb.AddItem(LBL_TAB1, 8, 294, 416, 32, kIdSpInheritHint, STATIC_CLS,
-               I18n::Get(StringId::SystemPromptInheritHint));
-
-    // ---- Footer: always visible on both tabs (y=332..369, 3 items) ----
-    tb.AddItem(LBL, 8, 332, 416, 20, kIdSpStatus, STATIC_CLS, L"");
-    tb.AddItem(BTN | BS_DEFPUSHBUTTON, 8, 355, 90, 14, kIdSpOk, BTN_CLS,
-               I18n::Get(StringId::DialogOk));
-    tb.AddItem(BTN, 104, 355, 90, 14, kIdSpCancel, BTN_CLS,
-               I18n::Get(StringId::DialogCancel));
-}
-
-// The editor's shared create core lives at namespace scope AFTER the modal
-// entry function (see CreateOpenAiProfilePromptEditorImpl below): its modal
-// create call must not precede the settings entry's own, which the B-U4 fold
-// pin locates by first occurrence.
-
-// ---- 261128_0001 (core-dialog chrome): shared fail-soft dark dialog chrome
-// (window_chrome.hpp). ThemeTokens carry 0xRRGGBB; GDI wants 0xBBGGRR.
+// ---- 261128_0001 (core-dialog chrome): shared fail-soft dark dialog chrome.
+// ThemeTokens carry 0xRRGGBB; GDI wants 0xBBGGRR.
 COLORREF OpenAiGdiColor(UINT32 rgb) {
     return static_cast<COLORREF>(((rgb & 0xFF0000) >> 16) |
                                  (rgb & 0x00FF00) |
@@ -2597,11 +1934,429 @@ ui::chrome::DarkDialogBrushes& OpenAiDarkBrushes() {
     return brushes;
 }
 
+// 261227 4G: semantic surfaces reuse the kit pill painter. The URL card keeps
+// the endpoint visible while fetch/validation state changes beside it.
+enum class OpenAiSurfaceRole : DWORD_PTR {
+    UrlCard = 0,
+    StatusPill = 1,
+    ReadyPill = 2,
+    WarningPill = 3,
+    NeutralPill = 4,
+    HintCard = 5,
+};
+
+ui::dialogchrome::StatusPillKind OpenAiPillKindForText(std::wstring_view text,
+                                                        const ui::ThemeTokens& t) {
+    (void)t;
+    if (text == I18n::Get(StringId::OpenAiInvalidBaseUrl) ||
+        text == I18n::Get(StringId::OpenAiFetchFailed) ||
+        text == I18n::Get(StringId::TooltipTranslateFailed)) {
+        return ui::dialogchrome::StatusPillKind::Danger;
+    }
+    const std::wstring limit = I18n::Get(StringId::OpenAiProfileLimit);
+    const std::size_t token = limit.find(L"{n}");
+    if (token != std::wstring::npos &&
+        text.compare(0, token, limit.substr(0, token)) == 0) {
+        return ui::dialogchrome::StatusPillKind::Warning;
+    }
+    if (text == I18n::Get(StringId::OpenAiFetchModels) ||
+        text == I18n::Get(StringId::OpenAiHttpWarningTitle)) {
+        return ui::dialogchrome::StatusPillKind::Warning;
+    }
+    return ui::dialogchrome::StatusPillKind::Neutral;
+}
+
+void OpenAiPaintSurfaceText(HWND hwnd, HDC dc, const RECT& rc, std::wstring_view text,
+                            UINT32 ink, UINT flags) {
+    if (text.empty()) return;
+    HFONT font = reinterpret_cast<HFONT>(::SendMessageW(hwnd, WM_GETFONT, 0, 0));
+    HGDIOBJ old_font = font != nullptr ? ::SelectObject(dc, font) : nullptr;
+    const int old_mode = ::SetBkMode(dc, TRANSPARENT);
+    const COLORREF old_color = ::SetTextColor(dc, OpenAiGdiColor(ink));
+    RECT box = rc;
+    ::DrawTextW(dc, text.data(), static_cast<int>(text.size()), &box, flags);
+    ::SetTextColor(dc, old_color);
+    ::SetBkMode(dc, old_mode);
+    if (old_font != nullptr) ::SelectObject(dc, old_font);
+}
+
+// 261227 5E (RW4-3 F1): the 4G surface painters used to create and delete a
+// brush / pen on EVERY paint. This TU-local holder mirrors the kit's bounded
+// caches (dialogchrome::ChromeBrushCache / ChromePenCache): keyed by the active
+// theme key + live DPI, a warm repaint allocates nothing. The surfaces are
+// static children of the one modal dialog, so the holder is released on the
+// surface's WM_NCDESTROY (dialog teardown).
+struct OpenAiSurfacePaintCache {
+    ui::dialogchrome::ChromeBrushCache brushes;
+    ui::dialogchrome::ChromePenCache pens;
+    const char* theme_key = nullptr;
+    UINT dpi = 0;
+
+    void Acquire(const ui::ThemeTokens& t, UINT live_dpi) {
+        const char* key = t.key != nullptr ? t.key : "fluent";
+        if (dpi == live_dpi && theme_key == key) return;
+        Reset();
+        theme_key = key;
+        dpi = live_dpi;
+    }
+
+    void Reset() noexcept {
+        brushes.Reset();
+        pens.Reset();
+        theme_key = nullptr;
+        dpi = 0;
+    }
+};
+
+OpenAiSurfacePaintCache& OpenAiSurfacePaintCacheSlot() {
+    static OpenAiSurfacePaintCache cache;
+    return cache;
+}
+
+// Cache-first brush/pen lease. A full cache or a refused allocation falls back
+// to a one-shot object the lease deletes, so a paint never loses its fill or
+// outline, and the steady state creates nothing.
+struct OpenAiGdiLease {
+    HBRUSH owned_brush = nullptr;
+    HPEN owned_pen = nullptr;
+    OpenAiGdiLease() = default;
+    OpenAiGdiLease(const OpenAiGdiLease&) = delete;
+    OpenAiGdiLease& operator=(const OpenAiGdiLease&) = delete;
+    ~OpenAiGdiLease() {
+        if (owned_pen != nullptr) ::DeleteObject(owned_pen);
+        if (owned_brush != nullptr) ::DeleteObject(owned_brush);
+    }
+
+    HBRUSH Brush(OpenAiSurfacePaintCache& cache, COLORREF rgb) {
+        if (HBRUSH cached = cache.brushes.Get(rgb)) return cached;
+        owned_brush = ::CreateSolidBrush(rgb);
+        // A refused allocation falls back to the stock NULL brush (the card
+        // then paints its outline only), never to a null SelectObject.
+        return owned_brush != nullptr
+                   ? owned_brush
+                   : static_cast<HBRUSH>(::GetStockObject(NULL_BRUSH));
+    }
+
+    HPEN Pen(OpenAiSurfacePaintCache& cache, COLORREF rgb, int width) {
+        if (HPEN cached = cache.pens.Get(rgb, width)) return cached;
+        owned_pen = ::CreatePen(PS_SOLID, width > 0 ? width : 1, rgb);
+        return owned_pen != nullptr
+                   ? owned_pen
+                   : static_cast<HPEN>(::GetStockObject(NULL_PEN));
+    }
+};
+
+void OpenAiPaintUrlCard(HWND hwnd, HDC dc, const ui::ThemeTokens& t, UINT dpi) {
+    RECT client{};
+    ::GetClientRect(hwnd, &client);
+    RECT card = client;
+    ::InflateRect(&card, -1, -1);
+    OpenAiSurfacePaintCache& cache = OpenAiSurfacePaintCacheSlot();
+    cache.Acquire(t, dpi);
+    OpenAiGdiLease gdi;
+    HGDIOBJ old_brush = ::SelectObject(
+        dc, gdi.Brush(cache, OpenAiGdiColor(t.surface_elevated)));
+    HGDIOBJ old_pen = ::SelectObject(
+        dc, gdi.Pen(cache, OpenAiGdiColor(t.border_strong), 1));
+    const int radius = ui::dialogchrome::ScaleDip(4, dpi);
+    ::RoundRect(dc, card.left, card.top, card.right, card.bottom, radius * 2, radius * 2);
+    ::SelectObject(dc, old_pen);
+    ::SelectObject(dc, old_brush);
+
+    HWND dlg = ::GetParent(hwnd);
+    const std::wstring url = dlg != nullptr ? GetCtrlText(dlg, IDC_BASE_URL)
+                                            : std::wstring();
+    const std::wstring preview = url.empty() ? I18n::Get(StringId::OpenAiBaseUrlHint) : url;
+    wchar_t status_text[512] = {};
+    ::GetWindowTextW(hwnd, status_text, 511);
+    const std::wstring status(status_text);
+    const int pad = ui::dialogchrome::ScaleDip(8, dpi);
+    RECT url_rc = card;
+    url_rc.left += pad;
+    url_rc.right -= pad;
+    RECT pill{};
+    if (!status.empty() && card.right - card.left > ui::dialogchrome::ScaleDip(180, dpi)) {
+        HDC measure_dc = ::GetDC(hwnd);
+        HFONT font = reinterpret_cast<HFONT>(::SendMessageW(hwnd, WM_GETFONT, 0, 0));
+        HGDIOBJ old_font = font != nullptr ? ::SelectObject(measure_dc, font) : nullptr;
+        SIZE extent{};
+        ::GetTextExtentPoint32W(measure_dc, status.c_str(), static_cast<int>(status.size()),
+                                &extent);
+        if (old_font != nullptr) ::SelectObject(measure_dc, old_font);
+        ::ReleaseDC(hwnd, measure_dc);
+        const int max_pill = (card.right - card.left) / 2;
+        const int pill_w = (std::min)(static_cast<int>(extent.cx) + pad * 2, max_pill);
+        pill = card;
+        pill.left = pill.right - pill_w - pad / 2;
+        pill.top += ui::dialogchrome::ScaleDip(2, dpi);
+        pill.bottom -= ui::dialogchrome::ScaleDip(2, dpi);
+        url_rc.right = pill.left - pad;
+        ui::dialogchrome::DrawStatusPill(
+            dc, pill, OpenAiPillKindForText(status, t), status.c_str(), t, dpi);
+    }
+    OpenAiPaintSurfaceText(hwnd, dc, url_rc, preview,
+                           url.empty() ? t.text_dim : t.text_secondary,
+                           DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+}
+
+void OpenAiPaintSurface(HWND hwnd, HDC dc, OpenAiSurfaceRole role) {
+    const ui::ThemeTokens& t = ui::GetActiveTheme();
+    const UINT dpi = ui::dialogchrome::DpiOfWindow(hwnd);
+    if (role == OpenAiSurfaceRole::UrlCard) {
+        OpenAiPaintUrlCard(hwnd, dc, t, dpi);
+        return;
+    }
+    RECT rc{};
+    ::GetClientRect(hwnd, &rc);
+    OpenAiSurfacePaintCache& cache = OpenAiSurfacePaintCacheSlot();
+    cache.Acquire(t, dpi);
+    {
+        OpenAiGdiLease gdi;
+        if (HBRUSH plate = gdi.Brush(cache, OpenAiGdiColor(t.surface_canvas))) {
+            ::FillRect(dc, &rc, plate);
+        }
+    }
+    wchar_t text[512] = {};
+    ::GetWindowTextW(hwnd, text, 511);
+    if (text[0] == L'\0') return;
+    if (role == OpenAiSurfaceRole::HintCard) {
+        RECT card = rc;
+        ::InflateRect(&card, -1, -1);
+        OpenAiGdiLease gdi;
+        HGDIOBJ old_brush = ::SelectObject(
+            dc, gdi.Brush(cache, OpenAiGdiColor(t.surface_elevated)));
+        HGDIOBJ old_pen = ::SelectObject(
+            dc, gdi.Pen(cache, OpenAiGdiColor(t.border_subtle), 1));
+        const int radius = ui::dialogchrome::ScaleDip(4, dpi);
+        ::RoundRect(dc, card.left, card.top, card.right, card.bottom, radius * 2, radius * 2);
+        ::SelectObject(dc, old_pen);
+        ::SelectObject(dc, old_brush);
+        RECT box = card;
+        ::InflateRect(&box, -ui::dialogchrome::ScaleDip(8, dpi), -1);
+        OpenAiPaintSurfaceText(hwnd, dc, box, text, t.text_secondary,
+                               DT_WORDBREAK | DT_VCENTER | DT_NOPREFIX);
+        return;
+    }
+    ui::dialogchrome::StatusPillKind kind = ui::dialogchrome::StatusPillKind::Neutral;
+    if (role == OpenAiSurfaceRole::StatusPill) {
+        kind = OpenAiPillKindForText(text, t);
+    } else if (role == OpenAiSurfaceRole::ReadyPill) {
+        kind = ui::dialogchrome::StatusPillKind::Ready;
+    } else if (role == OpenAiSurfaceRole::WarningPill) {
+        kind = ui::dialogchrome::StatusPillKind::Warning;
+    }
+    ui::dialogchrome::DrawStatusPill(dc, rc, kind, text, t, dpi);
+}
+
+LRESULT CALLBACK OpenAiSurfaceProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
+                                   UINT_PTR sub, DWORD_PTR ref) {
+    if (msg == WM_NCDESTROY) {
+        ::RemoveWindowSubclass(hwnd, OpenAiSurfaceProc, sub);
+        // 261227 5E (RW4-3 F1): the five surface controls are static children
+        // of the one modal dialog and die with it, so their teardown is the
+        // holder's release point (no paint can follow it).
+        OpenAiSurfacePaintCacheSlot().Reset();
+        return ::DefSubclassProc(hwnd, msg, wp, lp);
+    }
+    if (ui::chrome::ShouldUseSystemHighContrastColors()) {
+        return ::DefSubclassProc(hwnd, msg, wp, lp);
+    }
+    if (msg == WM_PAINT) {
+        PAINTSTRUCT ps{};
+        HDC dc = ::BeginPaint(hwnd, &ps);
+        OpenAiPaintSurface(hwnd, dc, static_cast<OpenAiSurfaceRole>(ref));
+        ::EndPaint(hwnd, &ps);
+        return 0;
+    }
+    if (msg == WM_PRINTCLIENT) {
+        OpenAiPaintSurface(hwnd, reinterpret_cast<HDC>(wp),
+                           static_cast<OpenAiSurfaceRole>(ref));
+        return 0;
+    }
+    if (msg == WM_ERASEBKGND) {
+        RECT rc{};
+        ::GetClientRect(hwnd, &rc);
+        const ui::ThemeTokens& t = ui::GetActiveTheme();
+        OpenAiSurfacePaintCache& cache = OpenAiSurfacePaintCacheSlot();
+        cache.Acquire(t, ui::dialogchrome::DpiOfWindow(hwnd));
+        OpenAiGdiLease gdi;
+        if (HBRUSH brush = gdi.Brush(cache, OpenAiGdiColor(t.surface_canvas))) {
+            ::FillRect(reinterpret_cast<HDC>(wp), &rc, brush);
+        }
+        return 1;
+    }
+    return ::DefSubclassProc(hwnd, msg, wp, lp);
+}
+
+void OpenAiRelayoutForDpi(HWND dlg, int cx, int cy, UINT dpi);
+
+// ---- 261229_0002 W8: one-surface section frames ----------------------------
+// The hub's PaintHubSectionCards idiom at this dialog's scale: each section is
+// a FRAMED container on the one dialog face — the fill IS the face (the kit's
+// PaintDialogFace already painted it; the frame is outline-only so no card
+// body ever differs from the page) and the 1px stroke is border_subtle
+// composited over surface_card. The cards are computed from the member
+// controls' union at paint time (DPI-robust, zero authored rect maintenance),
+// stretched to the content margins and de-overlapped top to bottom.
+struct OpenAiSectionCardDef {
+    WORD ids[10];
+    int id_count;
+};
+
+constexpr OpenAiSectionCardDef kOpenAiSectionCards[] = {
+    {{IDC_PROFILE_LABEL, IDC_PROFILE_COMBO, IDC_PROFILE_SAVE_BTN, IDC_PROFILE_DEL_BTN},
+     4},
+    {{IDC_SECTION_CONNECTION, IDC_STATIC_BASE, IDC_BASE_URL, IDC_FETCH_BTN,
+      IDC_STATIC_KEY, IDC_API_KEY, IDC_MASKED_LABEL, IDC_FETCH_STATUS},
+     8},
+    {{IDC_SECTION_TRANSLATE_MODEL, IDC_STATIC_MODEL, IDC_MODEL_COMBO,
+      IDC_REASONING_LABEL, IDC_REASONING_COMBO, IDC_TEMP_LABEL, IDC_TEMP_MODE,
+      IDC_TEMP_VALUE, IDC_TEMP_WARN},
+     9},
+    {{IDC_SECTION_EXPLAIN_MODEL, IDC_STATIC_EXPLAIN_MODEL, IDC_EXPLAIN_COMBO,
+      IDC_EXPLAIN_REASONING_LABEL, IDC_EXPLAIN_REASONING_COMBO, IDC_EXPLAIN_TEMP_LABEL,
+      IDC_EXPLAIN_TEMP_MODE, IDC_EXPLAIN_TEMP_VALUE, IDC_EXPLAIN_TEMP_WARN,
+      IDC_EXPLAIN_HINT},
+     10},
+    {{IDC_DECLARE_TITLE, IDC_DECLARE_LIST, IDC_DECLARE_HINT}, 3},
+};
+
+bool OpenAiUnionControlRect(HWND dlg, const WORD* ids, int count, RECT& out) {
+    bool any = false;
+    for (int i = 0; i < count; ++i) {
+        HWND ctrl = ::GetDlgItem(dlg, ids[i]);
+        if (ctrl == nullptr) continue;
+        RECT cr{};
+        ::GetWindowRect(ctrl, &cr);
+        ::MapWindowPoints(HWND_DESKTOP, dlg, reinterpret_cast<POINT*>(&cr), 2);
+        if (!any) {
+            out = cr;
+            any = true;
+        } else {
+            out.left = (std::min)(out.left, cr.left);
+            out.top = (std::min)(out.top, cr.top);
+            out.right = (std::max)(out.right, cr.right);
+            out.bottom = (std::max)(out.bottom, cr.bottom);
+        }
+    }
+    return any;
+}
+
+// Plans every section card in dialog-client px. The prompt-strip card is the
+// runtime strip's authored DLU rect (its label static carries no id; the
+// constants are the single source). Horizontal extent is the content margins;
+// vertical extent is the member union + pad, clamped and de-overlapped.
+int OpenAiBuildSectionCards(HWND dlg, RECT* out, int cap) {
+    const UINT dpi = ui::WindowDpi(dlg);
+    const int pad_h = ui::ScaleDipsToPixels(6, dpi);
+    const int pad_v = ui::ScaleDipsToPixels(2, dpi);
+    const int min_gap = 1;
+    RECT left_dlu{0, 0, 8, 0};
+    RECT right_dlu{0, 0, 484, 0};
+    ::MapDialogRect(dlg, &left_dlu);
+    ::MapDialogRect(dlg, &right_dlu);
+    const int content_left = left_dlu.right;
+    const int content_right = right_dlu.right;
+    int count = 0;
+    const int def_count = static_cast<int>(sizeof(kOpenAiSectionCards) /
+                                           sizeof(kOpenAiSectionCards[0]));
+    for (int d = 0; d < def_count + 1 && count < cap; ++d) {
+        RECT r{};
+        bool have = false;
+        if (d < def_count) {
+            have = OpenAiUnionControlRect(dlg, kOpenAiSectionCards[d].ids,
+                                          kOpenAiSectionCards[d].id_count, r);
+        } else {
+            // The runtime prompt strip (label static has no id — the authored
+            // constants are its rect source).
+            RECT strip{0, kSpStripLabelY - 2, 484, kSpStripBtnY + 15};
+            ::MapDialogRect(dlg, &strip);
+            r = strip;
+            have = true;
+        }
+        if (!have) continue;
+        r.left = content_left;
+        r.right = content_right;
+        r.top -= pad_v;
+        r.bottom += pad_v;
+        if (r.bottom <= r.top) continue;
+        if (count > 0 && r.top < out[count - 1].bottom + min_gap) {
+            const int trimmed = r.top - min_gap;
+            if (trimmed > out[count - 1].top + 4) {
+                out[count - 1].bottom = trimmed;
+            } else {
+                r.top = out[count - 1].bottom + min_gap;
+            }
+        }
+        if (r.bottom <= r.top) continue;
+        out[count] = r;
+        ++count;
+    }
+    return count;
+}
+
+void PaintOpenAiSectionFrames(HWND dlg, HDC dc) {
+    if (dc == nullptr || ui::chrome::ShouldUseSystemHighContrastColors()) return;
+    const ui::ThemeTokens& t = ui::GetActiveTheme();
+    const UINT dpi = ui::WindowDpi(dlg);
+    RECT cards[8];
+    const int count = OpenAiBuildSectionCards(dlg, cards, 8);
+    if (count <= 0) return;
+    const int radius = static_cast<int>(t.chrome.hub_card_radius *
+                                        static_cast<float>(dpi) / 96.0f) * 2;
+    HPEN pen = ::CreatePen(PS_SOLID,
+                           (std::max)(1, ui::ScaleDipsToPixels(1, dpi)),
+                           OpenAiGdiColor(ui::BlendOver(t.border_subtle,
+                                                        t.border_subtle_alpha,
+                                                        t.surface_card)));
+    if (pen == nullptr) return;
+    HGDIOBJ old_pen = ::SelectObject(dc, pen);
+    HGDIOBJ old_brush = ::SelectObject(dc, ::GetStockObject(HOLLOW_BRUSH));
+    for (int i = 0; i < count; ++i) {
+        if (radius > 0) {
+            ::RoundRect(dc, cards[i].left, cards[i].top, cards[i].right,
+                        cards[i].bottom, radius, radius);
+        } else {
+            ::Rectangle(dc, cards[i].left, cards[i].top, cards[i].right,
+                        cards[i].bottom);
+        }
+    }
+    ::SelectObject(dc, old_brush);
+    ::SelectObject(dc, old_pen);
+    ::DeleteObject(pen);
+}
+
+// The frame painter rides as a SECOND subclass installed AFTER the shared kit
+// (so it runs FIRST): it lets the kit fill the dialog face, then draws the
+// section frames on the same DC. Both the on-screen path (WM_ERASEBKGND during
+// BeginPaint) and the capture path (WM_PRINTCLIENT under WM_PRINT) carry the
+// frames, so the offscreen PNG evidence shows exactly what the user sees.
+LRESULT CALLBACK OpenAiFramePainterProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp,
+                                        UINT_PTR sub, DWORD_PTR) {
+    if (msg == WM_NCDESTROY) {
+        ::RemoveWindowSubclass(dlg, OpenAiFramePainterProc, sub);
+        return ::DefSubclassProc(dlg, msg, wp, lp);
+    }
+    if (msg == WM_ERASEBKGND) {
+        const LRESULT erased = ::DefSubclassProc(dlg, msg, wp, lp);
+        PaintOpenAiSectionFrames(dlg, reinterpret_cast<HDC>(wp));
+        return erased != 0 ? erased : 1;
+    }
+    if (msg == WM_PRINTCLIENT) {
+        const LRESULT painted = ::DefSubclassProc(dlg, msg, wp, lp);
+        PaintOpenAiSectionFrames(dlg, reinterpret_cast<HDC>(wp));
+        return painted;
+    }
+    return ::DefSubclassProc(dlg, msg, wp, lp);
+}
+
 // The dialog's dark chrome in one place, applied at the END of WM_INITDIALOG
 // so every control (template and any runtime-created) joins the
 // DarkMode_Explorer tree walk. Colors ride the ACTIVE theme; the dialog is
 // modal and created fresh per open.
+// 261227 4G: apply the shared kit after all runtime controls exist.
 void ApplyOpenAiChrome(HWND dlg) {
+    if (ui::chrome::ShouldUseSystemHighContrastColors()) return;
     const ui::ThemeTokens& t = ui::GetActiveTheme();
     OpenAiDarkBrushes().SetColors(OpenAiGdiColor(t.surface_card),
                                   OpenAiGdiColor(t.surface_elevated),
@@ -2610,6 +2365,175 @@ void ApplyOpenAiChrome(HWND dlg) {
     ui::chrome::ApplyDialogDarkChrome(dlg, OpenAiGdiColor(t.surface_canvas),
                                       OpenAiGdiColor(t.border_outer));
     ui::chrome::ApplyDarkExplorerThemeTree(dlg);
+    ui::dialogchrome::ApplyDialogChrome(dlg, t, t.chrome.dwm_corner_preference);
+    // 261229_0002 W8: the section-frame painter rides AFTER the kit so the
+    // frames land on the freshly filled face on both paint routes.
+    ::SetWindowSubclass(dlg, OpenAiFramePainterProc, 0xDC41, 0);
+    ui::dialogchrome::SetDialogRelayoutHook(dlg, OpenAiRelayoutForDpi);
+    namespace dc = ui::dialogchrome;
+    dc::SubclassPushButton(::GetDlgItem(dlg, IDOK), dc::PushKind::Primary);
+    dc::SubclassPushButton(::GetDlgItem(dlg, IDC_DELETE_BTN), dc::PushKind::Danger);
+    dc::SubclassPushButton(::GetDlgItem(dlg, IDC_PROFILE_DEL_BTN), dc::PushKind::Danger);
+    const WORD buttons[] = {IDC_FETCH_BTN, IDC_PROFILE_SAVE_BTN, IDCANCEL,
+                            IDC_SP_PROMPT_BTN};
+    for (WORD id : buttons) {
+        dc::SubclassPushButton(::GetDlgItem(dlg, id), dc::PushKind::Normal);
+    }
+    const WORD combos[] = {IDC_PROFILE_COMBO, IDC_MODEL_COMBO, IDC_EXPLAIN_COMBO,
+                           IDC_REASONING_COMBO, IDC_EXPLAIN_REASONING_COMBO,
+                           IDC_TEMP_MODE, IDC_EXPLAIN_TEMP_MODE};
+    for (WORD id : combos) {
+        dc::SubclassComboBox(::GetDlgItem(dlg, id));
+    }
+    const WORD edits[] = {IDC_BASE_URL, IDC_API_KEY, IDC_TEMP_VALUE,
+                          IDC_EXPLAIN_TEMP_VALUE};
+    for (WORD id : edits) {
+        dc::SubclassEditFrame(::GetDlgItem(dlg, id));
+    }
+    const struct {
+        WORD id;
+        OpenAiSurfaceRole role;
+    } surfaces[] = {
+        {IDC_FETCH_STATUS, OpenAiSurfaceRole::UrlCard},
+        {IDC_MASKED_LABEL, OpenAiSurfaceRole::ReadyPill},
+        {IDC_TEMP_WARN, OpenAiSurfaceRole::WarningPill},
+        {IDC_EXPLAIN_TEMP_WARN, OpenAiSurfaceRole::WarningPill},
+        {IDC_SP_PROMPT_MODE, OpenAiSurfaceRole::NeutralPill},
+        {IDC_EXPLAIN_HINT, OpenAiSurfaceRole::HintCard},
+    };
+    for (const auto& surface : surfaces) {
+        if (HWND control = ::GetDlgItem(dlg, surface.id)) {
+            ::SetWindowSubclass(control, OpenAiSurfaceProc, 0xDC40,
+                                static_cast<DWORD_PTR>(surface.role));
+        }
+    }
+}
+
+// ---- 261226_0001 F8: one scrollable window -------------------------------
+// 261229_0002 W8: 390 DLU — the unified dialog grew for the Explain leg's own
+// 추론 강도 + 온도 rows (the per-purpose split; see BuildOpenAiTemplate's
+// section map). On a screen whose work area is shorter, the frame clamps to
+// the work area and a vertical scrollbar carries the rest; on a normal screen
+// nothing changes (the bar never appears and the offset stays 0). Children
+// move with ScrollWindowEx's SW_SCROLLCHILDREN, so the native controls
+// (IME/UIA) stay the same windows.
+constexpr short kOpenAiDesignHeightDlu = 390;
+constexpr int kOpenAiWheelStepPx = 48;
+
+int OpenAiContentHeightPx(HWND dlg) {
+    RECT design{0, 0, 492, kOpenAiDesignHeightDlu};
+    ::MapDialogRect(dlg, &design);
+    return design.bottom;
+}
+
+void UpdateOpenAiScrollMetrics(HWND dlg, OpenAiDialogState* st);
+
+// 261227 4G: the kit calls this after its suggested DPI rectangle is applied.
+void OpenAiRelayoutForDpi(HWND dlg, int, int, UINT) {
+    auto* st = reinterpret_cast<OpenAiDialogState*>(
+        ::GetWindowLongPtrW(dlg, GWLP_USERDATA));
+    if (st == nullptr) return;
+    st->scroll_y = 0;
+    UpdateOpenAiScrollMetrics(dlg, st);
+}
+
+void UpdateOpenAiScrollMetrics(HWND dlg, OpenAiDialogState* st) {
+    if (!st) return;
+    RECT cr{};
+    if (!::GetClientRect(dlg, &cr)) return;
+    const int content = OpenAiContentHeightPx(dlg);
+    const bool scrolling = content > cr.bottom;
+    ::ShowScrollBar(dlg, SB_VERT, scrolling ? TRUE : FALSE);
+    ::GetClientRect(dlg, &cr);
+    // 261227 4G (P1-18): reserve the native scrollbar width instead of letting
+    // it cover the rightmost controls.
+    RECT design{0, 0, 492, kOpenAiDesignHeightDlu};
+    ::MapDialogRect(dlg, &design);
+    RECT wr{};
+    if (::GetWindowRect(dlg, &wr)) {
+        const UINT dpi = ui::dialogchrome::DpiOfWindow(dlg);
+        using MetricsForDpiFn = int(WINAPI*)(int, UINT);
+        static const MetricsForDpiFn metrics_for_dpi = reinterpret_cast<MetricsForDpiFn>(
+            ::GetProcAddress(::GetModuleHandleW(L"user32.dll"), "GetSystemMetricsForDpi"));
+        const int scroll_width = metrics_for_dpi != nullptr
+                                     ? metrics_for_dpi(SM_CXVSCROLL, dpi)
+                                     : ::GetSystemMetrics(SM_CXVSCROLL);
+        const int frame_w = (wr.right - wr.left) - (cr.right - cr.left) -
+                            (scrolling ? scroll_width : 0);
+        const int wanted_w = design.right + frame_w + (scrolling ? scroll_width : 0);
+        if (wanted_w > 0 && wr.right - wr.left != wanted_w) {
+            ::SetWindowPos(dlg, nullptr, 0, 0, wanted_w, wr.bottom - wr.top,
+                            SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+            ::GetClientRect(dlg, &cr);
+        }
+    }
+    SCROLLINFO si{};
+    si.cbSize = sizeof(si);
+    si.fMask = SIF_RANGE | SIF_PAGE | SIF_POS;
+    si.nMin = 0;
+    si.nMax = content > 0 ? content - 1 : 0;
+    si.nPage = static_cast<UINT>(cr.bottom > 0 ? cr.bottom : 0);
+    si.nPos = st->scroll_y;
+    ::SetScrollInfo(dlg, SB_VERT, &si, TRUE);
+}
+
+void OpenAiScrollTo(HWND dlg, OpenAiDialogState* st, int offset) {
+    if (!st) return;
+    RECT cr{};
+    if (!::GetClientRect(dlg, &cr)) return;
+    const int content = OpenAiContentHeightPx(dlg);
+    const int max_offset = content > cr.bottom ? content - cr.bottom : 0;
+    if (offset < 0) offset = 0;
+    if (offset > max_offset) offset = max_offset;
+    const int dy = st->scroll_y - offset;
+    if (dy != 0) {
+        st->scroll_y = offset;
+        ::ScrollWindowEx(dlg, 0, dy, nullptr, nullptr, nullptr, nullptr,
+                         SW_SCROLLCHILDREN | SW_INVALIDATE | SW_ERASE);
+    }
+    UpdateOpenAiScrollMetrics(dlg, st);
+}
+
+// Clamp the frame to the monitor work area (a taskbar-less 600-px screen still
+// gets the whole window reachable) and arm the scrollbar range.
+void SetupOpenAiDialogScroll(HWND dlg, OpenAiDialogState* st) {
+    if (!st) return;
+    RECT wr{};
+    RECT cr{};
+    if (!::GetWindowRect(dlg, &wr) || !::GetClientRect(dlg, &cr)) return;
+    MONITORINFO mi{};
+    mi.cbSize = sizeof(mi);
+    if (::GetMonitorInfoW(::MonitorFromWindow(dlg, MONITOR_DEFAULTTONEAREST), &mi)) {
+        const int work_h = (mi.rcWork.bottom - mi.rcWork.top) - 24;
+        const int frame_h = (wr.bottom - wr.top) - (cr.bottom - cr.top);
+        const int current_h = wr.bottom - wr.top;
+        if (work_h > 0 && current_h > work_h) {
+            const int height = work_h > frame_h ? work_h : frame_h + 1;
+            ::SetWindowPos(dlg, nullptr, 0, 0, wr.right - wr.left, height,
+                           SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+        // 261227 4G (P1-18): keep the caption and full frame on the work area.
+        ::GetWindowRect(dlg, &wr);
+        const POINT origin = ui::ClampWindowOrigin(
+            wr.left, wr.top, wr.right - wr.left, wr.bottom - wr.top, 8, mi.rcWork);
+        if (origin.x != wr.left || origin.y != wr.top) {
+            ::SetWindowPos(dlg, nullptr, origin.x, origin.y, 0, 0,
+                           SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+    }
+    st->scroll_ready = true;
+    UpdateOpenAiScrollMetrics(dlg, st);
+    // 261227 4G: widening for the scrollbar can move the right edge, so clamp once
+    // more after the final width is known.
+    ::GetWindowRect(dlg, &wr);
+    if (::GetMonitorInfoW(::MonitorFromWindow(dlg, MONITOR_DEFAULTTONEAREST), &mi)) {
+        const POINT origin = ui::ClampWindowOrigin(
+            wr.left, wr.top, wr.right - wr.left, wr.bottom - wr.top, 8, mi.rcWork);
+        if (origin.x != wr.left || origin.y != wr.top) {
+            ::SetWindowPos(dlg, nullptr, origin.x, origin.y, 0, 0,
+                           SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+    }
 }
 
 INT_PTR CALLBACK OpenAiSettingsProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
@@ -2627,6 +2551,8 @@ INT_PTR CALLBACK OpenAiSettingsProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_CTLCOLORBTN:
     case WM_CTLCOLOREDIT:
     case WM_CTLCOLORLISTBOX: {
+        // 261227 4G: High Contrast keeps the system control colors.
+        if (ui::chrome::ShouldUseSystemHighContrastColors()) return FALSE;
         HBRUSH brush = OpenAiDarkBrushes().HandleCtlColor(msg, reinterpret_cast<HDC>(wp), reinterpret_cast<HWND>(lp));
         if (brush == nullptr) {
             return FALSE;
@@ -2711,6 +2637,33 @@ INT_PTR CALLBACK OpenAiSettingsProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
                            reinterpret_cast<LPARAM>(custom_text.c_str()));
         }
         SyncTemperatureControls(dlg, TemperatureFormFromConfig(*st->cfg));
+        // 261227 4G: the field itself carries the locale-independent range cue.
+        if (HWND temperature = ::GetDlgItem(dlg, IDC_TEMP_VALUE)) {
+            ::SendMessageW(temperature, EM_SETCUEBANNER, TRUE,
+                           reinterpret_cast<LPARAM>(L"0..2"));
+        }
+        // 261229_0002 Wave 5: the Explain leg's own temperature row — the same
+        // Auto/Custom list and seed from the block's request-shape copy (the
+        // startup bridge fills it from the persisted pair); the effort combo
+        // seeds below once the explain model text exists.
+        if (HWND explain_mode = ::GetDlgItem(dlg, IDC_EXPLAIN_TEMP_MODE)) {
+            ::SendMessageW(explain_mode, CB_RESETCONTENT, 0, 0);
+            ::SendMessageW(explain_mode, CB_ADDSTRING, 0,
+                           reinterpret_cast<LPARAM>(
+                               I18n::Get(StringId::OpenAiTemperatureAuto).c_str()));
+            ::SendMessageW(explain_mode, CB_ADDSTRING, 0,
+                           reinterpret_cast<LPARAM>(
+                               I18n::Get(StringId::SettingsPresetCustom).c_str()));
+        }
+        SyncExplainTemperatureControls(
+            dlg, {st->cfg->explain_send_temperature,
+                  static_cast<float>(st->cfg->explain_temperature)});
+        if (HWND explain_temp = ::GetDlgItem(dlg, IDC_EXPLAIN_TEMP_VALUE)) {
+            ::SendMessageW(explain_temp, EM_SETCUEBANNER, TRUE,
+                           reinterpret_cast<LPARAM>(L"0..2"));
+        }
+        st->explain_reasoning_effort = st->cfg->explain_reasoning_effort;
+        st->explain_reasoning_effort_pending = !st->explain_reasoning_effort.empty();
         // REQ-050 (corrupt-pair recovery): upgraders from the pre-REQ-050
         // build carry api_key_sha256 = SHA-256 of a ZEROED buffer (the old
         // dialog hashed after ProtectOpenAiApiKey scrubbed the cleartext), so
@@ -2801,14 +2754,102 @@ INT_PTR CALLBACK OpenAiSettingsProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
         st->prompt_form = SystemPromptFormForActiveBlock(st->profiles, *st->cfg);
         CreateOpenAiPromptStrip(dlg);
         SyncOpenAiPromptStrip(dlg, st->prompt_form);
+        // 261226_0001 F8: the unified model combos. The history seeds from the
+        // owning config (the persisted list + the active model + every stored
+        // profile model), so the CEO's saved models are listed on the very first
+        // open without any fetch. Both combos then render that union; the
+        // Explain combo additionally carries the persisted override ("" = follow
+        // the translate model, named by the cue banner).
+        st->model_history.clear();
+        if (AppConfig* live = st->prompt_context.config) {
+            MergeOpenAiModelHistory(dlg, st, live->openai_model_history);
+            MergeOpenAiModelHistory(dlg, st, {live->openai.model});
+            st->explain_model = live->GetExplainOpenAiModel();
+        } else {
+            MergeOpenAiModelHistory(dlg, st, {st->cfg->model});
+        }
+        for (const OpenAiProfile& profile : st->profiles) {
+            MergeOpenAiModelHistory(dlg, st, {profile.cfg.model});
+        }
+        if (HWND explain = ::GetDlgItem(dlg, IDC_EXPLAIN_COMBO)) {
+            ::SendMessageW(explain, CB_SETCUEBANNER, TRUE,
+                           reinterpret_cast<LPARAM>(
+                               I18n::Get(StringId::OpenAiExplainModelSameAsTranslate).c_str()));
+        }
+        SetCtrlText(dlg, IDC_EXPLAIN_COMBO, ToUtf16(st->explain_model));
+        RefillOpenAiModelCombo(dlg, st);
+        // 261229_0002 Wave 5: the explain reasoning list belongs to the
+        // RESOLVED explain model — now that the explain combo carries its text
+        // the effort combo populates (override set -> the override's catalog
+        // entry; empty -> the translate model's, the F8 follow rule).
+        RefreshExplainReasoningCombo(dlg, st);
         // 261122_0001 B-U4 (design item 9.2): list the working library's
         // display names in the profile picker, with NO selection — the dialog
         // always opens on the active block above, never on a stored profile, so
         // an accidental [삭제] cannot claim a profile the user never picked.
         RefillOpenAiProfileCombo(dlg, st, st->profiles.size());
+        // 261227 4G: seed the live URL card after the form is populated.
+        UpdateOpenAiUrlStatus(dlg, st);
         // 261128_0001 (core-dialog chrome): applied LAST in WM_INITDIALOG so
         // every control is inside the DarkMode_Explorer tree walk.
         ApplyOpenAiChrome(dlg);
+        // 261226_0001 F8: clamp to the work area + arm the scroll range (a
+        // no-op on a screen that fits the whole design height).
+        SetupOpenAiDialogScroll(dlg, st);
+        return TRUE;
+    }
+    // 261227 4G: the kit has already applied the suggested rectangle and called
+    // the relayout hook. Re-clamp the final frame and refresh scroll metrics.
+    case WM_DPICHANGED: {
+        if (st != nullptr) SetupOpenAiDialogScroll(dlg, st);
+        RECT wr{};
+        if (::GetWindowRect(dlg, &wr)) {
+            MONITORINFO mi{};
+            mi.cbSize = sizeof(mi);
+            if (::GetMonitorInfoW(::MonitorFromWindow(dlg, MONITOR_DEFAULTTONEAREST), &mi)) {
+                const POINT origin = ui::ClampWindowOrigin(
+                    wr.left, wr.top, wr.right - wr.left, wr.bottom - wr.top, 8, mi.rcWork);
+                if (origin.x != wr.left || origin.y != wr.top) {
+                    ::SetWindowPos(dlg, nullptr, origin.x, origin.y, 0, 0,
+                                   SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+                }
+            }
+        }
+        return TRUE;
+    }
+    // 261226_0001 F8: the scrollbar + mouse wheel move the whole content.
+    case WM_VSCROLL: {
+        if (!st) return FALSE;
+        RECT cr{};
+        if (!::GetClientRect(dlg, &cr)) return FALSE;
+        const int line = 16;
+        const int page = cr.bottom > line ? cr.bottom - line : line;
+        const UINT code = LOWORD(wp);
+        int target = st->scroll_y;
+        if (code == SB_LINEUP) {
+            target -= line;
+        } else if (code == SB_LINEDOWN) {
+            target += line;
+        } else if (code == SB_PAGEUP) {
+            target -= page;
+        } else if (code == SB_PAGEDOWN) {
+            target += page;
+        } else if (code == SB_THUMBTRACK || code == SB_THUMBPOSITION) {
+            target = static_cast<int>(HIWORD(wp));
+        } else if (code == SB_TOP) {
+            target = 0;
+        } else if (code == SB_BOTTOM) {
+            target = OpenAiContentHeightPx(dlg);
+        } else {
+            return FALSE;
+        }
+        OpenAiScrollTo(dlg, st, target);
+        return TRUE;
+    }
+    case WM_MOUSEWHEEL: {
+        if (!st) return FALSE;
+        const int delta = GET_WHEEL_DELTA_WPARAM(wp);
+        OpenAiScrollTo(dlg, st, st->scroll_y - (delta / WHEEL_DELTA) * kOpenAiWheelStepPx);
         return TRUE;
     }
     case WM_TIMER:
@@ -2865,10 +2906,14 @@ INT_PTR CALLBACK OpenAiSettingsProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
                 } else {
                     RefreshReasoningCombo(dlg, st);
                 }
+                // 261229_0002 Wave 5: the explain list follows the translate
+                // model while the override box is empty.
+                RefreshExplainReasoningCombo(dlg, st);
                 return TRUE;
             }
             if (HIWORD(wp) == CBN_EDITCHANGE) {
                 RefreshReasoningCombo(dlg, st);
+                RefreshExplainReasoningCombo(dlg, st);
                 return TRUE;
             }
         }
@@ -2889,6 +2934,27 @@ INT_PTR CALLBACK OpenAiSettingsProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
             SyncTemperatureControls(dlg, ReadTemperatureForm(dlg));
             return TRUE;
         }
+        // 261229_0002 Wave 5: the Explain leg's own rows. An explicit pick in
+        // the explain reasoning combo ends its pending restoration (the F-4
+        // rule); the explain temperature mode syncs its value edit + warning.
+        if (st && LOWORD(wp) == IDC_EXPLAIN_REASONING_COMBO &&
+            HIWORD(wp) == CBN_SELCHANGE) {
+            st->explain_reasoning_effort = ExplainReasoningEffortSelection(dlg, st);
+            st->explain_reasoning_effort_pending = false;
+            return TRUE;
+        }
+        if (st && LOWORD(wp) == IDC_EXPLAIN_TEMP_MODE && HIWORD(wp) == CBN_SELCHANGE) {
+            SyncExplainTemperatureControls(dlg, ReadExplainTemperatureForm(dlg));
+            return TRUE;
+        }
+        // The RESOLVED explain model moved (a pick or an edit in either model
+        // combo): the explain reasoning list belongs to that model, so it
+        // repopulates exactly where the translate list does.
+        if (st && LOWORD(wp) == IDC_EXPLAIN_COMBO &&
+            (HIWORD(wp) == CBN_SELCHANGE || HIWORD(wp) == CBN_EDITCHANGE)) {
+            RefreshExplainReasoningCombo(dlg, st);
+            return TRUE;
+        }
         // 261122_0001 B-U4 (design item 9.3): a pick in the profile picker
         // refills the form from that profile's cfg (key pair / base URL /
         // model / reasoning effort / consent — see ApplyOpenAiProfileSelection).
@@ -2899,6 +2965,12 @@ INT_PTR CALLBACK OpenAiSettingsProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
             ApplyOpenAiProfileSelection(dlg, st);
             return TRUE;
         }
+        // 261227 4G (P3-06): show the accepted 0..2 range as soon as the typed
+        // value needs clamping.
+        if (st && LOWORD(wp) == IDC_TEMP_VALUE && HIWORD(wp) == EN_CHANGE) {
+            UpdateOpenAiTemperatureHint(dlg, st);
+            return TRUE;
+        }
         // REQ-050 (auto-fetch): debounce model-list fetches while the user
         // types. https-only — an http:// base must NEVER auto-fetch (the
         // consent question may appear only on explicit button/OK actions,
@@ -2906,6 +2978,8 @@ INT_PTR CALLBACK OpenAiSettingsProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
         // base URL drops out of the https shape or no key is available.
         if (HIWORD(wp) == EN_CHANGE &&
             (LOWORD(wp) == IDC_BASE_URL || LOWORD(wp) == IDC_API_KEY)) {
+            // 261227 4G: URL validation updates while typing.
+            UpdateOpenAiUrlStatus(dlg, st);
             if (ClassifyOpenAiBaseUrl(ToUtf8(GetCtrlText(dlg, IDC_BASE_URL))) ==
                     OpenAiUrlSecurity::Https &&
                 KeyAvailableForFetch(dlg, st->cfg)) {
@@ -2929,10 +3003,12 @@ INT_PTR CALLBACK OpenAiSettingsProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
             // (declined consent / failed spawn) leaves the button enabled
             // and shows the notice below — the pre-REQ-052 contract.
             st->fetch_manual = true;
+            // 261226_0001 F8: the failure notice is INLINE (the dialog's own
+            // status row) instead of a modal box, so the connection section and
+            // the model rows stay visible while the user retries.
             if (!DoFetchModels(dlg, st)) {
-                ::MessageBoxW(dlg, I18n::Get(StringId::OpenAiFetchFailed).c_str(),
-                              I18n::Get(StringId::OpenAiSettingsTitle).c_str(),
-                              MB_OK | MB_ICONINFORMATION);
+                // 261227 4G: keep retry feedback inline.
+                SetOpenAiStatus(dlg, I18n::Get(StringId::OpenAiFetchFailed));
             }
             return TRUE;
         }
@@ -2957,12 +3033,27 @@ INT_PTR CALLBACK OpenAiSettingsProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
                 // value the user never touched.
                 out.reasoning_effort = st->reasoning_effort;
             }
+            // 261229_0002 Wave 5: the Explain leg's own reasoning effort — the
+            // translate read above mirrored for the explain combo (pending
+            // restore included: a saved value the current list cannot show is
+            // still the user's choice).
+            out.explain_reasoning_effort = ExplainReasoningEffortSelection(dlg, st);
+            if (st->explain_reasoning_effort_pending) {
+                out.explain_reasoning_effort = st->explain_reasoning_effort;
+            }
             // 261128_0001 (T14): the temperature pair rides the returned cfg
             // (request-shape fields) -> config.openai -> engine.SetOpenAiConfig
             // -> the R1-11 snapshot -> ChatCompletion's additive BuildChatBody.
             // Auto stores the edit's value too, so a later mode flip never
             // loses the user's number.
             ApplyTemperatureFormToConfig(out, ReadTemperatureForm(dlg));
+            // 261229_0002 Wave 5: the Explain pair rides the returned cfg the
+            // same way (the caller copies it into the persisted AppConfig
+            // members next to the T13 bridge, and the reasoning effort stays
+            // on the block).
+            const OpenAiTemperatureForm explain_form = ReadExplainTemperatureForm(dlg);
+            out.explain_send_temperature = explain_form.send;
+            out.explain_temperature = explain_form.value;
             // 261122_0001 fix-C (R1-04 / SR5 F1): same named-pair scrub as
             // DoFetchModels — the wide control copy is wiped right after the
             // conversion, and the guard wipes the UTF-8 copy on EVERY return
@@ -2978,9 +3069,9 @@ INT_PTR CALLBACK OpenAiSettingsProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
 
             const OpenAiUrlSecurity sec = ClassifyOpenAiBaseUrl(out.base_url);
             if (sec == OpenAiUrlSecurity::Invalid) {
-                ::MessageBoxW(dlg, I18n::Get(StringId::OpenAiInvalidBaseUrl).c_str(),
-                              I18n::Get(StringId::OpenAiSettingsTitle).c_str(),
-                              MB_OK | MB_ICONWARNING);
+                // 261227 4G: focus the invalid field and report in place.
+                SetOpenAiStatus(dlg, I18n::Get(StringId::OpenAiInvalidBaseUrl));
+                ::SetFocus(::GetDlgItem(dlg, IDC_BASE_URL));
                 return TRUE;
             }
             // V10F BUG-05 (261122_0002 P1-U3): the shared origin-scoped gate
@@ -3049,6 +3140,23 @@ INT_PTR CALLBACK OpenAiSettingsProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
                 st->declaration_edited = true;
             }
 
+            // 261226_0001 F8: the Explain model override + the on-screen model
+            // picks ride the history. Both writes go through the owning config's
+            // locked verbs; the CALLER's single save persists them (no save
+            // here, so the pre-adoption block can never hit the disk). Without a
+            // threaded config (headless dialog) they stay in this dialog.
+            st->explain_model = ToUtf8(GetCtrlText(dlg, IDC_EXPLAIN_COMBO));
+            if (AppConfig* live = st->prompt_context.config) {
+                live->SetExplainOpenAiModel(st->explain_model);
+                // 261229_0002 Wave 5: the Explain trio persists through the
+                // owning config's locked verbs (the same single-writer
+                // discipline as the model above); the caller's one save lands
+                // them in config.json.
+                live->SetExplainReasoningEffort(out.explain_reasoning_effort);
+                live->SetExplainSendTemperature(explain_form.send);
+                live->SetExplainTemperature(explain_form.value);
+            }
+            MergeOpenAiModelHistory(dlg, st, {out.model, st->explain_model});
             *st->cfg = std::move(out);
             // V10F-R1 F-17: hand the consent origin out with the saved block.
             // The shared gate already re-scoped it for out.base_url (a grant
@@ -3067,6 +3175,15 @@ INT_PTR CALLBACK OpenAiSettingsProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
             ::EndDialog(dlg, IDCANCEL);
             return TRUE;
         case IDC_DELETE_BTN: {
+            // 261227 4G (P1-18): destructive settings deletion uses the same
+            // headless-testable confirmation seam as profile deletion.
+            const int confirm_answer =
+                OpenAiConfirmFnSlot() != nullptr
+                    ? (OpenAiConfirmFnSlot()(dlg) ? IDYES : IDNO)
+                    : ::MessageBoxW(dlg, I18n::Get(StringId::OpenAiProfileDeleteConfirm).c_str(),
+                                    I18n::Get(StringId::OpenAiSettingsTitle).c_str(),
+                                    MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2);
+            if (confirm_answer != IDYES) return TRUE;
             // REQ-051 (Symptom D, decisions.md 260921 17:08 — user-frozen
             // scope): clear EXACTLY the saved OpenAI settings (base_url,
             // model, 261121_0001 U-H reasoning_effort, the
@@ -3105,6 +3222,8 @@ INT_PTR CALLBACK OpenAiSettingsProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
             if (!persisted.LoadFromFile()) {
                 DIAG_F("UI/OpenAiSettings/005: delete requested but config load failed; "
                        "settings left intact\n");
+                // 261227 4G: surface persistence failures without a modal loop.
+                SetOpenAiStatus(dlg, I18n::Get(StringId::TooltipTranslateFailed));
                 return TRUE;
             }
             const OpenAiConfig retired = persisted.openai;
@@ -3125,6 +3244,8 @@ INT_PTR CALLBACK OpenAiSettingsProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
             if (!persisted.SaveToFile()) {
                 DIAG_F("UI/OpenAiSettings/006: delete requested but config save failed; "
                        "settings left intact\n");
+                // 261227 4G: keep the failed delete visible and non-destructive.
+                SetOpenAiStatus(dlg, I18n::Get(StringId::TooltipTranslateFailed));
                 return TRUE;
             }
             DIAG_F("UI/OpenAiSettings/007: saved OpenAI settings deleted "
@@ -3157,9 +3278,9 @@ INT_PTR CALLBACK OpenAiSettingsProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
             // existing failure message before any key work; IDOK behavior is
             // unchanged.
             if (ClassifyOpenAiBaseUrl(candidate.base_url) == OpenAiUrlSecurity::Invalid) {
-                ::MessageBoxW(dlg, I18n::Get(StringId::OpenAiInvalidBaseUrl).c_str(),
-                              I18n::Get(StringId::OpenAiSettingsTitle).c_str(),
-                              MB_OK | MB_ICONWARNING);
+                // 261227 4G: profile staging uses the same inline validation.
+                SetOpenAiStatus(dlg, I18n::Get(StringId::OpenAiInvalidBaseUrl));
+                ::SetFocus(::GetDlgItem(dlg, IDC_BASE_URL));
                 return TRUE;
             }
             candidate.model = ToUtf8(GetCtrlText(dlg, IDC_MODEL_COMBO));
@@ -3221,9 +3342,8 @@ INT_PTR CALLBACK OpenAiSettingsProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
                 // working library stays byte-identical.
                 const std::wstring notice = FormatOpenAiProfileLimitNotice(
                     I18n::Get(StringId::OpenAiProfileLimit), kMaxOpenAiProfiles);
-                ::MessageBoxW(dlg, notice.c_str(),
-                              I18n::Get(StringId::OpenAiSettingsTitle).c_str(),
-                              MB_OK | MB_ICONINFORMATION);
+                // 261227 4G: the cap refusal stays beside the profile row.
+                SetOpenAiStatus(dlg, notice);
                 return TRUE;
             }
             // 261128_0001 (T14): the named profile carries the pair (the
@@ -3239,9 +3359,14 @@ INT_PTR CALLBACK OpenAiSettingsProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
             ApplySystemPromptFormToProfile(updated_library[saved_index], st->prompt_form);
             st->profiles = std::move(updated_library);
             st->profiles_edited = true;
+            // 261226_0001 F8: the saved entry's model joins the shared history
+            // (the CEO's "models I already saved" list), so the first [저장] of a
+            // typed deployment name is offered to BOTH combos from then on.
+            MergeOpenAiModelHistory(dlg, st, {st->profiles[saved_index].cfg.model});
             // Keep the just-saved entry SELECTED: saved_index is the upsert match
             // or the appended entry, so the picker shows what [저장] just wrote.
             RefillOpenAiProfileCombo(dlg, st, saved_index);
+            RefillOpenAiModelCombo(dlg, st);
             DIAG_F("UI/OpenAiSettings/012: OpenAI profile saved (index %lu, library %lu)\n",
                    static_cast<unsigned long>(saved_index),
                    static_cast<unsigned long>(st->profiles.size()));
@@ -3374,25 +3499,34 @@ INT_PTR CALLBACK OpenAiSettingsProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
             // a still-gray button.
             st->fetch_button_busy = false;
             ::EnableWindow(::GetDlgItem(dlg, IDC_FETCH_BTN), TRUE);
-            // Same post-success logic as before REQ-052 (RefillOpenAiModelCombo
-            // is the extracted inline path): an empty fetch leaves the combo
-            // untouched so the typed/current model stays visible; the manual
-            // button keeps its failure notice, the silent auto path stays
-            // silent.
-            RefillOpenAiModelCombo(dlg, result.catalog.models);
+            // 261226_0001 F8: the fetched ids join the history first, then both
+            // model combos refill from the union (history + this list). An empty
+            // fetch leaves the combos untouched so the typed/current model stays
+            // visible, and the status line names the failure (the pre-F8 code
+            // raised a modal box).
+            if (!fetch_empty) {
+                st->fetched_models = result.catalog.models;
+                MergeOpenAiModelHistory(dlg, st, result.catalog.models, /*persist_now=*/true);
+                // 261227 4G: success clears the semantic connection pill.
+                SetOpenAiStatus(dlg, L"");
+            }
+            RefillOpenAiModelCombo(dlg, st);
             // 261121_0001 U-H (contract C4): adopt the capabilities the SAME GET
             // returned and re-derive the reasoning list for whatever model the
             // refill left selected. An empty result changes nothing (no
-            // capabilities to learn from) — the "fetch failed, keep what the
+            // capabilities to learn from) - the "fetch failed, keep what the
             // dialog showed" rule above, applied to the reasoning row too.
             if (!fetch_empty) {
                 st->catalog = std::move(result.catalog);
                 RefreshReasoningCombo(dlg, st);
+                // 261229_0002 Wave 5: the same catalog drives the explain list.
+                RefreshExplainReasoningCombo(dlg, st);
             }
+            // 261227 4G: auto-fetch stays silent on failure but clears its busy pill.
             if (manual && fetch_empty) {
-                ::MessageBoxW(dlg, I18n::Get(StringId::OpenAiFetchFailed).c_str(),
-                              I18n::Get(StringId::OpenAiSettingsTitle).c_str(),
-                              MB_OK | MB_ICONINFORMATION);
+                SetOpenAiStatus(dlg, I18n::Get(StringId::OpenAiFetchFailed));
+            } else if (!manual && fetch_empty) {
+                UpdateOpenAiUrlStatus(dlg, st);
             }
         }
         return TRUE;
@@ -3457,6 +3591,37 @@ OpenAiComboSelection PlanOpenAiComboSelection(
     return {items.empty() ? 0 : items.back().first + 1, true};
 }
 
+// 261226_0001 F8: the translate/explain combo item source — the UNION of the
+// saved history (the CEO's "models I already saved") and the ids the last
+// server fetch returned. Order: history first (the user's own order), then the
+// server list, first occurrence wins; every entry is trimmed and empty entries
+// drop (the NormalizeOpenAiModelHistory rule, so the two can never disagree).
+// The list is display-only: both combos are editable, so a custom deployment
+// name is still typed freely and never depends on this union.
+std::vector<std::string> BuildOpenAiModelComboItems(
+    const std::vector<std::string>& history, const std::vector<std::string>& fetched) {
+    // A bounded UI list: an endpoint that publishes hundreds of ids can never
+    // turn the dropdown into a wall (free typing still allows any id).
+    constexpr std::size_t kComboCap = 256;
+    std::vector<std::string> merged;
+    const std::size_t total = history.size() + fetched.size();
+    merged.reserve(total < kComboCap ? total : kComboCap);
+    for (const std::vector<std::string>* source : {&history, &fetched}) {
+        for (const std::string& raw : *source) {
+            std::size_t begin = 0;
+            std::size_t end = raw.size();
+            while (begin < end && (raw[begin] == ' ' || raw[begin] == '\t')) ++begin;
+            while (end > begin && (raw[end - 1] == ' ' || raw[end - 1] == '\t')) --end;
+            if (begin == end) continue;
+            std::string token = raw.substr(begin, end - begin);
+            if (merged.size() >= kComboCap) return merged;
+            if (std::find(merged.begin(), merged.end(), token) != merged.end()) continue;
+            merged.push_back(std::move(token));
+        }
+    }
+    return merged;
+}
+
 // REQ-051 (Symptom D): clears exactly the persisted OpenAI settings fields.
 // The key pair (DPAPI blob + SHA-256 digest) is wiped TOGETHER: a half-cleared
 // pair is what made WithUnprotectedKey refuse a valid key forever (REQ-050
@@ -3469,6 +3634,10 @@ void ClearOpenAiSettings(OpenAiConfig& cfg) {
     cfg.base_url.clear();
     cfg.model.clear();
     cfg.reasoning_effort.clear();
+    // 261229_0002 Wave 5: the Explain leg's own effort clears with the block
+    // (the per-purpose twin of reasoning_effort; the explain temperature pair
+    // is an AppConfig member pair reset at the caller, like the T13 pair).
+    cfg.explain_reasoning_effort.clear();
     cfg.api_key_dpapi.clear();
     cfg.api_key_sha256.clear();
     cfg.http_consent_given = false;
@@ -3635,131 +3804,125 @@ void BuildOpenAiTemplate(TemplateBuilder& tb) {
     // only produce a value the model does not accept (a hard HTTP 400).
     // 261122_0001 B-U3: the profile picker is the same closed idiom — a
     // profile is PICKED from the library, never typed (U4 wires the list).
-    // Styles: WS_CHILD|WS_VISIBLE|WS_BORDER|WS_TABSTOP = 0x50810000,
-    // +CBS_DROPDOWNLIST (0x0003) = 0x50810003 (same idiom as the REQ-060 mode
-    // combo).
     const DWORD COMBO_LIST = WS_CHILD | WS_VISIBLE | WS_BORDER | WS_TABSTOP |
                              CBS_DROPDOWNLIST;
     const DWORD BTN = WS_CHILD | WS_VISIBLE | WS_TABSTOP;
-    // 261116_0003 P9c-1b: the declaration checklist's multi-select LISTBOX.
-    // LBS_MULTIPLESEL is the standard Win32 multi-select idiom; LBS_NOTIFY +
-    // LBS_HASSTRINGS accompany it. The list NEVER sorts: the listbox index IS
-    // the row index of the unfiltered registry-order fold (a sorted list
-    // would desync the IDOK fold), and the declaration's canonical form is
-    // registry order. Styles:
-    // WS_CHILD|WS_VISIBLE|WS_BORDER|WS_VSCROLL|WS_TABSTOP = 0x50A10000,
-    // +LBS_HASSTRINGS(0x40) +LBS_MULTIPLESEL(0x08) +LBS_NOTIFY(0x01) =
-    // 0x50A10049.
     const DWORD LIST = WS_CHILD | WS_VISIBLE | WS_BORDER | WS_VSCROLL |
                        WS_TABSTOP | LBS_HASSTRINGS | LBS_MULTIPLESEL | LBS_NOTIFY;
-    const WORD STATIC_CLS = 0x0082;  // "STATIC"
-    const WORD EDIT_CLS   = 0x0081;  // "EDIT"
-    const WORD BTN_CLS    = 0x0080;  // "BUTTON"
-    const WORD COMBO_CLS  = 0x0085;  // "COMBOBOX"
-    const WORD LISTBOX_CLS = 0x0083; // "LISTBOX" (261116_0003 P9c-1b)
+    const WORD STATIC_CLS = 0x0082;
+    const WORD EDIT_CLS   = 0x0081;
+    const WORD BTN_CLS    = 0x0080;
+    const WORD COMBO_CLS  = 0x0085;
+    const WORD LISTBOX_CLS = 0x0083;
 
-    // 261122_0001 B-U3 (B1 row 1): the profile row — label, closed picker,
-    // [저장], [삭제]. The buttons are right-aligned to the content edge
-    // (484 = shell 492 - 8) and the combo fills the gap; U4 gives the
-    // buttons their behavior, the captions are i18n NOW.
+    // 261229_0002 W8 (settings-wave one-surface restructure): the dialog face is
+    // ONE surface; the sections below are FRAMED containers (painted by
+    // PaintOpenAiSectionFrames at erase/print time — canvas fill is the dialog
+    // face itself, the 1px frame is border_subtle over surface_card, the hub's
+    // PaintHubSectionCards idiom at this dialog's scale). Geometry keeps the
+    // B-U6fix columns (label x=8 w=114, content x=130, full-width x=8 w=476,
+    // content right edge 484) and the 492-DLU width; the shell grew 356 -> 390
+    // DLU for the Explain leg's own 추론 강도 + 온도 rows (the per-purpose
+    // split), and the standalone 매개변수 header dissolved into the two model
+    // sections. The prompt strip's three controls stay runtime-created (see
+    // CreateOpenAiPromptStrip) and ride inside the grown height.
     //
-    // 261122_0001 B-U6fix (design item 3): the CLOSED-box display contract.
-    // A CBS_DROPDOWNLIST renders the SELECTED item in its closed box and the
-    // OS truncates whatever does not fit — that truncation is by design, never
-    // a clip of content the user cannot reach. 261122_0001 fix-D (R1-06(b)):
-    // the envelope contract, stated as IMPLEMENTED — the closed box (w=204 DLU
-    // = 357 px at 96 DPI) fits every derived name UP TO THE MEASURED REALISTIC
-    // WORST (a host at the 24-byte OpenAiHostAbbrev cap + " / " + the longest
-    // measured model id, 349 px in this template's 9 pt Segoe UI per the
-    // project's own measurement artifact; TestOpenAiLabelFits re-measures and
-    // pins it on every build). LONGER names — the profile-name cap allows 96
-    // bytes (480 px), and the localized ko name TEMPLATE measures 430 px —
-    // truncate in the closed state BY DESIGN and are shown in full by the
-    // OPENED list: RefillOpenAiProfileCombo always sizes that list to its
-    // longest entry (CB_SETDROPPEDWIDTH), the same contract the model combo
-    // relies on. Nothing is lost or mis-selected either way.
+    // Section row map (DLU): profile 5 -> Connection header 26 -> URL 36 / key
+    // 52 / masked 68 / status+fetch 84 -> Translate model header 112, model 122,
+    // reasoning 136, temperature 150, warning 164 -> Explain model header 176,
+    // row 186, explain reasoning 198, explain temperature 212, warning 226,
+    // hint 238 -> declaration 258/269/326 -> prompt strip 352 (runtime) ->
+    // action row 372.
     tb.AddItem(LBL, 8, 6, 114, 9, IDC_PROFILE_LABEL, STATIC_CLS,
                I18n::Get(StringId::OpenAiProfileLabel));
-    // h=64 is the dropdown extent (the closed box is ~12 DLU), the same
-    // convention as IDC_MODEL_COMBO; the popup list is its own window, so it
-    // opens upward when the dialog edge leaves no room below.
     tb.AddItem(COMBO_LIST, 130, 5, 204, 64, IDC_PROFILE_COMBO, COMBO_CLS, L"");
     tb.AddItem(BTN, 338, 5, 74, 12, IDC_PROFILE_SAVE_BTN, BTN_CLS,
                I18n::Get(StringId::OpenAiProfileSave));
     tb.AddItem(BTN, 416, 5, 68, 12, IDC_PROFILE_DEL_BTN, BTN_CLS,
                I18n::Get(StringId::OpenAiProfileDelete));
 
-    // B1 row 2: 기본 URL.
-    tb.AddItem(LBL, 8, 22, 114, 9, IDC_STATIC_BASE, STATIC_CLS,
+    // 1. 연결 (Connection): endpoint + credential + the server model list.
+    tb.AddItem(LBL, 8, 26, 476, 9, IDC_SECTION_CONNECTION, STATIC_CLS,
+               I18n::Get(StringId::OpenAiSectionConnection));
+    tb.AddItem(LBL, 8, 37, 114, 9, IDC_STATIC_BASE, STATIC_CLS,
                I18n::Get(StringId::OpenAiBaseUrlLabel));
-    // REQ-050 (single-line edit limits): single-line EDITs without
-    // ES_AUTOHSCROLL reject input beyond their visible width (device-confirmed
-    // on the HF add dialog's URL edit, same latent hazard here) — base URLs
-    // and API keys are routinely longer than the edit, so both scroll.
-    tb.AddItem(EDT | ES_AUTOHSCROLL, 130, 21, 354, 12, IDC_BASE_URL, EDIT_CLS, L"");
-
-    // B1 row 3: API 키.
-    tb.AddItem(LBL, 8, 38, 114, 9, IDC_STATIC_KEY, STATIC_CLS,
-               I18n::Get(StringId::OpenAiApiKeyLabel));
-    tb.AddItem(EDT | ES_AUTOHSCROLL | ES_PASSWORD, 130, 37, 354, 12, IDC_API_KEY,
-               EDIT_CLS, L"");
-
-    // B1 row 4: the masked-read-back 라벨. Set at WM_INITDIALOG from
-    // StringId::OpenAiKeyMasked (the key itself lands in the password edit
-    // above); spans the full content width like the declaration lines below.
-    tb.AddItem(LBL, 8, 54, 476, 9, IDC_MASKED_LABEL, STATIC_CLS, L"");
-
-    // B1 row 5: 모델 + [모델 목록 가져오기]. The fetch button is right-aligned
-    // (w=126 = the widest locale, ml, + 8) and the combo fills the gap; a
-    // hand-typed id longer than the combo scrolls (CBS_DROPDOWN's edit leg).
-    tb.AddItem(LBL, 8, 70, 114, 9, IDC_STATIC_MODEL, STATIC_CLS,
-               I18n::Get(StringId::OpenAiModelLabel));
-    tb.AddItem(COMBO, 130, 69, 224, 64, IDC_MODEL_COMBO, COMBO_CLS, L"");
-    tb.AddItem(BTN, 358, 69, 126, 12, IDC_FETCH_BTN, BTN_CLS,
+    tb.AddItem(EDT | ES_AUTOHSCROLL, 130, 36, 224, 12, IDC_BASE_URL, EDIT_CLS, L"");
+    // The [서버에서 모델 목록 가져오기] button shares the URL row (its caption is
+    // the widest text on it), leaving the full width free for the INLINE status
+    // line below — the failure notice can then wrap to two lines in every
+    // locale instead of clipping beside the button.
+    tb.AddItem(BTN, 358, 36, 126, 12, IDC_FETCH_BTN, BTN_CLS,
                I18n::Get(StringId::OpenAiFetchModels));
+    tb.AddItem(LBL, 8, 53, 114, 9, IDC_STATIC_KEY, STATIC_CLS,
+               I18n::Get(StringId::OpenAiApiKeyLabel));
+    tb.AddItem(EDT | ES_AUTOHSCROLL | ES_PASSWORD, 130, 52, 354, 12, IDC_API_KEY,
+               EDIT_CLS, L"");
+    tb.AddItem(LBL, 8, 68, 476, 9, IDC_MASKED_LABEL, STATIC_CLS, L"");
+    // The inline connection status: it surfaces the fetch failure the pre-F8
+    // code raised in a modal box, full width so every locale fits in two lines.
+    tb.AddItem(LBL, 8, 84, 476, 18, IDC_FETCH_STATUS, STATIC_CLS, L"");
 
-    // B1 row 6: 추론강도. The combo is a CLOSED list whose widest ITEM is the
-    // localized server-default label (bg 194 DLU < 354-4), so no locale
-    // clips the closed box.
-    tb.AddItem(LBL, 8, 86, 114, 9, IDC_REASONING_LABEL, STATIC_CLS,
+    // 2. 번역 모델 (Translate model): the editable model combo plus THIS leg's
+    // own reasoning effort + opt-in temperature pair (261229_0002 W8: moved
+    // down from the dissolved 매개변수 section — the ids are unchanged).
+    tb.AddItem(LBL, 8, 112, 476, 9, IDC_SECTION_TRANSLATE_MODEL, STATIC_CLS,
+               I18n::Get(StringId::OpenAiSectionTranslateModel));
+    tb.AddItem(LBL, 8, 123, 114, 9, IDC_STATIC_MODEL, STATIC_CLS,
+               I18n::Get(StringId::OpenAiModelLabel));
+    tb.AddItem(COMBO, 130, 122, 354, 64, IDC_MODEL_COMBO, COMBO_CLS, L"");
+    tb.AddItem(LBL, 8, 136, 114, 9, IDC_REASONING_LABEL, STATIC_CLS,
                I18n::Get(StringId::OpenAiReasoningLabel));
-    tb.AddItem(COMBO_LIST, 130, 85, 354, 64, IDC_REASONING_COMBO, COMBO_CLS, L"");
-
-    // 261128_0001 (T14): the OpenAI temperature row — Auto (server default)
-    // vs Custom. The mode combo picks the state; the value edit is enabled
-    // only on Custom; the warning line (reasoning-model caution) shows only
-    // on Custom. Everything below shifted +28 DLU; shell 208 -> 236.
-    tb.AddItem(LBL, 8, 101, 114, 9, IDC_TEMP_LABEL, STATIC_CLS,
+    tb.AddItem(COMBO_LIST, 130, 135, 354, 64, IDC_REASONING_COMBO, COMBO_CLS, L"");
+    tb.AddItem(LBL, 8, 150, 114, 9, IDC_TEMP_LABEL, STATIC_CLS,
                I18n::Get(StringId::OpenAiSendTemperature));
-    tb.AddItem(COMBO_LIST, 130, 99, 160, 64, IDC_TEMP_MODE, COMBO_CLS, L"");
-    tb.AddItem(EDT | ES_AUTOHSCROLL, 296, 98, 60, 12, IDC_TEMP_VALUE, EDIT_CLS, L"");
-    tb.AddItem(LBL, 8, 113, 476, 9, IDC_TEMP_WARN, STATIC_CLS, L"");
+    tb.AddItem(COMBO_LIST, 130, 148, 160, 64, IDC_TEMP_MODE, COMBO_CLS, L"");
+    tb.AddItem(EDT | ES_AUTOHSCROLL, 296, 147, 60, 12, IDC_TEMP_VALUE, EDIT_CLS, L"");
+    tb.AddItem(LBL, 8, 164, 476, 9, IDC_TEMP_WARN, STATIC_CLS, L"");
 
-    // B1 row 7: the 언어 선언 섹션 (261116_0003 P9c-1b) — the title, ONE
-    // multi-select LISTBOX of every OpenAI-capable language (display name),
-    // and the fail-open hint line. The hint wraps to at most two lines in
-    // every locale (offline-measured; worst ta fills 616 DLU, so the grown
-    // 476-DLU static holds it in two lines with room to spare) and two lines
-    // fit cy=18.
-    tb.AddItem(LBL, 8, 126, 476, 9, IDC_DECLARE_TITLE, STATIC_CLS,
+    // 3. 설명 모델 (Explain model): the same item source; empty follows the
+    // translate model (the cue banner names that state). This leg carries its
+    // OWN reasoning effort + temperature pair (261229_0002 W8, the CEO's
+    // per-purpose ask): defaults keep the pre-W8 bytes (empty effort follows
+    // the translate block, the temperature pair OFF).
+    tb.AddItem(LBL, 8, 176, 476, 9, IDC_SECTION_EXPLAIN_MODEL, STATIC_CLS,
+               I18n::Get(StringId::OpenAiSectionExplainModel));
+    tb.AddItem(LBL, 8, 187, 114, 9, IDC_STATIC_EXPLAIN_MODEL, STATIC_CLS,
+               I18n::Get(StringId::OpenAiExplainModelLabel));
+    tb.AddItem(COMBO, 130, 186, 354, 64, IDC_EXPLAIN_COMBO, COMBO_CLS, L"");
+    tb.AddItem(LBL, 8, 200, 114, 9, IDC_EXPLAIN_REASONING_LABEL, STATIC_CLS,
+               I18n::Get(StringId::OpenAiReasoningLabel));
+    tb.AddItem(COMBO_LIST, 130, 198, 354, 64, IDC_EXPLAIN_REASONING_COMBO,
+               COMBO_CLS, L"");
+    tb.AddItem(LBL, 8, 212, 114, 9, IDC_EXPLAIN_TEMP_LABEL, STATIC_CLS,
+               I18n::Get(StringId::OpenAiSendTemperature));
+    tb.AddItem(COMBO_LIST, 130, 210, 160, 64, IDC_EXPLAIN_TEMP_MODE, COMBO_CLS, L"");
+    tb.AddItem(EDT | ES_AUTOHSCROLL, 296, 209, 60, 12, IDC_EXPLAIN_TEMP_VALUE,
+               EDIT_CLS, L"");
+    // 261229_0002 R1 (code-review F-01): the explain warning pill (y=226, h=9,
+    // bottom 235) overlapped the hint card (y=230). The warn row stays 5 DLU
+    // under the temperature row (the translate leg's pattern: warn ends 173,
+    // next row starts 176) and the hint card moves below it with the same
+    // 3-DLU gap: 235 + 3 = 238, bottom 256 - still above the declaration
+    // title at 258. The section cards are computed from the control union at
+    // paint time, so the frame follows automatically.
+    tb.AddItem(LBL, 8, 226, 476, 9, IDC_EXPLAIN_TEMP_WARN, STATIC_CLS, L"");
+    tb.AddItem(LBL, 8, 238, 476, 18, IDC_EXPLAIN_HINT, STATIC_CLS,
+               I18n::Get(StringId::OpenAiExplainModelHint));
+
+    // 4. 언어 선언 + 시스템 프롬프트: the existing checklist keeps its behavior;
+    // the prompt strip's three controls are created at runtime below it.
+    tb.AddItem(LBL, 8, 258, 476, 9, IDC_DECLARE_TITLE, STATIC_CLS,
                I18n::Get(StringId::OpenAiDeclaredTitle));
-    tb.AddItem(LIST, 8, 137, 476, 52, IDC_DECLARE_LIST, LISTBOX_CLS, L"");
-    tb.AddItem(LBL, 8, 192, 476, 18, IDC_DECLARE_HINT, STATIC_CLS,
+    tb.AddItem(LIST, 8, 269, 476, 52, IDC_DECLARE_LIST, LISTBOX_CLS, L"");
+    tb.AddItem(LBL, 8, 326, 476, 18, IDC_DECLARE_HINT, STATIC_CLS,
                I18n::Get(StringId::OpenAiDeclaredHint));
 
-    // B1 row 8: the 액션 행. REQ-051 (Symptom D): the [설정 삭제] button owns
-    // the bottom-LEFT corner, far from OK/Cancel — a destructive action gets
-    // its own corner so it cannot be hit by muscle memory aiming at OK.
-    // w=142 = the widest locale (ml 134) + 8; OK/Cancel are right-aligned
-    // (Cancel w=70 = si 61 + 8; OK keeps 64).
-    tb.AddItem(BTN, 8, 214, 142, 13, IDC_DELETE_BTN, BTN_CLS,
+    // Action row: [설정 삭제] keeps the bottom-left corner; OK/Cancel right-align.
+    tb.AddItem(BTN, 8, 372, 142, 13, IDC_DELETE_BTN, BTN_CLS,
                I18n::Get(StringId::OpenAiDeleteSettings));
-    // REQ-050: OK/Cancel are real i18n strings (StringId::DialogOk /
-    // DialogCancel), not hardcoded English — the locale tables carry the
-    // conventional native button label for each locale.
-    tb.AddItem(BTN | BS_DEFPUSHBUTTON, 346, 214, 64, 13, IDOK, BTN_CLS,
+    tb.AddItem(BTN | BS_DEFPUSHBUTTON, 346, 372, 64, 13, IDOK, BTN_CLS,
                I18n::Get(StringId::DialogOk));
-    tb.AddItem(BTN, 414, 214, 70, 13, IDCANCEL, BTN_CLS,
+    tb.AddItem(BTN, 414, 372, 70, 13, IDCANCEL, BTN_CLS,
                I18n::Get(StringId::DialogCancel));
 }
 
@@ -3806,7 +3969,10 @@ OpenAiSettingsOutcome ShowOpenAiSettingsDialogEx(HWND parent, OpenAiConfig& cfg,
     // combo takes 204 DLU; every other row re-anchors to the new content
     // right edge (484). See BuildOpenAiTemplate for the full measurement
     // trail.
-    tb.Begin(title, 492, 236, /*itemCount=*/24);
+    // 261229_0002 W8: 37 items — the Explain leg's own 추론 강도 + 온도 rows
+    // (5 controls + the warning line) joined the section map, the standalone
+    // 매개변수 header dissolved, and the shell grew to 390 DLU.
+    tb.Begin(title, 492, kOpenAiDesignHeightDlu, /*itemCount=*/37);
     BuildOpenAiTemplate(tb);
 
     const INT_PTR rc = ::DialogBoxIndirectParamW(
@@ -3877,59 +4043,45 @@ bool ShowOpenAiSettingsDialog(HWND parent, OpenAiConfig& cfg) {
 }
 
 // ---- 261203_0001 SP-3b: exported seams (header contracts) ----------------
+// 261226_0001 D3 (blueprint §6 Tier-3 defect 4): the profile prompt editor is
+// the ONE unified SystemPromptDialogProc (settings_hub_window.cpp) carrying an
+// injected per-profile scope. This TU keeps only the profile adapter: the
+// request mapping and the registered-owner profile-name lookup.
+
+// 261205_0002 fix round 1 (R1-08): the name may come only from the REGISTERED
+// owner (OpenAiSettingsProc's provenance tag), never from a raw reinterpret of
+// an unknown parent's window user data — an unregistered parent resolves to
+// nullptr and yields an empty name.
+std::string SpPromptOwnerProfileName(HWND parent) {
+    return SpPromptActiveProfileName(OpenAiDialogStateForParent(parent));
+}
 
 // The editor's shared create core (declaration near the form bridges above).
-// The state is COPIED into g_sp_ed at WM_INITDIALOG (the g_prompt posture), so
-// both callers may pass stack addresses that live for the dialog's lifetime.
-// Modal (DialogBox loop) or modeless-hidden — see the header contracts.
+// The stack request is MOVED into the unified editor's single-instance state
+// at WM_INITDIALOG, so both callers may pass stack addresses that live for the
+// dialog's lifetime. Modal (DialogBox loop) or modeless-hidden — see the
+// header contracts.
 HWND CreateOpenAiProfilePromptEditorImpl(HWND parent, const std::wstring& title,
                                          const SystemPromptScopeState& seed,
                                          SystemPromptScopeState* out_state,
                                          bool* out_applied, bool modeless,
                                          const OpenAiProfilePromptContext& context) {
-    // One editor at a time (the g_prompt posture): a second create — the
-    // headless suite asking for the HWND the prompt button already opened —
-    // returns the live instance instead of stacking dialogs.
-    if (g_sp_ed.hwnd != nullptr && ::IsWindow(g_sp_ed.hwnd)) {
-        return g_sp_ed.hwnd;
-    }
-    OpenAiPromptEditorState st;
-    st.seed = seed;
-    st.out_state = out_state;
-    st.out_applied = out_applied;
-    st.parent = parent;
-    st.modeless = modeless;
-    st.context = context;
-    // 261205_0002 fix round 1 (R1-01): a context without a live config gets an
-    // EMPTY in-memory bank (created here once) — never a read of the user's
-    // saved config file. Bank persistence then requires the caller's explicit
-    // save_config writer (see SpPromptPresetPersist).
-    // 261205_0002 fix round 2 (R2-08): an editor-owned empty config can never
-    // be paired with a caller writer — a writer is honored ONLY with a
-    // non-null live config, and this branch fails closed by dropping it, so
-    // Save/Clear can not persist defaults over the caller's document.
-    if (context.config == nullptr) {
-        st.owned_config = std::make_unique<AppConfig>();
-        st.context.config = st.owned_config.get();
-        st.context.save_config = nullptr;
-    }
-    st.draft = seed;
-    TemplateBuilder tb;
-    tb.Begin(title, kSpEditorWidthDlu, kSpEditorHeightDlu,
-             /*itemCount=*/kIdSpEditorItemCount);
-    BuildOpenAiProfilePromptEditorTemplate(tb);
-    if (modeless) {
-        HWND dlg = ::CreateDialogIndirectParamW(::GetModuleHandleW(nullptr), tb.Get(),
-                                                parent, OpenAiProfilePromptEditorProc,
-                                                reinterpret_cast<LPARAM>(&st));
-        if (dlg != nullptr) {
-            ::ShowWindow(dlg, SW_HIDE); // hidden immediately (zero screen intrusion)
-        }
-        return dlg;
-    }
-    return reinterpret_cast<HWND>(static_cast<INT_PTR>(::DialogBoxIndirectParamW(
-        ::GetModuleHandleW(nullptr), tb.Get(), parent, OpenAiProfilePromptEditorProc,
-        reinterpret_cast<LPARAM>(&st))));
+    SystemPromptProfileEditorRequest request;
+    request.parent = parent;
+    request.title = title;
+    request.seed = seed;
+    request.out_state = out_state;
+    request.out_applied = out_applied;
+    request.modeless = modeless;
+    request.config = context.config;
+    request.save_config = context.save_config;
+    request.confirm_overwrite = context.confirm_overwrite;
+    request.profile_name = context.profile_name;
+    request.resolve_profile_name = [parent]() {
+        return SpPromptOwnerProfileName(parent);
+    };
+    request.fold_notice_sink = [](bool folded) { SpPromptFoldNoticeSlot() = folded; };
+    return OpenSystemPromptProfileEditor(request);
 }
 
 bool ShowOpenAiProfilePromptEditor(HWND parent, const std::wstring& title,
@@ -3956,10 +4108,7 @@ HWND CreateOpenAiProfilePromptEditorForTest(const std::wstring& title,
 }
 
 void CloseOpenAiProfilePromptEditorForTest() {
-    if (g_sp_ed.hwnd != nullptr && ::IsWindow(g_sp_ed.hwnd)) {
-        ::DestroyWindow(g_sp_ed.hwnd);
-    }
-    g_sp_ed.hwnd = nullptr;
+    CloseSystemPromptProfileEditorForTest();
 }
 
 void SetOpenAiConfirmFnForTest(OpenAiConfirmFn fn) { OpenAiConfirmFnSlot() = fn; }
@@ -3970,14 +4119,7 @@ void SetOpenAiConfirmFnForTest(OpenAiConfirmFn fn) { OpenAiConfirmFnSlot() = fn;
 // negative/>2 range guard on SpPromptPresetLoad/Save/Clear is pinned through
 // this seam. Forward-declared by the suite only; no public header export.
 void SpPromptPresetSlotVerbForTest(HWND dlg, int verb, int slot) {
-    if (dlg == nullptr) return;
-    if (verb == 0) {
-        SpPromptPresetLoad(dlg, slot);
-    } else if (verb == 1) {
-        SpPromptPresetSave(dlg, slot);
-    } else if (verb == 2) {
-        SpPromptPresetClear(dlg, slot);
-    }
+    InvokeSystemPromptProfilePresetSlotForTest(dlg, verb, slot);
 }
 
 // The headless dialog instance's state holder (freed by Close). File-static
@@ -4024,7 +4166,8 @@ HWND CreateOpenAiSettingsDialogForTest(HWND parent, OpenAiConfig& cfg,
     st->test_modeless = true;
     profiles.edited = false;
     TemplateBuilder tb;
-    tb.Begin(I18n::Get(StringId::OpenAiSettingsTitle), 492, 236, /*itemCount=*/24);
+    tb.Begin(I18n::Get(StringId::OpenAiSettingsTitle), 492, kOpenAiDesignHeightDlu,
+             /*itemCount=*/37);
     BuildOpenAiTemplate(tb);
     HWND dlg = ::CreateDialogIndirectParamW(::GetModuleHandleW(nullptr), tb.Get(), parent,
                                             OpenAiSettingsProc, reinterpret_cast<LPARAM>(st));
