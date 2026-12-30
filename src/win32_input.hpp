@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -436,6 +437,104 @@ constexpr bool ScreenCaptureRectUsable(const RECT& screen_rect_physical) {
 // contact of any kind, no temp files, no caching: the bytes live only in the
 // returned buffer, which the caller scrubs after staging.
 ClipboardImagePng CaptureScreenRectPng(const RECT& screen_rect_physical);
+
+// ---- 261230: UIA element expansion for a SMALL drag over an image --------
+// A small drag across an embedded webpage image selects only a few pixels of
+// it. The explain fallback can ask UI Automation for the whole ELEMENT under
+// the drag center and capture that instead, so the model sees the picture
+// rather than a sliver. Everything below is fail-soft: a gesture that does
+// not qualify, or any UIA/COM error, keeps the original drag rect.
+//
+// Pure geometry, NO UIA ControlType dependency (Chrome/Edge expose <img>
+// loosely; the IMPURE helper below applies the Image ControlType gate): the
+// ancestor walk decides what counts as an element. Bounds:
+//   * the gesture is SMALL: max(drag width, height) <= 48 px, and the drag
+//     must still pass ScreenCaptureRectUsable (the 8 px floor);
+//   * the element CONTAINS the drag rect with a +/-4 px per-edge tolerance;
+//   * both element extents are >= 32 px (a real picture, not a strip);
+//   * element area is between 4x and 400x the drag area (a few pixels never
+//     expand into a whole-page screenshot, and a barely-larger box is not
+//     worth a UIA round trip).
+inline constexpr std::int64_t kScreenCaptureSmallGestureMaxExtentPx = 48;
+inline constexpr std::int64_t kScreenCaptureElementMinExtentPx = 32;
+inline constexpr std::int64_t kScreenCaptureElementContainsTolerancePx = 4;
+inline constexpr std::int64_t kScreenCaptureElementMinAreaRatio = 4;
+inline constexpr std::int64_t kScreenCaptureElementMaxAreaRatio = 400;
+// Ancestor-walk cap for the impure helper below: the element under the drag
+// center is depth 0 and at most this many levels are visited.
+inline constexpr int kScreenCaptureElementExpandMaxAncestorDepth = 8;
+// 261230 review (both security seats): total wall-clock budget of the whole
+// UIA query (GetTickCount64). Over budget -> abort, keep the drag rect.
+inline constexpr unsigned long long kScreenCaptureElementExpandBudgetMs = 2000;
+
+constexpr bool ScreenCaptureDragIsSmallGesture(const RECT& drag) {
+    const std::int64_t w = static_cast<std::int64_t>(drag.right) - drag.left;
+    const std::int64_t h = static_cast<std::int64_t>(drag.bottom) - drag.top;
+    if (w <= 0 || h <= 0) return false;
+    const std::int64_t longest = w > h ? w : h;
+    return longest <= kScreenCaptureSmallGestureMaxExtentPx;
+}
+
+constexpr bool ClassifyElementExpandCandidate(const RECT& drag, const RECT& element) {
+    if (!ScreenCaptureRectUsable(drag) || !ScreenCaptureDragIsSmallGesture(drag)) {
+        return false;
+    }
+    const std::int64_t drag_w = static_cast<std::int64_t>(drag.right) - drag.left;
+    const std::int64_t drag_h = static_cast<std::int64_t>(drag.bottom) - drag.top;
+    const std::int64_t elem_w = static_cast<std::int64_t>(element.right) - element.left;
+    const std::int64_t elem_h = static_cast<std::int64_t>(element.bottom) - element.top;
+    if (elem_w < kScreenCaptureElementMinExtentPx ||
+        elem_h < kScreenCaptureElementMinExtentPx) {
+        return false;
+    }
+    const std::int64_t tol = kScreenCaptureElementContainsTolerancePx;
+    if (static_cast<std::int64_t>(element.left) >
+            static_cast<std::int64_t>(drag.left) + tol ||
+        static_cast<std::int64_t>(element.top) >
+            static_cast<std::int64_t>(drag.top) + tol ||
+        static_cast<std::int64_t>(element.right) <
+            static_cast<std::int64_t>(drag.right) - tol ||
+        static_cast<std::int64_t>(element.bottom) <
+            static_cast<std::int64_t>(drag.bottom) - tol) {
+        return false;
+    }
+    // The small-gesture gate bounds the drag area (<= 48*48), so max_area is
+    // at most 921,600 px; rejecting an oversized extent against it keeps the
+    // product below in range and never overflows.
+    const std::int64_t drag_area = drag_w * drag_h;
+    const std::int64_t min_area = drag_area * kScreenCaptureElementMinAreaRatio;
+    const std::int64_t max_area = drag_area * kScreenCaptureElementMaxAreaRatio;
+    if (elem_w > max_area || elem_h > max_area) return false;
+    const std::int64_t elem_area = elem_w * elem_h;
+    return elem_area >= min_area && elem_area <= max_area;
+}
+
+// Query UI Automation for the element under the drag center and walk up to
+// kScreenCaptureElementExpandMaxAncestorDepth ancestors (the raw view walker's
+// GetParentElement); read each CurrentBoundingRectangle (physical pixels) and
+// take the FIRST rect passing ClassifyElementExpandCandidate that also clears
+// ScreenCaptureRectUsable and the 16 MP cap (kClipboardImageMaxPixels). On
+// success writes the winning rect to *out and returns true. COM is
+// initialized per call (ScopedCoUninit idiom: the explain worker thread has no
+// apartment) - the caller needs no COM setup.
+//
+// 261230 review (security HIGH): ONLY a UIA Image control may win the walk.
+// Every visited element must report CurrentControlType ==
+// UIA_ImageControlTypeId; geometry alone is not enough (a text selection
+// inside a paragraph would otherwise fall inside the 4x-400x area band and
+// swallow the drag rect). The type gate also keeps our own popover / tooltip
+// out: those windows are Panes, never Images. Documented degradation:
+// Chrome/Edge expose an <img> WITHOUT alt text as a Group, so such a drag
+// now falls back to the plain drag rect (accepted, fail-soft).
+//
+// 261230 review (cancel/deadline): `cancel` (nullptr = no cancel) is polled
+// between elements; a tripped flag aborts with false. The whole query runs
+// under kScreenCaptureElementExpandBudgetMs (GetTickCount64); over budget
+// aborts with false. Fail-soft: false on any error (null out, non-small
+// drag, cancel, budget, COM/UIA failure, no qualifying Image ancestor) and
+// *out is left untouched.
+bool TryExpandDragRectToImageElement(const RECT& drag, RECT* out,
+                                     const std::atomic_bool* cancel);
 
 // ---- the consent-unit seam (261229_0003 B) ---------------------------------
 // Pure verdict over a NORMALIZED candidate — the interception point the later

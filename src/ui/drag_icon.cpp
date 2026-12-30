@@ -431,6 +431,21 @@ void DragIconWindow::Hide() {
     HideWindow();
 }
 
+// 261230: bounded wait until the icon window is actually off screen, the
+// drag-bar mirror of TooltipWindow::WaitForCardHidden. Hide() called from a
+// worker thread only posts kHideMessage, so poll IsWindowVisible until the GUI
+// thread drains it; false means the icon is STILL visible at the deadline
+// (the caller skips a capture that would otherwise include our own bar).
+bool DragIconWindow::WaitForHidden(unsigned timeout_ms) {
+    if (!hwnd_) return true;
+    constexpr unsigned kStepMs = 10;
+    for (unsigned waited = 0;; waited += kStepMs) {
+        if (!::IsWindowVisible(hwnd_)) return true;
+        if (waited >= timeout_ms) return false;
+        ::Sleep(kStepMs);
+    }
+}
+
 // 261111_0001 (v0.10.7) fix-list round 2, G-10: the GUI-side window teardown,
 // factored out so Hide()'s inline path and CompleteHide()'s marshaled path
 // share exactly one body and differ only in whether the arbiter is

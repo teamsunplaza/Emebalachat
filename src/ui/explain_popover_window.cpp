@@ -729,14 +729,14 @@ constexpr DWORD kCopiedFeedbackMs = 1500;    // copied label hold
 constexpr double kCopiedPopPulseSeconds = 1.2; // §3.3-D 1.2 s emerald pulse
 constexpr double kCopiedPopSeconds = 0.16;     // §3.3-B copy check micro-pop
 
-// 261229 (CEO item 4): the body's exact PARAFORMAT line heights (dyLineSpacing
-// 240 / 300 twips -> 16 / 20 DIP at 96 DPI, at zoom 1.0). The content sizing in
+// 261230: the body's AT_LEAST PARAFORMAT line heights (dyLineSpacing 300 /
+// 360 twips -> 20 / 24 DIP at 96 DPI, at zoom 1.0). The content sizing in
 // LayoutChildren measures the LAST laid-out line against these, so the card
 // grows to the real text height instead of a fixed underestimate. LayoutChildren
 // multiplies them by ui::TextZoomScale() (final-review P2: unscaled constants
 // clipped the last line at zoom > 1 while dyLineSpacing is scaled).
-constexpr float kBodyLineHeightDip = 16.0f;
-constexpr float kBodyHeadingLineHeightDip = 20.0f;
+constexpr float kBodyLineHeightDip = 20.0f;
+constexpr float kBodyHeadingLineHeightDip = 24.0f;
 // 261229 (CEO item 5): the ui::TextZoomScale() the GDI body font was last
 // built for. The popover is a single instance (g_active_popover), so one
 // file-local slot carries the cache key the header contract does not expose.
@@ -762,6 +762,12 @@ std::wstring StripCopyGlyphPrefix(std::wstring s) {
     return s;
 }
 
+// 261230 F-01 (code review, glm): the LF -> CRLF body normalization that sat
+// here was REVERTED. An empirical probe (RICHEDIT50W/20W) proved that
+// pre-normalizing body_text_ to CRLF MISaligns PlanRestrictedMarkdown span
+// offsets against the RichEdit character-position space (RichEdit counts its
+// own paragraph breaks), so the plain string passes through again and every
+// span / paragraph-selection offset stays in the caller's coordinates.
 bool UseHighContrast() { return ui::chrome::ShouldUseSystemHighContrastColors(); }
 
 COLORREF ThemeColor(UINT32 hex) { return ui::GdiOf(hex); }
@@ -1257,6 +1263,27 @@ void ExplainPopoverWindow::LayoutChildren() {
         float need_body_dip = 0.0f;
         const LONG len = ::GetWindowTextLengthW(body_edit_);
         if (len > 0) {
+            const float line_zoom = emebalachat::ui::TextZoomScale();
+            float tail_dip = kBodyLineHeightDip * line_zoom;
+            // The control length is authoritative; clamp the markdown lookup
+            // to the stored source text if a control normalizes differently.
+            const std::size_t last = body_text_.empty() ? 0 : body_text_.size() - 1;
+            for (const auto& span : PlanRestrictedMarkdown(body_text_)) {
+                if (span.heading && last >= span.text_begin && last < span.text_end) {
+                    tail_dip = kBodyHeadingLineHeightDip * line_zoom;
+                    break;
+                }
+            }
+            const LRESULT line_count = ::SendMessageW(body_edit_, EM_GETLINECOUNT, 0, 0);
+            const LRESULT last_line = ::SendMessageW(body_edit_, EM_LINEFROMCHAR,
+                                                    static_cast<WPARAM>(len - 1), 0);
+            const bool trailing_newline = !body_text_.empty() &&
+                (body_text_.back() == L'\n' || body_text_.back() == L'\r');
+            if (trailing_newline &&
+                (last_line < 0 || line_count <= 0 || last_line + 1 < line_count)) {
+                tail_dip += kBodyLineHeightDip * line_zoom;
+            }
+            const float to_dip = 96.0f / static_cast<float>(dpi_);
             POINTL p0 = {-1, -1};
             POINTL pl = {-1, -1};
             const LRESULT r0 = ::SendMessageW(body_edit_, EM_POSFROMCHAR, 0,
@@ -1267,26 +1294,21 @@ void ExplainPopoverWindow::LayoutChildren() {
             const bool ok0 = r0 != -1 && !(p0.x < 0 && p0.y < 0);
             const bool okl = rl != -1 && !(pl.x < 0 && pl.y < 0);
             if (ok0 && okl && pl.y >= p0.y) {
-                // The tail line's height: heading lines run 20 DIP (300
-                // twips), body lines 16 DIP (240 twips), both scaled by the
-                // shared text zoom so the tail tracks the scaled dyLineSpacing
-                // (261229 final-review P2). A trailing newline adds one more
-                // base line for the empty line it opens.
-                const float line_zoom = emebalachat::ui::TextZoomScale();
-                float tail_dip = kBodyLineHeightDip * line_zoom;
-                const std::size_t last = static_cast<std::size_t>(len - 1);
+                need_body_dip = static_cast<float>(pl.y - p0.y) * to_dip + tail_dip;
+            }
+            // 261230: EM_POSFROMCHAR can fail for a just-formatted/hidden
+            // control. The control's own wrapped line count is the authoritative
+            // lower bound, including the blank consent line and any final LF.
+            if (line_count > 0) {
+                float counted_dip = static_cast<float>(line_count) *
+                                    kBodyLineHeightDip * line_zoom;
                 for (const auto& span : PlanRestrictedMarkdown(body_text_)) {
-                    if (span.heading && last >= span.text_begin && last < span.text_end) {
-                        tail_dip = kBodyHeadingLineHeightDip * line_zoom;
-                        break;
+                    if (span.heading) {
+                        counted_dip += (kBodyHeadingLineHeightDip - kBodyLineHeightDip) *
+                                       line_zoom;
                     }
                 }
-                if (!body_text_.empty() &&
-                    (body_text_.back() == L'\n' || body_text_.back() == L'\r')) {
-                    tail_dip += kBodyLineHeightDip * line_zoom;
-                }
-                const float to_dip = 96.0f / static_cast<float>(dpi_);
-                need_body_dip = static_cast<float>(pl.y - p0.y) * to_dip + tail_dip;
+                need_body_dip = (std::max)(need_body_dip, counted_dip);
             }
         }
         const float body_top = card_layout_.body_rect_dip.top_dip;
@@ -1624,6 +1646,9 @@ void ExplainPopoverWindow::DestroyD2DResources() {
 // ---- body formatting -------------------------------------------------------
 
 void ExplainPopoverWindow::SetBodyRichText(const std::wstring& text) {
+    // 261230 F-01 (reverted): the plain string passes through - see the
+    // UseHighContrast comment; pre-normalizing to CRLF misaligns the
+    // PlanRestrictedMarkdown span offsets in the RichEdit position space.
     body_text_ = text;
     if (!body_edit_) return;
     ::SendMessageW(body_edit_, WM_SETTEXT, 0, reinterpret_cast<LPARAM>(body_text_.c_str()));
@@ -1659,25 +1684,26 @@ void ExplainPopoverWindow::ApplyBodyFormatting() {
     base.cbSize = sizeof(CHARFORMAT2W);
     base.dwMask = CFM_BOLD | CFM_SIZE | CFM_COLOR | CFM_FACE;
     base.dwEffects = 0;
-    // 261229 (CEO item 5): the CHARFORMAT geometry follows the shared zoom, so
-    // the exact line spacing can never clip the zoomed font (yHeight 200 twips
-    // = 10 pt, dyLineSpacing 240 = 16 DIP at scale 1.0).
+    // 261230: the CHARFORMAT geometry follows the shared zoom. AT_LEAST keeps
+    // Korean/Japanese glyph ascent and descent inside the line box instead of
+    // clipping them to an exact 16/20 DIP grid (yHeight 200 twips = 10 pt,
+    // dyLineSpacing 300 = 20 DIP at scale 1.0).
     const float body_zoom = ui::TextZoomScale();
     base.yHeight = static_cast<WORD>(std::lround(200.0f * body_zoom));
     base.crTextColor = text_color;
     wcscpy_s(base.szFaceName, theme.font_ui);
     ::SendMessageW(body_edit_, EM_SETCHARFORMAT, SCF_ALL, reinterpret_cast<LPARAM>(&base));
 
-    // Base paragraph geometry: exact 16 DIP line height (240 twips), no
+    // Base paragraph geometry: at least 20 DIP line height (300 twips), no
     // numbering/indent (per-span bullets re-apply their own).
     {
-        CHARRANGE all = {0, static_cast<LONG>(body_text_.size())};
+        CHARRANGE all = {0, ::GetWindowTextLengthW(body_edit_)};
         ::SendMessageW(body_edit_, EM_EXSETSEL, 0, reinterpret_cast<LPARAM>(&all));
         PARAFORMAT2 pf = {};
         pf.cbSize = sizeof(PARAFORMAT2);
         pf.dwMask = PFM_LINESPACING | PFM_NUMBERING | PFM_OFFSET | PFM_STARTINDENT;
-        pf.bLineSpacingRule = 4; // exact
-        pf.dyLineSpacing = static_cast<LONG>(std::lround(240.0f * body_zoom)); // 16 DIP
+        pf.bLineSpacingRule = 3; // at least
+        pf.dyLineSpacing = static_cast<LONG>(std::lround(300.0f * body_zoom)); // 20 DIP
         pf.wNumbering = 0;
         pf.dxOffset = 0;
         pf.dxStartIndent = 0;
@@ -1713,8 +1739,8 @@ void ExplainPopoverWindow::ApplyBodyFormatting() {
                 PARAFORMAT2 pf = {};
                 pf.cbSize = sizeof(PARAFORMAT2);
                 pf.dwMask = PFM_LINESPACING;
-                pf.bLineSpacingRule = 4; // exact
-                pf.dyLineSpacing = static_cast<LONG>(std::lround(300.0f * body_zoom)); // 20 DIP
+                pf.bLineSpacingRule = 3; // at least
+                pf.dyLineSpacing = static_cast<LONG>(std::lround(360.0f * body_zoom)); // 24 DIP
                 ::SendMessageW(body_edit_, EM_SETPARAFORMAT, 0,
                                reinterpret_cast<LPARAM>(&pf));
             }
@@ -3018,6 +3044,8 @@ void ExplainPopoverWindow::ApplyShow(const ExplainShowPayload& payload) {
     }
     state_ = payload.state;
     screen_capture_ = payload.screen_capture; // 261230
+    capture_w_ = payload.capture_w;           // 261230 review: consent dims
+    capture_h_ = payload.capture_h;
     source_text_ = payload.source_text;
     engine_label_ = payload.engine_label;
     provider_label_ = payload.provider_label;
@@ -3067,6 +3095,14 @@ void ExplainPopoverWindow::ApplyShow(const ExplainShowPayload& payload) {
         if (!engine_label_.empty()) {
             if (!body.empty()) body += L" \u00B7 ";
             body += engine_label_;
+        }
+        // 261230 review (consent card honesty): the offered image's pixel
+        // size joins the provider line ("host:443 · kestrel-1 · 1280 × 720")
+        // so an element-expanded capture visibly differs from a drag sliver.
+        // Locale-neutral: %d digits + U+00D7, no new StringId.
+        if (capture_w_ > 0 && capture_h_ > 0) {
+            if (!body.empty()) body += L" \u00B7 ";
+            body += FormatExplainCaptureDims(capture_w_, capture_h_);
         }
         if (!body.empty()) body += L"\n\n";
         // 261230: screen-region pixels use the dedicated wording so the card

@@ -231,6 +231,13 @@ public:
     // Same-thread callers run inline.
     void ShowAt(int x, int y);
     void Hide();
+    // 261230: bounded wait until the icon window is actually OFF the screen.
+    // Hide() off the GUI thread only posts kHideMessage (the teardown runs on
+    // the GUI thread's pump), so a screen capture that must not include our
+    // own drag bar mirrors TooltipWindow::WaitForCardHidden: poll
+    // IsWindowVisible for up to timeout_ms and return false when the icon is
+    // still visible (the caller then skips the capture, privacy-first).
+    bool WaitForHidden(unsigned timeout_ms);
     void Invalidate() { if (IsVisible()) { if (Render()) UpdateLayered(); } }
     void RefreshTheme() { Invalidate(); }
     bool IsVisible() const { return visible_.load(std::memory_order_relaxed); }

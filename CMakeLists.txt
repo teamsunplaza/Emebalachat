@@ -325,6 +325,11 @@ target_link_libraries(Emebalachat_core PUBLIC
     ole32
     oleaut32
     windowscodecs
+    # 261230: UIAutomationCore = CLSID_CUIAutomation / IUIAutomation for the
+    # small-drag image-element expansion (TryExpandDragRectToImageElement in
+    # win32_input.cpp); uuid = the CLSID/IID definitions it resolves.
+    uiautomationcore
+    uuid
 )
 
 # 261111_0001 U7 (v0.10.7): consume the shared engine repository. Added AFTER

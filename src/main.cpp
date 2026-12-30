@@ -8359,6 +8359,28 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
                            job.capture_rect.left, job.capture_rect.top,
                            job.capture_rect.right, job.capture_rect.bottom);
                 } else {
+                    // 261230: a SMALL drag gesture over an embedded webpage
+                    // image selects only a few pixels of the picture. Ask UIA
+                    // for the whole element under the drag center and capture
+                    // THAT; any geometry/UIA failure keeps the drag rect
+                    // (fail-soft). Computed BEFORE the hides below so the
+                    // expanded rect is what they protect.
+                    RECT cap_rect = job.capture_rect;
+                    if (emebalachat::ScreenCaptureDragIsSmallGesture(job.capture_rect)) {
+                        RECT element_rect{};
+                        if (emebalachat::TryExpandDragRectToImageElement(
+                                job.capture_rect, &element_rect,
+                                &reading_jobs.explain_cancel)) {
+                            cap_rect = element_rect;
+                            DIAG_F("MAIN/Explain/015: small drag expanded to the "
+                                   "image element (drag=%ld,%ld,%ld,%ld "
+                                   "element=%ld,%ld,%ld,%ld)\n",
+                                   job.capture_rect.left, job.capture_rect.top,
+                                   job.capture_rect.right, job.capture_rect.bottom,
+                                   cap_rect.left, cap_rect.top, cap_rect.right,
+                                   cap_rect.bottom);
+                        }
+                    }
                     // 261230 review P3: an up-left drag can overlap our own
                     // translation tooltip. DismissThreadSafe() only posts the
                     // physical teardown to the GUI thread, so wait (bounded)
@@ -8367,13 +8389,21 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
                     // this capture (privacy-first) rather than send our own
                     // UI pixels to the model.
                     tooltip.DismissThreadSafe();
+                    // 261230: the drag bar sits at the release point +12/+12,
+                    // which falls INSIDE an expanded element rect (and may
+                    // still be fading out). Hide it and wait the same bounded
+                    // way before the BitBlt.
+                    drag_icon.Hide();
                     if (!tooltip.WaitForCardHidden(300)) {
                         DIAG_F("MAIN/Explain/014: translation tooltip still "
                                "visible after bounded wait; screen capture "
                                "skipped\n");
+                    } else if (!drag_icon.WaitForHidden(300)) {
+                        DIAG_F("MAIN/Explain/016: drag icon still visible after "
+                               "bounded wait; screen capture skipped\n");
                     } else {
                         emebalachat::ClipboardImagePng shot =
-                            emebalachat::CaptureScreenRectPng(job.capture_rect);
+                            emebalachat::CaptureScreenRectPng(cap_rect);
                         if (!shot.png.empty()) {
                             screen_image_png.assign(shot.png.begin(), shot.png.end());
                             screen_image_w = shot.width;
@@ -8382,14 +8412,13 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
                             DIAG_F("MAIN/Explain/012: screen-region image captured "
                                    "w=%u h=%u bytes=%zu rect=%ld,%ld,%ld,%ld\n",
                                    screen_image_w, screen_image_h,
-                                   screen_image_png.size(), job.capture_rect.left,
-                                   job.capture_rect.top, job.capture_rect.right,
-                                   job.capture_rect.bottom);
+                                   screen_image_png.size(), cap_rect.left,
+                                   cap_rect.top, cap_rect.right, cap_rect.bottom);
                         } else {
                             DIAG_F("MAIN/Explain/013: screen-region capture returned "
                                    "no image (rect=%ld,%ld,%ld,%ld)\n",
-                                   job.capture_rect.left, job.capture_rect.top,
-                                   job.capture_rect.right, job.capture_rect.bottom);
+                                   cap_rect.left, cap_rect.top, cap_rect.right,
+                                   cap_rect.bottom);
                         }
                         if (shot.png.capacity() != 0) {
                             SecureZeroMemory(shot.png.data(), shot.png.capacity());
@@ -8769,6 +8798,16 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
                 emebalachat::I18n::Get(emebalachat::StringId::ExplainImageOfferPrivacy);
             // 261230: screen pixels get the dedicated title + body wording.
             p.screen_capture = image_source_screen;
+            // 261230 review (consent card honesty): the card names the exact
+            // pixel size of THIS run's capture (the expanded element rect when
+            // the small drag widened). Every consent re-offer re-runs the
+            // capture pipeline, so the fresh screen_image_w/h are the only
+            // source — no mirror (a mirrored copy here had no reader: a screen
+            // capture implies screen_image_w > 0 at this point).
+            if (image_source_screen) {
+                p.capture_w = static_cast<int>(screen_image_w);
+                p.capture_h = static_cast<int>(screen_image_h);
+            }
             explain_popover.PostShow(std::move(p));
             return;
         }

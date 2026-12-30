@@ -13,6 +13,7 @@
 #include <unordered_map>
 #include <windows.h>
 #include <objbase.h>  // 261229_0003 B: CreateStreamOnHGlobal (in-memory PNG encode sink)
+#include <uiautomation.h> // 261230: IUIAutomation element query for small-drag image expansion
 #include <wincodec.h> // 261229_0003 B: WIC decode/scale/encode for the clipboard image leg
 #include <wrl/client.h> // 261229_0003 B: Microsoft::WRL::ComPtr (tutorial_window idiom)
 
@@ -1349,6 +1350,111 @@ ClipboardImagePng CaptureScreenRectPng(const RECT& screen_rect_physical) {
     }
     out = NormalizeClipboardImageFromHbitmap(dib.bmp);
     return out;
+}
+
+// 261230: expand a SMALL drag gesture to the whole UIA element it sits on.
+// The explain worker thread carries no COM apartment, so COM is initialized
+// per call through the same ScopedCoUninit idiom the WIC leg uses (a thread
+// that already owns a different apartment mode keeps it: the RAII owner skips
+// CoUninitialize when CoInitializeEx failed, and the UIA in-proc objects still
+// activate). Walk: ElementFromPoint(drag center) is depth 0, the raw view
+// walker's GetParentElement the rest, capped at
+// kScreenCaptureElementExpandMaxAncestorDepth. ONLY a UIA Image control may
+// qualify (get_CurrentControlType == UIA_ImageControlTypeId; see the header
+// for the security rationale and the alt-text-free <img> degradation). The
+// FIRST ancestor rect that passes the pure classifier AND the screen-capture
+// guards (ScreenCaptureRectUsable + the 16 MP cap) wins. A cancel flag or the
+// kScreenCaptureElementExpandBudgetMs wall-clock budget aborts the walk.
+// Fail-soft false on every other path; *out is touched only on success.
+bool TryExpandDragRectToImageElement(const RECT& drag, RECT* out,
+                                     const std::atomic_bool* cancel) {
+    using Microsoft::WRL::ComPtr;
+    if (out == nullptr || !ScreenCaptureRectUsable(drag) ||
+        !ScreenCaptureDragIsSmallGesture(drag)) {
+        return false;
+    }
+    const auto cancelled = [cancel]() {
+        return cancel != nullptr && cancel->load(std::memory_order_relaxed);
+    };
+    if (cancelled()) {
+        return false;
+    }
+    // 261230 review (both security seats): a hung UIA provider must never
+    // stall the explain worker, so the whole query runs under one wall-clock
+    // budget and aborts as soon as the caller cancels.
+    const ULONGLONG start_ms = ::GetTickCount64();
+    const auto over_budget = [start_ms]() {
+        return ::GetTickCount64() - start_ms > kScreenCaptureElementExpandBudgetMs;
+    };
+    const POINT center = {
+        static_cast<LONG>((static_cast<std::int64_t>(drag.left) + drag.right) / 2),
+        static_cast<LONG>((static_cast<std::int64_t>(drag.top) + drag.bottom) / 2),
+    };
+    const ScopedCoUninit co(::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED));
+    if (FAILED(co.hr) && co.hr != RPC_E_CHANGED_MODE) {
+        return false;
+    }
+    ComPtr<IUIAutomation> uia;
+    if (FAILED(::CoCreateInstance(CLSID_CUIAutomation, nullptr,
+                                  CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&uia))) ||
+        !uia) {
+        return false;
+    }
+    ComPtr<IUIAutomationElement> element;
+    if (FAILED(uia->ElementFromPoint(center, &element)) || !element) {
+        return false;
+    }
+    // The parent is a tree-walker call in the UIA COM API (no CurrentParent
+    // property). The RAW view walker keeps every intermediate element (wrapper
+    // divs / groups), which is what gives the classifier a chance to hit a
+    // photo-sized ancestor instead of jumping straight to the whole document.
+    ComPtr<IUIAutomationTreeWalker> walker;
+    if (FAILED(uia->get_RawViewWalker(&walker)) || !walker) {
+        return false;
+    }
+    for (int depth = 0; depth < kScreenCaptureElementExpandMaxAncestorDepth && element;
+         ++depth) {
+        if (cancelled() || over_budget()) {
+            return false;
+        }
+        // 261230 review (security HIGH): the ControlType gate. Geometry alone
+        // would let a text selection inside a paragraph (4x-400x area band)
+        // swallow the drag rect; only a real UIA Image control may be the
+        // expanded element. Our own windows are Panes, so the gate also keeps
+        // our UI out of the frame. Chrome/Edge expose an <img> WITHOUT alt
+        // text as Group: that drag falls back to the plain drag rect (accepted
+        // degradation, documented in the header).
+        CONTROLTYPEID control_type = 0;
+        if (FAILED(element->get_CurrentControlType(&control_type))) {
+            return false;
+        }
+        if (control_type == static_cast<CONTROLTYPEID>(UIA_ImageControlTypeId)) {
+            RECT bounds{};
+            if (FAILED(element->get_CurrentBoundingRectangle(&bounds))) {
+                return false;
+            }
+            if (ClassifyElementExpandCandidate(drag, bounds)) {
+                const std::int64_t elem_w =
+                    static_cast<std::int64_t>(bounds.right) - bounds.left;
+                const std::int64_t elem_h =
+                    static_cast<std::int64_t>(bounds.bottom) - bounds.top;
+                if (ScreenCaptureRectUsable(bounds) && elem_w > 0 && elem_h > 0 &&
+                    elem_w <= LONG_MAX && elem_h <= LONG_MAX &&
+                    ClassifyClipboardImageSourceCap(0, static_cast<std::uint32_t>(elem_w),
+                                                    static_cast<std::uint32_t>(elem_h)) ==
+                        ClipboardImageSourceCap::kWithinCaps) {
+                    *out = bounds;
+                    return true;
+                }
+            }
+        }
+        ComPtr<IUIAutomationElement> parent;
+        if (FAILED(walker->GetParentElement(element.Get(), &parent)) || !parent) {
+            return false;
+        }
+        element = std::move(parent);
+    }
+    return false;
 }
 
 // Windows Clipboard Monitor exclusion format IDs (prevents temporary text leaking into Win+V History or Cloud)

@@ -401,6 +401,12 @@ struct ExplainShowPayload {
     // 261230: the image consent offer came from SCREEN pixels (the viewer put
     // nothing on the clipboard), so the card uses the screen-region wording.
     bool screen_capture = false;
+    // 261230 review (consent card honesty): pixel dimensions of the capture
+    // the card is offering (0 = not stated). The ImageConsent card appends
+    // "<w> × <h>" to its provider line when both are positive, so an expanded
+    // element capture visibly differs from a sliver.
+    int capture_w = 0;
+    int capture_h = 0;
 };
 
 // 261230: the screen-region consent string is ONE StringId carrying two lines
@@ -421,6 +427,19 @@ inline std::wstring ExplainScreenOfferBody(std::wstring_view offer) {
         ++start;
     }
     return std::wstring(offer.substr(start));
+}
+
+// 261230 review (consent card honesty): the ImageConsent provider line's
+// " · W × H" suffix. Empty when either dimension is 0 (not stated). The
+// digits are %d (locale-neutral ASCII) and the sign is U+00D7, so the string
+// needs no translation and no new StringId (EnumCount untouched).
+inline std::wstring FormatExplainCaptureDims(int width, int height) {
+    if (width <= 0 || height <= 0) {
+        return std::wstring();
+    }
+    wchar_t buf[48] = {};
+    swprintf_s(buf, L"%d \u00D7 %d", width, height);
+    return std::wstring(buf);
 }
 
 class ExplainPopoverWindow {
@@ -611,6 +630,10 @@ private:
     bool headless_for_test_ = false;
     // 261230: the active show came from screen-region pixels (ImageConsent).
     bool screen_capture_ = false;
+    // 261230 review (consent card honesty): the offered capture's pixel size
+    // (0 = not stated); the ImageConsent provider line shows " · W × H".
+    int capture_w_ = 0;
+    int capture_h_ = 0;
 
     uint64_t active_gen_ = 0;   // monotonic: the generation of the shown run
     uint64_t latest_gen_ = 0;   // never decreases (stale-event guard)

@@ -165,7 +165,7 @@ void Test261230ScreenRegionCapture() {
         const std::size_t password_gate =
             main_src.find("IsCaptureSourcePasswordControl(::GetForegroundWindow())");
         const std::size_t screen_capture =
-            main_src.find("CaptureScreenRectPng(job.capture_rect)");
+            main_src.find("CaptureScreenRectPng(cap_rect)");
         TEST_CHECK(console_gate != std::string::npos &&
                        password_gate != std::string::npos &&
                        screen_capture != std::string::npos,
@@ -174,6 +174,21 @@ void Test261230ScreenRegionCapture() {
                    "261230: the console/password gates run BEFORE any screen capture");
         TEST_CHECK(main_src.find("CaptureScreenRectPng(") == screen_capture,
                    "261230: exactly one screen-capture call site");
+        // 261230 expand: the single call site (counted, not just first-found)
+        // reads the EXPANDABLE cap_rect, and the UIA expansion has one call.
+        auto count_occ = [&main_src](const std::string& needle) -> std::size_t {
+            std::size_t n = 0;
+            std::size_t pos = 0;
+            while ((pos = main_src.find(needle, pos)) != std::string::npos) {
+                ++n;
+                pos += needle.size();
+            }
+            return n;
+        };
+        TEST_CHECK(count_occ("CaptureScreenRectPng(") == 1,
+                   "261230 expand: CaptureScreenRectPng( appears exactly once in main.cpp");
+        TEST_CHECK(count_occ("TryExpandDragRectToImageElement(") == 1,
+                   "261230 expand: the UIA expansion has exactly one call site");
         TEST_CHECK(main_src.find("copy chord unconfirmed; trying the") !=
                        std::string::npos,
                    "261230: the failed copy chord falls through to the screen fallback");
@@ -190,13 +205,339 @@ void Test261230ScreenRegionCapture() {
                    "261230: the tooltip is dismissed after the usable-rect "
                    "check and before screen capture");
         TEST_CHECK(wait_at != std::string::npos && wait_at > dismiss_at &&
-                       wait_at < main_src.find("CaptureScreenRectPng(job.capture_rect)",
+                       wait_at < main_src.find("CaptureScreenRectPng(cap_rect)",
                                                screen_capture),
                    "261230 re-review: the bounded hidden-wait sits between the "
                    "dismiss and the BitBlt, so our own tooltip can never enter "
                    "the egressed image");
+        // 261230 expand: the UIA element expansion runs on the drag rect after
+        // the usable-rect gate and BEFORE the tooltip dismiss / BitBlt; the ONE
+        // capture call reads the widened cap_rect; the drag bar (release point
+        // +12/+12, inside an expanded rect) is hidden and awaited the same way.
+        const std::size_t expand_at =
+            main_src.find("emebalachat::TryExpandDragRectToImageElement(");
+        const std::size_t cap_rect_at = main_src.find("RECT cap_rect = job.capture_rect;");
+        TEST_CHECK(expand_at != std::string::npos && usable_at != std::string::npos &&
+                       usable_at < expand_at && expand_at < dismiss_at,
+                   "261230 expand: the UIA expansion runs after the usable-rect "
+                   "check and BEFORE the tooltip dismiss");
+        TEST_CHECK(cap_rect_at != std::string::npos && cap_rect_at < expand_at &&
+                       main_src.find("ScreenCaptureDragIsSmallGesture(job.capture_rect)") !=
+                           std::string::npos &&
+                       main_src.find("ScreenCaptureDragIsSmallGesture(job.capture_rect)") <
+                           expand_at,
+                   "261230 expand: cap_rect starts as the drag rect and the small-gesture "
+                   "gate guards the expansion call");
+        const std::size_t drag_hide_at = main_src.find("drag_icon.Hide();", dismiss_at);
+        const std::size_t drag_wait_at = main_src.find("drag_icon.WaitForHidden(", dismiss_at);
+        TEST_CHECK(drag_hide_at != std::string::npos && drag_hide_at > dismiss_at &&
+                       drag_hide_at < screen_capture,
+                   "261230 expand: the drag icon is hidden between the tooltip "
+                   "dismiss and the screen capture");
+        TEST_CHECK(drag_wait_at != std::string::npos && drag_wait_at > drag_hide_at &&
+                       drag_wait_at < screen_capture,
+                   "261230 expand: the bounded drag-icon hidden-wait sits before the BitBlt");
+        // 261230 review (cancel/deadline): the expansion call passes the
+        // explain cancel atomic (reading_jobs.explain_cancel) it polls.
+        const std::size_t cancel_arg_at =
+            main_src.find("&reading_jobs.explain_cancel))", expand_at);
+        TEST_CHECK(cancel_arg_at != std::string::npos && cancel_arg_at > expand_at &&
+                       cancel_arg_at < dismiss_at,
+                   "261230 expand review: the expansion call passes reading_jobs.explain_cancel");
+        // 261230 review (consent card honesty): the ImageConsent payload
+        // carries the captured dimensions (screen pixels only).
+        const std::size_t consent_at =
+            main_src.find("p.state = emebalachat::ExplainPopoverState::ImageConsent;");
+        const std::size_t screen_flag_at =
+            main_src.find("p.screen_capture = image_source_screen;", consent_at);
+        const std::size_t dims_w_at =
+            main_src.find("p.capture_w = static_cast<int>(", screen_flag_at);
+        const std::size_t dims_h_at =
+            main_src.find("p.capture_h = static_cast<int>(", dims_w_at);
+        TEST_CHECK(consent_at != std::string::npos && screen_flag_at != std::string::npos &&
+                       dims_w_at != std::string::npos && dims_h_at != std::string::npos &&
+                       dims_h_at < main_src.find("explain_popover.PostShow(std::move(p));",
+                                                 dims_h_at),
+                   "261230 expand review: the screen ImageConsent card carries the captured "
+                   "dimensions");
     } else {
         TEST_CHECK(false, "261230: src\\main.cpp must be readable for the ordering pins");
+    }
+
+    // ---- (h) 261230 expand: the PURE small-drag element classifier ---------
+    {
+        using emebalachat::ClassifyElementExpandCandidate;
+        using emebalachat::ScreenCaptureDragIsSmallGesture;
+
+        // The threshold constants are the pinned contract (read through
+        // volatile locals, the same idiom as the EnumCount pins, so the /W4
+        // constant-condition lint C4127 stays quiet).
+        volatile std::int64_t v_small_max =
+            emebalachat::kScreenCaptureSmallGestureMaxExtentPx;
+        volatile std::int64_t v_min_extent =
+            emebalachat::kScreenCaptureElementMinExtentPx;
+        volatile std::int64_t v_tolerance =
+            emebalachat::kScreenCaptureElementContainsTolerancePx;
+        volatile std::int64_t v_min_ratio =
+            emebalachat::kScreenCaptureElementMinAreaRatio;
+        volatile std::int64_t v_max_ratio =
+            emebalachat::kScreenCaptureElementMaxAreaRatio;
+        volatile int v_depth_cap =
+            emebalachat::kScreenCaptureElementExpandMaxAncestorDepth;
+        volatile unsigned long long v_budget_ms =
+            emebalachat::kScreenCaptureElementExpandBudgetMs;
+        TEST_CHECK(v_small_max == 48 && v_min_extent == 32 && v_tolerance == 4 &&
+                       v_min_ratio == 4 && v_max_ratio == 400 && v_depth_cap == 8 &&
+                       v_budget_ms == 2000,
+                   "261230 expand: the classifier thresholds, the 8-level ancestor "
+                   "cap and the 2000 ms budget are pinned");
+
+        // 261230 review (consent card honesty): the "W × H" suffix is
+        // locale-neutral ASCII digits with U+00D7 and empty when unstated.
+        TEST_CHECK(emebalachat::FormatExplainCaptureDims(1280, 720) ==
+                       L"1280 \u00D7 720",
+                   "261230 dims: 1280x720 formats as \"1280 × 720\"");
+        TEST_CHECK(emebalachat::FormatExplainCaptureDims(0, 720).empty() &&
+                       emebalachat::FormatExplainCaptureDims(1280, 0).empty() &&
+                       emebalachat::FormatExplainCaptureDims(-4, 720).empty(),
+                   "261230 dims: an unstated or negative dimension yields no suffix");
+
+        // Small-gesture gate: max(drag w, h) <= 48 px.
+        constexpr RECT drag_8{ 100, 100, 108, 108 };   // 8x8 = 64 px
+        constexpr RECT drag_48{ 100, 100, 148, 148 };  // 48x48 = 2304 px, the ceiling
+        constexpr RECT drag_49w{ 100, 100, 149, 148 }; // 49 wide -> not small
+        constexpr RECT drag_49h{ 100, 100, 148, 149 }; // 49 tall -> not small
+        TEST_CHECK(ScreenCaptureDragIsSmallGesture(drag_8) &&
+                       ScreenCaptureDragIsSmallGesture(drag_48) &&
+                       !ScreenCaptureDragIsSmallGesture(drag_49w) &&
+                       !ScreenCaptureDragIsSmallGesture(drag_49h),
+                   "261230 expand: the 48 px small-gesture gate holds at the boundary");
+
+        // A drag under the 8 px screen-capture floor never qualifies, even when
+        // the element geometry would otherwise pass.
+        constexpr RECT drag_7{ 100, 100, 107, 108 }; // 7x8
+        constexpr RECT big_elem{ 90, 90, 190, 190 }; // 100x100 contains everything
+        TEST_CHECK(ScreenCaptureDragIsSmallGesture(drag_7) &&
+                       !ClassifyElementExpandCandidate(drag_7, big_elem),
+                   "261230 expand: a sub-8px drag never qualifies (ScreenCaptureRectUsable floor)");
+
+        // A qualifying pair: 8x8 drag inside a 100x100 element (156x area).
+        TEST_CHECK(ClassifyElementExpandCandidate(drag_8, big_elem),
+                   "261230 expand: an 8x8 drag inside a 100x100 element qualifies");
+
+        // Non-small gestures never qualify, even with a perfect enclosing element.
+        TEST_CHECK(!ClassifyElementExpandCandidate(drag_49w, big_elem) &&
+                       !ClassifyElementExpandCandidate(drag_49h, big_elem),
+                   "261230 expand: a gesture over 48 px is never expanded");
+
+        // Inverted / zero-area drags never qualify.
+        constexpr RECT drag_inverted{ 108, 108, 100, 100 };
+        TEST_CHECK(!ClassifyElementExpandCandidate(drag_inverted, big_elem),
+                   "261230 expand: an inverted drag rect never qualifies");
+
+        // Minimum element dims: 32 px both ways; 16x16 drag -> 32x32 is 4x exact.
+        constexpr RECT drag_16{ 100, 100, 116, 116 }; // 16x16 = 256
+        constexpr RECT elem_32{ 90, 90, 122, 122 };   // 32x32 = 1024
+        constexpr RECT elem_31w{ 90, 90, 121, 122 };  // 31x32
+        constexpr RECT elem_31h{ 90, 90, 122, 121 };  // 32x31
+        TEST_CHECK(ClassifyElementExpandCandidate(drag_16, elem_32),
+                   "261230 expand: a 32x32 element at exactly 4x the 16x16 drag qualifies");
+        TEST_CHECK(!ClassifyElementExpandCandidate(drag_16, elem_31w) &&
+                       !ClassifyElementExpandCandidate(drag_16, elem_31h),
+                   "261230 expand: either element extent below 32 px is refused");
+
+        // Area ratio lower bound: 20x20 drag inside 32x32 = 2.56x -> refused.
+        constexpr RECT drag_20{ 100, 100, 120, 120 }; // 20x20 = 400
+        TEST_CHECK(!ClassifyElementExpandCandidate(drag_20, elem_32),
+                   "261230 expand: an element under 4x the drag area is refused");
+
+        // Area ratio upper bound: 400x inclusive (8x8 drag = 64 px ->
+        // 25,600 px; 48x48 drag = 2304 px -> 921,600 px).
+        constexpr RECT elem_exact400{ 50, 50, 210, 210 }; // 160x160 = 25,600 = 400x
+        constexpr RECT elem_over400{ 50, 50, 211, 210 };  // 161x160 = 25,760
+        TEST_CHECK(ClassifyElementExpandCandidate(drag_8, elem_exact400) &&
+                       !ClassifyElementExpandCandidate(drag_8, elem_over400),
+                   "261230 expand: 400x the drag area is the inclusive ceiling");
+        constexpr RECT elem_960{ 90, 90, 1050, 1050 }; // 960x960 = 921,600 = 400x 48x48
+        constexpr RECT elem_961{ 89, 90, 1050, 1050 }; // 961x960
+        TEST_CHECK(ClassifyElementExpandCandidate(drag_48, elem_960) &&
+                       !ClassifyElementExpandCandidate(drag_48, elem_961),
+                   "261230 expand: the 48x48 drag tops out at a 960x960 element");
+        // Oversized element: refused before any area product (no overflow).
+        constexpr RECT elem_huge{ 0, 0, 1000000000, 1000000000 };
+        TEST_CHECK(!ClassifyElementExpandCandidate(drag_8, elem_huge),
+                   "261230 expand: an oversized element is refused (no area overflow)");
+
+        // Containment: +/-4 px per-edge tolerance, never 5.
+        constexpr RECT elem_left_plus4{ 104, 96, 136, 128 };
+        constexpr RECT elem_left_plus5{ 105, 95, 137, 127 };
+        TEST_CHECK(ClassifyElementExpandCandidate(drag_8, elem_left_plus4) &&
+                       !ClassifyElementExpandCandidate(drag_8, elem_left_plus5),
+                   "261230 expand: the left edge tolerates 4 px, never 5");
+        constexpr RECT elem_top_plus4{ 96, 104, 128, 136 };
+        constexpr RECT elem_top_plus5{ 95, 105, 127, 137 };
+        TEST_CHECK(ClassifyElementExpandCandidate(drag_8, elem_top_plus4) &&
+                       !ClassifyElementExpandCandidate(drag_8, elem_top_plus5),
+                   "261230 expand: the top edge tolerates 4 px, never 5");
+        constexpr RECT elem_right_minus4{ 72, 72, 104, 104 };
+        constexpr RECT elem_right_minus5{ 71, 72, 103, 104 };
+        TEST_CHECK(ClassifyElementExpandCandidate(drag_8, elem_right_minus4) &&
+                       !ClassifyElementExpandCandidate(drag_8, elem_right_minus5),
+                   "261230 expand: the right edge tolerates 4 px, never 5");
+        constexpr RECT elem_bottom_minus4{ 72, 72, 104, 104 };
+        constexpr RECT elem_bottom_minus5{ 72, 71, 104, 103 };
+        TEST_CHECK(ClassifyElementExpandCandidate(drag_8, elem_bottom_minus4) &&
+                       !ClassifyElementExpandCandidate(drag_8, elem_bottom_minus5),
+                   "261230 expand: the bottom edge tolerates 4 px, never 5");
+        // An element that does not contain the drag at all is refused.
+        constexpr RECT elem_left_of_drag{ -100, 90, 96, 190 };
+        TEST_CHECK(!ClassifyElementExpandCandidate(drag_8, elem_left_of_drag),
+                   "261230 expand: an element that misses the drag is refused");
+    }
+
+    // ---- (i) 261230 expand: source pins for the impure UIA walk ------------
+    {
+        std::string hdr_src;
+        std::string input_src;
+        const bool hdr_ok = ReadRepoSrc(L"src\\win32_input.hpp", hdr_src);
+        const bool input_ok = ReadRepoSrc(L"src\\win32_input.cpp", input_src);
+        TEST_CHECK(hdr_ok && input_ok,
+                   "261230 expand: win32_input.hpp/.cpp readable for the UIA pins");
+        if (hdr_ok) {
+            TEST_CHECK(hdr_src.find("constexpr bool ClassifyElementExpandCandidate("
+                                    "const RECT& drag, const RECT& element)") !=
+                               std::string::npos &&
+                           hdr_src.find("bool TryExpandDragRectToImageElement("
+                                        "const RECT& drag, RECT* out,") !=
+                               std::string::npos &&
+                           hdr_src.find("const std::atomic_bool* cancel);") !=
+                               std::string::npos,
+                       "261230 expand: the header declares the pure classifier and the "
+                       "fail-soft helper with its cancel parameter");
+        }
+        if (input_ok) {
+            TEST_CHECK(input_src.find("CoCreateInstance(CLSID_CUIAutomation") !=
+                               std::string::npos &&
+                           input_src.find("->ElementFromPoint(") != std::string::npos &&
+                           input_src.find("->get_RawViewWalker(") != std::string::npos &&
+                           input_src.find("->GetParentElement(") != std::string::npos &&
+                           input_src.find("->get_CurrentBoundingRectangle(") !=
+                               std::string::npos,
+                       "261230 expand: the helper activates UIA and walks parents reading "
+                       "bounding rects");
+            // 261230 review (security HIGH): the ControlType gate - only a UIA
+            // Image control may qualify, checked BEFORE the bounding rectangle.
+            const std::size_t ctype_at = input_src.find("->get_CurrentControlType(");
+            const std::size_t bounds_at = input_src.find("->get_CurrentBoundingRectangle(");
+            TEST_CHECK(ctype_at != std::string::npos && bounds_at != std::string::npos &&
+                           ctype_at < bounds_at &&
+                           input_src.find("UIA_ImageControlTypeId") != std::string::npos,
+                       "261230 expand review: only a UIA Image control may win the walk "
+                       "(get_CurrentControlType checked before the bounding rect)");
+            // 261230 review (cancel/deadline): the cancel flag and the
+            // GetTickCount64 budget are both polled during the walk.
+            TEST_CHECK(input_src.find("const std::atomic_bool* cancel") !=
+                               std::string::npos &&
+                           input_src.find("cancel->load(") != std::string::npos &&
+                           input_src.find("::GetTickCount64()") != std::string::npos &&
+                           input_src.find("kScreenCaptureElementExpandBudgetMs") !=
+                               std::string::npos,
+                       "261230 expand review: the helper polls the cancel flag and the "
+                       "2000 ms GetTickCount64 budget");
+            TEST_CHECK(input_src.find("depth < kScreenCaptureElementExpandMaxAncestorDepth") !=
+                           std::string::npos,
+                       "261230 expand: the ancestor walk is bounded by the 8-level depth cap");
+            TEST_CHECK(input_src.find("ClassifyElementExpandCandidate(drag, bounds)") !=
+                               std::string::npos &&
+                           input_src.find("ClassifyClipboardImageSourceCap(0, "
+                                          "static_cast<std::uint32_t>(elem_w)") !=
+                               std::string::npos,
+                       "261230 expand: a candidate must pass the pure classifier and the "
+                       "16 MP cap");
+            TEST_CHECK(input_src.find("CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED)") !=
+                           std::string::npos,
+                       "261230 expand: COM is initialized per call (the explain worker "
+                       "has no apartment)");
+        }
+        std::string cmake_src;
+        if (ReadRepoSrc(L"CMakeLists.txt", cmake_src)) {
+            TEST_CHECK(cmake_src.find("uiautomationcore") != std::string::npos &&
+                           cmake_src.find("\n    uuid\n") != std::string::npos,
+                       "261230 expand: Emebalachat_core links UIAutomationCore and uuid");
+        } else {
+            TEST_CHECK(false, "261230 expand: CMakeLists.txt must be readable for the link pin");
+        }
+        std::string drag_hpp_src;
+        if (ReadRepoSrc(L"src\\ui\\drag_icon.hpp", drag_hpp_src)) {
+            TEST_CHECK(drag_hpp_src.find("bool WaitForHidden(unsigned timeout_ms);") !=
+                           std::string::npos,
+                       "261230 expand: DragIconWindow exposes the bounded hidden-wait");
+        } else {
+            TEST_CHECK(false, "261230 expand: drag_icon.hpp must be readable for the wait pin");
+        }
+    }
+
+    // ---- (j) 261230 review: popover layout-fix coverage pins (F-02) + the
+    // F-01 CRLF-normalization revert pin + the consent-dimension append pins --
+    {
+        std::string pop_cpp;
+        std::string pop_hpp;
+        const bool pop_ok = ReadRepoSrc(L"src\\ui\\explain_popover_window.cpp", pop_cpp);
+        const bool hpp_ok = ReadRepoSrc(L"src\\ui\\explain_popover_window.hpp", pop_hpp);
+        TEST_CHECK(pop_ok && hpp_ok,
+                   "261230 layout: explain_popover_window.hpp/.cpp readable for the pins");
+        if (pop_ok) {
+            // B-coverage (code review F-02): PARAFORMAT2 AT_LEAST line spacing
+            // (bLineSpacingRule = 3) with dyLineSpacing 300/360 twips.
+            TEST_CHECK(pop_cpp.find("pf.bLineSpacingRule = 3; // at least") !=
+                               std::string::npos &&
+                           pop_cpp.find("std::lround(300.0f * body_zoom)") !=
+                               std::string::npos &&
+                           pop_cpp.find("std::lround(360.0f * body_zoom)") !=
+                               std::string::npos &&
+                           pop_cpp.find("pf.bLineSpacingRule = 4;") == std::string::npos,
+                       "261230 layout: the body/heading paragraphs use AT_LEAST spacing "
+                       "(300/360 twips) and no exact (rule 4) paragraph remains");
+            TEST_CHECK(pop_cpp.find("constexpr float kBodyLineHeightDip = 20.0f;") !=
+                               std::string::npos &&
+                           pop_cpp.find("constexpr float kBodyHeadingLineHeightDip = 24.0f;") !=
+                               std::string::npos,
+                       "261230 layout: the body/heading line-height DIP constants are 20/24");
+            TEST_CHECK(pop_cpp.find("::SendMessageW(body_edit_, EM_GETLINECOUNT, 0, 0)") !=
+                               std::string::npos &&
+                           pop_cpp.find("need_body_dip = (std::max)(need_body_dip, counted_dip);") !=
+                               std::string::npos,
+                       "261230 layout: the autosize path floors the body height at the "
+                       "control's own EM_GETLINECOUNT line count");
+            // F-01 (code review, glm) revert: the pre-normalization behavior is
+            // back - the plain string reaches body_text_ (the CRLF normalization
+            // that misaligned PlanRestrictedMarkdown spans in RichEdit is gone).
+            TEST_CHECK(pop_cpp.find("NormalizeRichEditNewlines") == std::string::npos &&
+                           pop_cpp.find("body_text_ = text;") != std::string::npos,
+                       "261230 layout F-01: body_text_ receives the plain string (the "
+                       "CRLF normalization is reverted)");
+            // Consent-dimension append: the ImageConsent branch joins the
+            // formatted dimensions onto the provider line through the pure
+            // formatter; ApplyShow copies the payload dimensions.
+            TEST_CHECK(pop_cpp.find("FormatExplainCaptureDims(capture_w_, capture_h_)") !=
+                               std::string::npos &&
+                           pop_cpp.find("capture_w_ = payload.capture_w;") !=
+                               std::string::npos &&
+                           pop_cpp.find("capture_h_ = payload.capture_h;") !=
+                               std::string::npos,
+                       "261230 dims: the popover appends the payload dimensions to the "
+                       "ImageConsent provider line");
+        }
+        if (hpp_ok) {
+            TEST_CHECK(pop_hpp.find("int capture_w = 0;") != std::string::npos &&
+                           pop_hpp.find("int capture_h = 0;") != std::string::npos &&
+                           pop_hpp.find("int capture_w_ = 0;") != std::string::npos &&
+                           pop_hpp.find("int capture_h_ = 0;") != std::string::npos &&
+                           pop_hpp.find("inline std::wstring FormatExplainCaptureDims("
+                                        "int width, int height)") != std::string::npos,
+                       "261230 dims: ExplainShowPayload carries capture_w/h and the "
+                       "popover exposes the pure dimension formatter");
+        }
     }
 
     if (g_failed_count == failures_before) {
