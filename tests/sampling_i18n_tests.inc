@@ -35,7 +35,7 @@ void TestSamplingI18n() {
     volatile int enum_count = static_cast<int>(StringId::EnumCount);
     // 261229_0003 R1 (fix 3): PromptEmptyNotice at the enum tail: 481 -> 482.
     // 261230 prompt-reference ids: EnumCount 490 -> 492.
-    TEST_CHECK(enum_count == 492,
+    TEST_CHECK(enum_count == 493,
                "sampling-i18n: StringId::EnumCount is 364 (275 + the 3 "
                "261129_0200 Proposal B unit-4 S5/S7 ids + the 2 261203_0001 MT3 "
                "upgrade-consent ids + the 1 261204 SP1-09 host-unsupported id + the 1 261205_0002 heart-links id + the 27 261205_0002 prompt-editor-v2 ids + the 1 261205_0002 S6 model-identity id + the 20 261206_0001 Wave 1C ids)");
@@ -96,8 +96,8 @@ void TestSamplingI18n() {
                    static_cast<int>(StringId::AuthResetSentExpiry) + 1 == static_cast<int>(StringId::TelemetryConsentTitle) &&
                    static_cast<int>(StringId::TelemetryPreviewTitle) == static_cast<int>(StringId::TelemetryConsentTitle) + 16 &&
                    static_cast<int>(StringId::TelemetryPreviewTitle) + 1 == static_cast<int>(StringId::SupporterNoticeTitle) &&
-                   static_cast<int>(StringId::SupporterNoticeBody) + 1 == static_cast<int>(StringId::OpenAiSectionConnection) && static_cast<int>(StringId::OpenAiSectionConnection) + 1 == static_cast<int>(StringId::OpenAiSectionTranslateModel) && static_cast<int>(StringId::OpenAiSectionTranslateModel) + 1 == static_cast<int>(StringId::OpenAiSectionExplainModel) && static_cast<int>(StringId::OpenAiSectionExplainModel) + 1 == static_cast<int>(StringId::OpenAiExplainModelLabel) && static_cast<int>(StringId::OpenAiExplainModelLabel) + 1 == static_cast<int>(StringId::OpenAiExplainModelSameAsTranslate) && static_cast<int>(StringId::OpenAiExplainModelSameAsTranslate) + 1 == static_cast<int>(StringId::OpenAiExplainModelHint) && static_cast<int>(StringId::OpenAiExplainModelHint) + 1 == static_cast<int>(StringId::OpenAiSectionParameters) && static_cast<int>(StringId::OpenAiSectionParameters) + 48 == enum_count &&
-                   enum_count - 280 == no_match,
+                   static_cast<int>(StringId::SupporterNoticeBody) + 1 == static_cast<int>(StringId::OpenAiSectionConnection) && static_cast<int>(StringId::OpenAiSectionConnection) + 1 == static_cast<int>(StringId::OpenAiSectionTranslateModel) && static_cast<int>(StringId::OpenAiSectionTranslateModel) + 1 == static_cast<int>(StringId::OpenAiSectionExplainModel) && static_cast<int>(StringId::OpenAiSectionExplainModel) + 1 == static_cast<int>(StringId::OpenAiExplainModelLabel) && static_cast<int>(StringId::OpenAiExplainModelLabel) + 1 == static_cast<int>(StringId::OpenAiExplainModelSameAsTranslate) && static_cast<int>(StringId::OpenAiExplainModelSameAsTranslate) + 1 == static_cast<int>(StringId::OpenAiExplainModelHint) && static_cast<int>(StringId::OpenAiExplainModelHint) + 1 == static_cast<int>(StringId::OpenAiSectionParameters) && static_cast<int>(StringId::OpenAiSectionParameters) + 49 == enum_count &&
+                   enum_count - 281 == no_match,
                "sampling-i18n: the 18 ids close the enum tail after "
                "ModelLoadFailedBody (the fix-r1 hotkey section-header id follows "
                "them, then the 4 fix-r1-remaining ids, then the 261128_0001 "
@@ -106,7 +106,7 @@ void TestSamplingI18n() {
                "SP1-09 host-unsupported id, then the 1 261205_0002 support id, then the 27 261205_0002 prompt-editor-v2 "
                "ids, the 1 261205_0002 S6 model-identity id, the 20 261206_0001 Wave 1C ids, and the 2 FIX-1 F1 supporter-notice ids close the tail) "
                "and the P5 sentinel reads "
-               "EnumCount - 280 == LanguageSearchNoMatch");
+               "EnumCount - 281 == LanguageSearchNoMatch");
 
     // ---- the inventory: enum id / struct field / en / ko -------------------
     static const StringId kIds[] = {
@@ -339,8 +339,8 @@ void TestSamplingI18n() {
             "    L\"Replace the installed built-in model {o} with {n}? (about {s} network download)\",\n"
             "    L\"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.\",\n"
             "    // 261203_0001 SP-3a: slots 302..323, before the AUTO chip closer.\n"
-            "    L\"System prompt\",\n"
-            "    L\"System prompt…\",\n"
+            "    L\"Custom instructions\",\n"
+            "    L\"Custom instructions…\",\n"
             "    L\"Scope\",\n"
             "    L\"Common default\",\n"
             "    L\"OpenAI\",\n"
@@ -360,13 +360,13 @@ void TestSamplingI18n() {
             "    L\"Apply\",\n"
             "    L\"Effective source: {s}\",\n"
             "    L\"The prompt exceeds 4000 characters. Shorten it before applying.\",\n"
-            "    L\"System prompts saved.\",\n"
-            "    L\"System prompts could not be saved. No prompt changes were kept. Check the config file and try again.\",\n"
+            "    L\"Custom instructions saved.\",\n"
+            "    L\"Custom instructions could not be saved. No prompt changes were kept. Check the config file and try again.\",\n"
             "    L\"The saved prompt exceeds 4000 characters. This editor shows the full length; only up to 4000 characters can be edited or applied.\",\n"
             "    // 261204 SP1-09: the legacy/no-capability host notice body (positional,\n"
             "    // same MSVC C7556 rule as every other tail block; the AUTO chip stays\n"
             "    // this table's LAST initializer per the P9b-3 U5 tail pin).\n"
-            "    L\"The connected engine host may not support custom system prompts (engine 0.10.12 or later is required), so this prompt may not be applied.\",\n"
+            "    L\"The connected engine host may not support custom system prompts (engine 0.10.14 or later is required), so this prompt may not be applied.\",\n"
             "    // 261205_0002 (designer heart-links): the heart button's support-link\n"
             "    // caption/tooltip (positional, same MSVC C7556 rule as every other tail\n"
             "    // block; the AUTO chip stays this table's LAST initializer per the\n"
@@ -385,7 +385,7 @@ void TestSamplingI18n() {
             "    L\"This setting does not apply to Google Translate.\",\n"
             "    L\"Built-in default (no system prompt)\",\n"
             "    L\"Apply: leave this field blank to use the prompt order shown here (OpenAI: profile → OpenAI → common → built-in / Local & GGUF: this scope → common → none).\",\n"
-            "    L\"The saved system-prompt value in the config file is invalid. Choose a mode to repair it.\",\n"
+            "    L\"The saved custom instructions value in the config file is invalid. Choose a mode to repair it.\",\n"
             "    L\"Config error\",\n"
             "    L\"An empty prompt was saved as 'Empty (send none)'.\",\n"
             "    L\"Presets (shared by all scopes)\",\n"
@@ -401,7 +401,7 @@ void TestSamplingI18n() {
             "    L\"Could not save preset {n}. The previous contents were restored.\",\n"
             "    L\"Saved to preset {n}.\",\n"
             "    L\"Cleared preset {n}.\",\n"
-            "    L\"System prompts: {s}\",\n"
+            "    L\"Custom instructions: {s}\",\n"
             "    L\"Preset {n}\",\n"
             "    // 261205_0002 S6 (Option A model identity): the served-model line's\n"
             "    // unavailable label (positional, same MSVC C7556 rule as every other tail\n"
@@ -572,7 +572,7 @@ void TestSamplingI18n() {
             "    L\"User GGUF\",\n"
             "    L\"Profile\",\n"
             "    L\"Common — the base instruction for every engine\",\n"
-            "    L\"OpenAI — the system prompt for OpenAI requests\",\n"
+            "    L\"OpenAI — custom instructions for OpenAI requests\",\n"
             "    L\"Local — used for Hy-MT local translation\",\n"
             "    L\"User GGUF — carried in the model chat template\",\n"
             "    L\"Profile — takes priority for this OpenAI profile\",\n"
@@ -595,7 +595,7 @@ void TestSamplingI18n() {
             "    L\"Edit as Custom\",\n"
             "    L\"Inherit (default)\",\n"
             "    L\"Explain this image?\",\n"
-            "    L\"The image is sent only on confirm and is never logged.\",\n"
+            "    L\"The image is sent only on confirm and is never logged; later images to the same provider are sent without asking again.\",\n"
             "    L\"Explain image\",\n"
             "    L\"(image)\",\n"
             "    L\"Image explanations need a vision-capable model\",\n"
@@ -612,8 +612,9 @@ void TestSamplingI18n() {
             "    L\"Could not confirm whether this model supports vision (images). \"\n"
             "    L\"Trust this model as a vision model and send the image?\",\n"
             "    L\"Trust as vision model\",\n"
-            "    L\"This engine does not use system prompts. When translating, the official instruction below is automatically included in the user message.\",\n"
+            "    L\"This engine has no system-role slot. A saved custom instruction is sent as part of the user message, before the official instruction below; hosts older than the custom_prompt_v1 capability ignore it.\",\n"
             "    L\"<text to translate>\",\n"
+            "    L\"Image translate\",\n"
             "    L\"Auto - local for supported languages, cloud for the rest\",\n"
             "};";
         TEST_CHECK(src.find(en_tail) != std::string::npos,

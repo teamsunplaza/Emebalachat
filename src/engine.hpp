@@ -523,6 +523,27 @@ bool TryTranslate(const EngineHostClientIdentity& identity,
                   std::string* out_error_detail,
                   std::string_view system_prompt = {});
 
+// 261231 A4 (261230 custom prompt design): the local custom user instruction
+// of the SAME pinned form. `custom_prompt` (UTF-8; "" = none) is emitted as
+// the OPTIONAL TranslateMsg.custom_prompt member ONLY when non-empty AND the
+// connected host advertised "custom_prompt_v1" (the client owns that gate,
+// exactly like system_prompt_v1 above). The 13-parameter declaration above
+// stays the historical entry point; a 13-argument call binds it unchanged.
+bool TryTranslate(const EngineHostClientIdentity& identity,
+                  const EngineHostConfig& cfg,
+                  const std::string& src,
+                  const std::string& tgt,
+                  const std::string& text,
+                  const std::string& model_id,
+                  std::string& out,
+                  std::string& err_code,
+                  std::string& served_model,
+                  std::atomic<std::uint64_t>* out_request_id,
+                  std::wstring_view context,
+                  std::string* out_error_detail,
+                  std::string_view system_prompt,
+                  std::string_view custom_prompt = {});
+
 // 261122_0001 A2: the mid-flight local cancel seam — sends the frozen
 // {"op":"cancel","id":N} frame for an in-flight request of THIS process so a
 // blocked TryTranslate returns promptly with the host's aborted result

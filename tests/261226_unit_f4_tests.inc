@@ -209,7 +209,7 @@ void TestUnitF4ExplainPrompt() {
     volatile int f4_first = static_cast<int>(StringId::PromptFamilyTranslation);
     volatile int f4_last = static_cast<int>(StringId::PromptScopeProfileLine);
     // 261229_0003 R1 (fix 3): PromptEmptyNotice at the enum tail: +17 to EnumCount.
-    TEST_CHECK(f4_count == 492 && f4_last == f4_first + 20 && f4_last + 27 == f4_count,
+    TEST_CHECK(f4_count == 493 && f4_last == f4_first + 20 && f4_last + 28 == f4_count,
                "F4 i18n: 25 new ids close EnumCount at 492 (F4 landed 465; fix5b appends 2; "
                "261227 5B appends 3; 261229_0003 B U8 appends 10; 261229_0003 R1 appends 1)");
 

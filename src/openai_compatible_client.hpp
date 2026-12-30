@@ -995,7 +995,12 @@ ExplainVisionVerdict ClassifyExplainModelVision(
 enum class OpenAiRequestSlotPurpose { Chat, Models, Explain };
 
 // The Explain prompt mode (blueprint §2.4 "3 Quick-Switch Segmented Pills").
-enum class ExplainPromptMode { Plain = 0, Summary = 1, Context = 2 };
+// 261231 (CEO F5 image translate): a 4th mode ImageTranslate is offered ONLY on
+// an image run whose dispatch route is OpenAI-compatible (the popover gates the
+// pill); it reuses the whole image infrastructure and asks the SAME resolved
+// explain model to translate the text visible in the picture into the app's
+// configured target language.
+enum class ExplainPromptMode { Plain = 0, Summary = 1, Context = 2, ImageTranslate = 3 };
 // The adaptive detail toggle ([더 쉽게] / [자세히]).
 enum class ExplainPromptDetail { Standard = 0, Simpler = 1, Detailed = 2 };
 
@@ -1125,6 +1130,11 @@ ExplainImageGateVerdict GateExplainImageAttachment(
 // stays request.system_prompt, so a saved custom explain prompt wins verbatim
 // (the same rule as the text leg).
 inline constexpr const char* kExplainImageUserInstruction = "Explain the attached image.";
+// 261231 (CEO F5): the user text item for the ImageTranslate mode. It mirrors
+// the mode so the short instruction beside the picture never contradicts the
+// translation system instruction (the explain arm keeps the constant above).
+inline constexpr const char* kExplainImageTranslateUserInstruction =
+    "Translate the visible text in the attached image.";
 
 // The multimodal variant of BuildExplainBody, used ONLY when
 // request.HasImage(). Same JSON skeleton and the same reasoning_effort /

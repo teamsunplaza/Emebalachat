@@ -1346,6 +1346,15 @@ struct AppConfig {
     // so it follows the I4 drag_target_pinned discipline: locked write verb +
     // Snapshot copy; the plain bool is never read raw off the GUI thread.
     bool local_context_enabled = false;
+    // 261231 A4 (261230 custom prompt design §7 rollback): the local custom
+    // user instruction kill switch. Default true. Persisted as the top-level
+    // "custom_prompt_to_engine_enabled" boolean (always serialized, the same
+    // sticky-key policy as the sibling toggles). When false engine.cpp never
+    // resolves or emits the OPTIONAL TranslateMsg.custom_prompt member (the
+    // frozen no-custom frame goes on the wire). Runtime writes go through the
+    // locked SetCustomPromptToEngineEnabled() verb; off-thread readers use
+    // GetSnapshot().custom_prompt_to_engine_enabled.
+    bool custom_prompt_to_engine_enabled = true;
     // REQ-043 (plan §5.1-2): shared-inference-host routing block, persisted
     // as the nested "engine_host" object in config.json:
     //   "engine_host": { "enabled": true, "spawn": true, "idle_exit_ms": 600000,
@@ -1492,6 +1501,27 @@ struct AppConfig {
     // only before threads exist (startup seeding, unit tests) and in the
     // FromJsonString load path (already under mutex_).
     std::vector<std::string> openai_vision_trusted_models;
+
+    // ---- 261231 FIX 2 (CEO directive): the image-send consent card shows
+    // ONCE per app lifetime. The first confirm of ANY image explain run
+    // (clipboard or screen) persists this flag; every later image run skips
+    // the ImageConsent interception and is treated as consented. The
+    // per-(origin, model) vision-trust card and the one-shot cloud consent are
+    // unchanged. Persisted INSIDE the "openai" block as
+    // "explain_image_consent_once", emitted only while true (the
+    // vision_trusted_models posture: absent == false, so every pre-261231
+    // config.json round-trips byte-identical). Runtime writes go through the
+    // locked verb SetExplainImageConsentOnce() below; off-thread readers use
+    // GetSnapshot().explain_image_consent_once.
+    bool explain_image_consent_once = false;
+    // 261231 FIX 5 (origin binding): the canonical OpenAI origin the once
+    // grant was confirmed for. The gate passes only when the flag is true AND
+    // this origin equals the live canonical origin, so switching providers
+    // re-shows the card once per provider. Persisted INSIDE the "openai"
+    // block as "explain_image_consent_origin", emitted only alongside the
+    // true flag (absent == no grant, so every pre-261231 config.json
+    // round-trips byte-identical).
+    std::string explain_image_consent_origin;
 
     // ---- 261203_0001 SP-1: the Option 2 system-prompt scope states --------
     // (grammar + helpers documented above the SystemPromptMode enum.)
@@ -1876,6 +1906,13 @@ struct AppConfig {
         // under mutex_ like the rest; the explain worker reads it to turn an
         // Unknown vision verdict for a trusted pair into a proceed.
         std::vector<std::string> openai_vision_trusted_models;
+        // 261231 FIX 2: the one-time image-send consent record, copied under
+        // mutex_ like the rest; the explain run start reads it to skip the
+        // ImageConsent interception after the first confirm.
+        bool explain_image_consent_once = false;
+        // 261231 FIX 5: the canonical origin the once grant was confirmed for;
+        // the gate passes only when it matches the live canonical origin.
+        std::string explain_image_consent_origin;
         std::string explain_system_prompt;
         // 261226_0001 Wave 3 Unit F: the account readiness flag + the Family
         // news opt-in, copied under mutex_ like the rest (the Hub Tab 4
@@ -1933,6 +1970,9 @@ struct AppConfig {
         // 261123_0001 ctx-pilot: the local translate-context switch (the
         // pipeline worker's gate), copied under mutex_ like the rest.
         bool local_context_enabled = false;
+        // 261231 A4: the local custom-prompt kill switch, copied under mutex_
+        // like the rest (default true, matching the AppConfig member).
+        bool custom_prompt_to_engine_enabled = true;
     };
 
     // I4: thread-safe snapshot of shared fields (takes mutex_).
@@ -1995,6 +2035,17 @@ struct AppConfig {
     // the normalized stored list. Same discipline as SetOpenAiModelHistory.
     std::vector<std::string> AddOpenAiVisionTrustedModel(const std::string& origin,
                                                          const std::string& model);
+
+    // 261231 FIX 2: locked write of the one-time image-send consent record
+    // (same discipline as AddOpenAiVisionTrustedModel). The first image
+    // consent confirm sets it true; the next save emits the in-block key and
+    // every later image run skips the consent card. The in-memory value is
+    // authoritative for the rest of the session even when the following
+    // SaveToFile() fails (product directive: once per app lifetime).
+    // 261231 FIX 5 (origin binding): the grant also stores the canonical
+    // OpenAI origin it was shown for, so the same provider keeps the once
+    // rule while a different provider asks again. Passing false clears both.
+    void SetExplainImageConsentOnce(bool value, const std::string& origin = std::string());
 
     // 261122_0001 fix-A1 (R1-02): locked write of the profile library (same
     // discipline as SetOpenAiDeclaredLanguages - takes mutex_, so a save that
@@ -2159,6 +2210,10 @@ struct AppConfig {
     // off-thread save iteration). Off-thread readers use
     // GetSnapshot().local_context_enabled.
     void SetLocalContextEnabled(bool enabled);
+    // 261231 A4: locked write of the local custom-prompt kill switch (same
+    // F-02 discipline as SetLocalContextEnabled above). Off-thread readers use
+    // GetSnapshot().custom_prompt_to_engine_enabled.
+    void SetCustomPromptToEngineEnabled(bool enabled);
     // 261226_0001 Wave 0.2 Unit C: locked write of the Smart-Bypass pulse
     // switch (same F-02/I4 discipline as SetLocalContextEnabled above).
     // Off-thread readers use GetSnapshot().smart_bypass_pulse.

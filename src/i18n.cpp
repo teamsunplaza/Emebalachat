@@ -615,8 +615,10 @@ struct LocalizedStrings {
         L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.";
     // 261203_0001 SP-3a: system-prompt editor. Trailing English defaults cover
     // locales without an authored translation; KO and EN override them.
-    const wchar_t* system_prompt_editor_title = L"System prompt";
-    const wchar_t* system_prompt_editor_action = L"System prompt…";
+    // 261231: feature-name terminology rename (the feature is named
+    // "Custom instructions"; wire-level system-prompt wording stays).
+    const wchar_t* system_prompt_editor_title = L"Custom instructions";
+    const wchar_t* system_prompt_editor_action = L"Custom instructions…";
     const wchar_t* system_prompt_scope_label = L"Scope";
     const wchar_t* system_prompt_scope_common = L"Common default";
     const wchar_t* system_prompt_scope_openai = L"OpenAI";
@@ -639,9 +641,9 @@ struct LocalizedStrings {
     const wchar_t* system_prompt_effective = L"Effective source: {s}";
     const wchar_t* system_prompt_too_long =
         L"The prompt exceeds 4000 characters. Shorten it before applying.";
-    const wchar_t* system_prompt_saved = L"System prompts saved.";
+    const wchar_t* system_prompt_saved = L"Custom instructions saved.";
     const wchar_t* system_prompt_save_failed =
-        L"System prompts could not be saved. No prompt changes were kept. Check the config file and try again.";
+        L"Custom instructions could not be saved. No prompt changes were kept. Check the config file and try again.";
     const wchar_t* system_prompt_load_truncated =
         L"The saved prompt exceeds 4000 characters. This editor shows the full length; only up to 4000 characters can be edited or applied.";
     // 261204 SP1-09: the legacy/no-capability host notice body (see the
@@ -652,7 +654,7 @@ struct LocalizedStrings {
     // table override it; the other locale tables take this English default
     // (the SP-3a pattern).
     const wchar_t* system_prompt_host_unsupported =
-        L"The connected engine host may not support custom system prompts (engine 0.10.12 or later is required), so this prompt may not be applied.";
+        L"The connected engine host may not support custom system prompts (engine 0.10.14 or later is required), so this prompt may not be applied.";
     // 261205_0002 (designer heart-links): the heart button's compact
     // support-link caption (settings hub footer caption + About-card heart
     // tooltip). Fix round 2 R2-04: the caption names Gumroad, disclosing the
@@ -690,7 +692,7 @@ struct LocalizedStrings {
     const wchar_t* system_prompt_inherit_hint =
         L"Apply: leave this field blank to use the prompt order shown here (OpenAI: profile → OpenAI → common → built-in / Local & GGUF: this scope → common → none).";
     const wchar_t* system_prompt_invalid_hint =
-        L"The saved system-prompt value in the config file is invalid. Choose a mode to repair it.";
+        L"The saved custom instructions value in the config file is invalid. Choose a mode to repair it.";
     const wchar_t* system_prompt_invalid_short = L"Config error";
     const wchar_t* system_prompt_folded_empty =
         L"An empty prompt was saved as 'Empty (send none)'.";
@@ -709,7 +711,7 @@ struct LocalizedStrings {
         L"Could not save preset {n}. The previous contents were restored.";
     const wchar_t* system_prompt_preset_saved = L"Saved to preset {n}.";
     const wchar_t* system_prompt_preset_cleared = L"Cleared preset {n}.";
-    const wchar_t* system_prompt_status_summary = L"System prompts: {s}";
+    const wchar_t* system_prompt_status_summary = L"Custom instructions: {s}";
     const wchar_t* system_prompt_preset_default_name = L"Preset {n}";
     // 261205_0002 S6 (Option A model identity): the served-model line's
     // unavailable label. Trailing default like the blocks above (NOT part of
@@ -957,7 +959,7 @@ struct LocalizedStrings {
     const wchar_t* prompt_scope_user_gguf_short = L"User GGUF";
     const wchar_t* prompt_scope_profile_short = L"Profile";
     const wchar_t* prompt_scope_common_line = L"Common — the base instruction for every engine";
-    const wchar_t* prompt_scope_openai_line = L"OpenAI — the system prompt for OpenAI requests";
+    const wchar_t* prompt_scope_openai_line = L"OpenAI — custom instructions for OpenAI requests";
     const wchar_t* prompt_scope_local_line = L"Local — used for Hy-MT local translation";
     const wchar_t* prompt_scope_user_gguf_line = L"User GGUF — carried in the model chat template";
     const wchar_t* prompt_scope_profile_line = L"Profile — takes priority for this OpenAI profile";
@@ -995,7 +997,7 @@ struct LocalizedStrings {
     const wchar_t* system_prompt_mode_inherit_clear = L"Inherit (default)";
     const wchar_t* explain_image_offer_title = L"Explain this image?";
     const wchar_t* explain_image_offer_privacy =
-        L"The image is sent only on confirm and is never logged.";
+        L"The image is sent only on confirm and is never logged; later images to the same provider are sent without asking again.";
     const wchar_t* explain_image_confirm = L"Explain image";
     const wchar_t* explain_image_mirror_label = L"(image)";
     const wchar_t* explain_needs_vision_model =
@@ -1042,11 +1044,22 @@ struct LocalizedStrings {
     // replaces the raw {source_text} placeholder. Trailing defaults ahead of
     // the AUTO chip, like the block above — Korean/English tables author
     // their own, the other 87 designated tables inherit these English texts.
+    // 261231 A6 (UI honesty): the note no longer claims the engine ignores
+    // system prompts outright. The engine has NO system-role slot, a saved
+    // custom instruction rides in the USER message ahead of the official
+    // instruction, and hosts older than the custom_prompt_v1 capability
+    // ignore it (the host_caveat contract).
     const wchar_t* system_prompt_local_reference_note =
-        L"This engine does not use system prompts. When translating, the "
-        L"official instruction below is automatically included in the user "
-        L"message.";
+        L"This engine has no system-role slot. A saved custom instruction is "
+        L"sent as part of the user message, before the official instruction "
+        L"below; hosts older than the custom_prompt_v1 capability ignore it.";
     const wchar_t* prompt_reference_source_slot = L"<text to translate>";
+
+    // 261231 (CEO F5, image translate): the 4th explain mode-pill label. Trailing
+    // default ahead of the AUTO chip, like the blocks above — Korean/English
+    // tables author their own, the other 87 designated tables inherit this
+    // English text.
+    const wchar_t* explain_image_translate = L"Image translate";
 
     // 261116_0003 P9b-3 U5 (language-menu redesign, CEO decision 1.b,
     // decisions.md:540): the picker AUTO-view chip's dedicated label. The Auto
@@ -1498,8 +1511,10 @@ const LocalizedStrings kStringsKorean = {
     .settings_user_lang_manage = L"내 언어 관리…",
     .model_dl_upgrade_body = L"설치된 내장 모델 {o}을(를) {n}(으)로 교체하시겠습니까? (네트워크 다운로드 약 {s})",
     .model_dl_upgrade_note = L"다운로드 시 huggingface.co에 연결됩니다. Hy-MT3는 Apache-2.0 라이선스로 제공됩니다.",
-    .system_prompt_editor_title = L"시스템 프롬프트",
-    .system_prompt_editor_action = L"시스템 프롬프트…",
+    // 261231: feature-name terminology rename (맞춤 지시문); wire-level
+    // system-prompt wording (무엇이 전송되는지) stays unchanged.
+    .system_prompt_editor_title = L"맞춤 지시문",
+    .system_prompt_editor_action = L"맞춤 지시문…",
     .system_prompt_scope_label = L"적용 범위",
     .system_prompt_scope_common = L"공통 기본값",
     .system_prompt_scope_openai = L"OpenAI",
@@ -1519,10 +1534,10 @@ const LocalizedStrings kStringsKorean = {
     .system_prompt_apply = L"적용",
     .system_prompt_effective = L"실제 사용 출처: {s}",
     .system_prompt_too_long = L"프롬프트가 4000자를 넘습니다. 적용하기 전에 줄여 주세요.",
-    .system_prompt_saved = L"시스템 프롬프트를 저장했습니다.",
-    .system_prompt_save_failed = L"시스템 프롬프트를 저장하지 못했습니다. 프롬프트 변경은 유지되지 않았습니다. 설정 파일을 확인한 뒤 다시 시도하세요.",
+    .system_prompt_saved = L"맞춤 지시문을 저장했습니다.",
+    .system_prompt_save_failed = L"맞춤 지시문을 저장하지 못했습니다. 프롬프트 변경은 유지되지 않았습니다. 설정 파일을 확인한 뒤 다시 시도하세요.",
     .system_prompt_load_truncated = L"저장된 프롬프트가 4000자를 넘습니다. 이 편집기에서는 전체 길이를 그대로 보여주며, 4000자까지만 편집·적용할 수 있습니다.",
-    .system_prompt_host_unsupported = L"연결된 엔진 호스트가 사용자 지정 시스템 프롬프트를 지원하지 않을 수 있습니다(엔진 0.10.12 이상 필요). 이 프롬프트를 적용하지 않고 번역할 수 있습니다.",
+    .system_prompt_host_unsupported = L"연결된 엔진 호스트가 사용자 지정 시스템 프롬프트를 지원하지 않을 수 있습니다(엔진 0.10.14 이상 필요). 이 프롬프트를 적용하지 않고 번역할 수 있습니다.",
 
     // 261205_0002 (designer heart-links): the heart button's support-link
     // caption/tooltip. Fix round 2 R2-04 names Gumroad without donation wording.
@@ -1540,7 +1555,7 @@ const LocalizedStrings kStringsKorean = {
     .system_prompt_inherit_hint =
         L"적용: 이 칸을 비워 두면 아래 순서의 프롬프트가 쓰입니다(OpenAI: 프로필 → OpenAI → 공통 → 내장 / 로컬·GGUF: 해당 범위 → 공통 → 없음).",
     .system_prompt_invalid_hint =
-        L"설정 파일의 시스템 프롬프트 값이 올바르지 않습니다. 원하는 모드를 선택하면 복구됩니다.",
+        L"설정 파일의 맞춤 지시문 값이 올바르지 않습니다. 원하는 모드를 선택하면 복구됩니다.",
     .system_prompt_invalid_short = L"설정 오류",
     .system_prompt_folded_empty = L"빈 프롬프트는 '빈 값 (전송 안 함)'으로 저장되었습니다.",
     .system_prompt_preset_label = L"프리셋 (모든 범위에서 공유)",
@@ -1557,7 +1572,7 @@ const LocalizedStrings kStringsKorean = {
         L"프리셋 {n}을(를) 저장하지 못했습니다. 이전 내용으로 되돌렸습니다.",
     .system_prompt_preset_saved = L"프리셋 {n}에 저장했습니다.",
     .system_prompt_preset_cleared = L"프리셋 {n}을(를) 지웠습니다.",
-    .system_prompt_status_summary = L"시스템 프롬프트: {s}",
+    .system_prompt_status_summary = L"맞춤 지시문: {s}",
     .system_prompt_preset_default_name = L"프리셋 {n}",
     .local_model_unavailable = L"로컬 모델 없음",
     // 261206_0001 (Wave 1C, local model version & system-prompt UI v3, KO authored).
@@ -1729,7 +1744,7 @@ const LocalizedStrings kStringsKorean = {
     .prompt_scope_user_gguf_short = L"사용자 GGUF",
     .prompt_scope_profile_short = L"프로필",
     .prompt_scope_common_line = L"공통 — 모든 엔진의 바탕이 되는 기본 지침",
-    .prompt_scope_openai_line = L"OpenAI — OpenAI 계열 요청의 시스템 프롬프트",
+    .prompt_scope_openai_line = L"OpenAI — OpenAI 계열 요청의 맞춤 지시문",
     .prompt_scope_local_line = L"로컬 — Hy-MT 로컬 번역에 사용",
     .prompt_scope_user_gguf_line = L"사용자 GGUF — 내 모델의 chat template에 실림",
     .prompt_scope_profile_line = L"프로필 — 이 OpenAI 프로필에서만 우선",
@@ -1750,7 +1765,7 @@ const LocalizedStrings kStringsKorean = {
     .prompt_edit_as_custom = L"Custom으로 편집",
     .system_prompt_mode_inherit_clear = L"상속(기본)",
     .explain_image_offer_title = L"이 이미지를 설명할까요?",
-    .explain_image_offer_privacy = L"이미지는 확인 시에만 전송되며 로그에 남지 않습니다.",
+    .explain_image_offer_privacy = L"이미지는 확인 시에만 전송되며 로그에 남지 않고, 같은 제공자에게는 첫 확인 뒤에는 다시 묻지 않습니다.",
     .explain_image_confirm = L"이미지 설명",
     .explain_image_mirror_label = L"(이미지)",
     .explain_needs_vision_model = L"이미지 설명에는 vision 모델이 필요합니다",
@@ -1780,9 +1795,13 @@ const LocalizedStrings kStringsKorean = {
     // the {source_text} display slot (ahead of the AUTO chip so it stays
     // this table's last initializer).
     .system_prompt_local_reference_note =
-        L"이 엔진은 시스템 프롬프트를 사용하지 않습니다. 번역할 때는 아래 공식 "
-        L"지시문이 사용자 메시지에 자동으로 포함되어 전송됩니다.",
+        L"이 엔진에는 시스템 역할 슬롯이 없습니다. 저장한 맞춤 지시문은 아래 공식 "
+        L"지시문 앞에 사용자 메시지의 일부로 전송되며, custom_prompt_v1 기능이 없는 "
+        L"구버전 호스트는 이를 무시합니다.",
     .prompt_reference_source_slot = L"〈번역할 텍스트〉",
+    // 261231 (CEO F5): the image-translate mode-pill label (ahead of the AUTO
+    // chip so it stays this table's last-but-one initializer).
+    .explain_image_translate = L"이미지 번역",
     .language_search_auto_chip = L"자동 - 지원 언어는 로컬, 나머지는 클라우드",
 };
 // 2. Japanese (ja)
@@ -3999,8 +4018,8 @@ const LocalizedStrings kStringsEnglish = {
     L"Replace the installed built-in model {o} with {n}? (about {s} network download)",
     L"Downloading connects to huggingface.co. Hy-MT3 is provided under the Apache-2.0 license.",
     // 261203_0001 SP-3a: slots 302..323, before the AUTO chip closer.
-    L"System prompt",
-    L"System prompt…",
+    L"Custom instructions",
+    L"Custom instructions…",
     L"Scope",
     L"Common default",
     L"OpenAI",
@@ -4020,13 +4039,13 @@ const LocalizedStrings kStringsEnglish = {
     L"Apply",
     L"Effective source: {s}",
     L"The prompt exceeds 4000 characters. Shorten it before applying.",
-    L"System prompts saved.",
-    L"System prompts could not be saved. No prompt changes were kept. Check the config file and try again.",
+    L"Custom instructions saved.",
+    L"Custom instructions could not be saved. No prompt changes were kept. Check the config file and try again.",
     L"The saved prompt exceeds 4000 characters. This editor shows the full length; only up to 4000 characters can be edited or applied.",
     // 261204 SP1-09: the legacy/no-capability host notice body (positional,
     // same MSVC C7556 rule as every other tail block; the AUTO chip stays
     // this table's LAST initializer per the P9b-3 U5 tail pin).
-    L"The connected engine host may not support custom system prompts (engine 0.10.12 or later is required), so this prompt may not be applied.",
+    L"The connected engine host may not support custom system prompts (engine 0.10.14 or later is required), so this prompt may not be applied.",
     // 261205_0002 (designer heart-links): the heart button's support-link
     // caption/tooltip (positional, same MSVC C7556 rule as every other tail
     // block; the AUTO chip stays this table's LAST initializer per the
@@ -4045,7 +4064,7 @@ const LocalizedStrings kStringsEnglish = {
     L"This setting does not apply to Google Translate.",
     L"Built-in default (no system prompt)",
     L"Apply: leave this field blank to use the prompt order shown here (OpenAI: profile → OpenAI → common → built-in / Local & GGUF: this scope → common → none).",
-    L"The saved system-prompt value in the config file is invalid. Choose a mode to repair it.",
+    L"The saved custom instructions value in the config file is invalid. Choose a mode to repair it.",
     L"Config error",
     L"An empty prompt was saved as 'Empty (send none)'.",
     L"Presets (shared by all scopes)",
@@ -4061,7 +4080,7 @@ const LocalizedStrings kStringsEnglish = {
     L"Could not save preset {n}. The previous contents were restored.",
     L"Saved to preset {n}.",
     L"Cleared preset {n}.",
-    L"System prompts: {s}",
+    L"Custom instructions: {s}",
     L"Preset {n}",
     // 261205_0002 S6 (Option A model identity): the served-model line's
     // unavailable label (positional, same MSVC C7556 rule as every other tail
@@ -4232,7 +4251,7 @@ const LocalizedStrings kStringsEnglish = {
     L"User GGUF",
     L"Profile",
     L"Common — the base instruction for every engine",
-    L"OpenAI — the system prompt for OpenAI requests",
+    L"OpenAI — custom instructions for OpenAI requests",
     L"Local — used for Hy-MT local translation",
     L"User GGUF — carried in the model chat template",
     L"Profile — takes priority for this OpenAI profile",
@@ -4255,7 +4274,7 @@ const LocalizedStrings kStringsEnglish = {
     L"Edit as Custom",
     L"Inherit (default)",
     L"Explain this image?",
-    L"The image is sent only on confirm and is never logged.",
+    L"The image is sent only on confirm and is never logged; later images to the same provider are sent without asking again.",
     L"Explain image",
     L"(image)",
     L"Image explanations need a vision-capable model",
@@ -4272,8 +4291,9 @@ const LocalizedStrings kStringsEnglish = {
     L"Could not confirm whether this model supports vision (images). "
     L"Trust this model as a vision model and send the image?",
     L"Trust as vision model",
-    L"This engine does not use system prompts. When translating, the official instruction below is automatically included in the user message.",
+    L"This engine has no system-role slot. A saved custom instruction is sent as part of the user message, before the official instruction below; hosts older than the custom_prompt_v1 capability ignore it.",
     L"<text to translate>",
+    L"Image translate",
     L"Auto - local for supported languages, cloud for the rest",
 };
 // ---- REQ-037 (P4 Batch B-3, design §2.1.2): 30 new locale tables below.
@@ -32014,6 +32034,9 @@ std::wstring I18n::Get(StringId id) {
         case StringId::SystemPromptLocalReferenceNote:
             return s.system_prompt_local_reference_note;
         case StringId::PromptReferenceSourceSlot: return s.prompt_reference_source_slot;
+        // 261231 (CEO F5): the image-translate mode-pill label (struct slot
+        // ahead of language_search_auto_chip; switch order is irrelevant).
+        case StringId::ExplainImageTranslate: return s.explain_image_translate;
 
         // 261116_0003 P9c-1b (language-menu redesign, plan Phase 3 / P9c): the
         // OpenAI settings declaration checklist's section title + fail-open

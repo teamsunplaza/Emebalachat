@@ -945,21 +945,21 @@ void TestAccountI18nPins() {
     volatile int last = static_cast<int>(StringId::AuthResetSentExpiry);
     volatile int no_match = static_cast<int>(StringId::LanguageSearchNoMatch);
     volatile int explain_last = static_cast<int>(StringId::ExplainModeContext);
-    // 261230: EnumCount is 492 after the five 261230 tail ids + the two
+    // 261230: EnumCount is 493 after the five 261230 tail ids + the two
     // prompt-reference ids.
-    TEST_CHECK(enum_count == 492,
-               "account i18n: StringId::EnumCount is 492 (435 + the 2 FIX-1 F1 "
+    TEST_CHECK(enum_count == 493,
+               "account i18n: StringId::EnumCount is 493 (435 + the 2 FIX-1 F1 "
                "supporter-notice ids + the later 261230 tail ids)");
     TEST_CHECK(first == explain_last + 1 && last - first == 29 &&
                    last + 1 == static_cast<int>(StringId::TelemetryConsentTitle) &&
                    static_cast<int>(StringId::TelemetryPreviewTitle) == static_cast<int>(StringId::TelemetryConsentTitle) + 16 &&
                    static_cast<int>(StringId::TelemetryPreviewTitle) + 1 == static_cast<int>(StringId::SupporterNoticeTitle) &&
-                   static_cast<int>(StringId::SupporterNoticeBody) + 1 == static_cast<int>(StringId::OpenAiSectionConnection) && static_cast<int>(StringId::OpenAiSectionConnection) + 1 == static_cast<int>(StringId::OpenAiSectionTranslateModel) && static_cast<int>(StringId::OpenAiSectionTranslateModel) + 1 == static_cast<int>(StringId::OpenAiSectionExplainModel) && static_cast<int>(StringId::OpenAiSectionExplainModel) + 1 == static_cast<int>(StringId::OpenAiExplainModelLabel) && static_cast<int>(StringId::OpenAiExplainModelLabel) + 1 == static_cast<int>(StringId::OpenAiExplainModelSameAsTranslate) && static_cast<int>(StringId::OpenAiExplainModelSameAsTranslate) + 1 == static_cast<int>(StringId::OpenAiExplainModelHint) && static_cast<int>(StringId::OpenAiExplainModelHint) + 1 == static_cast<int>(StringId::OpenAiSectionParameters) && static_cast<int>(StringId::OpenAiSectionParameters) + 48 == enum_count,
+                   static_cast<int>(StringId::SupporterNoticeBody) + 1 == static_cast<int>(StringId::OpenAiSectionConnection) && static_cast<int>(StringId::OpenAiSectionConnection) + 1 == static_cast<int>(StringId::OpenAiSectionTranslateModel) && static_cast<int>(StringId::OpenAiSectionTranslateModel) + 1 == static_cast<int>(StringId::OpenAiSectionExplainModel) && static_cast<int>(StringId::OpenAiSectionExplainModel) + 1 == static_cast<int>(StringId::OpenAiExplainModelLabel) && static_cast<int>(StringId::OpenAiExplainModelLabel) + 1 == static_cast<int>(StringId::OpenAiExplainModelSameAsTranslate) && static_cast<int>(StringId::OpenAiExplainModelSameAsTranslate) + 1 == static_cast<int>(StringId::OpenAiExplainModelHint) && static_cast<int>(StringId::OpenAiExplainModelHint) + 1 == static_cast<int>(StringId::OpenAiSectionParameters) && static_cast<int>(StringId::OpenAiSectionParameters) + 49 == enum_count,
                "account i18n: the 30 ids are contiguous at the enum tail "
                "(AccountAuthDisabled .. AuthResetSentExpiry) and the 2 FIX-1 F1 "
                "ids close the tail");
-    TEST_CHECK(enum_count - 280 == no_match,
-               "account i18n: the P5 sentinel re-derives to EnumCount - 280");
+    TEST_CHECK(enum_count - 281 == no_match,
+               "account i18n: the P5 sentinel re-derives to EnumCount - 281");
 
     // Every new id resolves non-empty in KO and EN (authored, not defaulted).
     const UiLocale before = I18n::GetCurrentLocale();

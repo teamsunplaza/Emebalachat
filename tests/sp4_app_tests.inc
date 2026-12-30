@@ -230,8 +230,11 @@ void TestSp4App() {
                    "SP-4c: Google keeps its original call and the prompt stays in the local leg");
 
         // ---- (3) all three pipe sites carry the same rendered text -------
+        // 261231 A4: the resolved prompt now rides the TryTranslate
+        // custom_prompt argument (14th), and the system argument is passed
+        // empty — the chat app emits only TranslateMsg.custom_prompt.
         const std::string single_attempt =
-            "&host_error_detail, system_prompt)) {";
+            "&host_error_detail, /*system_prompt=*/{}, system_prompt)) {";
         const std::string frame_attempt =
             "system_prompt.mode == SystemPromptMode::Custom ? std::string_view(system_prompt.text)";
         TEST_CHECK(Sp4cCount(engine_cpp, "engine_host::TryTranslate(") == 3 &&
@@ -403,11 +406,11 @@ void TestSp4App() {
         // The SP-4a client stays the sole emission authority (section (5)):
         // this is the user-visible honest notice that the prompt will not be
         // applied, keyed on the deployed orchestrator record.
-        TEST_CHECK(Sp4cCount(main_cpp, "EngineVersionAtLeast(out.recorded, 0, 10, 12)") == 1 &&
+        TEST_CHECK(Sp4cCount(main_cpp, "EngineVersionAtLeast(out.recorded, 0, 10, 14)") == 1 &&
                        Sp4cCount(main_cpp, "engine_host_components::LoadDefaultComponents()") == 1 &&
                        Sp4cCount(main_cpp, "Find(\"orchestrator\")") == 1,
                    "SP1-09: the deployed orchestrator version in components.json is the "
-                   "capability probe (system_prompt_v1 shipped with the 0.10.12 host)");
+                   "capability probe (custom_prompt_v1 shipped with the 0.10.14 host)");
         TEST_CHECK(Sp4cCount(main_cpp,
                              "if (recorded[i] < '0' || recorded[i] > '9') break;") == 1 &&
                        Sp4cCount(main_cpp, "if (have != want[k]) return have > want[k];") == 1,
@@ -454,9 +457,9 @@ void TestSp4App() {
             I18n::SetLocale(UiLocale::Korean);
             const std::wstring ko = I18n::Get(StringId::SystemPromptHostUnsupported);
             I18n::SetLocale(initial);
-            TEST_CHECK(!en.empty() && en.find(L"0.10.12") != std::wstring::npos &&
-                           !ko.empty() && ko.find(L"0.10.12") != std::wstring::npos,
-                       "SP1-09: the notice body is authored in EN/KO and names the 0.10.12 "
+            TEST_CHECK(!en.empty() && en.find(L"0.10.14") != std::wstring::npos &&
+                           !ko.empty() && ko.find(L"0.10.14") != std::wstring::npos,
+                       "SP1-09: the notice body is authored in EN/KO and names the 0.10.14 "
                        "requirement (the disclosure is honest in both authored locales)");
         }
     }

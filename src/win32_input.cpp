@@ -1352,6 +1352,131 @@ ClipboardImagePng CaptureScreenRectPng(const RECT& screen_rect_physical) {
     return out;
 }
 
+// 261231 FIX 3: bounded text-bearing subtree probe for the UIA Group <img>
+// case. Chrome/Edge expose an <img> WITHOUT alt text as a Group, but a
+// paragraph/heading also degrades to Group (or contains Text runs), so a
+// candidate Group is accepted ONLY when a bounded subtree scan (at most
+// kScreenCaptureElementTextScanMaxNodes nodes through the raw view walker's
+// GetFirstChildElement/GetNextSiblingElement) finds NO text-bearing node: the
+// candidate's OWN Name and every descendant Name must be empty, and no
+// descendant may be Text/Edit/Document (a Hyperlink/Button/Static name carries
+// text too). A bare <img> never owns text runs; a paragraph always does.
+// 261231 hardening (review): the node budget bounds a hostile or enormous
+// subtree FAIL CLOSED - running out of budget answers "text-bearing" (the
+// Group is rejected), because an unfinished scan has proven nothing.
+namespace {
+
+class UiaElementTextProbeTree final : public ElementTextProbeTree {
+public:
+    explicit UiaElementTextProbeTree(IUIAutomationTreeWalker* walker) : walker_(walker) {}
+
+    ElementTextProbeType ControlType(const void* node) const override {
+        CONTROLTYPEID type = 0;
+        if (node == nullptr || FAILED(Element(node)->get_CurrentControlType(&type))) {
+            return ElementTextProbeType::kOther;
+        }
+        switch (type) {
+            case static_cast<CONTROLTYPEID>(UIA_TextControlTypeId):
+                return ElementTextProbeType::kText;
+            case static_cast<CONTROLTYPEID>(UIA_EditControlTypeId):
+                return ElementTextProbeType::kEdit;
+            case static_cast<CONTROLTYPEID>(UIA_DocumentControlTypeId):
+                return ElementTextProbeType::kDocument;
+            case static_cast<CONTROLTYPEID>(UIA_GroupControlTypeId):
+                return ElementTextProbeType::kGroup;
+            case static_cast<CONTROLTYPEID>(UIA_ImageControlTypeId):
+                return ElementTextProbeType::kImage;
+            default:
+                return ElementTextProbeType::kOther;
+        }
+    }
+
+    bool HasNonEmptyName(const void* node) const override {
+        if (node == nullptr) return false;
+        BSTR name = nullptr;
+        if (FAILED(Element(node)->get_CurrentName(&name)) || name == nullptr) {
+            return false;
+        }
+        const bool named = name[0] != L'\0';
+        ::SysFreeString(name);
+        return named;
+    }
+
+    bool FirstChild(const void* node, void*& out) override {
+        out = nullptr;
+        if (walker_ == nullptr || node == nullptr) return false;
+        Microsoft::WRL::ComPtr<IUIAutomationElement> child;
+        if (FAILED(walker_->GetFirstChildElement(Element(node), &child)) || !child) {
+            return false;
+        }
+        out = Own(child.Get());
+        return out != nullptr;
+    }
+
+    bool NextSibling(const void* node, void*& out) override {
+        out = nullptr;
+        if (walker_ == nullptr || node == nullptr) return false;
+        Microsoft::WRL::ComPtr<IUIAutomationElement> next;
+        if (FAILED(walker_->GetNextSiblingElement(Element(node), &next)) || !next) {
+            return false;
+        }
+        out = Own(next.Get());
+        return out != nullptr;
+    }
+
+private:
+    static IUIAutomationElement* Element(const void* node) {
+        return static_cast<IUIAutomationElement*>(const_cast<void*>(node));
+    }
+    // Every element the scan may still visit stays alive until the probe
+    // returns (the traversal holds raw handles).
+    void* Own(IUIAutomationElement* element) {
+        owned_.push_back(element);
+        return element;
+    }
+
+    IUIAutomationTreeWalker* walker_;
+    std::vector<Microsoft::WRL::ComPtr<IUIAutomationElement>> owned_;
+};
+
+} // namespace
+
+bool ElementSubtreeHasText(ElementTextProbeTree& tree, const void* root,
+                           int& budget) {
+    if (root == nullptr) return false;
+    // 261231 hardening: budget exhaustion fails CLOSED. Reaching this call
+    // with no budget means part of the subtree was never inspected.
+    if (budget <= 0) return true;
+    // The candidate's own Name: a text-wrapper Group carries its text here,
+    // and the child scan below never looks at the root itself.
+    if (tree.HasNonEmptyName(root)) return true;
+    void* child = nullptr;
+    if (!tree.FirstChild(root, child) || child == nullptr) {
+        return false;
+    }
+    while (child != nullptr) {
+        if (budget <= 0) return true;
+        --budget;
+        const ElementTextProbeType type = tree.ControlType(child);
+        if (type == ElementTextProbeType::kText || type == ElementTextProbeType::kEdit ||
+            type == ElementTextProbeType::kDocument) {
+            return true;
+        }
+        // Any named descendant carries text (Hyperlink/Button/Static names).
+        if (tree.HasNonEmptyName(child)) return true;
+        if (ElementSubtreeHasText(tree, child, budget)) {
+            return true;
+        }
+        if (budget <= 0) return true;
+        void* next = nullptr;
+        if (!tree.NextSibling(child, next) || next == nullptr) {
+            break;
+        }
+        child = next;
+    }
+    return false;
+}
+
 // 261230: expand a SMALL drag gesture to the whole UIA element it sits on.
 // The explain worker thread carries no COM apartment, so COM is initialized
 // per call through the same ScopedCoUninit idiom the WIC leg uses (a thread
@@ -1360,10 +1485,11 @@ ClipboardImagePng CaptureScreenRectPng(const RECT& screen_rect_physical) {
 // activate). Walk: ElementFromPoint(drag center) is depth 0, the raw view
 // walker's GetParentElement the rest, capped at
 // kScreenCaptureElementExpandMaxAncestorDepth. ONLY a UIA Image control may
-// qualify (get_CurrentControlType == UIA_ImageControlTypeId; see the header
-// for the security rationale and the alt-text-free <img> degradation). The
-// FIRST ancestor rect that passes the pure classifier AND the screen-capture
-// guards (ScreenCaptureRectUsable + the 16 MP cap) wins. A cancel flag or the
+// qualify (get_CurrentControlType == UIA_ImageControlTypeId, or
+// UIA_GroupControlTypeId with NO text-bearing descendant - see the header for
+// the security rationale and the 261231 FIX 3 <img>-as-Group gap). The FIRST
+// ancestor rect that passes the pure classifier AND the screen-capture guards
+// (ScreenCaptureRectUsable + the 16 MP cap) wins. A cancel flag or the
 // kScreenCaptureElementExpandBudgetMs wall-clock budget aborts the walk.
 // Fail-soft false on every other path; *out is touched only on success.
 bool TryExpandDragRectToImageElement(const RECT& drag, RECT* out,
@@ -1421,30 +1547,47 @@ bool TryExpandDragRectToImageElement(const RECT& drag, RECT* out,
         // would let a text selection inside a paragraph (4x-400x area band)
         // swallow the drag rect; only a real UIA Image control may be the
         // expanded element. Our own windows are Panes, so the gate also keeps
-        // our UI out of the frame. Chrome/Edge expose an <img> WITHOUT alt
-        // text as Group: that drag falls back to the plain drag rect (accepted
-        // degradation, documented in the header).
+        // our UI out of the frame. 261231 FIX 3: Chrome/Edge expose an <img>
+        // WITHOUT alt text as UIA_GroupControlTypeId, so a Group is ALSO
+        // accepted, but ONLY when the bounded subtree scan finds no
+        // text-bearing descendant (a paragraph always owns text runs, a bare
+        // <img> never does) - see ElementSubtreeHasText.
         CONTROLTYPEID control_type = 0;
         if (FAILED(element->get_CurrentControlType(&control_type))) {
             return false;
         }
-        if (control_type == static_cast<CONTROLTYPEID>(UIA_ImageControlTypeId)) {
+        const bool is_image =
+            control_type == static_cast<CONTROLTYPEID>(UIA_ImageControlTypeId);
+        const bool is_group =
+            control_type == static_cast<CONTROLTYPEID>(UIA_GroupControlTypeId);
+        if (is_image || is_group) {
             RECT bounds{};
             if (FAILED(element->get_CurrentBoundingRectangle(&bounds))) {
                 return false;
             }
             if (ClassifyElementExpandCandidate(drag, bounds)) {
-                const std::int64_t elem_w =
-                    static_cast<std::int64_t>(bounds.right) - bounds.left;
-                const std::int64_t elem_h =
-                    static_cast<std::int64_t>(bounds.bottom) - bounds.top;
-                if (ScreenCaptureRectUsable(bounds) && elem_w > 0 && elem_h > 0 &&
-                    elem_w <= LONG_MAX && elem_h <= LONG_MAX &&
-                    ClassifyClipboardImageSourceCap(0, static_cast<std::uint32_t>(elem_w),
-                                                    static_cast<std::uint32_t>(elem_h)) ==
-                        ClipboardImageSourceCap::kWithinCaps) {
-                    *out = bounds;
-                    return true;
+                // The text probe only gates a Group candidate; an Image is
+                // always accepted (the 261230 rule).
+                int text_scan_budget = kScreenCaptureElementTextScanMaxNodes;
+                bool text_bearing = false;
+                if (is_group) {
+                    UiaElementTextProbeTree text_tree(walker.Get());
+                    text_bearing =
+                        ElementSubtreeHasText(text_tree, element.Get(), text_scan_budget);
+                }
+                if (!text_bearing) {
+                    const std::int64_t elem_w =
+                        static_cast<std::int64_t>(bounds.right) - bounds.left;
+                    const std::int64_t elem_h =
+                        static_cast<std::int64_t>(bounds.bottom) - bounds.top;
+                    if (ScreenCaptureRectUsable(bounds) && elem_w > 0 && elem_h > 0 &&
+                        elem_w <= LONG_MAX && elem_h <= LONG_MAX &&
+                        ClassifyClipboardImageSourceCap(0, static_cast<std::uint32_t>(elem_w),
+                                                        static_cast<std::uint32_t>(elem_h)) ==
+                            ClipboardImageSourceCap::kWithinCaps) {
+                        *out = bounds;
+                        return true;
+                    }
                 }
             }
         }

@@ -317,6 +317,32 @@ void Test261229W6VisionExplainSuite() {
                                               ExplainPromptDetail::Standard, "Korean", "")
                        .find("<selected_text>") != std::string::npos,
                    "W6 prompt: the text-leg composer is untouched by the image leg");
+
+        // 261231 (CEO F5): the ImageTranslate mode composes a TRANSLATION
+        // instruction — it names the configured target language and demands the
+        // translated text only (no commentary), mirroring the official
+        // translation-instruction discipline.
+        const std::string translate = ComposeExplainImageSystemPrompt(
+            ExplainPromptMode::ImageTranslate, ExplainPromptDetail::Standard, "English",
+            "", "Korean");
+        TEST_CHECK(translate.find("Korean") != std::string::npos &&
+                       translate.find("only") != std::string::npos &&
+                       translate.find("without explanations") != std::string::npos,
+                   "261231 F5: the ImageTranslate instruction names the target and demands translation only");
+        // A saved custom EXPLAIN prompt never overrides the translate mode (it
+        // describes images; it would silently turn translate back into explain).
+        const std::string translate_custom = ComposeExplainImageSystemPrompt(
+            ExplainPromptMode::ImageTranslate, ExplainPromptDetail::Standard, "English",
+            "my custom explain prompt", "Korean");
+        TEST_CHECK(translate_custom.find("Korean") != std::string::npos &&
+                       translate_custom.find("my custom explain prompt") == std::string::npos,
+                   "261231 F5: a custom explain prompt does not override the translate instruction");
+        // The 3 explain modes keep the custom-prompt-wins rule.
+        TEST_CHECK(ComposeExplainImageSystemPrompt(ExplainPromptMode::Plain,
+                                                   ExplainPromptDetail::Standard, "Korean",
+                                                   "custom image instruction", "Korean") ==
+                       "custom image instruction",
+                   "261231 F5: the explain modes still let a custom prompt win");
     }
 
     // ---- (8) the cache fingerprint -------------------------------------------

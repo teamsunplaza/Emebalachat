@@ -128,6 +128,18 @@ void TestExplainPopoverRedesignPlan() {
                    fix4_popover_tests::RectEq(modes.segment_rects_dip[2], 157, 107, 225, 131),
                "F3b mode pills: three 68x24 segments with 2 DIP gaps and 3 DIP inset");
 
+    // 261231 (CEO F5): the gated "Image translate" pill. A non-image /
+    // non-OpenAI run keeps the 3-segment 214 DIP control; an image run on the
+    // OpenAI route plans a 4th segment and a 284 DIP container.
+    TEST_CHECK(modes.segment_count == 3,
+               "261231 F5: a non-image run keeps 3 mode segments (no Image translate pill)");
+    const auto img_modes = emebalachat::PlanExplainPopoverModePills(14.0f, 104.0f, 0.0f, true);
+    TEST_CHECK(img_modes.segment_count == 4 &&
+                   fix4_popover_tests::RectEq(img_modes.container_rect_dip, 14, 104, 298, 134) &&
+                   fix4_popover_tests::RectEq(img_modes.segment_rects_dip[0], 17, 107, 85, 131) &&
+                   fix4_popover_tests::RectEq(img_modes.segment_rects_dip[3], 227, 107, 295, 131),
+               "261231 F5: an image run plans the 4th Image translate segment (284 DIP container)");
+
     // Header at 460: measured Korean widths (title 29.33, chip 68.36, pin 24).
     const auto h460 = emebalachat::PlanExplainPopoverHeader(460.0f, 29.33f, 68.36f, true, 24.0f);
     TEST_CHECK(fix4_popover_tests::RectEq(h460.close_rect_dip, 420, 7, 446, 33),
@@ -192,6 +204,38 @@ void TestExplainPopoverNarrowFooterFit() {
     }
 
     const fix4_popover_tests::LabelSet labels = fix4_popover_tests::MeasureKoreanLabels(fw);
+
+    // 261231 FIX 3 (F5 pill label fit): the 4th "Image translate" label is
+    // measured with the pill font and ONLY that segment widens when 68 DIP
+    // cannot hold it (EN ~93 DIP, KO ~73). The 3-pill geometry is untouched.
+    {
+        const UiLocale saved_pill_locale = I18n::GetCurrentLocale();
+        I18n::SetLocale(UiLocale::English);
+        const std::wstring en_pill =
+            I18n::Get(StringId::ExplainImageTranslate);
+        const float en_pill_w =
+            emebalachat::MeasureExplainLabelWidthDip(fw, en_pill, 9.5f, 600);
+        I18n::SetLocale(UiLocale::Korean);
+        const std::wstring ko_pill =
+            I18n::Get(StringId::ExplainImageTranslate);
+        const float ko_pill_w =
+            emebalachat::MeasureExplainLabelWidthDip(fw, ko_pill, 9.5f, 600);
+        I18n::SetLocale(saved_pill_locale);
+        const auto en_plan = emebalachat::PlanExplainPopoverModePills(14.0f, 104.0f, 0.0f,
+                                                                      true, en_pill_w);
+        const auto ko_plan = emebalachat::PlanExplainPopoverModePills(14.0f, 104.0f, 0.0f,
+                                                                      true, ko_pill_w);
+        const float en_seg_w =
+            en_plan.segment_rects_dip[3].right_dip - en_plan.segment_rects_dip[3].left_dip;
+        const float ko_seg_w =
+            ko_plan.segment_rects_dip[3].right_dip - ko_plan.segment_rects_dip[3].left_dip;
+        TEST_CHECK(en_pill_w > 68.0f && en_pill_w <= en_seg_w && ko_pill_w <= ko_seg_w &&
+                       en_plan.container_rect_dip.right_dip <= 446.0f &&
+                       emebalachat::PlanExplainPopoverModePills(14.0f, 104.0f)
+                               .segment_count == 3,
+                   "261231 F5 fit: the measured Image translate label fits its segment in "
+                   "EN and KO, and the 3-pill geometry is unchanged");
+    }
 
     // ---- Complete at 340x240: the designer's dedicated minimum-size table ---
     const auto layout340 = emebalachat::PlanExplainPopoverLayout(340.0f, 240.0f, 1920.0f, 1080.0f);

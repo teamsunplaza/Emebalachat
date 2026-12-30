@@ -1229,6 +1229,45 @@ std::vector<std::string> ParseOpenAiVisionTrustedModels(const std::string& raw) 
     return {};
 }
 
+// 261231 FIX 2: reads the "explain_image_consent_once" bool out of the raw
+// nested "openai" block text (the ParseOpenAiVisionTrustedModels posture: the
+// ACTIVE block only). Absent/malformed -> false, so every pre-261231 config
+// keeps asking for the first image consent.
+bool ParseOpenAiExplainImageConsentOnce(const std::string& raw) {
+    SimpleJsonReader reader(raw);
+    std::vector<std::pair<std::string, std::string>> pairs;
+    if (!reader.ParseObject(pairs)) {
+        return false;
+    }
+    for (const auto& [k, v] : pairs) {
+        if (k == "explain_image_consent_once") {
+            // 261231 FIX 7: exact boolean literal only (the sibling
+            // custom_prompt_to_engine_enabled discipline) - a hand-edited
+            // "TRUE"/"True" string never grants the once status.
+            return v == "true";
+        }
+    }
+    return false;
+}
+
+// 261231 FIX 5: reads the "explain_image_consent_origin" string out of the
+// raw nested "openai" block text (the ParseOpenAiVisionTrustedModels
+// posture: the ACTIVE block only). Absent/malformed -> empty, so an origin
+// that cannot be proven re-shows the card.
+std::string ParseOpenAiExplainImageConsentOrigin(const std::string& raw) {
+    SimpleJsonReader reader(raw);
+    std::vector<std::pair<std::string, std::string>> pairs;
+    if (!reader.ParseObject(pairs)) {
+        return {};
+    }
+    for (const auto& [k, v] : pairs) {
+        if (k == "explain_image_consent_origin") {
+            return v;
+        }
+    }
+    return {};
+}
+
 } // namespace
 
 // ---- 261203_0001 SP-1 (exported pure helpers + the shared pair parser) -----
@@ -4557,6 +4596,8 @@ AppConfig::Snapshot AppConfig::GetSnapshot() const {
     s.explain_send_temperature = explain_send_temperature;
     s.explain_temperature = explain_temperature;
     s.openai_vision_trusted_models = openai_vision_trusted_models; // 261230
+    s.explain_image_consent_once = explain_image_consent_once;      // 261231 FIX 2
+    s.explain_image_consent_origin = explain_image_consent_origin;  // 261231 FIX 5
     s.explain_system_prompt = explain_system_prompt;
     s.account_auth_enabled = account_auth_enabled; // 261226_0001 Wave 3 Unit F
     s.account_news_optin = account_news_optin;
@@ -4587,6 +4628,7 @@ AppConfig::Snapshot AppConfig::GetSnapshot() const {
     }
     s.user_model_id = user_model_id; // 261123_0001: Bug A worker-thread routing
     s.local_context_enabled = local_context_enabled; // 261123_0001 ctx-pilot
+    s.custom_prompt_to_engine_enabled = custom_prompt_to_engine_enabled; // 261231 A4
     return s;
 }
 
@@ -4761,6 +4803,21 @@ std::vector<std::string> AppConfig::AddOpenAiVisionTrustedModel(const std::strin
             NormalizeOpenAiVisionTrustedModels(openai_vision_trusted_models);
     }
     return openai_vision_trusted_models;
+}
+
+// 261231 FIX 2: the locked write surface for the one-time image-send consent
+// record (same discipline as AddOpenAiVisionTrustedModel: mutex_ is the lock
+// ToJsonStringLocked()/SaveToFile() hold while they serialise the block). The
+// in-memory value flips immediately, so the rest of this session skips the
+// consent card even when the caller's SaveToFile() fails.
+void AppConfig::SetExplainImageConsentOnce(bool value, const std::string& origin) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    explain_image_consent_once = value;
+    if (value) {
+        explain_image_consent_origin = origin;
+    } else {
+        explain_image_consent_origin.clear();
+    }
 }
 
 // ---- 261122_0001 fix-A1 R1-02 BEGIN openai_profiles write surface ---------
@@ -5250,6 +5307,13 @@ void AppConfig::SetLocalContextEnabled(bool enabled) {
     local_context_enabled = enabled;
 }
 
+// 261231 A4: locked write of the local custom-prompt kill switch (same F-02
+// discipline as SetLocalContextEnabled above).
+void AppConfig::SetCustomPromptToEngineEnabled(bool enabled) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    custom_prompt_to_engine_enabled = enabled;
+}
+
 // 261226_0001 Wave 0.2 Unit C: locked write of the Smart-Bypass pulse switch
 // (the same F-02 discipline as SetLocalContextEnabled above: the same mutex_
 // the whole-config serialiser holds, so a runtime toggle can never interleave
@@ -5625,6 +5689,11 @@ std::string AppConfig::ToJsonStringLocked() const {
     // other toggles) so a round trip preserves the user's choice; the key is
     // absent on every pre-261123 config.json and then reads as false.
     ss << "  \"local_context_enabled\": " << (local_context_enabled ? "true" : "false") << ",\n";
+    // 261231 A4: ALWAYS serialized (same sticky-key policy as the sibling
+    // toggles); the key is absent on every pre-261231 config.json and then
+    // reads as the compile-time default true (the kill switch is on).
+    ss << "  \"custom_prompt_to_engine_enabled\": "
+       << (custom_prompt_to_engine_enabled ? "true" : "false") << ",\n";
     // REQ-043 (plan §5.1-2): the engine_host block is ALWAYS serialized so a
     // round trip preserves the values (same sticky-key policy as the Phase 3
     // language keys).
@@ -5707,6 +5776,16 @@ std::string AppConfig::ToJsonStringLocked() const {
             ss << "\"" << EscapeJsonString(openai_vision_trusted_models[i]) << "\"";
         }
         ss << "]";
+    }
+    // 261231 FIX 2: the one-time image-send consent record, emitted ONLY while
+    // true (absent == the card still shows; a pre-261231 file round-trips
+    // byte-identical and an older reader ignores the unknown in-block key).
+    if (explain_image_consent_once) {
+        ss << ",\n    \"explain_image_consent_once\": true";
+        // 261231 FIX 5: the grant is bound to the canonical origin it was
+        // confirmed for (emitted only alongside the true flag).
+        ss << ",\n    \"explain_image_consent_origin\": \""
+           << EscapeJsonString(explain_image_consent_origin) << "\"";
     }
     ss << "\n  },\n";
     // 261203_0001 SP-1: the COMMON pair (two top-level keys), emitted ONLY
@@ -5967,6 +6046,13 @@ bool AppConfig::FromJsonString(std::string_view json) {
             // starts disabled). The same tolerant bool discipline as the
             // sibling bools: only the exact string "true" reads as true.
             local_context_enabled = (v == "true");
+        } else if (k == "custom_prompt_to_engine_enabled") {
+            // 261231 A4: key absent on every pre-261231 config.json => the
+            // field keeps its compile-time default true (the kill switch is
+            // on). Same tolerant bool discipline as the sibling bools: only
+            // the exact string "true" reads as true, so a malformed value
+            // fails CLOSED (no custom prompt reaches the engine).
+            custom_prompt_to_engine_enabled = (v == "true");
         } else if (k == "engine_host") {
             // REQ-043: nested block captured verbatim by the reader; absent
             // on every pre-REQ-043 config.json => the defaults survive.
@@ -6000,6 +6086,13 @@ bool AppConfig::FromJsonString(std::string_view json) {
             // same raw block (the ParseOpenAiHttpConsentOrigin posture: absent
             // key -> empty list, so every pre-261230 config loads untrusted).
             openai_vision_trusted_models = ParseOpenAiVisionTrustedModels(v);
+            // 261231 FIX 2: the one-time image-send consent record rides the
+            // same raw block; absent -> false (every pre-261231 config still
+            // asks for its first image consent).
+            explain_image_consent_once = ParseOpenAiExplainImageConsentOnce(v);
+            // 261231 FIX 5: the origin the grant belongs to rides the same
+            // raw block; absent -> empty (the gate re-asks once).
+            explain_image_consent_origin = ParseOpenAiExplainImageConsentOrigin(v);
         } else if (k == "system_prompt") {
             // 261203_0001 SP-1: the COMMON pair's payload (a top-level
             // string, decoded by the reader). Key absent on every pre-SP-1

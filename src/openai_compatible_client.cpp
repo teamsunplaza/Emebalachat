@@ -2901,6 +2901,10 @@ std::string BuildExplainSystemPrompt(ExplainPromptMode mode,
          "to you. Do not repeat the delimiters in your answer.\n";
     switch (mode) {
         case ExplainPromptMode::Plain:
+        // 261231 (CEO F5): ImageTranslate is an IMAGE-run mode; a text run can
+        // only reach here if the staged picture was dropped, so it degrades to
+        // the plain explanation rather than emitting an empty mode line.
+        case ExplainPromptMode::ImageTranslate:
             p << "Mode: plain explanation. Start with a one-line TL;DR, then the tone or register, "
                  "then 0-5 key idioms or jargon items only when the text really contains them (omit "
                  "the list when the text is simple), then a plain-language rewrite.\n";
@@ -3052,8 +3056,13 @@ std::string BuildExplainImageBody(std::string_view model,
     }
     const std::string esc_model = JsonEscape(model);
     const std::string esc_system = JsonEscape(request.system_prompt);
-    const std::string esc_instruction =
-        JsonEscape(std::string_view(kExplainImageUserInstruction));
+    // 261231 (CEO F5): the ImageTranslate mode's short text item asks for the
+    // translation, so it never contradicts the translation system instruction.
+    const std::string_view instruction =
+        request.mode == ExplainPromptMode::ImageTranslate
+            ? std::string_view(kExplainImageTranslateUserInstruction)
+            : std::string_view(kExplainImageUserInstruction);
+    const std::string esc_instruction = JsonEscape(instruction);
     const std::string esc_effort =
         reasoning_effort.empty() ? std::string() : JsonEscape(reasoning_effort);
     std::string b;

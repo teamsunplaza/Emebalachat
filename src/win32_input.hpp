@@ -466,6 +466,46 @@ inline constexpr int kScreenCaptureElementExpandMaxAncestorDepth = 8;
 // 261230 review (both security seats): total wall-clock budget of the whole
 // UIA query (GetTickCount64). Over budget -> abort, keep the drag rect.
 inline constexpr unsigned long long kScreenCaptureElementExpandBudgetMs = 2000;
+// 261231 FIX 3: node cap for the Group-candidate text probe. Chrome/Edge
+// expose an <img> WITHOUT alt text as UIA_GroupControlTypeId, so a Group may
+// win the walk when a bounded subtree scan (this many nodes through
+// GetFirstChildElement/GetNextSiblingElement) finds no Text/Edit/Document
+// descendant and no non-empty Name on the candidate or any descendant (a
+// Hyperlink/Button/Static name carries text too). Image candidates never pay
+// this scan.
+inline constexpr int kScreenCaptureElementTextScanMaxNodes = 64;
+
+// 261231 FIX 3 hardening: the probe's text-bearing classes, mapped from the
+// UIA ControlType ids by the real adapter below. The scan itself is a pure
+// traversal over this seam so the fake-tree behavior tests need no COM.
+enum class ElementTextProbeType : unsigned char {
+    kOther = 0,
+    kText,     // UIA_TextControlTypeId
+    kEdit,     // UIA_EditControlTypeId
+    kDocument, // UIA_DocumentControlTypeId
+    kGroup,    // UIA_GroupControlTypeId
+    kImage,    // UIA_ImageControlTypeId
+};
+
+// Opaque raw-view tree the bounded probe walks. The real adapter keeps every
+// element alive for the probe's duration; the tests drive a fake tree.
+class ElementTextProbeTree {
+public:
+    virtual ~ElementTextProbeTree() = default;
+    virtual ElementTextProbeType ControlType(const void* node) const = 0;
+    virtual bool HasNonEmptyName(const void* node) const = 0;
+    virtual bool FirstChild(const void* node, void*& out) = 0;
+    virtual bool NextSibling(const void* node, void*& out) = 0;
+};
+
+// 261231 FIX 3 hardening: true = TEXT-BEARING, i.e. a Group candidate must be
+// REJECTED. The candidate's OWN non-empty Name rejects it (the scan starts at
+// the first child of the root, so a named text-wrapper Group used to pass),
+// and every descendant whose type is Text/Edit/Document or whose Name is
+// non-empty rejects it. Budget exhaustion FAILS CLOSED (true): an unfinished
+// scan has proven nothing, so the Group is not accepted as image-only.
+bool ElementSubtreeHasText(ElementTextProbeTree& tree, const void* root,
+                           int& budget);
 
 constexpr bool ScreenCaptureDragIsSmallGesture(const RECT& drag) {
     const std::int64_t w = static_cast<std::int64_t>(drag.right) - drag.left;
@@ -523,9 +563,16 @@ constexpr bool ClassifyElementExpandCandidate(const RECT& drag, const RECT& elem
 // UIA_ImageControlTypeId; geometry alone is not enough (a text selection
 // inside a paragraph would otherwise fall inside the 4x-400x area band and
 // swallow the drag rect). The type gate also keeps our own popover / tooltip
-// out: those windows are Panes, never Images. Documented degradation:
-// Chrome/Edge expose an <img> WITHOUT alt text as a Group, so such a drag
-// now falls back to the plain drag rect (accepted, fail-soft).
+// out: those windows are Panes, never Images. 261231 FIX 3 (real-world
+// expansion gap): Chrome/Edge expose an <img> WITHOUT alt text as
+// UIA_GroupControlTypeId, so a Group candidate is also accepted, but ONLY
+// when a bounded subtree scan (kScreenCaptureElementTextScanMaxNodes) finds
+// no text-bearing node: the candidate's own Name and every descendant Name
+// must be empty and no descendant may be Text/Edit/Document (a paragraph
+// always owns text runs; a bare <img> never does). Running out of the node
+// budget rejects the Group (fail closed). Image candidates stay accepted
+// unconditionally. The geometry classifier, the 16 MP cap, the ancestor
+// depth, the budget and the cancel checks are unchanged.
 //
 // 261230 review (cancel/deadline): `cancel` (nullptr = no cancel) is polled
 // between elements; a tripped flag aborts with false. The whole query runs

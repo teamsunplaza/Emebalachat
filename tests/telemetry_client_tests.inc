@@ -1206,13 +1206,13 @@ void TestTelemetryI18n() {
     volatile int enum_count = static_cast<int>(StringId::EnumCount);
     volatile int sentinel_id = static_cast<int>(StringId::LanguageSearchNoMatch);
     // 261230: the tail grew to the five 261230 ids; the two prompt-reference
-    // ids then closed it, so EnumCount is 492.
-    TEST_CHECK(enum_count == 492,
-               "telemetry i18n: EnumCount is 492 (435 + the 2 FIX-1 F1 supporter-notice ids + "
+    // ids then closed it, so EnumCount is 493.
+    TEST_CHECK(enum_count == 493,
+               "telemetry i18n: EnumCount is 493 (435 + the 2 FIX-1 F1 supporter-notice ids + "
                "the 38 trailing 261226/261227/261229 ids + the 1 261229_0003 R1 PromptEmptyNotice id "
                "+ the 5 261230 ids + the 2 261230 prompt-reference ids)");
-    TEST_CHECK(enum_count - 280 == sentinel_id,
-               "telemetry i18n: P5 sentinel re-derives to EnumCount - 280");
+    TEST_CHECK(enum_count - 281 == sentinel_id,
+               "telemetry i18n: P5 sentinel re-derives to EnumCount - 281");
 
     const UiLocale before = I18n::GetCurrentLocale();
     I18n::SetLocale(UiLocale::Korean);

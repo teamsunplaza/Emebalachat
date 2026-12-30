@@ -1370,8 +1370,19 @@ enum class StringId {
     // language_search_auto_chip (the AUTO chip stays the struct-tail closer);
     // Korean and English are authored, the other 87 designated tables take
     // the English trailing defaults.
-    SystemPromptLocalReferenceNote, // "이 엔진은 시스템 프롬프트를 사용하지 않습니다. ..." / "This engine does not use system prompts. ..."
+    SystemPromptLocalReferenceNote, // "이 엔진에는 시스템 역할 슬롯이 없습니다. ..." / "This engine has no system-role slot. ..." (261231 A6)
     PromptReferenceSourceSlot,      // "〈번역할 텍스트〉" / "<text to translate>"
+
+    // 261231 (CEO F5, image translate): the 4th explain mode-pill label. Only
+    // rendered for an image run on the OpenAI-compatible route (the popover
+    // gates it), so no other surface names it. Appended at the ENUM TAIL so
+    // every landed StringId keeps its value (EnumCount 492 -> 493; the P5
+    // sentinel moves from EnumCount - 280 to EnumCount - 281). The STRUCT slot
+    // is a trailing default in src/i18n.cpp ahead of language_search_auto_chip
+    // (the AUTO chip stays the struct-tail closer); Korean and English are
+    // authored, the other 87 designated tables take the English trailing
+    // default.
+    ExplainImageTranslate,          // "이미지 번역" / "Image translate"
 
     // R6 Phase 5: sentinel for the table-completeness unit test
     // (every StringId below it must return a non-empty value in all locales

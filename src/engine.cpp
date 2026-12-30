@@ -1289,6 +1289,66 @@ bool LocalUserGgufRouteActiveLive() {
     return active;
 }
 
+// 261231 A4 (261230 custom prompt design §7 rollback): mtime/size-cached LIVE
+// read of config.json's custom_prompt_to_engine_enabled kill switch. The same
+// single-slot cache pattern as LocalUserGgufRouteActiveLive above: one
+// GetFileAttributesExW per check, zero re-parses in steady state, and a live
+// edit is picked up on the next request (the settings save writes the file,
+// which bumps the signature). Default TRUE when the file or the key is absent
+// (every pre-261231 config.json) — the AppConfig member default. 261231 FIX 6
+// (last-known-good): an unreadable or TORN document never overwrites the cache,
+// so a save caught mid-write keeps the previous verdict instead of failing
+// open; only an explicit parseable boolean false disables the feature.
+bool CustomPromptToEngineEnabledLive() {
+    const std::filesystem::path path = LiveConfigPath();
+    if (path.empty()) return true; // no config evidence: compile-time default (on)
+
+    // 261231 review round 2: the retained state lives ABOVE every early return
+    // so a transient attributes failure (save/AV lock window) answers the
+    // last-known-good verdict instead of failing open.
+    static std::mutex switch_mu;
+    static unsigned long long switch_mtime = 0;
+    static unsigned long long switch_size = 0;
+    static bool switch_enabled = true;
+
+    WIN32_FILE_ATTRIBUTE_DATA fad;
+    if (!::GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &fad)) {
+        std::lock_guard<std::mutex> lk(switch_mu);
+        return switch_enabled; // last-known-good; init true keeps default-on
+    }
+    ULARGE_INTEGER mtime;
+    mtime.LowPart = fad.ftLastWriteTime.dwLowDateTime;
+    mtime.HighPart = fad.ftLastWriteTime.dwHighDateTime;
+    ULARGE_INTEGER fsize;
+    fsize.LowPart = fad.nFileSizeLow;
+    fsize.HighPart = fad.nFileSizeHigh;
+
+    std::lock_guard<std::mutex> lk(switch_mu);
+    if (switch_mtime == mtime.QuadPart && switch_size == fsize.QuadPart) {
+        return switch_enabled;
+    }
+    std::string text;
+    if (engine_host_json::ReadTextFileUtf8(path, text) == engine_host_json::FileReadOutcome::Ok) {
+        const std::string_view doc = engine_host_json::SkipUtf8Bom(text);
+        enginehost::JsonPairs fields;
+        if (enginehost::JsonParseObject(doc, fields)) {
+            const auto* f =
+                enginehost::detail::FindField(fields, "custom_prompt_to_engine_enabled");
+            // Only an EXACT boolean literal moves the verdict (true/false). A
+            // present-but-malformed value RETAINS the last-known-good verdict
+            // (review round 2: it must not silently reset a prior false), and
+            // an absent key leaves the default-on state untouched.
+            if (f != nullptr && !f->is_string && f->text == "true") switch_enabled = true;
+            if (f != nullptr && !f->is_string && f->text == "false") switch_enabled = false;
+            switch_mtime = mtime.QuadPart;
+            switch_size = fsize.QuadPart;
+        }
+        // A parse failure (torn/partial write) leaves the signature stale, so
+        // the next call re-parses and this call answers last-known-good.
+    }
+    return switch_enabled;
+}
+
 // REQ-060: the model_id the local seam pins onto the outgoing translate
 // frame — ONE resolver shared with the REQ-057 diagnosis above. user_gguf +
 // a live pin -> the user id; user_gguf + no binding -> "" (the frame omits
@@ -1424,6 +1484,7 @@ LocalFrameOutcome TranslateLocalFrames(const EngineHostConfig& host_cfg,
                 engine_host::kChatEngineHostIdentity, host_cfg, std::string(src_code), tgt_name,
                 ToUtf8(source_chunk), request_model_id, frame_out, frame_err, frame_served,
                 frame_id_slot, context_fragment, &frame_err_detail,
+                /*system_prompt=*/{},
                 system_prompt.mode == SystemPromptMode::Custom ? std::string_view(system_prompt.text)
                                                                : std::string_view());
             if (frame_id_slot) {
@@ -1702,16 +1763,29 @@ std::wstring TranslationManager::Translate(
     // 261203_0001 SP-4c: render the selected route's prompt ONCE per request,
     // after routing has fixed the scope. The same resolved text is reused by
     // the retry and every coordinator frame. Empty/Builtin/Inherit all map to
-    // the frozen no-system member. The engine client alone checks the peer's
-    // system_prompt_v1 capability and drops an unsupported custom prompt.
+    // the frozen no-custom member. The engine client alone checks the peer's
+    // capability token and drops an unsupported custom prompt.
+    // 261231 A4 (261230 custom prompt design): the resolved text below is
+    // now emitted as the OPTIONAL TranslateMsg.custom_prompt member (the
+    // worker prepends it to the official user turn); the `system` member is
+    // retired-by-disuse from the chat app, so the three TryTranslate sites
+    // pass an EMPTY system_prompt and this resolved text as custom_prompt.
+    // The AppConfig kill switch custom_prompt_to_engine_enabled (default
+    // true) is checked BEFORE the resolution: when off nothing is resolved and
+    // no custom member is ever emitted (the frozen no-custom frame ships).
     SystemPromptScopeState request_system_prompt;
     bool system_prompt_custom_nonempty = false;
     if (served_engine == EngineType::LocalLlama) {
-        ResolveLocalRequestSystemPrompt(
-            user_gguf_route ? user_gguf_system_prompt : local_system_prompt,
-            common_system_prompt, src_code_or_name, tgt_code_or_name,
-            request_system_prompt, system_prompt_custom_nonempty);
+        if (CustomPromptToEngineEnabledLive()) {
+            ResolveLocalRequestSystemPrompt(
+                user_gguf_route ? user_gguf_system_prompt : local_system_prompt,
+                common_system_prompt, src_code_or_name, tgt_code_or_name,
+                request_system_prompt, system_prompt_custom_nonempty);
+        }
     }
+    // 261231 A4: the SP-4c variable keeps its historical name (the existing
+    // source pins and the refusal wording below name it); the value is what
+    // the TryTranslate sites now pass as the custom_prompt argument.
     const std::string_view system_prompt =
         system_prompt_custom_nonempty ? std::string_view(request_system_prompt.text)
                                       : std::string_view();
@@ -2230,7 +2304,7 @@ std::wstring TranslationManager::Translate(
                                       ToUtf8(text), request_model_id,
                                       host_out, host_err, served_model,
                                       cancel_id_slot, context_fragment,
-                                      &host_error_detail, system_prompt)) {
+                                      &host_error_detail, /*system_prompt=*/{}, system_prompt)) {
             // 261121_0002: the user token outranks a completed pipe response
             // — a cancel posted while the request was in flight DISCARDS
             // host_out and reports Canceled BEFORE NoteHostSuccess / the
@@ -2349,7 +2423,7 @@ std::wstring TranslationManager::Translate(
                                           ToUtf8(text), request_model_id,
                                           host_out, host_err, served_model,
                                           cancel_id_slot, context_fragment,
-                                          &host_error_detail, system_prompt)) {
+                                          &host_error_detail, /*system_prompt=*/{}, system_prompt)) {
                 // 261121_0002: same discard rule as the first attempt — a
                 // user cancel posted while the retry was in flight discards
                 // the result BEFORE NoteHostSuccess / the REQ-057 diagnosis.

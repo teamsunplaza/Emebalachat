@@ -158,6 +158,10 @@ inline constexpr float kExplainPopoverModeSegmentWidthDip = 68.0f;
 inline constexpr float kExplainPopoverModeSegmentHeightDip = 24.0f;
 inline constexpr float kExplainPopoverModeSegmentGapDip = 2.0f;
 inline constexpr float kExplainPopoverModeInsetDip = 3.0f;
+// 261231: horizontal slack reserved on each side of a mode-pill label so a
+// measured label never renders hard against the segment edge (the 4th
+// "Image translate" segment widens from the 68 DIP base by this budget).
+inline constexpr float kExplainPopoverModeSegmentTextInsetDip = 6.0f;
 inline constexpr float kExplainPopoverBodyGapDip = 10.0f;      // pills -> body
 inline constexpr float kExplainPopoverBodyBottomInsetDip = 8.0f;
 inline constexpr float kExplainPopoverFooterHeightDip = 44.0f;
@@ -226,15 +230,26 @@ ExplainPopoverHeaderPlan PlanExplainPopoverHeader(float width_dip, float title_w
 
 // Mode pills: band 30, container 214x30 at `left_dip`, segments 68x24 r 5,
 // gap 2, inset 3 (left-anchored, never three equal full-width buttons).
+// 261231 (CEO F5): an image run on the OpenAI-compatible route gains a 4th
+// "Image translate" segment (container widens to 284 DIP); every other run
+// keeps the 3-segment 214 DIP control (`segment_count` is 3 unless gated on).
+// 261231 FIX 3: when `image_segment_label_width_dip` exceeds the 68 DIP base
+// minus the text insets, ONLY the 4th segment widens (the 3-segment geometry
+// is untouched), so the longer EN label is never hard-clipped.
 struct ExplainPopoverModePlan {
     ExplainRectDip container_rect_dip;
-    ExplainRectDip segment_rects_dip[3];
+    ExplainRectDip segment_rects_dip[4];
+    int segment_count = 3;
 };
 
 // `right_dip` clamps the container right edge when a sub-minimum work area
 // shrinks the card under the natural 214 DIP (0 = natural width).
+// `image_translate` plans the gated 4th segment (261231 CEO F5); it is false
+// for every non-image / non-OpenAI run, which therefore never renders the pill.
 ExplainPopoverModePlan PlanExplainPopoverModePills(float left_dip, float top_dip,
-                                                   float right_dip = 0.0f);
+                                                   float right_dip = 0.0f,
+                                                   bool image_translate = false,
+                                                   float image_segment_label_width_dip = 0.0f);
 
 // Footer (F3b): buttons h 26 at footer_top + 9, side padding 14, gaps 8.
 // Action ids map 1:1 onto the popover's existing behavior contracts.
@@ -407,6 +422,10 @@ struct ExplainShowPayload {
     // element capture visibly differs from a sliver.
     int capture_w = 0;
     int capture_h = 0;
+    // 261231 (CEO F5): true only for an IMAGE run whose dispatch route is
+    // OpenAI-compatible. Gates the 4th "Image translate" mode pill; every other
+    // run leaves it false so the pill never renders (no error card, no egress).
+    bool image_translate_allowed = false;
 };
 
 // 261230: the screen-region consent string is ONE StringId carrying two lines
@@ -523,6 +542,7 @@ private:
         Mode0,
         Mode1,
         Mode2,
+        Mode3, // 261231 (CEO F5): the gated "Image translate" pill
         Body,
         Copy,
         Simpler,
@@ -630,6 +650,11 @@ private:
     bool headless_for_test_ = false;
     // 261230: the active show came from screen-region pixels (ImageConsent).
     bool screen_capture_ = false;
+    // 261231 (CEO F5): the active show is an image run on the OpenAI route, so
+    // the 4th "Image translate" mode pill is offered. Set from the payload in
+    // ApplyShow and kept across ApplyDone (which only swaps state_/body), so the
+    // pill stays available from Streaming through Complete.
+    bool image_translate_allowed_ = false;
     // 261230 review (consent card honesty): the offered capture's pixel size
     // (0 = not stated); the ImageConsent provider line shows " · W × H".
     int capture_w_ = 0;

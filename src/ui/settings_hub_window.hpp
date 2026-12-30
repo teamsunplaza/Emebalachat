@@ -1879,7 +1879,7 @@ std::wstring SystemPromptLoadTruncationText(const AppConfig& config,
 // 261205_0002 S4 (G2): the shared effective-prompt view built on
 // system_prompt_editor_core::BuildView — winner scope/profile, mode, rendered
 // 261205_0002 S4 (G3): the always-populated Advanced-tab one-liner for the
-// SAVED state, e.g. "System prompts: Profile "X" / local none".
+// SAVED state, e.g. "Custom instructions: Profile "X" / local none" (261231).
 std::wstring SystemPromptSavedStatusLine(const AppConfig& config);
 std::wstring SystemPromptCompactSummaryLine(
     const AppConfig& config, SystemPromptScope scope,

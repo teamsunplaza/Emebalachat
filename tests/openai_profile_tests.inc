@@ -1032,7 +1032,7 @@ void TestOpenAiProfileI18nStrings() {
     volatile int enum_count = static_cast<int>(StringId::EnumCount);
     // 261229_0003 R1 (fix 3): PromptEmptyNotice at the enum tail: 481 -> 482.
     // 261230 prompt-reference ids: EnumCount 490 -> 492.
-    TEST_CHECK(enum_count == 492,
+    TEST_CHECK(enum_count == 493,
                "B-U2: StringId::EnumCount is 364 (207 + the six OpenAI profile ids + the 8 261122_0002 Phase-2 translation-card editor ids + the 7 261122_0002 Phase-3 settings-window redesign ids + the 19 261122_0002 Phase-3 micro-pass ids + the 1 261123_0001 user-model load-failure hint id + the 1 261123_0001 Unit-C local-context checkbox id + the 2 261124_0001 model-load-failed ids + the 18 261128_0001 sampling-i18n ids + the 1 261128_0001 fix-r1 hotkey section-header id + the 4 261128_0001 fix-r1-remaining ids + the 1 261128_0001 final-completion save-failure id + the 1 261204 SP1-09 host-unsupported id + the 1 261205_0002 heart-links id + the 27 261205_0002 prompt-editor-v2 ids + the 1 261205_0002 S6 model-identity id + the 20 261206_0001 Wave 1C ids)");
 
     // ---- (b) insertion order ----------------------------------------------
@@ -1067,10 +1067,10 @@ void TestOpenAiProfileI18nStrings() {
                    profile_confirm == profile_template + 1 &&
                    profile_limit == profile_confirm + 1 &&
                    progress_after == profile_limit + 1 &&
-                   p5_sentinel == enum_count - 280,
+                   p5_sentinel == enum_count - 281,
                "B-U2: the six profile ids are contiguous right after "
                "BackTransSectionOriginal and right before the 261121_0002 "
-               "progress/cancel run, so the P5 sentinel witness (EnumCount - 280) "
+               "progress/cancel run, so the P5 sentinel witness (EnumCount - 281) "
                "and every relative adjacency pin still hold");
 
     // ---- (c) the designed English and Korean values, verbatim --------------
@@ -3971,7 +3971,7 @@ void TestOpenAiProfileSystemPromptSp3b() {
         en_seed.text = "Translate {source} to {target}.";
         bool en_applied = false;
         HWND en_editor = eb::CreateOpenAiProfilePromptEditorForTest(
-            L"System prompt — named profile", en_seed, &out_state, &en_applied,
+            L"Custom instructions — named profile", en_seed, &out_state, &en_applied,
             message_parent);
         TEST_CHECK(en_editor != nullptr &&
                        Sp3bSavePng(en_editor, L"docs/261203_0001_session_bugfix-v01012/"

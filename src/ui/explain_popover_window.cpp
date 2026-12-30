@@ -254,21 +254,39 @@ ExplainPopoverHeaderPlan PlanExplainPopoverHeader(float width_dip, float title_w
 }
 
 ExplainPopoverModePlan PlanExplainPopoverModePills(float left_dip, float top_dip,
-                                                   float right_dip) {
+                                                   float right_dip, bool image_translate,
+                                                   float image_segment_label_width_dip) {
     ExplainPopoverModePlan plan{};
-    const float natural_right = left_dip + kExplainPopoverModeContainerWidthDip;
+    // 261231 (CEO F5): 3 segments (214 DIP) normally, 4 (284 DIP) when the
+    // gated ImageTranslate pill is offered. Container width is derived from the
+    // per-segment widths so the two states stay consistent.
+    plan.segment_count = image_translate ? 4 : 3;
+    float widths[4] = {kExplainPopoverModeSegmentWidthDip, kExplainPopoverModeSegmentWidthDip,
+                       kExplainPopoverModeSegmentWidthDip, kExplainPopoverModeSegmentWidthDip};
+    if (plan.segment_count == 4) {
+        // 261231 FIX 3 (label fit): the 4th label (EN "Image translate") does
+        // not fit 68 DIP; widen ONLY that segment to its measured width plus
+        // the text insets. The 3-segment geometry is untouched.
+        const float needed =
+            image_segment_label_width_dip + 2.0f * kExplainPopoverModeSegmentTextInsetDip;
+        if (needed > widths[3]) widths[3] = needed;
+    }
+    float container_width = 2.0f * kExplainPopoverModeInsetDip +
+                            static_cast<float>(plan.segment_count - 1) *
+                                kExplainPopoverModeSegmentGapDip;
+    for (int i = 0; i < plan.segment_count; ++i) container_width += widths[i];
+    const float natural_right = left_dip + container_width;
     const float container_right = (right_dip > left_dip && right_dip < natural_right)
                                       ? right_dip
                                       : natural_right;
     plan.container_rect_dip = ExplainRectDip{left_dip, top_dip, container_right,
                                              top_dip + kExplainPopoverModeBarHeightDip};
-    for (int i = 0; i < 3; ++i) {
-        const float x = left_dip + kExplainPopoverModeInsetDip +
-                        static_cast<float>(i) * (kExplainPopoverModeSegmentWidthDip +
-                                                 kExplainPopoverModeSegmentGapDip);
+    float x = left_dip + kExplainPopoverModeInsetDip;
+    for (int i = 0; i < plan.segment_count; ++i) {
         const float y = top_dip + kExplainPopoverModeInsetDip;
-        plan.segment_rects_dip[i] = ExplainRectDip{x, y, x + kExplainPopoverModeSegmentWidthDip,
+        plan.segment_rects_dip[i] = ExplainRectDip{x, y, x + widths[i],
                                                    y + kExplainPopoverModeSegmentHeightDip};
+        x += widths[i] + kExplainPopoverModeSegmentGapDip;
     }
     return plan;
 }
@@ -442,6 +460,20 @@ ExplainFooterPlan PlanExplainPopoverFooter(float width_dip, float footer_top_dip
         right_w[i] = FooterNaturalWidth(right_actions[i], right_labels[i]);
     }
 
+    // 261231 FIX 1: the footer status cluster shares the button row, so it
+    // claims its width BEFORE the right cluster is placed. The old planner
+    // right-aligned the cluster at width - pad (the exact span of the accent
+    // ImageConfirm CTA), so the dim explain label/icon painted over the
+    // button; the cluster now sits min_center DIP left of the right buttons.
+    const bool image_cluster = state == ExplainPopoverState::ImageConsent;
+    const float status_label_w =
+        (image_cluster && lw.image_explain > 0.0f) ? lw.image_explain : lw.status;
+    // The image cluster's icon is 16 DIP wide + 6 DIP gap before the label;
+    // the loading cluster is 14 + 8 (both prefixes are 22 DIP).
+    const float cluster_prefix = image_cluster ? (16.0f + 6.0f) : (14.0f + 8.0f);
+    const float status_natural_w =
+        plan.show_status ? (cluster_prefix + (std::max)(0.0f, status_label_w)) : 0.0f;
+
     const float available = (std::max)(0.0f, width_dip - 2.0f * pad);
     const float min_center = 8.0f;
     auto right_total_now = [&]() {
@@ -454,6 +486,9 @@ ExplainFooterPlan PlanExplainPopoverFooter(float width_dip, float footer_top_dip
     };
     float total = (has_left ? left_w : 0.0f) +
                   ((has_left && right_count > 0) ? min_center : 0.0f) + right_total_now();
+    if (plan.show_status) {
+        total += status_natural_w + (right_count > 0 ? min_center : 0.0f);
+    }
     if (total > available) {
         // Shrink the padded widths toward the width each label actually needs;
         // a label is never clipped (the minimum is the label's own extent).
@@ -482,7 +517,8 @@ ExplainFooterPlan PlanExplainPopoverFooter(float width_dip, float footer_top_dip
         b.primary = false;
         b.icon = left_action == ExplainFooterAction::Copy;
     }
-    {
+    float right_buttons_left = width_dip - pad;
+    if (right_count > 0) {
         float x = width_dip - pad;
         ExplainFooterButtonPlan tmp[3];
         for (int i = right_count - 1; i >= 0; --i) {
@@ -497,22 +533,20 @@ ExplainFooterPlan PlanExplainPopoverFooter(float width_dip, float footer_top_dip
             tmp[i].icon = right_actions[i] == ExplainFooterAction::ViewTranslation;
             x -= gap;
         }
+        right_buttons_left = x + gap;
         for (int i = 0; i < right_count; ++i) {
             plan.buttons[plan.button_count++] = tmp[i];
         }
     }
 
     if (plan.show_status) {
-        const float right_edge = width_dip - pad;
+        // 261231 FIX 1: seat the cluster left of the right button cluster,
+        // never under it (the ImageConsent regression painted the dim label
+        // and Explain icon over the accent confirm button).
+        const float right_edge = (std::min)(
+            width_dip - pad,
+            right_count > 0 ? (right_buttons_left - min_center) : (width_dip - pad));
         const float left_edge = has_left ? (pad + left_w) : pad;
-        // 261229_0003 B U7: the image-consent card's status cluster shows the
-        // secondary image-explain label beside a still Explain icon (drawn in
-        // the spinner slot); every other state keeps the loading text.
-        const bool image_cluster = state == ExplainPopoverState::ImageConsent;
-        const float status_label_w =
-            (image_cluster && lw.image_explain > 0.0f) ? lw.image_explain : lw.status;
-        // The image cluster's icon is 16 DIP wide + 6 DIP gap before the label.
-        const float cluster_prefix = image_cluster ? (16.0f + 6.0f) : (14.0f + 8.0f);
         float text_w = (status_label_w > 0.0f) ? status_label_w : 0.0f;
         // Keep clear of the left button (Cancel) by at least min_center DIP.
         float max_text = right_edge - left_edge - min_center - cluster_prefix;
@@ -1409,9 +1443,20 @@ void ExplainPopoverWindow::ReplanLayout() {
     const float pin_label_w = MeasureExplainLabelWidthDip(dwrite_factory_, PinLabel(), 9.0f, 400);
     header_plan_ = PlanExplainPopoverHeader(card_layout_.width_dip, title_w, chip_label_w,
                                             !engine_label_.empty(), pin_label_w);
-    mode_plan_ = PlanExplainPopoverModePills(card_layout_.mode_pill_rect_dip.left_dip,
-                                             card_layout_.mode_pill_rect_dip.top_dip,
-                                             card_layout_.mode_pill_rect_dip.right_dip);
+    // 261231 FIX 3 (F5 pill label fit): measure the 4th label with the pill
+    // font (600 = the active weight, the wider of the two states) so the
+    // planner can widen only that segment instead of hard-clipping it.
+    const float image_pill_label_w = MeasureExplainLabelWidthDip(
+        dwrite_factory_, I18n::Get(StringId::ExplainImageTranslate), 9.5f, 600);
+    mode_plan_ = PlanExplainPopoverModePills(
+        card_layout_.mode_pill_rect_dip.left_dip, card_layout_.mode_pill_rect_dip.top_dip,
+        // 261231 (CEO F5): the gated 4th pill widens the container to 284 DIP, so
+        // the right clamp must open to the card's full inner width (the layout's
+        // mode_pill_rect_dip keeps its pinned 214 DIP band for the 3-pill state;
+        // this only relaxes the clamp when the 4th pill is offered).
+        image_translate_allowed_ ? (card_layout_.width_dip - kExplainPopoverSidePaddingDip)
+                                 : card_layout_.mode_pill_rect_dip.right_dip,
+        image_translate_allowed_, image_pill_label_w);
     footer_plan_ = PlanExplainPopoverFooter(card_layout_.width_dip,
                                             card_layout_.footer_rect_dip.top_dip, state_,
                                             label_widths_);
@@ -2236,11 +2281,15 @@ void ExplainPopoverWindow::RenderCard(ID2D1RenderTarget* rt) {
         rt->FillRoundedRectangle(D2D1::RoundedRect(container, cr, cr), brush_);
         brush_->SetColor(c_border_subtle);
         rt->DrawRoundedRectangle(D2D1::RoundedRect(container, cr, cr), brush_, 1.0f);
-        constexpr StringId kModeIds[3] = {StringId::ExplainModePlain, StringId::ExplainModeSummary,
-                                          StringId::ExplainModeContext};
-        for (int i = 0; i < 3; ++i) {
+        constexpr StringId kModeIds[4] = {StringId::ExplainModePlain, StringId::ExplainModeSummary,
+                                          StringId::ExplainModeContext,
+                                          StringId::ExplainImageTranslate}; // 261231 (CEO F5)
+        const int mode_segment_count = mode_plan_.segment_count;
+        for (int i = 0; i < mode_segment_count; ++i) {
             const HitTarget t = i == 0 ? HitTarget::Mode0
-                                       : (i == 1 ? HitTarget::Mode1 : HitTarget::Mode2);
+                                       : (i == 1 ? HitTarget::Mode1
+                                                 : (i == 2 ? HitTarget::Mode2
+                                                           : HitTarget::Mode3));
             const bool shown = IsTargetShown(t);
             const D2D1_RECT_F sr = rect(mode_plan_.segment_rects_dip[i]);
             const float sr_radius = theme.control_radius;
@@ -2528,6 +2577,11 @@ bool ExplainPopoverWindow::IsTargetShown(HitTarget target) const {
         target == HitTarget::Mode2) {
         return true;
     }
+    // 261231 (CEO F5): the ImageTranslate pill is hittable ONLY when the run is
+    // an image on the OpenAI route; every other run never renders or hits it.
+    if (target == HitTarget::Mode3) {
+        return image_translate_allowed_;
+    }
     switch (state_) {
         case ExplainPopoverState::Complete:
             return target == HitTarget::Pin || target == HitTarget::Close ||
@@ -2588,7 +2642,8 @@ ExplainPopoverWindow::HitTarget ExplainPopoverWindow::HitTestDip(float x_dip, fl
         const float xr = ui_rtl_ ? (card_layout_.width_dip - x_dip) : x_dip;
         int best = 0;
         float best_d = 0.0f;
-        for (int i = 0; i < 3; ++i) {
+        const int seg_count = mode_plan_.segment_count;
+        for (int i = 0; i < seg_count; ++i) {
             const ExplainRectDip& s = mode_plan_.segment_rects_dip[i];
             if (xr >= s.left_dip && xr < s.right_dip) {
                 best = i;
@@ -2601,8 +2656,9 @@ ExplainPopoverWindow::HitTarget ExplainPopoverWindow::HitTestDip(float x_dip, fl
                 best_d = d;
             }
         }
-        return best == 0 ? HitTarget::Mode0 : (best == 1 ? HitTarget::Mode1
-                                                         : HitTarget::Mode2);
+        return best == 0 ? HitTarget::Mode0
+                         : (best == 1 ? HitTarget::Mode1
+                                      : (best == 2 ? HitTarget::Mode2 : HitTarget::Mode3));
     }
     for (int i = 0; i < footer_plan_.button_count; ++i) {
         const ExplainFooterButtonPlan& b = footer_plan_.buttons[i];
@@ -2619,7 +2675,8 @@ void ExplainPopoverWindow::RebuildFocusOrder() {
     };
     add(HitTarget::Pin);
     add(HitTarget::Close);
-    for (HitTarget t : {HitTarget::Mode0, HitTarget::Mode1, HitTarget::Mode2}) {
+    for (HitTarget t : {HitTarget::Mode0, HitTarget::Mode1, HitTarget::Mode2,
+                        HitTarget::Mode3}) {
         if (IsTargetShown(t)) add(t);
     }
     if (IsTargetShown(HitTarget::Body)) add(HitTarget::Body);
@@ -2672,12 +2729,15 @@ void ExplainPopoverWindow::ActivateTarget(HitTarget target) {
             return;
         case HitTarget::Mode0:
         case HitTarget::Mode1:
-        case HitTarget::Mode2: {
+        case HitTarget::Mode2:
+        case HitTarget::Mode3: { // 261231 (CEO F5): the gated ImageTranslate pill
             const ExplainPromptMode mode =
                 target == HitTarget::Mode0
                     ? ExplainPromptMode::Plain
-                    : (target == HitTarget::Mode1 ? ExplainPromptMode::Summary
-                                                  : ExplainPromptMode::Context);
+                    : (target == HitTarget::Mode1
+                           ? ExplainPromptMode::Summary
+                           : (target == HitTarget::Mode2 ? ExplainPromptMode::Context
+                                                         : ExplainPromptMode::ImageTranslate));
             mode_ = mode;
             // 261229 (CEO items 1+3): paint the active pill SYNCHRONOUSLY so
             // the visible style switches before the fresh request is submitted
@@ -3044,6 +3104,14 @@ void ExplainPopoverWindow::ApplyShow(const ExplainShowPayload& payload) {
     }
     state_ = payload.state;
     screen_capture_ = payload.screen_capture; // 261230
+    image_translate_allowed_ = payload.image_translate_allowed; // 261231 (CEO F5)
+    // 261231 FIX 4: a re-show while the card is already visible keeps the
+    // user's pill pick, but a stale ImageTranslate mode must not survive a
+    // run that can no longer offer image translation (it would leave an
+    // active pill and dispatch a TEXT run in image mode). Clamp to Plain.
+    if (!image_translate_allowed_ && mode_ == ExplainPromptMode::ImageTranslate) {
+        mode_ = ExplainPromptMode::Plain;
+    }
     capture_w_ = payload.capture_w;           // 261230 review: consent dims
     capture_h_ = payload.capture_h;
     source_text_ = payload.source_text;

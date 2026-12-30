@@ -124,15 +124,19 @@ void Test261229BU7ImageConsentSuite() {
                        "U7 plan: the two footer buttons never overlap");
         }
         // The image cluster reserves icon (16) + gap (6) before its label.
-        TEST_CHECK(consent.status_rect_dip.right_dip == 446.0f &&
+        // 261231 FIX 1: the cluster is seated min_center LEFT of the confirm
+        // CTA (it used to share the CTA's exact right-aligned span and paint
+        // over the button).
+        TEST_CHECK(consent.status_rect_dip.right_dip <=
+                       consent.buttons[1].rect_dip.left_dip - 8.0f + 0.01f &&
                        consent.spinner_rect_dip.right_dip + 6.0f ==
                            consent.status_rect_dip.left_dip &&
                        (consent.spinner_rect_dip.right_dip -
                         consent.spinner_rect_dip.left_dip) == 16.0f &&
                        consent.spinner_rect_dip.left_dip >=
                            consent.buttons[0].rect_dip.right_dip,
-                   "U7 plan: the ImageConsent status cluster is the 16 DIP icon slot + "
-                   "6 DIP gap + label, clear of the left button");
+                   "261231 FIX 1: the ImageConsent status cluster is the 16 DIP icon slot "
+                   "+ 6 DIP gap + label, seated clear of BOTH footer buttons");
 
         // Narrow 340: still inside the 14 DIP padding, no overlap.
         const ExplainFooterPlan consent_narrow = PlanExplainPopoverFooter(

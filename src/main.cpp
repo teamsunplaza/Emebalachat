@@ -2819,11 +2819,12 @@ SystemPromptScopeState ActiveOpenAiProfilePrompt(const AppConfig& config) {
 // not exported, so the user-visible disclosure is keyed on the one
 // deployed-host signal the app CAN read: the orchestrator's recorded version
 // in %LOCALAPPDATA%\Emebala\Common\engine\components.json. system_prompt_v1
-// shipped with the 0.10.12 host, so a strictly older record — or no readable
-// record at all — cannot be confirmed to apply the prompt.
+// shipped with the 0.10.12 host; the local custom-instruction composition
+// (custom_prompt_v1) first shipped with the 0.10.14 host, so an older record
+// - or no readable record at all - cannot be confirmed to apply the prompt.
 // ---------------------------------------------------------------------------
 // Numeric dotted-version probe: the installer records ENGINE_BUNDLED_VERSION
-// (AppVersion + ENGINE_REVISION), e.g. "0.10.12.r21". Leading decimal
+// (AppVersion + ENGINE_REVISION), e.g. "0.10.14.r22". Leading decimal
 // segments compare NUMERICALLY and a non-numeric segment ("r21") ends the
 // parse, so this is deliberately NOT the components rule-A lexicographic
 // compare (which reads "0.10.9" > "0.10.12"). Unparsable input answers false
@@ -2871,7 +2872,7 @@ HostPromptCapabilityProbe ProbeHostSystemPromptCapability() {
     const auto* entry = loaded.file.Find("orchestrator");
     if (entry != nullptr && entry->has_version) {
         out.recorded = entry->version;
-        out.supports = EngineVersionAtLeast(out.recorded, 0, 10, 12);
+        out.supports = EngineVersionAtLeast(out.recorded, 0, 10, 14);
     }
     return out;
 }
@@ -8780,8 +8781,20 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
         // with image_consent_confirmed and the EXISTING run (planner gates
         // included) proceeds; cancel dismisses and on_dismissed drops the
         // staged attachment. File-drop images (W6) keep their untouched flow.
+        // 261231 FIX 2 (CEO directive): the image-send consent card shows ONCE
+        // per app lifetime. After the first confirmed image (clipboard or
+        // screen) the persisted flag short-circuits this interception and the
+        // run proceeds as consented; the vision-trust card and the one-shot
+        // cloud consent below are unchanged.
+        // 261231 FIX 5 (origin binding): the grant only covers the provider it
+        // was confirmed for - a different canonical origin (or a grant with no
+        // stored origin) re-shows the card and re-persists on the next confirm.
+        const bool image_consent_for_this_origin =
+            snap.explain_image_consent_once &&
+            snap.explain_image_consent_origin == pinned_origin;
         if (is_image_run && !job.image_consent_confirmed &&
-            (clipboard_image_requires_consent || job.image_requires_consent)) {
+            (clipboard_image_requires_consent || job.image_requires_consent) &&
+            !image_consent_for_this_origin) {
             DIAG_F("MAIN/Explain/006: clipboard image staged; offering consent "
                    "gen=%llu host_empty=%d model_empty=%d\n",
                    static_cast<unsigned long long>(job.gen),
@@ -8986,11 +8999,18 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
         run.request.mode = job.mode;
         run.request.detail = job.detail;
         run.request.explain_language = emebalachat::ExplainLanguageForUiLocale();
+        // 261231 (CEO F5): the ImageTranslate mode names the app's configured
+        // TARGET language (not the UI-locale explanation language) rendered via
+        // the shared language display helper; the translation instruction then
+        // demands the translated text only.
+        const std::string image_translate_target =
+            emebalachat::ToUtf8(emebalachat::I18n::GetLanguageDisplayName(
+                snap.type_target_language));
         run.request.system_prompt =
             is_image_run
                 ? emebalachat::ComposeExplainImageSystemPrompt(
                       job.mode, job.detail, run.request.explain_language,
-                      snap.explain_system_prompt)
+                      snap.explain_system_prompt, image_translate_target)
                 : emebalachat::ComposeExplainSystemPrompt(
                       job.mode, job.detail, run.request.explain_language,
                       snap.explain_system_prompt);
@@ -9015,6 +9035,10 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
         show.state = emebalachat::ExplainPopoverState::Streaming;
         show.source_text = quote;
         show.truncated = plan.truncated;
+        // 261231 (CEO F5): this run reached egress on the OpenAi route (every
+        // other route returned above), so an IMAGE run offers the 4th
+        // "Image translate" mode pill; a text run leaves it false.
+        show.image_translate_allowed = is_image_run;
         show.engine_label = emebalachat::ToUtf16(explain_model);
         show.initial_body = emebalachat::I18n::Get(emebalachat::StringId::ExplainLoading);
         if (job.consent_save_failed) {
@@ -9737,6 +9761,18 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
                 }
                 DropExplainImageMirror();
                 return;
+            }
+            // 261231 FIX 2 (CEO directive): the FIRST image consent confirm
+            // persists the once-per-lifetime record, so the card never shows
+            // again. 261231 FIX 5 (origin binding): the grant stores the
+            // canonical origin the card named, so another provider asks once.
+            // The in-memory flag flips under the config lock even when this
+            // save fails, so the rest of the session stays consented.
+            config.SetExplainImageConsentOnce(true, offered_origin);
+            {
+                const bool once_saved = config.SaveToFile();
+                DIAG_LOG("UI", "explain_image_consent_once_granted saved=%d",
+                         once_saved ? 1 : 0);
             }
             submit_explain_text(std::move(text), mode, detail, false, std::wstring(),
                                 false, std::move(image_mime), std::move(image_base64),

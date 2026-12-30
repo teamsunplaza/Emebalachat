@@ -1,4 +1,5 @@
 #include "../src/config.hpp"
+#include "../src/ui/system_prompt_editor_core.hpp" // 261231 FIX 8: golden pin renders the real official reference
 #include "../src/diag_logger.hpp"
 #include "../src/unicode_utils.hpp"
 #include "../src/bidi_utils.hpp"
@@ -19922,6 +19923,14 @@ void TestR107PeerIdentityGate() {
 #include "261230_screen_capture_tests.inc" // 261230: screen-region pixel capture fallback for Explain
 #include "261226_fix4_popover_tests.inc" // 261226_0001 F3b: Explain popover redesign tests
 #include "261229_b_u7_image_consent_tests.inc" // 261229_0003 B (U7/U5): image-consent popover + vision taxonomy + OpenAI chrome pins
+#include "261231_image_flow_fixes_tests.inc" // 261231: footer CTA overlap, one-time image consent, Group element gate
+// 261230_0001 A5/A6: custom-prompt-to-local-engine close-out suite — engine
+// protocol pins (custom_prompt_v1 token, WireCustomPrompt cap, worker parse/
+// build, host relay/capture), the client emission gate + 13/14-arg forwarders
+// (live fake-host byte-identity), the chat app kill switch and three
+// TryTranslate sites, the config round trip, the golden composed user turn,
+// and the hub Local-reference-note wording pin.
+#include "261231_custom_prompt_engine_tests.inc"
 #include "account_auth_tests.inc" // 261226_0001 Wave 3 Unit F: T3-Auth suite
 #include "261230_account_gate_tests.inc" // 261230: account differentiation (feature gate + portal)
 #include "261226_fix1_tests.inc"   // 261226_0001 FIX-1: F1 supporter trial + F2 explain consent + F5 privacy rewrite
@@ -20285,8 +20294,8 @@ void TestReq044I18nFieldOrder() {
                 "REQ-044/045/047/048/050/051/UC/MD/REQ-060/v0.10.5-theme/261108_0002-WS3/261111_0001-U6/261116_0003-P5/261116_0003-P6a/261116_0003-P7/261116_0003-P9b-1/261116_0003-P9b3U5/261116_0003-P9c1b/261121_0001-U-C/261121_0002/261122_0001-BU2/261122_0002-P2/261122_0002-P3/261122_0002-P3MP/261123_0001/261123_0001-Ctx/261124_0001/261128_0001-sampling-i18n/261128_0001-fix-r1-remaining/261128_0001-final-completion/261129_0200-unit4/261204-SP1-09/261206_0001-Wave1C/261226_0001-FIX1: LocalizedStrings field count is 364 "
                 "(the real sizeof-vs-EnumCount assert lives in i18n.cpp; this is the mirror record)");
     // 261229_0003 R1 (fix 3): PromptEmptyNotice at the enum tail: 481 -> 482.
-    TEST_CHECK(observed_enum_count == 492,
-                "REQ-044/045/047/048/050/051/UC/MD/REQ-060/v0.10.5-theme/261108_0002-WS3/261111_0001-U6/261116_0003-P5/261116_0003-P6a/261116_0003-P7/261116_0003-P9b-1/261116_0003-P9b3U5/261116_0003-P9c1b/261121_0001-U-C/261121_0002/261122_0001-BU2/261122_0002-P2/261122_0002-P3/261122_0002-P3MP/261123_0001/261123_0001-Ctx/261124_0001/261128_0001-sampling-i18n/261128_0001-fix-r1/261128_0001-fix-r1-remaining/261128_0001-final-completion/261129_0200-unit4/261204-SP1-09/261206_0001-Wave1C: StringId::EnumCount is 492 (struct fields == switch cases; 157 pre-removal X-macro ids (156 after the SEC-M1 removal) + 4 theme + 5 WS3 back-translation ids + 3 user-model ids + 2 language-picker ids + 1 P6a flat-menu search-row id + 1 P7 picker engine-chip count id + 23 P9b-1 user-language surface ids + 2 P9c-1b OpenAI declaration checklist ids + 1 P9b-3 U5 picker AUTO chip id + the 4 261121_0001 U-C ids - the 1 dead 261121_0002 SEC-M1 translate_truncated_notice id + the 5 261121_0002 progress/cancel ids + the 6 261122_0001 B-U2 OpenAI profile ids + the 8 261122_0002 Phase-2 translation-card editor ids + the 7 261122_0002 Phase-3 settings-window redesign ids + the 19 261122_0002 Phase-3 micro-pass strings + the 1 261123_0001 user-model load-failure hint id + the 1 261123_0001 Unit-C local-context checkbox id + the 2 261124_0001 model-load-failed ids + the 18 261128_0001 sampling-i18n ids + the 1 261128_0001 fix-r1 hotkey section-header id + the 4 261128_0001 fix-r1-remaining ids + the 1 261128_0001 final-completion save-failure id + the 1 261204 SP1-09 host-unsupported id + the 1 261205_0002 heart-links id + the 27 261205_0002 prompt-editor-v2 ids + the 1 261205_0002 S6 model-identity id + the 20 261206_0001 Wave 1C ids)");
+    TEST_CHECK(observed_enum_count == 493,
+                "REQ-044/045/047/048/050/051/UC/MD/REQ-060/v0.10.5-theme/261108_0002-WS3/261111_0001-U6/261116_0003-P5/261116_0003-P6a/261116_0003-P7/261116_0003-P9b-1/261116_0003-P9b3U5/261116_0003-P9c1b/261121_0001-U-C/261121_0002/261122_0001-BU2/261122_0002-P2/261122_0002-P3/261122_0002-P3MP/261123_0001/261123_0001-Ctx/261124_0001/261128_0001-sampling-i18n/261128_0001-fix-r1/261128_0001-fix-r1-remaining/261128_0001-final-completion/261129_0200-unit4/261204-SP1-09/261206_0001-Wave1C: StringId::EnumCount is 493 (struct fields == switch cases; 157 pre-removal X-macro ids (156 after the SEC-M1 removal) + 4 theme + 5 WS3 back-translation ids + 3 user-model ids + 2 language-picker ids + 1 P6a flat-menu search-row id + 1 P7 picker engine-chip count id + 23 P9b-1 user-language surface ids + 2 P9c-1b OpenAI declaration checklist ids + 1 P9b-3 U5 picker AUTO chip id + the 4 261121_0001 U-C ids - the 1 dead 261121_0002 SEC-M1 translate_truncated_notice id + the 5 261121_0002 progress/cancel ids + the 6 261122_0001 B-U2 OpenAI profile ids + the 8 261122_0002 Phase-2 translation-card editor ids + the 7 261122_0002 Phase-3 settings-window redesign ids + the 19 261122_0002 Phase-3 micro-pass strings + the 1 261123_0001 user-model load-failure hint id + the 1 261123_0001 Unit-C local-context checkbox id + the 2 261124_0001 model-load-failed ids + the 18 261128_0001 sampling-i18n ids + the 1 261128_0001 fix-r1 hotkey section-header id + the 4 261128_0001 fix-r1-remaining ids + the 1 261128_0001 final-completion save-failure id + the 1 261204 SP1-09 host-unsupported id + the 1 261205_0002 heart-links id + the 27 261205_0002 prompt-editor-v2 ids + the 1 261205_0002 S6 model-identity id + the 20 261206_0001 Wave 1C ids)");
 
     // ---- (b) Korean designated-initializer smoke check ----
     // The Korean table was converted to C++20 designated initializers; a wrong
@@ -24863,8 +24872,8 @@ void TestP7LanguageSearchCountStrings() {
                    static_cast<int>(StringId::AuthResetSentExpiry) + 1 == static_cast<int>(StringId::TelemetryConsentTitle) &&
                    static_cast<int>(StringId::TelemetryPreviewTitle) == static_cast<int>(StringId::TelemetryConsentTitle) + 16 &&
                    static_cast<int>(StringId::TelemetryPreviewTitle) + 1 == static_cast<int>(StringId::SupporterNoticeTitle) &&
-                   static_cast<int>(StringId::SupporterNoticeBody) + 1 == static_cast<int>(StringId::OpenAiSectionConnection) && static_cast<int>(StringId::OpenAiSectionConnection) + 1 == static_cast<int>(StringId::OpenAiSectionTranslateModel) && static_cast<int>(StringId::OpenAiSectionTranslateModel) + 1 == static_cast<int>(StringId::OpenAiSectionExplainModel) && static_cast<int>(StringId::OpenAiSectionExplainModel) + 1 == static_cast<int>(StringId::OpenAiExplainModelLabel) && static_cast<int>(StringId::OpenAiExplainModelLabel) + 1 == static_cast<int>(StringId::OpenAiExplainModelSameAsTranslate) && static_cast<int>(StringId::OpenAiExplainModelSameAsTranslate) + 1 == static_cast<int>(StringId::OpenAiExplainModelHint) && static_cast<int>(StringId::OpenAiExplainModelHint) + 1 == static_cast<int>(StringId::OpenAiSectionParameters) && static_cast<int>(StringId::OpenAiSectionParameters) + 48 == sentinel &&
-                   sentinel - 280 == no_match,
+                   static_cast<int>(StringId::SupporterNoticeBody) + 1 == static_cast<int>(StringId::OpenAiSectionConnection) && static_cast<int>(StringId::OpenAiSectionConnection) + 1 == static_cast<int>(StringId::OpenAiSectionTranslateModel) && static_cast<int>(StringId::OpenAiSectionTranslateModel) + 1 == static_cast<int>(StringId::OpenAiSectionExplainModel) && static_cast<int>(StringId::OpenAiSectionExplainModel) + 1 == static_cast<int>(StringId::OpenAiExplainModelLabel) && static_cast<int>(StringId::OpenAiExplainModelLabel) + 1 == static_cast<int>(StringId::OpenAiExplainModelSameAsTranslate) && static_cast<int>(StringId::OpenAiExplainModelSameAsTranslate) + 1 == static_cast<int>(StringId::OpenAiExplainModelHint) && static_cast<int>(StringId::OpenAiExplainModelHint) + 1 == static_cast<int>(StringId::OpenAiSectionParameters) && static_cast<int>(StringId::OpenAiSectionParameters) + 49 == sentinel &&
+                   sentinel - 281 == no_match,
                "P7: the count id sits between MenuSearchLangs and the P5 pair, the "
                "261122_0002 Phase-2 block closes into the Phase-3 block "
                "(KeepTranslatedPart + 1 == SettingsTabGeneral), the Phase-3 block "
@@ -24884,7 +24893,7 @@ void TestP7LanguageSearchCountStrings() {
                "SystemPromptLoadTruncated + 1 == SystemPromptHostUnsupported, "
                "SystemPromptHostUnsupported + 1 == SupportEmebalaLink, SupportEmebalaLink + 1 == SystemPromptBuiltinPanelLabel, SystemPromptPresetDefaultName + 1 == LocalModelUnavailable, LocalModelUnavailable + 1 == LocalModelStatusUnknown, SystemPromptCloseBtn + 1 == AboutTutorialRow, AboutTutorialRow + 1 == AboutTutorialRowHint, AboutTutorialRowHint + 1 == AboutFreeAccountSync, AboutFreeAccountSync + 1 == HubExplainFallbackCaption, HubExplainFallbackCaption + 1 == HubExplainHotkeyCaption, HubExplainHotkeyCaption + 1 == PromptProvenanceLine, PromptProvenanceLine + 1 == PromptEditAsCustom ... PromptEmptyNotice + 6 == EnumCount), "
                "and the P5 tail-order pin "
-               "(EnumCount - 280 == LanguageSearchNoMatch) holds");
+               "(EnumCount - 281 == LanguageSearchNoMatch) holds");
     if (g_failed_count == failures_before) {
         std::cout << "[PASS] 261116_0003 P7 LanguageSearchCount per-locale pins completed."
                   << std::endl;
@@ -25161,10 +25170,10 @@ void TestP9b1UserLanguageStrings() {
     volatile int sentinel = static_cast<int>(StringId::EnumCount);
     TEST_CHECK(first_new == prev_tail + 1 && last_new - first_new == 25 &&
                    last_new + 1 == menu_search && count_id == menu_search + 1 &&
-                   cue == count_id + 1 && no_match == cue + 1 && sentinel - 280 == no_match,
+                   cue == count_id + 1 && no_match == cue + 1 && sentinel - 281 == no_match,
                "P9b-1/P9b-3 U5/P9c-1b: the 26 ids are contiguous between the pre-P6a enum tail "
                "(GgufManagerActivated) and MenuSearchLangs, keeping the P6a/P7 adjacency "
-               "and the P5 tail pin (EnumCount - 280 == LanguageSearchNoMatch, the 8 "
+               "and the P5 tail pin (EnumCount - 281 == LanguageSearchNoMatch, the 8 "
                "261122_0002 Phase-2 ids + the 7 Phase-3 ids + the 19 Phase-3 micro-pass "
                "ids + the 1 261123_0001 user-model load-failure hint id + the 1 "
                "261123_0001 Unit-C local-context checkbox id + the 2 261124_0001 "
@@ -25283,7 +25292,7 @@ void TestP9b3AutoChipStrings() {
                        "    L\"User GGUF\",\n"
                        "    L\"Profile\",\n"
                        "    L\"Common — the base instruction for every engine\",\n"
-                       "    L\"OpenAI — the system prompt for OpenAI requests\",\n"
+                       "    L\"OpenAI — custom instructions for OpenAI requests\",\n"
                        "    L\"Local — used for Hy-MT local translation\",\n"
                        "    L\"User GGUF — carried in the model chat template\",\n"
                        "    L\"Profile — takes priority for this OpenAI profile\",\n"
@@ -25306,7 +25315,7 @@ void TestP9b3AutoChipStrings() {
                        "    L\"Edit as Custom\",\n"
                        "    L\"Inherit (default)\",\n"
                        "    L\"Explain this image?\",\n"
-                       "    L\"The image is sent only on confirm and is never logged.\",\n"
+                       "    L\"The image is sent only on confirm and is never logged; later images to the same provider are sent without asking again.\",\n"
                        "    L\"Explain image\",\n"
                        "    L\"(image)\",\n"
                        "    L\"Image explanations need a vision-capable model\",\n"
@@ -25323,8 +25332,9 @@ void TestP9b3AutoChipStrings() {
                        "    L\"Could not confirm whether this model supports vision (images). \"\n"
                        "    L\"Trust this model as a vision model and send the image?\",\n"
                        "    L\"Trust as vision model\",\n"
-                       "    L\"This engine does not use system prompts. When translating, the official instruction below is automatically included in the user message.\",\n"
+                       "    L\"This engine has no system-role slot. A saved custom instruction is sent as part of the user message, before the official instruction below; hosts older than the custom_prompt_v1 capability ignore it.\",\n"
                        "    L\"<text to translate>\",\n"
+                       "    L\"Image translate\",\n"
                        "    L\"Auto - local for supported languages, cloud for the rest\",\n};") !=
                        std::string::npos,
                    "P9b-3 U5: the English positional table's LAST initializer is the "
@@ -25347,10 +25357,10 @@ void TestP9b3AutoChipStrings() {
     volatile int sentinel = static_cast<int>(StringId::EnumCount);
     TEST_CHECK(auto_chip == script_none + 1 && auto_chip + 1 == decl_title &&
                    decl_title + 1 == decl_hint && decl_hint + 1 == menu_search &&
-                   sentinel - 280 == no_match,
+                   sentinel - 281 == no_match,
                "P9b-3 U5/P9c-1b: the AUTO chip still follows UserLangScriptNone and the "
                "P9c-1b ids close the pre-MenuSearchLangs block; the P5 tail "
-               "pin (EnumCount - 280 == LanguageSearchNoMatch) still holds");
+               "pin (EnumCount - 281 == LanguageSearchNoMatch) still holds");
 
     // ---- palette wiring (source scan; the window is Win32-only) -------------
     std::string palette_src;
@@ -28335,6 +28345,9 @@ int main() {
     // 261229_0003 B (U7/U5): the clipboard-image consent popover, vision
     // taxonomy, mirror StringId swap and the OpenAI-window theme/capture pins.
     Test261229BU7ImageConsentSuite();
+    // 261231: the ImageConsent footer CTA overdraw fix, the persisted
+    // one-time image consent, and the UIA Group element gate.
+    Test261231ImageFlowFixes();
     Test261230ScreenRegionCapture();
     // 261230 (vision trust): the three-way vision probe outcome and the
     // Unknown trust confirm (never a hard refusal on an unconfirmed catalog).
@@ -29356,6 +29369,10 @@ int main() {
     sp4_wire_tests::TestSp4Wire();
     sp4_render_tests::TestSp4Render();
     sp4_app_tests::TestSp4App();
+
+    // 261230_0001 A5/A6: custom prompt engine close-out suite (pure helpers +
+    // source pins + one private-name fake host; no network, no user config).
+    custom_prompt_engine_tests::Test261231CustomPromptEngine();
 
     // 261226_0001 Wave 4a Unit G (T4a telemetry): payload builder + hard-ban
     // allowlist, consent state machine, counting transport seam, config keys,

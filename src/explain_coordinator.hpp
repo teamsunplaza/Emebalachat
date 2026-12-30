@@ -149,11 +149,13 @@ std::string ComposeExplainSystemPrompt(ExplainPromptMode mode,
 // image run never carries).
 std::string BuildExplainImageSystemPrompt(ExplainPromptMode mode,
                                           ExplainPromptDetail detail,
-                                          std::string_view explain_language);
+                                          std::string_view explain_language,
+                                          std::string_view target_language = std::string_view());
 std::string ComposeExplainImageSystemPrompt(ExplainPromptMode mode,
                                             ExplainPromptDetail detail,
                                             std::string_view explain_language,
-                                            std::string_view custom_prompt);
+                                            std::string_view custom_prompt,
+                                            std::string_view target_language = std::string_view());
 
 
 // The pure outcome of one dispatch decision. `egress_allowed` is the ONLY
