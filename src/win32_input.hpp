@@ -396,6 +396,47 @@ ClipboardImagePng NormalizeClipboardImageSource(const void* data, std::size_t si
 // BEFORE RestoreNow), inside an active ClipboardTaskScope capture.
 ClipboardImagePng ReadClipboardImagePng(DWORD timeout_ms = 100);
 
+// 261230: GDI-bitmap entry into the SAME WIC normalization chain used by the
+// CF_BITMAP clipboard leg (pixel cap BEFORE the WIC conversion, long-edge
+// downscale to 4096, PNG re-encode in memory). The bitmap is borrowed
+// read-only (never DeleteObject'd here). Exported for the screen-region
+// capture below AND for the headless unit tests, which construct a synthetic
+// DIB section in memory and pin the DIB -> PNG product without a real screen.
+ClipboardImagePng NormalizeClipboardImageFromHbitmap(HBITMAP hbm);
+
+// ---- 261230: screen-region pixel capture fallback for Explain -------------
+// A drag-select over an IMAGE inside a PDF / image viewer puts NOTHING on the
+// clipboard (no text, no file, no bitmap), so the clipboard image leg above
+// finds nothing. The explain capture then falls back to BitBlt of the EXACT
+// drag rectangle in physical screen pixels. Scope is hard-bounded: only the
+// drag rect (never the full screen), only at the explicit explain trigger,
+// and only after the console/password pre-capture gates have passed.
+//
+// Rects with either extent below 8px (zero/negative area and accidental
+// 1-3px clicks) are refused BEFORE any GDI work.
+// The capture reuses NormalizeClipboardImageFromHbitmap, so the SAME caps
+// apply: >16 MP source refused before allocation, encoded PNG >15 MiB fails
+// closed, long edge downscaled to 4096, metadata stripped by the re-encode.
+// The DIB bits are zeroized and the GDI objects released on every path.
+constexpr bool ScreenCaptureRectUsable(const RECT& screen_rect_physical) {
+    // 261230: double/triple-click gestures can produce a 1-3px rect. Refuse
+    // either extent below 8px (above the 4px default drag threshold) so an
+    // accidental click can never offer a meaningless screenshot.
+    constexpr int kMinScreenCaptureExtentPx = 8;
+    return screen_rect_physical.right - screen_rect_physical.left >=
+               kMinScreenCaptureExtentPx &&
+           screen_rect_physical.bottom - screen_rect_physical.top >=
+               kMinScreenCaptureExtentPx;
+}
+
+// BitBlt the rect (physical virtual-screen pixels; the app is Per-Monitor V2
+// aware, so the low-level mouse hook coordinates are already physical) into a
+// top-down 32bpp DIB and normalize it to PNG. Fail-soft empty on every error
+// (degenerate rect, over the pixel cap, GDI/BitBlt/WIC failure). No clipboard
+// contact of any kind, no temp files, no caching: the bytes live only in the
+// returned buffer, which the caller scrubs after staging.
+ClipboardImagePng CaptureScreenRectPng(const RECT& screen_rect_physical);
+
 // ---- the consent-unit seam (261229_0003 B) ---------------------------------
 // Pure verdict over a NORMALIZED candidate — the interception point the later
 // consent unit gates BEFORE any egress. The staging fields main.cpp sets on

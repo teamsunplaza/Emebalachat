@@ -685,6 +685,14 @@ public:
         const TooltipProvenance& provenance = {}
     );
     void DismissThreadSafe();
+    // 261230 re-review: bounded, callable-from-any-thread wait for the card to
+    // actually leave the screen. DismissThreadSafe() only clears the model
+    // state synchronously and POSTS the physical teardown to the GUI thread,
+    // so a worker-thread caller that must not capture our own pixels (the
+    // explain screen-capture BitBlt) waits here. Returns true once the window
+    // is hidden or when nothing was shown; false only after the full timeout
+    // with the window still visible.
+    bool WaitForCardHidden(unsigned timeout_ms);
 
     // ---- 261226_0001 Wave 0.2 Unit C (§7.1-5): OpenAI 400 strip hint ------
     // Non-blocking notice surfaced when a request stripped reasoning_effort /
@@ -736,6 +744,12 @@ public:
     // the secondary [Explain] entry point in the tooltip header. main.cpp wires
     // it to the Explain coordinator for the card's source text.
     void SetExplainRequestCallback(std::function<void()> cb) { explain_request_cb_ = std::move(cb); }
+    // 261230: guests see no Explain bulb; the callback gate remains the
+    // producer boundary if a stale click was already queued.
+    void SetExplainEnabled(bool enabled) {
+        explain_enabled_ = enabled;
+        RefreshTheme();
+    }
 
     // ---- V10F L3-B: progressive (chunk-by-chunk) preview surface -----------
     // Long translations are split into chunks by the engine coordinator; the
@@ -1066,8 +1080,16 @@ public:
                             : kHeaderActionIconDip;
         plan.edit_w = labels ? (edit_nat < kHeaderActionIconDip ? kHeaderActionIconDip : edit_nat)
                              : kHeaderActionIconDip;
-        plan.explain_w = labels ? (explain_nat < kHeaderActionIconDip ? kHeaderActionIconDip : explain_nat)
-                                : kHeaderActionIconDip;
+        // 261230 re-review: a zero explain width means the Explain bulb is
+        // disabled (the guest feature gate) - the slot must collapse entirely
+        // instead of flooring to the icon width, else a blank clickable slot
+        // remains (hand cursor + swallowed click, pixels hit-tested).
+        plan.explain_w = explain_label_w > 0.0f
+                             ? (labels ? (explain_nat < kHeaderActionIconDip
+                                              ? kHeaderActionIconDip
+                                              : explain_nat)
+                                       : kHeaderActionIconDip)
+                             : 0.0f;
         plan.left = right - (plan.pin_w + plan.edit_w + plan.explain_w +
                              2.0f * kHeaderActionGapDip);
         return plan;
@@ -2322,6 +2344,7 @@ private:
     std::function<void()> edit_request_cb_;
     std::function<void()> open_in_window_cb_;
     std::function<void()> explain_request_cb_;
+    bool explain_enabled_ = true;
 
     // ---- V10F FUP-08: cached body text layout -----------------------------
     // The translation body's IDWriteTextLayout, built at show-measure time so

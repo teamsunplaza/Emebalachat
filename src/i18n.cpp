@@ -1006,6 +1006,25 @@ struct LocalizedStrings {
     // payload sends no system prompt. Trailing default like the block above.
     const wchar_t* prompt_empty_notice = L"No system prompt is sent";
 
+    // 261230: title line, '\n', body line (the popover splits on the first
+    // newline). Trailing default ahead of the AUTO chip, like the block above.
+    const wchar_t* explain_screen_image_offer =
+        L"Screen region image explanation\n"
+        L"Send the selected screen region image to the explain model. Continue?";
+
+    // 261230 (account differentiation): the four account-gate strings.
+    // Trailing defaults ahead of the AUTO chip, like the block above —
+    // Korean/English tables author their own, the other 87 designated tables
+    // inherit these English texts.
+    const wchar_t* account_portal_btn = L"Manage account page…";
+    const wchar_t* account_portal_open_failed =
+        L"Could not open the account page. Please try again in a moment.";
+    const wchar_t* feature_login_required_hint =
+        L"Sign in to use this feature.";
+    const wchar_t* account_supporter_tab_hint =
+        L"To use every feature without an account, type the shared support "
+        L"account (ID/PW) shown in the sign-in window.";
+
     // 261116_0003 P9b-3 U5 (language-menu redesign, CEO decision 1.b,
     // decisions.md:540): the picker AUTO-view chip's dedicated label. The Auto
     // view's old chip reused MenuEngineLocal ("내장 로컬 엔진"), hiding that
@@ -1717,6 +1736,17 @@ const LocalizedStrings kStringsKorean = {
     // 261229_0003 R1 (fix 3): empty-state notice (ahead of the AUTO chip so
     // it stays this table's last initializer).
     .prompt_empty_notice = L"전송되는 시스템 프롬프트가 없습니다",
+    .explain_screen_image_offer =
+        L"화면 영역 이미지 설명\n선택한 화면 영역의 이미지를 설명 모델로 전송합니다. 계속할까요?",
+    // 261230 (account differentiation): the four account-gate strings (ahead
+    // of the AUTO chip so it stays this table's last initializer).
+    .account_portal_btn = L"계정 관리 페이지…",
+    .account_portal_open_failed =
+        L"계정 페이지를 열지 못했습니다. 잠시 후 다시 시도해 주세요.",
+    .feature_login_required_hint = L"로그인하면 사용할 수 있습니다.",
+    .account_supporter_tab_hint =
+        L"로그인 없이 모든 기능을 이용하려면 로그인 창에 표시된 공용 지원 "
+        L"계정(ID/PW)을 입력하세요.",
     .language_search_auto_chip = L"자동 - 지원 언어는 로컬, 나머지는 클라우드",
 };
 // 2. Japanese (ja)
@@ -3447,6 +3477,10 @@ const LocalizedStrings kStringsSpanish = {
     .language_search_auto_chip = L"Auto - local para los idiomas compatibles, la nube para el resto",
 };
 // 7. English (en) - Default Fallback
+// 261230: the English positional tail carries the screen-region offer between
+// "No system prompt is sent" and the AUTO chip (title line, '\n', body line -
+// the popover splits on the first newline). The comment lives OUTSIDE the
+// table body so the literal-run source pins stay contiguous.
 const LocalizedStrings kStringsEnglish = {
     L"Status: Active (F9: Pause)",
     L"Status: Paused (F9: Resume)",
@@ -4192,6 +4226,12 @@ const LocalizedStrings kStringsEnglish = {
     L"Open explain model settings",
     L"Image explain",
     L"No system prompt is sent",
+    L"Screen region image explanation\n"
+    L"Send the selected screen region image to the explain model. Continue?",
+    L"Manage account page…",
+    L"Could not open the account page. Please try again in a moment.",
+    L"Sign in to use this feature.",
+    L"To use every feature without an account, type the shared support account (ID/PW) shown in the sign-in window.",
     L"Auto - local for supported languages, cloud for the rest",
 };
 // ---- REQ-037 (P4 Batch B-3, design §2.1.2): 30 new locale tables below.
@@ -31909,6 +31949,15 @@ std::wstring I18n::Get(StringId id) {
         // 261229_0003 R1 (fix 3): the empty-state notice for a payload that
         // carries no system prompt. Same tail-slot rule as the block above.
         case StringId::PromptEmptyNotice:         return s.prompt_empty_notice;
+        // 261230: title + '\n' + body for the screen-region image consent card.
+        case StringId::ExplainScreenImageOffer:   return s.explain_screen_image_offer;
+        // 261230 (account differentiation): the four account-gate strings
+        // (struct slots ahead of language_search_auto_chip; the switch order
+        // is irrelevant, only completeness matters).
+        case StringId::AccountPortalBtn:         return s.account_portal_btn;
+        case StringId::AccountPortalOpenFailed:  return s.account_portal_open_failed;
+        case StringId::FeatureLoginRequiredHint: return s.feature_login_required_hint;
+        case StringId::AccountSupporterTabHint:  return s.account_supporter_tab_hint;
 
         // 261116_0003 P9c-1b (language-menu redesign, plan Phase 3 / P9c): the
         // OpenAI settings declaration checklist's section title + fail-open

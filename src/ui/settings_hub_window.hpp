@@ -328,6 +328,15 @@ enum : WORD {
     kIdTelemetryDescription,
     kIdTelemetryPreview,
     kIdTelemetryLastSent,
+
+    // 261230 (account differentiation): the Tab 4 account additions. The
+    // 4900..4910 band is fully taken (account 4900..4904 + telemetry
+    // 4905..4910), so these append at the band tail — NEVER renumber the
+    // existing ids. kIdAccountPortalBtn opens the account management page
+    // (replaces the permanently hidden Reader notice); kIdAccountGuestHint
+    // is the flag-ON signed-out guidance line.
+    kIdAccountPortalBtn, // 4911
+    kIdAccountGuestHint, // 4912
 };
 
 // DLU geometry (261226_0001 T1-IA, blueprint §6.3): the strip is a header band
@@ -363,7 +372,10 @@ inline constexpr RECT kHubPageBandDlu{8, 36, 452, 292};
 // 261226_0001 Wave 4a Unit G adds SIX Tab 4 telemetry rows (section group,
 // share radio, don't-share radio, description, preview button, last-sent row):
 // 88 -> 94 page controls, 91 -> 97 template items.
-inline constexpr WORD kHubItemCount = 97;
+// 261230 (account differentiation) adds TWO Tab 4 account rows (the portal
+// button + the signed-out hint): 94 -> 96 page controls, 97 -> 99 template
+// items (the item == page controls + OK + Cancel + heart invariant holds).
+inline constexpr WORD kHubItemCount = 99;
 
 // Every page control (261226_0001 T1-IA: grouped in the SIX-tab strip order).
 // The ShowPage loop walks THIS table, so a control added to the template but
@@ -396,13 +408,14 @@ inline constexpr WORD kHubPageControlIds[] = {
     // wrapped privacy notice, followed by the existing prompt editor/status.
     kIdExplainSection, kIdExplainOnDrag, kIdExplainAllowOpenAiFallback,
     kIdExplainPrivacyNotice, kIdSystemPromptEditor, kIdSystemPromptStatus,
-    // Tab 4 Account & Privacy (8): the two diagnostic-log gates + the content
+    // Tab 4 Account & Privacy (10): the two diagnostic-log gates + the content
     // warning, then the Wave 3 Unit F account section (section group, status
-    // line, sign-in / sign-out entries, Reader helper notice). The telemetry
-    // and news rows remain Wave 4a/4b reserved space.
+    // line, sign-in / sign-out entries, Reader helper notice) plus the 261230
+    // portal button + signed-out hint. The telemetry and news rows remain
+    // Wave 4a/4b reserved space.
     kIdDiagLogEnabled, kIdDiagLogContent, kIdDiagContentWarning,
     kIdAccountSection, kIdAccountStatus, kIdAccountSignIn, kIdAccountSignOut,
-    kIdAccountReaderNotice,
+    kIdAccountReaderNotice, kIdAccountPortalBtn, kIdAccountGuestHint,
     // Tab 4 telemetry (6, 261226_0001 Wave 4a Unit G): section group, the two
     // consent radios, description, preview button, and the last-sent row.
     kIdTelemetrySection, kIdTelemetryShare, kIdTelemetryDontShare,
@@ -444,6 +457,9 @@ constexpr int HubControlTab(WORD id) {
            : (id >= kIdDiagLogEnabled && id <= kIdDiagContentWarning) ? 4
            : (id >= kIdAccountSection && id <= kIdAccountReaderNotice) ? 4
            : (id >= kIdTelemetrySection && id <= kIdTelemetryLastSent) ? 4
+           // 261230: the account portal button + signed-out hint ride Tab 4
+           // too (appended after the telemetry band; see the id comment).
+           : (id >= kIdAccountPortalBtn && id <= kIdAccountGuestHint) ? 4
            // kIdTemperatureLabel (4855) .. kIdSamplingStatus (4872) covers the
            // whole Advanced band INCLUDING kIdOpenConfigFolder (4862),
            // kIdCheckUpdates (4863), kIdResetDefaults (4865) and
@@ -1740,18 +1756,10 @@ constexpr int HubSectionCardsForTab(int tab) {
 }
 inline constexpr int kHubSectionCardCount = 16;
 
-// 261227 3B (audit §4.2): the pure Mica Alt opt-in gate. Mica Alt
-// (DWMSBT_TABBEDWINDOW) is applied to the hub ONLY when the OS build can draw
-// a system backdrop, the desktop is not High Contrast, DWM composition is on,
-// and the user's "Transparency effects" preference is enabled. Every false
-// answer keeps the opaque themed canvas (fail-soft).
-constexpr bool HubMicaAltEligible(bool build_supports_backdrop,
-                                  bool high_contrast,
-                                  bool composition_enabled,
-                                  bool transparency_enabled) {
-    return build_supports_backdrop && !high_contrast && composition_enabled &&
-           transparency_enabled;
-}
+// 261230: the Mica Alt opt-in gate is gone with the backdrop itself (see
+// ApplyHubMicaBackdrop in the .cpp). The hub is an opaque window on every
+// desktop; no build/High Contrast/composition/transparency input can turn a
+// translucent backdrop back on.
 
 } // namespace settings_hub
 

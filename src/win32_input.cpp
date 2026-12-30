@@ -1024,8 +1024,13 @@ ClipboardImagePng EncodeClipboardImageToPng(IWICImagingFactory* factory,
     return out;
 }
 
+} // namespace
+
 // CF_BITMAP: the clipboard hands over a GDI HBITMAP (not bytes), so it gets
 // its own entry into the shared chain above. Fail-soft empty.
+// 261230: now ALSO the normalization entry of CaptureScreenRectPng (a screen
+// DIB section is the same GDI-bitmap shape), so it lives outside the anonymous
+// namespace and the hpp exposes it to the headless tests.
 ClipboardImagePng NormalizeClipboardImageFromHbitmap(HBITMAP hbm) {
     using Microsoft::WRL::ComPtr;
     ClipboardImagePng out;
@@ -1035,7 +1040,7 @@ ClipboardImagePng NormalizeClipboardImageFromHbitmap(HBITMAP hbm) {
     // 261229_0003 R1 (fix 5, security P3-2): a GDI bitmap handle carries no
     // byte count, and CreateBitmapFromHBITMAP allocates the whole decoded
     // surface. Read the dimensions through GetObjectW and run the pixel cap
-    // BEFORE the WIC conversion, so a huge CF_BITMAP fails closed without the
+    // BEFORE the WIC conversion, so a huge bitmap fails closed without the
     // memory spike.
     BITMAP bm{};
     if (::GetObjectW(hbm, sizeof(bm), &bm) == 0 || bm.bmWidth <= 0 ||
@@ -1061,8 +1066,8 @@ ClipboardImagePng NormalizeClipboardImageFromHbitmap(HBITMAP hbm) {
         // Alpha policy: 32-bit GDI copies frequently carry a zeroed alpha
         // channel (browsers' CF_BITMAP output), so this path IGNORES alpha
         // (reads opaque); real transparency arrives through CF_PNG / CF_DIBV5.
-        // The clipboard OWNS hbm — borrowed read-only, never DeleteObject'd
-        // here (WICBitmapAlphaChannelOption has no "none" member in the SDK).
+        // The caller owns hbm — borrowed read-only, never DeleteObject'd here
+        // (WICBitmapAlphaChannelOption has no "none" member in the SDK).
         if (FAILED(factory->CreateBitmapFromHBITMAP(hbm, nullptr, WICBitmapIgnoreAlpha,
                                                     &bmp)) ||
             !bmp) {
@@ -1072,8 +1077,6 @@ ClipboardImagePng NormalizeClipboardImageFromHbitmap(HBITMAP hbm) {
     } while (false);
     return out;
 }
-
-} // namespace
 
 UINT ClipboardImagePngFormatId() {
     // The SDK defines no CF_PNG constant; every producer (browsers, snipping
@@ -1257,6 +1260,94 @@ ClipboardImagePng ReadClipboardImagePng(DWORD timeout_ms) {
         return out;
     }
     out = NormalizeClipboardImageSource(locked.p, static_cast<std::size_t>(sz), chosen);
+    return out;
+}
+
+// 261230: the screen-region fallback for the Explain capture. BitBlt the
+// caller's drag rectangle (physical virtual-screen pixels) into a top-down
+// 32bpp DIB and run it through the SAME GDI-bitmap normalizer the CF_BITMAP
+// clipboard leg uses, so every cap / downscale / metadata-strip / scrub rule
+// is shared instead of re-implemented here.
+ClipboardImagePng CaptureScreenRectPng(const RECT& screen_rect_physical) {
+    ClipboardImagePng out;
+    if (!ScreenCaptureRectUsable(screen_rect_physical)) {
+        return out; // zero/negative area: nothing was selected
+    }
+    const std::int64_t w64 = static_cast<std::int64_t>(screen_rect_physical.right) -
+                             static_cast<std::int64_t>(screen_rect_physical.left);
+    const std::int64_t h64 = static_cast<std::int64_t>(screen_rect_physical.bottom) -
+                             static_cast<std::int64_t>(screen_rect_physical.top);
+    if (w64 <= 0 || h64 <= 0 || w64 > LONG_MAX || h64 > LONG_MAX) {
+        return out;
+    }
+    const auto w = static_cast<std::uint32_t>(w64);
+    const auto h = static_cast<std::uint32_t>(h64);
+    // 16 MP source cap BEFORE any GDI allocation (the normalizer re-checks the
+    // decoded surface through the same classifier).
+    if (ClassifyClipboardImageSourceCap(0, w, h) !=
+        ClipboardImageSourceCap::kWithinCaps) {
+        return out;
+    }
+
+    // RAII: the DC pair is released and the DIB bits are zeroized + the bitmap
+    // deleted on every path (a bad_alloc inside the normalizer included).
+    struct ScopedScreenDc {
+        HDC dc = nullptr;
+        ~ScopedScreenDc() {
+            if (dc != nullptr) ::ReleaseDC(nullptr, dc);
+        }
+    } screen_dc;
+    struct ScopedMemDc {
+        HDC dc = nullptr;
+        ~ScopedMemDc() {
+            if (dc != nullptr) ::DeleteDC(dc);
+        }
+    } mem_dc;
+    struct ScopedDibSection {
+        HBITMAP bmp = nullptr;
+        void* bits = nullptr;
+        SIZE_T bytes = 0;
+        ~ScopedDibSection() {
+            if (bits != nullptr && bytes != 0) SecureZeroMemory(bits, bytes);
+            if (bmp != nullptr) ::DeleteObject(bmp);
+        }
+    } dib;
+
+    screen_dc.dc = ::GetDC(nullptr);
+    if (screen_dc.dc == nullptr) {
+        return out;
+    }
+    mem_dc.dc = ::CreateCompatibleDC(screen_dc.dc);
+    if (mem_dc.dc == nullptr) {
+        return out;
+    }
+    BITMAPINFO bmi{};
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = static_cast<LONG>(w);
+    bmi.bmiHeader.biHeight = -static_cast<LONG>(h); // top-down
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+    dib.bmp = ::CreateDIBSection(screen_dc.dc, &bmi, DIB_RGB_COLORS, &dib.bits,
+                                 nullptr, 0);
+    if (dib.bmp == nullptr || dib.bits == nullptr) {
+        return out;
+    }
+    dib.bytes = static_cast<SIZE_T>(w) * static_cast<SIZE_T>(h) * 4u;
+    const HGDIOBJ previous = ::SelectObject(mem_dc.dc, dib.bmp);
+    if (previous == nullptr || previous == HGDI_ERROR) {
+        return out;
+    }
+    const BOOL copied = ::BitBlt(mem_dc.dc, 0, 0, static_cast<int>(w),
+                                 static_cast<int>(h), screen_dc.dc,
+                                 screen_rect_physical.left,
+                                 screen_rect_physical.top,
+                                 SRCCOPY | CAPTUREBLT);
+    ::SelectObject(mem_dc.dc, previous);
+    if (!copied || !::GdiFlush()) {
+        return out;
+    }
+    out = NormalizeClipboardImageFromHbitmap(dib.bmp);
     return out;
 }
 

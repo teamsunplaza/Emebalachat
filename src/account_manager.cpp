@@ -6,6 +6,7 @@
 #include "account_manager.hpp"
 
 #include <windows.h>
+#include <shellapi.h> // 261230: ShellExecuteW for the portal URL (worker thread)
 
 #include <cstdio>
 #include <utility>
@@ -13,6 +14,7 @@
 #include "account_constants.hpp"
 #include "diag_logger.hpp"
 #include "google_loopback_oauth.hpp"
+#include "unicode_utils.hpp" // 261230: ToUtf16/ToUtf8 for the portal link
 
 namespace emebalachat {
 namespace account {
@@ -103,6 +105,12 @@ void AccountManager::SetTransportForTest(AuthHttpTransport* transport) {
     transport_ = transport;
 }
 
+void AccountManager::SetPortalOpenHookForTest(
+    std::function<bool(const std::wstring&)> hook) {
+    std::lock_guard<std::mutex> lock(snap_mu_);
+    portal_open_hook_ = std::move(hook);
+}
+
 void AccountManager::SetNotifyHwnd(HWND hwnd) {
     std::lock_guard<std::mutex> lock(snap_mu_);
     notify_hwnd_ = hwnd;
@@ -155,6 +163,15 @@ std::uint64_t AccountManager::JwtExpirySeconds(const std::string& jwt) {
         ++i;
     }
     return any ? value : 0;
+}
+
+// 261230: the portal open-redirect guard. Exact kPortalUrlPrefix match —
+// "https://api.emebala.org/" must be the literal start of the URL, so a
+// look-alike host (api.emebala.org.evil.example/...), a downgraded scheme
+// (http://...) or an off-host absolute URL all fail closed.
+bool AccountManager::PortalUrlAllowed(std::string_view url) {
+    const std::string_view prefix(kPortalUrlPrefix);
+    return url.size() > prefix.size() && url.compare(0, prefix.size(), prefix) == 0;
 }
 
 AccountOpResult AccountManager::MapAuthResult(const AuthResult& r,
@@ -548,6 +565,35 @@ void AccountManager::RequestSetPreferences(bool news) {
     Enqueue([this, gen, news] { DoSetPreferences(gen, news); });
 }
 
+void AccountManager::RequestAccountPortal() {
+    // 261230 (account differentiation): refuse as a pure no-op while the
+    // flag is OFF or no session is signed in — no generation bump, no busy
+    // latch, no worker wake (the hub only enables the button when signed in
+    // anyway; this is the belt to that suspenders).
+    if (!enabled_) return;
+    std::string token;
+    {
+        std::lock_guard<std::mutex> lock(snap_mu_);
+        if (!snap_.signed_in || session_.token.empty()) return;
+        token = session_.token;
+    }
+    std::uint64_t gen = 0;
+    {
+        std::lock_guard<std::mutex> lock(mu_);
+        gen = ++op_gen_;
+    }
+    {
+        std::lock_guard<std::mutex> lock(snap_mu_);
+        snap_.generation = gen;
+        snap_.busy = true;
+        snap_.last_op = AccountOp::PortalLink;
+        snap_.last_result = AccountOpResult::None;
+    }
+    Enqueue([this, gen, token = std::move(token)]() mutable {
+        DoAccountPortal(gen, std::move(token));
+    });
+}
+
 void AccountManager::CancelGoogleFlow() {
     google_cancel_.store(true, std::memory_order_release);
 }
@@ -927,6 +973,115 @@ void AccountManager::DoSetPreferences(std::uint64_t gen, bool news) {
     CompleteOp(gen, AccountOp::SetPreferences,
                r.ok() ? AccountOpResult::Ok
                       : MapAuthResult(r, AccountOp::SetPreferences));
+}
+
+// 261230 (account differentiation): mint the portal URL and open it.
+// Sequence: POST /api/auth/portal-link (Bearer) -> on 401 run ONE DoRefresh
+// (the D4 single-flight machinery, reusing `gen` so a superseding op still
+// wins) -> retry the POST exactly once -> prefix-guard the URL -> open it
+// from this worker thread (the OAuth loopback flow already calls
+// ShellExecuteW off the GUI thread; tests swap in the portal-open hook).
+void AccountManager::DoAccountPortal(std::uint64_t gen, std::string bearer) {
+    AuthClient client(CurrentTransport());
+    std::wstring url;
+    int status = 0;
+    {
+        std::wstring wide_bearer = ToUtf16(bearer);
+        client.CreatePortalLink(wide_bearer, url, &status);
+        SecureZeroMemory(wide_bearer.data(),
+                         wide_bearer.capacity() * sizeof(wchar_t));
+        wide_bearer.clear();
+    }
+    if (status == 401) {
+        // ONE refresh + retry (never a loop): DoRefresh completes `gen` as
+        // the Refresh op along the way; the final CompleteOp below restores
+        // PortalLink as the snapshot's last op.
+        DIAG_F("AUTH/Portal/001: http=401 -> single refresh + retry\n");
+        SecureZeroMemory(bearer.data(), bearer.capacity());
+        bearer.clear();
+        DoRefresh(gen);
+        bool retry = false;
+        {
+            std::lock_guard<std::mutex> lock(snap_mu_);
+            if (gen != snap_.generation) return; // superseded mid-refresh
+            retry = snap_.signed_in && !session_.token.empty();
+            if (retry) {
+                bearer = session_.token;
+                // Stay busy across the retry so the hub keeps its rows
+                // disabled (DoRefresh's CompleteOp latched busy=false).
+                snap_.busy = true;
+                snap_.last_op = AccountOp::PortalLink;
+                snap_.last_result = AccountOpResult::None;
+            }
+        }
+        if (!retry) {
+            // Terminal refresh (store gone / locked / write-failed): the
+            // session is Guest or unusable — name it, never Generic-succeed.
+            CompleteOp(gen, AccountOp::PortalLink,
+                       AccountOpResult::SessionExpired);
+            return;
+        }
+        url.clear();
+        status = 0;
+        std::wstring wide_bearer = ToUtf16(bearer);
+        client.CreatePortalLink(wide_bearer, url, &status);
+        SecureZeroMemory(wide_bearer.data(),
+                         wide_bearer.capacity() * sizeof(wchar_t));
+        wide_bearer.clear();
+    }
+    SecureZeroMemory(bearer.data(), bearer.capacity());
+    bearer.clear();
+
+    AuthResult r;
+    r.http_status = status;
+    if (status == 0) r.transport_failed = true;
+    const bool got_url = status >= 200 && status < 300 && !url.empty();
+    if (!got_url) {
+        // 261230: a successful HTTP status without a portal URL is still a
+        // failed operation; MapAuthResult must not report Ok when no browser
+        // can open (the hub surfaces AccountPortalOpenFailed).
+        if (status >= 200 && status < 300) r.parse_failed = true;
+        DIAG_F("AUTH/Portal/002: http=%d transport=%d\n", status,
+               r.transport_failed ? 1 : 0);
+        CompleteOp(gen, AccountOp::PortalLink,
+                   MapAuthResult(r, AccountOp::PortalLink));
+        return;
+    }
+    // Open-redirect guard BEFORE any shell interaction (261230).
+    const std::string url8 = ToUtf8(url);
+    if (!PortalUrlAllowed(url8)) {
+        DIAG_F("AUTH/Portal/003: url prefix rejected (shape only)\n");
+        SecureZeroMemory(const_cast<char*>(url8.data()), url8.capacity());
+        SecureZeroMemory(const_cast<wchar_t*>(url.data()),
+                         url.capacity() * sizeof(wchar_t));
+        url.clear();
+        CompleteOp(gen, AccountOp::PortalLink, AccountOpResult::Generic);
+        return;
+    }
+    bool opened = false;
+    std::function<bool(const std::wstring&)> hook;
+    {
+        std::lock_guard<std::mutex> lock(snap_mu_);
+        hook = portal_open_hook_;
+    }
+    if (hook) {
+        opened = hook(url); // test seam: never launches a browser
+    } else {
+        const HINSTANCE rc = ::ShellExecuteW(
+            nullptr, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        opened = reinterpret_cast<INT_PTR>(rc) > 32;
+        if (!opened) {
+            DIAG_F("AUTH/Portal/004: ShellExecuteW failed (code %lld)\n",
+                   static_cast<long long>(reinterpret_cast<INT_PTR>(rc)));
+        }
+    }
+    // The URL carries the one-time token — scrub our copy after the open.
+    SecureZeroMemory(const_cast<wchar_t*>(url.data()),
+                     url.capacity() * sizeof(wchar_t));
+    url.clear();
+    SecureZeroMemory(const_cast<char*>(url8.data()), url8.capacity());
+    CompleteOp(gen, AccountOp::PortalLink,
+               opened ? AccountOpResult::Ok : AccountOpResult::Generic);
 }
 
 } // namespace account

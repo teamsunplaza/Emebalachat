@@ -273,7 +273,15 @@ void DragIconWindow::Destroy() {
 // ShowAt refuses to spawn. A live bar is re-measured and repainted in place so
 // a runtime toggle never leaves a stale 48/81-wide window behind.
 void DragIconWindow::SetBarModes(bool translate_enabled, bool explain_enabled) {
-    const DragBarLayout next = PlanDragBarLayout(translate_enabled, explain_enabled);
+    translate_enabled_ = translate_enabled;
+    explain_enabled_ = explain_enabled;
+    SetExplainAllowed(explain_allowed_);
+}
+
+void DragIconWindow::SetExplainAllowed(bool allowed) {
+    explain_allowed_ = allowed;
+    const DragBarLayout next = PlanDragBarLayout(
+        translate_enabled_, explain_enabled_ && explain_allowed_);
     const bool was_dual = layout_.dual;
     // The four flags are recoverable from the planned rects: a non-zero
     // translate/explain rect IS the enable bit, and dual is the both-on case.

@@ -37,6 +37,7 @@
 #include <functional>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <thread>
 
 #include "account_store.hpp"
@@ -58,6 +59,7 @@ enum class AccountOp {
     PasswordReset,
     ResendVerification,
     SetPreferences,
+    PortalLink, // 261230: POST /api/auth/portal-link (account differentiation)
 };
 
 enum class AccountOpResult {
@@ -111,6 +113,19 @@ public:
     bool enabled() const { return enabled_; }
     AccountSnapshot GetSnapshot() const;
 
+    // 261230 (account differentiation): THE feature gate. Fail-open on
+    // availability — auth-disabled builds (flag OFF) stay fully usable — and
+    // signed-in users (including the shared supporter account) get every
+    // gated feature; guests under flag-ON get the gated subset (bound
+    // hotkeys pass through, Explain/back-translate stay off, the hub greys
+    // the gated rows and the drag bar/tooltip hide Explain). GetSnapshot() takes snap_mu_; the copy is
+    // short and this is called from the hook/worker threads exactly like the
+    // existing GetSnapshot consumers (hub RefreshLiveAccountSection), so no
+    // extra caching is needed.
+    inline bool FeaturesGateOpen() const {
+        return !enabled() || GetSnapshot().signed_in;
+    }
+
     // Requests (any thread; work runs on the worker).
     void RequestSignIn(std::string email, std::string password);
     void RequestRegister(std::string email, std::string password,
@@ -124,6 +139,12 @@ public:
     void RequestResendVerification(std::string email);
     void RequestRefresh(); // proactive startup refresh when the JWT is stale
     void RequestSetPreferences(bool news);
+    // 261230 (account differentiation): mint + open the account portal page.
+    // Refuses (no-op) while the manager is disabled or not signed in; the
+    // POST runs on the worker with ONE 401 -> refresh -> retry, and the
+    // validated URL opens via ShellExecuteW from that worker (the OAuth flow
+    // already does the same). Result rides last_op/last_result (PortalLink).
+    void RequestAccountPortal();
     void CancelGoogleFlow(); // cancel flag for the loopback listener
 
     // ---- pure decision tables (unit-tested) ------------------------------
@@ -164,6 +185,11 @@ public:
     // token is not a parsable 3-segment JWT (fail: refresh not scheduled).
     static std::uint64_t JwtExpirySeconds(const std::string& jwt);
 
+    // 261230: pure open-redirect guard for the portal URL — true only for an
+    // exact "https://api.emebala.org/" prefix (kPortalUrlPrefix), so a
+    // look-alike host or a non-HTTPS scheme never reaches ShellExecuteW.
+    static bool PortalUrlAllowed(std::string_view url);
+
 private:
     AccountManager() = default;
     ~AccountManager() = default;
@@ -187,6 +213,9 @@ private:
     void DoPasswordReset(std::uint64_t gen, std::string email);
     void DoResendVerification(std::uint64_t gen, std::string email);
     void DoSetPreferences(std::uint64_t gen, bool news);
+    // 261230: portal-link worker op (401 -> ONE DoRefresh -> retry, then the
+    // prefix-guarded ShellExecuteW; see RequestAccountPortal).
+    void DoAccountPortal(std::uint64_t gen, std::string bearer);
 
     // The store path actually used (test override or SessionFilePath()).
     std::filesystem::path StorePath() const;
@@ -211,6 +240,10 @@ private:
     std::deque<std::function<void()>> queue_;
 
     std::atomic<bool> google_cancel_{false};
+    // 261230 test seam: intercepts the portal ShellExecuteW so headless
+    // suites never launch a browser (empty = production ShellExecuteW).
+    // Guarded by snap_mu_; set BEFORE the portal request in tests.
+    std::function<bool(const std::wstring&)> portal_open_hook_;
     // Test-only store redirect (empty = production path); set before Start().
     std::filesystem::path store_path_override_;
     AuthHttpTransport* transport_ = nullptr; // set by SetTransportForTest
@@ -220,6 +253,10 @@ public:
     // Test seam: inject the zero-network transport (nullptr restores the
     // production WinHTTP transport). Never called in production.
     void SetTransportForTest(AuthHttpTransport* transport);
+    // 261230 test seam: intercept the portal URL open (nullptr restores the
+    // production ShellExecuteW). The hook receives the validated URL and
+    // answers whether it "opened". Never called in production.
+    void SetPortalOpenHookForTest(std::function<bool(const std::wstring&)> hook);
 };
 
 } // namespace account

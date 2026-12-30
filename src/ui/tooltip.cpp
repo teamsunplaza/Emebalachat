@@ -2225,6 +2225,16 @@ void TooltipWindow::DismissThreadSafe() {
     Dismiss();
 }
 
+bool TooltipWindow::WaitForCardHidden(unsigned timeout_ms) {
+    if (!hwnd_) return true;
+    constexpr unsigned kStepMs = 10;
+    for (unsigned waited = 0;; waited += kStepMs) {
+        if (!::IsWindowVisible(hwnd_)) return true;
+        if (waited >= timeout_ms) return false;
+        ::Sleep(kStepMs);
+    }
+}
+
 // ===========================================================================
 // 261108_0002 (WS3, v0.10.6): floating back-translation verification card
 // ===========================================================================
@@ -4590,7 +4600,7 @@ void TooltipWindow::Render() {
         src_tag_x + src_tag_width + 28.0f + kHeaderTargetMinWidthDip;
     header_action_plan_ = PlanHeaderActionCluster(
         header_close_left, header_pill_min_left, pin_btn_label_w_, edit_btn_label_w_,
-        explain_btn_label_w_);
+        explain_enabled_ ? explain_btn_label_w_ : 0.0f);
     pin_btn_rect_ = D2D1::RectF(header_action_plan_.left, 8.0f,
                                 header_action_plan_.left + header_action_plan_.pin_w, 30.0f);
     edit_btn_rect_ = D2D1::RectF(pin_btn_rect_.right + kHeaderActionGapDip, 8.0f,
@@ -4684,9 +4694,11 @@ void TooltipWindow::Render() {
                        static_cast<bool>(edit_request_cb_ || open_in_window_cb_),
                        theme.text_secondary);
     // 261226_0001 Wave 2 Unit E: the secondary [Explain] entry.
-    draw_header_action(explain_btn_rect_, 8, TooltipGlyphKind::Explain,
-                       I18n::Get(StringId::DragActionExplain),
-                       static_cast<bool>(explain_request_cb_), theme.text_secondary);
+    if (explain_enabled_) {
+        draw_header_action(explain_btn_rect_, 8, TooltipGlyphKind::Explain,
+                           I18n::Get(StringId::DragActionExplain),
+                           static_cast<bool>(explain_request_cb_), theme.text_secondary);
+    }
 
     // Close button (top right). 261227 2B: icons.hpp ClearX geometry replaces
     // the U+2715 glyph; hover eases to state_danger over 100 ms.
@@ -5428,7 +5440,11 @@ LRESULT CALLBACK TooltipWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
                 // V10F L2/L1-B: the header action cluster (pin/edit/open).
                 IsPointInRect(pThis->pin_btn_rect_, x, y) ||
                 IsPointInRect(pThis->edit_btn_rect_, x, y) ||
-                IsPointInRect(pThis->explain_btn_rect_, x, y) ||
+                // 261230 re-review: guests get no Explain slot - the planner
+                // already collapses the rect to zero; this guard is the belt
+                // for any stale geometry.
+                (pThis->explain_enabled_ &&
+                 IsPointInRect(pThis->explain_btn_rect_, x, y)) ||
                 // 261229 W5: the footer reading-text zoom buttons.
                 PointInZoomButton(pThis, x, y, nullptr) ||
                 (pThis->scrollable_ && IsPointInRect(pThis->scrollbar_thumb_rect_, x, y))) {
@@ -5549,7 +5565,8 @@ LRESULT CALLBACK TooltipWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
             // back-translation card, which keeps its own close-hover flag).
             else if (IsPointInRect(pThis->pin_btn_rect_, x, y)) new_hover = 6;
             else if (IsPointInRect(pThis->edit_btn_rect_, x, y)) new_hover = 7;
-            else if (IsPointInRect(pThis->explain_btn_rect_, x, y)) new_hover = 8;
+            else if (pThis->explain_enabled_ &&
+                     IsPointInRect(pThis->explain_btn_rect_, x, y)) new_hover = 8;
             else if (IsPointInRect(pThis->lang_btn_rect_, x, y)) new_hover = 3;
             // 261229 W5: the footer zoom buttons own hover ids 9 / 10.
             // They stay OUTSIDE the hover_tweens_ fade block below (ids 1..8;
@@ -5938,7 +5955,11 @@ LRESULT CALLBACK TooltipWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
                 return 0;
             }
             // 261226_0001 Wave 2 Unit E: the secondary [Explain] entry.
-            if (IsPointInRect(pThis->explain_btn_rect_, x, y)) {
+            // 261230 re-review: the guest gate removes the bulb; even a stale
+            // rect must not fire the callback (the producer gate would absorb
+            // it, but swallowing the click here keeps the UX honest).
+            if (pThis->explain_enabled_ &&
+                IsPointInRect(pThis->explain_btn_rect_, x, y)) {
                 if (pThis->explain_request_cb_) {
                     DIAG_LOG("UI", "tooltip_explain_request");
                     pThis->explain_request_cb_();

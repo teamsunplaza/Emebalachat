@@ -1123,6 +1123,12 @@ std::wstring ExplainPopoverWindow::UseOnceLabel() const {
 // 설명할까요?"); every other state keeps the explain title.
 std::wstring ExplainPopoverWindow::TitleLabel() const {
     if (state_ == ExplainPopoverState::ImageConsent) {
+        // 261230: screen-region pixels get their own title; the id's first
+        // line IS that title (the rest is the body line).
+        if (screen_capture_) {
+            return ExplainScreenOfferTitle(
+                I18n::Get(StringId::ExplainScreenImageOffer));
+        }
         return I18n::Get(StringId::ExplainImageOfferTitle);
     }
     return I18n::Get(StringId::ExplainTitle);
@@ -2962,6 +2968,7 @@ void ExplainPopoverWindow::ApplyShow(const ExplainShowPayload& payload) {
         detail_ = ExplainPromptDetail::Standard;
     }
     state_ = payload.state;
+    screen_capture_ = payload.screen_capture; // 261230
     source_text_ = payload.source_text;
     engine_label_ = payload.engine_label;
     provider_label_ = payload.provider_label;
@@ -3013,7 +3020,12 @@ void ExplainPopoverWindow::ApplyShow(const ExplainShowPayload& payload) {
             body += engine_label_;
         }
         if (!body.empty()) body += L"\n\n";
-        body += I18n::Get(StringId::ExplainImageOfferPrivacy);
+        // 261230: screen-region pixels use the dedicated wording so the card
+        // never claims the image came from the clipboard.
+        body += screen_capture_
+                    ? ExplainScreenOfferBody(
+                          I18n::Get(StringId::ExplainScreenImageOffer))
+                    : I18n::Get(StringId::ExplainImageOfferPrivacy);
         SetBodyRichText(body);
     } else if (state_ == ExplainPopoverState::VisionRequired) {
         // 261229_0003 B U7: the vision-requirement notice; the footer action

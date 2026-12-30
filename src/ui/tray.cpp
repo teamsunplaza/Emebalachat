@@ -1256,6 +1256,14 @@ void SystemTray::SetBackTranslationEnabled(bool enabled) {
     }
 }
 
+void SystemTray::SetBackTranslationAllowed(bool allowed) {
+    std::lock_guard<std::mutex> lk(display_mu_);
+    back_translation_allowed_ = allowed;
+    if (pending_valid_) {
+        pending_.back_translation_allowed = allowed;
+    }
+}
+
 // V10F (261122_0002 P3-C1): the settings-hub seam. Pure state store, exactly
 // like the ui-language / back-translation setters above: no HWND, no shell, so
 // it is safe on a non-Created tray (main.cpp wires it once at startup, before
@@ -1349,6 +1357,7 @@ TrayDisplaySnapshot SystemTray::CurrentDisplaySnapshotLocked() const {
     snapshot.sound_enabled = sound_enabled_;
     snapshot.badge_visible = badge_visible_;
     snapshot.back_translation_enabled = back_translation_enabled_;
+    snapshot.back_translation_allowed = back_translation_allowed_;
     snapshot.ui_language = ui_language_;
     snapshot.ui_theme = ui_theme_;
     return snapshot;
@@ -1490,6 +1499,7 @@ void SystemTray::ApplyPendingStatus() {
         sound_enabled_ = snapshot.sound_enabled;
         badge_visible_ = snapshot.badge_visible;
         back_translation_enabled_ = snapshot.back_translation_enabled;
+        back_translation_allowed_ = snapshot.back_translation_allowed;
         ui_language_ = std::move(snapshot.ui_language);
         // The theme member is owned by the theme setters / dispatch; a status
         // snapshot carries the base value only, so apply it verbatim.
@@ -1633,6 +1643,7 @@ void SystemTray::ShowContextMenu() {
     const std::string drag_tgt_code_ = snap.drag_tgt_code;
     const bool auto_send_ = snap.auto_send;
     const bool back_translation_enabled_ = snap.back_translation_enabled;
+    const bool back_translation_allowed_ = snap.back_translation_allowed;
     // 261226_0001 T1-IA: snap.sound_enabled / snap.badge_visible are still carried
     // by the snapshot (the hub reads the live flag), but the tray no longer
     // renders a row for either - both toggles live in Hub > General.
@@ -2095,7 +2106,7 @@ void SystemTray::ShowContextMenu() {
     // 261108_0002 (WS3): floating back-translation verification card toggle,
     // directly below the auto-send row (its natural neighbour in the toggles
     // group). Checkable row; the card itself is drawn by the UI layer.
-    if (!append_fixed(hMenu, MF_STRING | (back_translation_enabled_ ? MF_CHECKED : MF_UNCHECKED), ID_TRAY_BACK_TRANSLATE, I18n::Get(StringId::MenuBackTranslation).c_str())) {
+    if (!append_fixed(hMenu, MF_STRING | (back_translation_enabled_ ? MF_CHECKED : MF_UNCHECKED) | (back_translation_allowed_ ? 0 : MF_GRAYED), ID_TRAY_BACK_TRANSLATE, I18n::Get(StringId::MenuBackTranslation).c_str())) {
         fail("append");
         return;
     }

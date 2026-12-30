@@ -453,6 +453,7 @@ struct TrayDisplaySnapshot {
     bool sound_enabled = true;
     bool badge_visible = true;
     bool back_translation_enabled = false;
+    bool back_translation_allowed = true;
     std::string ui_language = "auto";
     std::string ui_theme = "fluent";
 };
@@ -710,6 +711,8 @@ public:
     // discipline as SetUiLanguage); main.cpp calls it at startup and from the
     // toggle callback's refresh.
     void SetBackTranslationEnabled(bool enabled);
+    // 261230: guests keep the row visible but greyed; dispatch also no-ops.
+    void SetBackTranslationAllowed(bool allowed);
 
     // 261226_0001 Wave 0 Unit A (RC-4): resolves the latest effective keyboard
     // state when a queued tray snapshot is applied on the GUI thread. Install
@@ -827,6 +830,7 @@ private:
     bool sound_enabled_ = true;
     bool badge_visible_ = true;
     bool back_translation_enabled_ = false; // 261108_0002 (WS3): check state
+    bool back_translation_allowed_ = true; // 261230: account feature gate
     std::string ui_language_ = "auto"; // R6 Phase 6: Auto check state + title suffix (U4)
     std::string ui_theme_ = "fluent";
     // V10F (261122_0002 P3-C1): the settings-hub seam (see

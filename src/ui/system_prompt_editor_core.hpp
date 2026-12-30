@@ -18,7 +18,11 @@ inline constexpr const char* kBuiltinSchematicOpenAi =
     "- Custom placeholder note: in Custom mode, {source} expands to \"Auto Detect\" when source is Auto.";
 
 enum class Scope { Common, OpenAi, Local, UserGguf, Google, Explain };
-enum class Winner { Common, OpenAi, Profile, Local, UserGguf, Builtin, Invalid, NotApplicable, Explain };
+// 261230: BuiltinNoSystem is the truthful terminal for the scopes that have NO
+// built-in system prompt (Common / Local / User-GGUF): an Inherit chain that
+// resolves to nothing used to keep the Builtin default and read as the OpenAI
+// built-in default. Appended so the existing enumerator order is unchanged.
+enum class Winner { Common, OpenAi, Profile, Local, UserGguf, Builtin, Invalid, NotApplicable, Explain, BuiltinNoSystem };
 enum class Applicability { Applies, NotApplicable };
 
 struct ProfileInput {

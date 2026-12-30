@@ -29,6 +29,9 @@ inline constexpr const char* kApiHost = "api.emebala.org";
 #endif
 inline constexpr unsigned short kApiPort = 443; // HTTPS only
 inline constexpr const char* kApiOrigin = "https://api.emebala.org";
+// 261230: the EXACT prefix a portal URL must carry before ShellExecuteW
+// (open-redirect guard; equals kApiOrigin + "/" by design).
+inline constexpr const char* kPortalUrlPrefix = "https://api.emebala.org/";
 
 // ---- Endpoint paths (verified against the live route table) ---------------
 // D1: the preferences route is /api/users/me/preferences (the Dart constant
@@ -42,6 +45,10 @@ inline constexpr const char* kPathResendVerification = "/api/auth/resend-verific
 inline constexpr const char* kPathPasswordResetRequest = "/api/auth/password-reset/request";
 inline constexpr const char* kPathMe = "/api/users/me";
 inline constexpr const char* kPathPreferences = "/api/users/me/preferences";
+// 261230 (account differentiation): the account-portal link mint. POST with
+// the session Bearer -> {"url": "https://api.emebala.org/account?token=..."};
+// the client opens the URL in the default browser (Reader portal parity).
+inline constexpr const char* kPathPortalLink = "/api/auth/portal-link";
 
 // ---- Google desktop OAuth (public PKCE client, no secret) -----------------
 // Exact prefix validated before ANY ShellExecuteW of an authorization URL.

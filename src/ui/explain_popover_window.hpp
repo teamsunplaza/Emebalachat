@@ -378,7 +378,30 @@ struct ExplainShowPayload {
     // endpoint origin this card DISPLAYS (empty for cards that name no host).
     std::wstring consented_origin;
     std::wstring initial_body;   // error text / explanatory notice
+    // 261230: the image consent offer came from SCREEN pixels (the viewer put
+    // nothing on the clipboard), so the card uses the screen-region wording.
+    bool screen_capture = false;
 };
+
+// 261230: the screen-region consent string is ONE StringId carrying two lines
+// ("title\nbody"). These pure splitters keep the title/body decoding in one
+// place and headless-testable.
+inline std::wstring ExplainScreenOfferTitle(std::wstring_view offer) {
+    const std::size_t nl = offer.find(L'\n');
+    return std::wstring(offer.substr(0, nl));
+}
+inline std::wstring ExplainScreenOfferBody(std::wstring_view offer) {
+    const std::size_t nl = offer.find(L'\n');
+    if (nl == std::wstring_view::npos) {
+        return std::wstring();
+    }
+    std::size_t start = nl + 1;
+    while (start < offer.size() &&
+           (offer[start] == L'\n' || offer[start] == L'\r')) {
+        ++start;
+    }
+    return std::wstring(offer.substr(start));
+}
 
 class ExplainPopoverWindow {
 public:
@@ -565,6 +588,8 @@ private:
     bool user_gguf_caveat_ = false;
     bool pinned_ = false;
     bool headless_for_test_ = false;
+    // 261230: the active show came from screen-region pixels (ImageConsent).
+    bool screen_capture_ = false;
 
     uint64_t active_gen_ = 0;   // monotonic: the generation of the shown run
     uint64_t latest_gen_ = 0;   // never decreases (stale-event guard)

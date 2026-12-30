@@ -1322,6 +1322,7 @@ MouseHook* g_pMouseHook = nullptr; // REQ-R14 resume/unlock re-registration
 // repair thread (main() is a fixed frame; the pointer is set right after
 // tooltip.Create and cleared at shutdown, mirroring g_pBadge).
 TooltipWindow* g_pTooltip = nullptr;
+DragIconWindow* g_pDragIcon = nullptr; // 261230: live account-gated bar
 
 // 261227 FR-W2-B (RW2-3 F-1): model-registry mutation points (user-GGUF
 // registration completion, built-in model download/migration) drop the tray's
@@ -2271,6 +2272,20 @@ LRESULT CALLBACK ControllerWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
         // surface is absent. Pure (0,0) wake-up contract as above.
         emebalachat::RefreshLiveAccountSection();
         emebalachat::NotifyAccountAuthDialogOfStateChange();
+        // 261230: sign-in/out also updates every non-hub gated surface on
+        // the GUI thread; the configured Explain mode remains stored.
+        if (emebalachat::g_pDragIcon) {
+            emebalachat::g_pDragIcon->SetExplainAllowed(
+                account::AccountManager::Instance().FeaturesGateOpen());
+        }
+        if (emebalachat::g_pTooltip) {
+            emebalachat::g_pTooltip->SetExplainEnabled(
+                account::AccountManager::Instance().FeaturesGateOpen());
+        }
+        if (emebalachat::g_pTray) {
+            emebalachat::g_pTray->SetBackTranslationAllowed(
+                account::AccountManager::Instance().FeaturesGateOpen());
+        }
         return 0;
     }
 
@@ -2582,6 +2597,13 @@ LRESULT CALLBACK ControllerWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
         // 261226_0001 Wave 2 Unit E: the selection-explain hotkey. Unset =>
         // the hotkey was never registered, so this arm is unreachable.
         if (static_cast<int>(wParam) == kExplainHotkeyId && g_request_explain_hotkey) {
+            // 261230 (account differentiation): a closed feature gate ignores
+            // the hotkey message entirely — no explain request is submitted
+            // (the key is a registered hotkey, so there is nothing to pass
+            // through; silent drop is the correct gated behavior).
+            if (!account::AccountManager::Instance().FeaturesGateOpen()) {
+                return 0;
+            }
             g_request_explain_hotkey();
             return 0;
         }
@@ -4406,6 +4428,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
     // 8.5. Initialize Drag-to-Translate Components
     emebalachat::DragIconWindow drag_icon;
     drag_icon.Create(hInstance);
+    emebalachat::g_pDragIcon = &drag_icon;
     // 261226_0001 Wave 2 Unit E (blueprint §2.2 4-state truth table): the drag
     // bar's modes come from the two toggles. Both off => a 0x0 bar that never
     // spawns; translate only => the v0.10.13 48x48 pill byte-identical; explain
@@ -4420,6 +4443,15 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
 
     tooltip.Create(hInstance);
     emebalachat::g_pTooltip = &tooltip; // REQ-005 (M6 T6): repair-thread access
+    // 261230: Start may have loaded a guest/signed-in session without a
+    // completion broadcast, so seed the live gated surfaces once now.
+    {
+        const bool gate_open =
+            emebalachat::account::AccountManager::Instance().FeaturesGateOpen();
+        drag_icon.SetExplainAllowed(gate_open);
+        tooltip.SetExplainEnabled(gate_open);
+        tray.SetBackTranslationAllowed(gate_open);
+    }
 
     // 261226_0001 Wave 0.2 Unit C review remediation (P1-1): the OpenAI HTTP-400
     // parameter-strip observer (Unit C wire seam — SetOpenAiParamStripObserver /
@@ -5017,6 +5049,15 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
     worker.SetBackTranslateCallback(
         [&back_translate_worker, &short_lang_label,
          back_translate_badge_hwnd](const emebalachat::BackTranslateRequest& req) {
+            // 261230 (account differentiation): ONE gate for BOTH trigger
+            // paths (worker.cpp runtime triggers funnel through this wrapper)
+            // — a closed gate returns before any back-translation job is
+            // built or submitted, so the floating display stays off for
+            // guests under flag ON.
+            if (!emebalachat::account::AccountManager::Instance()
+                     .FeaturesGateOpen()) {
+                return;
+            }
             if (req.original_text.empty() || req.forward_text.empty()) {
                 return;
             }
@@ -6537,6 +6578,8 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
     // must never leave stale verification content floating, and a round trip
     // still in flight is discarded by the consumer's config re-check.
     trayCallbacks.on_toggle_back_translate = [&]() {
+        // 261230: a guest cannot change a gated feature through a stale menu.
+        if (!emebalachat::account::AccountManager::Instance().FeaturesGateOpen()) return;
         const bool next = !config.back_translation_enabled.load(std::memory_order_relaxed);
         config.back_translation_enabled.store(next, std::memory_order_relaxed);
         config.SaveToFile();
@@ -7008,6 +7051,17 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
     // (query edit, row drag) must not summon the drag icon over the open
     // picker, and picker clicks must not dismiss the tooltip behind it.
     std::atomic<bool> drag_press_own_palette{false};
+    // 261230 (screen-region explain fallback): the LAST drag gesture's
+    // selection rectangle in PHYSICAL virtual-screen pixels (the mouse hook's
+    // MSLLHOOKSTRUCT coordinates are already physical in this Per-Monitor V2
+    // process). Written by the drag-release callback right before the drag
+    // icon is summoned, consumed ONCE by the drag bar's Explain half and never
+    // by the hotkey path - a hotkey press has no gesture to capture. The
+    // mutex covers the 4-field rect + validity as one value (the hook/delayed
+    // worker writes, the GUI thread reads).
+    std::mutex drag_selection_mu;
+    RECT drag_selection_rect{};
+    bool drag_selection_valid = false;
 
     // V10F FUP-02: TRUE when the window at `pt` is our own language picker —
     // the point's window OR any of its ancestors carries the picker class and
@@ -7194,6 +7248,23 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
         // D2DERR_WRONG_THREAD and an invisible icon. PostMessage to the icon's
         // own window: non-blocking for the hook thread, WndProc renders on the
         // GUI thread.
+        // 261230: remember the gesture's selection rect for the drag bar's
+        // Explain half. The press point comes from the mouse-down callback on
+        // the hook thread; both are physical pixels. Normalized so every edge
+        // is ordered even for an up-left drag.
+        {
+            const POINT press_pt = { drag_start_x.load(std::memory_order_relaxed),
+                                     drag_start_y.load(std::memory_order_relaxed) };
+            const LONG release_x = static_cast<LONG>(x);
+            const LONG release_y = static_cast<LONG>(y);
+            const LONG left = (std::min)(press_pt.x, release_x);
+            const LONG top = (std::min)(press_pt.y, release_y);
+            const LONG right = (std::max)(press_pt.x, release_x);
+            const LONG bottom = (std::max)(press_pt.y, release_y);
+            std::lock_guard<std::mutex> lk(drag_selection_mu);
+            drag_selection_rect = RECT{ left, top, right, bottom };
+            drag_selection_valid = true;
+        }
         emebalachat::DragIconWindow::RequestShowAt(drag_icon.GetHwnd(), x + 12, y + 12);
     });
 
@@ -7967,6 +8038,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
     // never egresses while either check fails.
     bool explain_image_requires_consent = false;
     bool explain_image_consent_confirmed = false;
+    // 261230: the staged attachment came from the SCREEN region (the consent
+    // card must keep the screen wording across a mode/detail re-offer).
+    bool explain_image_screen_capture = false;
     // 261229_0003 R1 (fix 6, security P2): the destination the consent card
     // DISPLAYED - the capture-time canonical origin + resolved explain model.
     // Recorded under the mirror mutex with the staged attachment; confirm
@@ -7993,6 +8067,12 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
         // is true ONLY on the job the ExplainImageConfirm click submitted.
         bool image_requires_consent = false;
         bool image_consent_confirmed = false;
+        // 261230: the drag gesture's selection rectangle (physical pixels) for
+        // the screen-region fallback, and the source flag carried across a
+        // consent re-run so the card keeps the screen wording.
+        RECT capture_rect{};
+        bool has_capture_rect = false;
+        bool image_screen_capture = false;
         // 261229_0002 R2 (delta-review P3): every resting copy of the carried
         // attachment is scrubbed — the worker slot frees the old payload on
         // move-assign REPLACE without running any destructor, so the scrub
@@ -8026,6 +8106,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
                 image_base64 = other.image_base64;
                 image_requires_consent = other.image_requires_consent;
                 image_consent_confirmed = other.image_consent_confirmed;
+                capture_rect = other.capture_rect;
+                has_capture_rect = other.has_capture_rect;
+                image_screen_capture = other.image_screen_capture;
                 consented_origin = other.consented_origin;
             }
             return *this;
@@ -8044,6 +8127,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
                 image_base64 = std::move(other.image_base64);
                 image_requires_consent = other.image_requires_consent;
                 image_consent_confirmed = other.image_consent_confirmed;
+                capture_rect = other.capture_rect;
+                has_capture_rect = other.has_capture_rect;
+                image_screen_capture = other.image_screen_capture;
                 consented_origin = std::move(other.consented_origin);
             }
             return *this;
@@ -8129,6 +8215,15 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
         // "nothing to explain" notice.
         bool clipboard_image_requires_consent = false;
         bool clipboard_image_needs_vision = false;
+        // 261230 (screen-region fallback): the drag rect's pixels, captured
+        // ONLY when every clipboard leg came back empty. Staged with the same
+        // scrub discipline and fed through the SAME attach channel.
+        std::string screen_image_png;
+        emebalachat::ScopedSecretScrub screen_image_scrub{screen_image_png};
+        std::uint32_t screen_image_w = 0;
+        std::uint32_t screen_image_h = 0;
+        bool screen_image_needs_vision = false;
+        bool image_source_screen = job.image_screen_capture;
         if (job.capture) {
             if (!hook.IsActive()) {
                 return;
@@ -8173,67 +8268,145 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
             clipboard_restore.armed = true;
             const bool copy_confirmed = emebalachat::CopyChordWithSettledRetry(
                 emebalachat::kDragCopyChordAttempts, emebalachat::kDragCopyRetryBackoffMs);
-            if (!copy_confirmed) {
-                clipboard_restore.RestoreNow();
-                emebalachat::ExplainShowPayload p;
-                p.gen = job.gen;
-                p.state = emebalachat::ExplainPopoverState::Error;
-                p.initial_body = emebalachat::I18n::Get(emebalachat::StringId::ExplainNothingToExplain);
-                explain_popover.PostShow(std::move(p));
-                return;
-            }
-            // 261226_0001 remediation (security seat 2, item 14): the foreign
-            // clipboard-write proof. Our own copy chord stamps the sequence via
-            // NoteOwnClipboardWrite (OwnClipboardWriteSeq); if the live sequence
-            // is NOT our own last write, another process wrote the clipboard
-            // after us - the captured text is not our selection, so it is
-            // discarded, the backup restored, and nothing egresses.
-            const DWORD own_write_seq = emebalachat::OwnClipboardWriteSeq();
-            const DWORD seq_now = ::GetClipboardSequenceNumber();
-            if (own_write_seq == 0 || seq_now != own_write_seq) {
-                DIAG_F("MAIN/Explain/003: clipboard changed by a foreign writer after capture "
-                       "(own_seq_zero=%d seq_mismatch=%d); capture discarded\n",
-                       own_write_seq == 0 ? 1 : 0, seq_now != own_write_seq ? 1 : 0);
-                clipboard_restore.RestoreNow();
-                emebalachat::ExplainShowPayload p;
-                p.gen = job.gen;
-                p.state = emebalachat::ExplainPopoverState::Error;
-                p.initial_body = emebalachat::I18n::Get(emebalachat::StringId::ExplainFailed);
-                explain_popover.PostShow(std::move(p));
-                return;
-            }
-            text = emebalachat::GetClipboardText();
-            // 261229 W6: a file drop (CF_HDROP) carries no unicode text, so the
-            // dropped path is read HERE, while our confirmed copy is still live
-            // on the clipboard (the restore below would put the user's prior
-            // content back). Empty for the ordinary text capture.
-            dropped_file = emebalachat::GetClipboardDroppedFile();
-            // 261229_0003 B (U6): the clipboard IMAGE leg. A drag-over-picture
-            // Ctrl+C puts CF_PNG/CF_DIBV5/CF_DIB/CF_BITMAP on the clipboard
-            // with EMPTY text, so the W6 text + file legs above see nothing;
-            // normalize the picture NOW, while our confirmed copy is still
-            // live (the restore below puts the user's prior content back).
-            // Read-only, fail-soft empty, in-memory only (no temp files).
-            if (text.empty() && dropped_file.empty()) {
-                emebalachat::ClipboardImagePng img = emebalachat::ReadClipboardImagePng();
-                if (!img.png.empty()) {
-                    // The reader's product is COPIED into the run-scoped
-                    // staging buffer (scrubbed by clipboard_image_scrub), and
-                    // the reader's own copy is zeroized right here — every
-                    // copy of the payload scrubs.
-                    clipboard_image_png.assign(img.png.begin(), img.png.end());
-                    clipboard_image_w = img.width;
-                    clipboard_image_h = img.height;
-                    DIAG_F("MAIN/Explain/005: clipboard image candidate normalized "
-                           "w=%u h=%u bytes=%zu\n",
-                           clipboard_image_w, clipboard_image_h,
-                           clipboard_image_png.size());
-                    SecureZeroMemory(img.png.data(), img.png.size());
+            // 261230 (screen-region fallback): a drag-select over an IMAGE in a
+            // PDF / image viewer puts NOTHING on the clipboard, so the copy
+            // chord is legitimately unconfirmed. The old early return showed
+            // "nothing to explain" BEFORE the image legs; the capture now
+            // falls through to the screen-region BitBlt below. The clipboard
+            // is still restored immediately and is NEVER read after a failed
+            // chord (REQ-R04): the screen path touches no clipboard at all.
+            bool foreign_writer_discarded = false;
+            if (copy_confirmed) {
+                // 261226_0001 remediation (security seat 2, item 14): the
+                // foreign clipboard-write proof. Our own copy chord stamps the
+                // sequence via NoteOwnClipboardWrite (OwnClipboardWriteSeq); if
+                // the live sequence is NOT our own last write, another process
+                // wrote the clipboard after us - the captured payload is not
+                // our selection, so it is discarded (the screen-region fallback
+                // may still serve the explicit drag rect).
+                const DWORD own_write_seq = emebalachat::OwnClipboardWriteSeq();
+                const DWORD seq_now = ::GetClipboardSequenceNumber();
+                if (own_write_seq == 0 || seq_now != own_write_seq) {
+                    DIAG_F("MAIN/Explain/003: clipboard changed by a foreign writer after capture "
+                           "(own_seq_zero=%d seq_mismatch=%d); capture discarded\n",
+                           own_write_seq == 0 ? 1 : 0, seq_now != own_write_seq ? 1 : 0);
+                    foreign_writer_discarded = true;
+                } else {
+                    text = emebalachat::GetClipboardText();
+                    // 261229 W6: a file drop (CF_HDROP) carries no unicode
+                    // text, so the dropped path is read HERE, while our
+                    // confirmed copy is still live on the clipboard (the
+                    // restore below would put the user's prior content back).
+                    dropped_file = emebalachat::GetClipboardDroppedFile();
+                    // 261229_0003 B (U6): the clipboard IMAGE leg. A
+                    // drag-over-picture Ctrl+C puts CF_PNG/CF_DIBV5/CF_DIB/
+                    // CF_BITMAP on the clipboard with EMPTY text, so the W6
+                    // text + file legs above see nothing; normalize the
+                    // picture NOW, while our confirmed copy is still live.
+                    // Read-only, fail-soft empty, in-memory only.
+                    if (text.empty() && dropped_file.empty()) {
+                        emebalachat::ClipboardImagePng img =
+                            emebalachat::ReadClipboardImagePng();
+                        if (!img.png.empty()) {
+                            // The reader's product is COPIED into the run-scoped
+                            // staging buffer (scrubbed by clipboard_image_scrub),
+                            // and the reader's own copy is zeroized right here —
+                            // every copy of the payload scrubs.
+                            clipboard_image_png.assign(img.png.begin(), img.png.end());
+                            clipboard_image_w = img.width;
+                            clipboard_image_h = img.height;
+                            DIAG_F("MAIN/Explain/005: clipboard image candidate normalized "
+                                   "w=%u h=%u bytes=%zu\n",
+                                   clipboard_image_w, clipboard_image_h,
+                                   clipboard_image_png.size());
+                            SecureZeroMemory(img.png.data(), img.png.size());
+                        }
+                    }
                 }
+            } else {
+                DIAG_F("MAIN/Explain/010: copy chord unconfirmed; trying the "
+                       "screen-region fallback (rect_present=%d)\n",
+                       job.has_capture_rect ? 1 : 0);
             }
             // SEC-04 2: the selection is in memory now, so the user's clipboard
-            // is restored IMMEDIATELY - before any network I/O.
+            // is restored IMMEDIATELY - before any network I/O and BEFORE the
+            // screen capture below (which needs no clipboard).
             clipboard_restore.RestoreNow();
+            // 261230 (screen-region fallback): the clipboard produced nothing
+            // (no text, no dropped file, no picture). Capture ONLY the drag
+            // rect the gesture reported, in physical pixels. The console and
+            // password gates above ran FIRST and returned before this point.
+            if (text.empty() && dropped_file.empty() && clipboard_image_png.empty() &&
+                job.has_capture_rect) {
+                if (!emebalachat::ScreenCaptureRectUsable(job.capture_rect)) {
+                    DIAG_F("MAIN/Explain/011: degenerate drag rect skipped "
+                           "(l=%ld t=%ld r=%ld b=%ld)\n",
+                           job.capture_rect.left, job.capture_rect.top,
+                           job.capture_rect.right, job.capture_rect.bottom);
+                } else {
+                    // 261230 review P3: an up-left drag can overlap our own
+                    // translation tooltip. DismissThreadSafe() only posts the
+                    // physical teardown to the GUI thread, so wait (bounded)
+                    // until the card is actually off the screen before the
+                    // BitBlt; if the GUI thread cannot hide it in time, skip
+                    // this capture (privacy-first) rather than send our own
+                    // UI pixels to the model.
+                    tooltip.DismissThreadSafe();
+                    if (!tooltip.WaitForCardHidden(300)) {
+                        DIAG_F("MAIN/Explain/014: translation tooltip still "
+                               "visible after bounded wait; screen capture "
+                               "skipped\n");
+                    } else {
+                        emebalachat::ClipboardImagePng shot =
+                            emebalachat::CaptureScreenRectPng(job.capture_rect);
+                        if (!shot.png.empty()) {
+                            screen_image_png.assign(shot.png.begin(), shot.png.end());
+                            screen_image_w = shot.width;
+                            screen_image_h = shot.height;
+                            image_source_screen = true;
+                            DIAG_F("MAIN/Explain/012: screen-region image captured "
+                                   "w=%u h=%u bytes=%zu rect=%ld,%ld,%ld,%ld\n",
+                                   screen_image_w, screen_image_h,
+                                   screen_image_png.size(), job.capture_rect.left,
+                                   job.capture_rect.top, job.capture_rect.right,
+                                   job.capture_rect.bottom);
+                        } else {
+                            DIAG_F("MAIN/Explain/013: screen-region capture returned "
+                                   "no image (rect=%ld,%ld,%ld,%ld)\n",
+                                   job.capture_rect.left, job.capture_rect.top,
+                                   job.capture_rect.right, job.capture_rect.bottom);
+                        }
+                        if (shot.png.capacity() != 0) {
+                            SecureZeroMemory(shot.png.data(), shot.png.capacity());
+                        }
+                    }
+                }
+            }
+            // 261230: keep the pre-existing failure taxonomy when even the
+            // screen-region capture produced nothing. A confirmed-but-empty
+            // copy keeps falling through to the ordinary "nothing to explain"
+            // notice below.
+            if (text.empty() && dropped_file.empty() && clipboard_image_png.empty() &&
+                screen_image_png.empty()) {
+                if (foreign_writer_discarded) {
+                    emebalachat::ExplainShowPayload p;
+                    p.gen = job.gen;
+                    p.state = emebalachat::ExplainPopoverState::Error;
+                    p.initial_body =
+                        emebalachat::I18n::Get(emebalachat::StringId::ExplainFailed);
+                    explain_popover.PostShow(std::move(p));
+                    return;
+                }
+                if (!copy_confirmed) {
+                    emebalachat::ExplainShowPayload p;
+                    p.gen = job.gen;
+                    p.state = emebalachat::ExplainPopoverState::Error;
+                    p.initial_body = emebalachat::I18n::Get(
+                        emebalachat::StringId::ExplainNothingToExplain);
+                    explain_popover.PostShow(std::move(p));
+                    return;
+                }
+            }
         }
         // 261226_0001 remediation (security seats 1+2, item 2): ONE locked copy
         // of the OpenAI block serves BOTH the plan (profile presence, pinned
@@ -8407,46 +8580,67 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
             // consent). Staging only — the planner's consent gates below
             // still stop egress without consent; this leg never weakens that
             // ordering, and every failure keeps the existing notices.
-            if (!is_image_run && !clipboard_image_png.empty() && text.empty()) {
-                // The gate reads shape from a path extension; a clipboard
-                // image has no file, so the honest shape is a .png name (the
-                // bytes ARE PNG by construction).
+            if (!is_image_run && text.empty() &&
+                (!clipboard_image_png.empty() || !screen_image_png.empty())) {
+                // 261230: the screen-region bytes take the SAME channel; the
+                // clipboard leg wins when both exist (a real Ctrl+C copy is
+                // the app's own rendering, the screen fallback only runs when
+                // every clipboard leg was empty, so this is belt-and-braces).
+                const bool candidate_is_screen = clipboard_image_png.empty();
+                const std::string& candidate_png =
+                    candidate_is_screen ? screen_image_png : clipboard_image_png;
+                const std::uint32_t candidate_w =
+                    candidate_is_screen ? screen_image_w : clipboard_image_w;
+                const std::uint32_t candidate_h =
+                    candidate_is_screen ? screen_image_h : clipboard_image_h;
+                // The gate reads shape from a path extension; neither source
+                // has a file, so the honest shape is a .png name (the bytes
+                // ARE PNG by construction).
                 constexpr wchar_t kExplainClipboardImagePath[] = L"clipboard.png";
+                constexpr wchar_t kExplainScreenImagePath[] = L"screen.png";
                 // 261229_0003 B U7: an EMPTY explain model can never be
                 // vision-capable — the gate's kNotVisionCapable verdict routes
                 // it to the vision-requirement card (never "nothing to
                 // explain"). A non-empty model keeps the deferred resolve_vision.
                 const bool vision = !openai.model.empty() && resolve_vision();
-                const emebalachat::ExplainImageGateVerdict clipboard_verdict =
+                const emebalachat::ExplainImageGateVerdict image_verdict =
                     emebalachat::GateExplainImageAttachment(
-                        kExplainClipboardImagePath, clipboard_image_png.size(), true,
-                        vision);
-                if (clipboard_verdict == emebalachat::ExplainImageGateVerdict::kExplain) {
+                        candidate_is_screen ? kExplainScreenImagePath
+                                            : kExplainClipboardImagePath,
+                        candidate_png.size(), true, vision);
+                if (image_verdict == emebalachat::ExplainImageGateVerdict::kExplain) {
                     // Pure candidate verdict — the seam the later consent
                     // unit intercepts BEFORE any egress (it re-derives the
                     // same facts without touching clipboard or WIC).
                     const emebalachat::ExplainImageCandidateVerdict verdict =
                         emebalachat::ClassifyExplainImageCandidate(
-                            true, clipboard_image_png.size(), clipboard_image_w,
-                            clipboard_image_h);
+                            true, candidate_png.size(), candidate_w, candidate_h);
                     if (verdict == emebalachat::ExplainImageCandidateVerdict::kAttach) {
                         image_mime = "image/png";
                         image_base64 = emebalachat::Base64EncodeBytes(
-                            clipboard_image_png.data(), clipboard_image_png.size());
+                            candidate_png.data(), candidate_png.size());
                         if (!image_base64.empty()) {
                             is_image_run = true;
                             text = kExplainClipboardImageMirrorText; // "(이미지)"
-                            // 261229_0003 B U7: a CLIPBOARD-sourced picture
-                            // always asks for consent before any egress.
+                            // 261229_0003 B U7 / 261230: a clipboard- OR
+                            // screen-sourced picture always asks for consent
+                            // before any egress.
                             clipboard_image_requires_consent = true;
+                            if (candidate_is_screen) {
+                                image_source_screen = true;
+                            }
                         }
                     }
-                } else if (clipboard_verdict ==
+                } else if (image_verdict ==
                            emebalachat::ExplainImageGateVerdict::kNotVisionCapable) {
                     // 261229_0003 B U7: an image payload reached the gate but
                     // the vision probe resolved non-capable — the dedicated
                     // vision-requirement card, never "nothing to explain".
-                    clipboard_image_needs_vision = true;
+                    if (candidate_is_screen) {
+                        screen_image_needs_vision = true;
+                    } else {
+                        clipboard_image_needs_vision = true;
+                    }
                 }
             }
         }
@@ -8478,6 +8672,10 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
             explain_image_requires_consent =
                 job.image_requires_consent || clipboard_image_requires_consent;
             explain_image_consent_confirmed = job.image_consent_confirmed;
+            // 261230: the screen-vs-clipboard origin rides the mirror with the
+            // same gen, so a re-offer keeps the dedicated screen wording.
+            explain_image_screen_capture =
+                job.image_screen_capture || image_source_screen;
             // 261229_0003 R1 (fix 6): bind the offered destination (the SAME
             // snapshot that feeds the card's provider/model labels) to the
             // staged attachment, so confirm can reject a config change made
@@ -8508,6 +8706,8 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
             p.consented_origin = emebalachat::ToUtf16(pinned_origin);
             p.initial_body =
                 emebalachat::I18n::Get(emebalachat::StringId::ExplainImageOfferPrivacy);
+            // 261230: screen pixels get the dedicated title + body wording.
+            p.screen_capture = image_source_screen;
             explain_popover.PostShow(std::move(p));
             return;
         }
@@ -8515,7 +8715,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
         // but the explain model is empty or not vision-capable — the dedicated
         // vision-requirement card with the jump-to-settings action, NEVER the
         // "nothing to explain" notice (which is for text only).
-        if (clipboard_image_needs_vision) {
+        if (clipboard_image_needs_vision || screen_image_needs_vision) {
             DIAG_F("MAIN/Explain/007: clipboard image needs a vision model; "
                    "showing the vision-required card gen=%llu\n",
                    static_cast<unsigned long long>(job.gen));
@@ -8730,9 +8930,25 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
 
     // The single producer for a fresh capture run (drag bar Explain half, the
     // explain hotkey, the tooltip bulb). GUI thread only.
-    auto submit_explain_capture = [&]() {
+    auto submit_explain_capture = [&](bool from_drag_gesture) {
+        // 261230: every Explain entry shares this gate, including the drag
+        // bar and tooltip paths that do not pass through WM_HOTKEY.
+        if (!emebalachat::account::AccountManager::Instance().FeaturesGateOpen()) return;
         if (!hook.IsActive()) {
             return;
+        }
+        // 261230: consume the drag gesture's rect ONCE. Only the drag bar's
+        // Explain half passes true; the hotkey path has no gesture rectangle,
+        // so a stale rect can never be paired with an unrelated hotkey press.
+        RECT capture_rect{};
+        bool has_capture_rect = false;
+        if (from_drag_gesture) {
+            std::lock_guard<std::mutex> lk(drag_selection_mu);
+            if (drag_selection_valid) {
+                capture_rect = drag_selection_rect;
+                has_capture_rect = true;
+                drag_selection_valid = false;
+            }
         }
         const uint64_t gen = ++explain_gen_counter;
         if (emebalachat::ReadingJobRunning(reading_jobs.explain_running)) {
@@ -8743,6 +8959,8 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
         ExplainJob job;
         job.gen = gen;
         job.capture = true;
+        job.capture_rect = capture_rect;
+        job.has_capture_rect = has_capture_rect;
         explain_worker.Submit(job);
     };
     auto submit_explain_text = [&](std::wstring text,
@@ -8754,7 +8972,11 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
                                    std::string image_mime = std::string(),
                                    std::string image_base64 = std::string(),
                                    bool image_requires_consent = false,
-                                   bool image_consent_confirmed = false) {
+                                   bool image_consent_confirmed = false,
+                                   bool image_screen_capture = false) {
+        // 261230: text and image re-runs are account-gated at the producer,
+        // so a stale tooltip/popover cannot bypass the guest restriction.
+        if (!emebalachat::account::AccountManager::Instance().FeaturesGateOpen()) return;
         if (text.empty()) return;
         const uint64_t gen = ++explain_gen_counter;
         if (emebalachat::ReadingJobRunning(reading_jobs.explain_running)) {
@@ -8778,6 +9000,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
         // 261229_0003 B U7: the clipboard-image consent pair rides the job.
         job.image_requires_consent = image_requires_consent;
         job.image_consent_confirmed = image_consent_confirmed;
+        job.image_screen_capture = image_screen_capture; // 261230
         explain_worker.Submit(job);
     };
 
@@ -9109,7 +9332,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
         // half. Explain captures, restores the clipboard immediately and hands
         // the text to the read-only coordinator; it never pastes.
         if (action == emebalachat::DragBarAction::Explain) {
-            submit_explain_capture();
+            // 261230: this click IS the drag gesture's explicit explain
+            // request, so the gesture's selection rect rides the job.
+            submit_explain_capture(/*from_drag_gesture=*/true);
             return;
         }
         if (action != emebalachat::DragBarAction::Translate) {
@@ -9166,6 +9391,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
         // consent flags too (the staged image is gone).
         explain_image_requires_consent = false;
         explain_image_consent_confirmed = false;
+        explain_image_screen_capture = false; // 261230
         // 261229_0003 R1 (fix 6): the offered-destination binding dies with
         // the staged attachment.
         explain_image_offer_origin.clear();
@@ -9182,6 +9408,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
             std::string offered_origin, offered_model;
             bool requires_consent = false;
             bool consent_confirmed = false;
+            bool screen_capture = false; // 261230
             {
                 std::lock_guard<std::mutex> lk(explain_text_mu);
                 if (explain_text_gen == gen) text = explain_text;
@@ -9197,6 +9424,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
                     consent_confirmed = explain_image_consent_confirmed;
                     offered_origin = explain_image_offer_origin;
                     offered_model = explain_image_offer_model;
+                    screen_capture = explain_image_screen_capture; // 261230
                 }
             }
             // 261229_0003 R2 (re-review F-01, security P2): a pill re-run of an
@@ -9223,7 +9451,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
             }
             submit_explain_text(std::move(text), mode, detail, false, std::wstring(),
                                 false, std::move(image_mime), std::move(image_base64),
-                                requires_consent, consent_confirmed);
+                                requires_consent, consent_confirmed, screen_capture);
         };
         cbs.on_cancel = [&](uint64_t) {
             reading_jobs.explain_cancel.store(true, std::memory_order_release);
@@ -9290,8 +9518,10 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
             }
             std::wstring text;
             std::string image_mime, image_base64;
+            std::string offered_origin, offered_model;
             bool requires_consent = false;
             bool consent_confirmed = false;
+            bool screen_capture = false; // 261230
             {
                 std::lock_guard<std::mutex> lk(explain_text_mu);
                 if (explain_text_gen == gen) text = explain_text;
@@ -9300,8 +9530,31 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
                 if (explain_image_gen == gen) {
                     image_mime = explain_image_mime;
                     image_base64 = explain_image_base64;
+                    offered_origin = explain_image_offer_origin;
+                    offered_model = explain_image_offer_model;
                     requires_consent = explain_image_requires_consent;
                     consent_confirmed = explain_image_consent_confirmed;
+                    screen_capture = explain_image_screen_capture;
+                }
+            }
+            // 261230: Allow-once is another resubmit of the confirmed image.
+            // Re-read the destination named by the consent card and drop the
+            // attachment if a same-origin model switch occurred while it was open.
+            if (consent_confirmed && !image_base64.empty()) {
+                emebalachat::OpenAiConfig live_openai = config.GetOpenAiConfig();
+                live_openai.explain_openai_model = config.GetExplainOpenAiModel();
+                const std::string once_live_origin =
+                    emebalachat::CanonicalOpenAiOrigin(live_openai.base_url);
+                const std::string live_model(emebalachat::ResolveExplainModel(live_openai));
+                if (!emebalachat::ExplainImageOfferStillMatches(
+                        offered_origin, offered_model, once_live_origin, live_model)) {
+                    DIAG_F("MAIN/Explain/010: confirmed image destination changed "
+                           "before use-openai-once; attachment dropped, zero egress\n");
+                    if (image_base64.capacity() != 0) {
+                        SecureZeroMemory(image_base64.data(), image_base64.capacity());
+                    }
+                    DropExplainImageMirror();
+                    return;
                 }
             }
             // 261229: the grant action starts the pending explanation now in
@@ -9311,7 +9564,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
                                 emebalachat::ExplainPromptDetail::Standard, true,
                                 std::move(consented_origin), consent_save_failed,
                                 std::move(image_mime), std::move(image_base64),
-                                requires_consent, consent_confirmed);
+                                requires_consent, consent_confirmed, screen_capture);
         };
         cbs.on_confirm_image = [&](uint64_t gen, emebalachat::ExplainPromptMode mode,
                                    emebalachat::ExplainPromptDetail detail) {
@@ -9323,6 +9576,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
             std::wstring text;
             std::string image_mime, image_base64;
             std::string offered_origin, offered_model;
+            bool screen_capture = false; // 261230
             {
                 std::lock_guard<std::mutex> lk(explain_text_mu);
                 if (explain_text_gen == gen) text = explain_text;
@@ -9331,6 +9585,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
                     image_base64 = explain_image_base64;
                     offered_origin = explain_image_offer_origin;
                     offered_model = explain_image_offer_model;
+                    screen_capture = explain_image_screen_capture;
                 }
             }
             // 261229_0003 R1 (fix 6, security P2): the card named host + model
@@ -9362,7 +9617,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
             submit_explain_text(std::move(text), mode, detail, false, std::wstring(),
                                 false, std::move(image_mime), std::move(image_base64),
                                 /*requires_consent=*/true,
-                                /*consent_confirmed=*/true);
+                                /*consent_confirmed=*/true, screen_capture);
         };
         cbs.on_dismissed = [&]() {
             DropExplainImageMirror(); // 261229_0002 R1 (security #3)
@@ -9373,7 +9628,8 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
     // 261226_0001 Wave 2 Unit E: the WM_HOTKEY seam (ControllerWndProc calls it
     // on the GUI thread). Same capture path as the drag bar's Explain half.
     emebalachat::g_request_explain_hotkey = [&submit_explain_capture]() {
-        submit_explain_capture();
+        // 261230: no gesture rectangle on the hotkey path (screen fallback off).
+        submit_explain_capture(/*from_drag_gesture=*/false);
     };
 
     // 261226_0001 Wave 2 Unit E (blueprint §2.2 keyboard access): the tooltip
@@ -11150,6 +11406,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
         ::DestroyWindow(emebalachat::g_hPowerWnd);
         emebalachat::g_hPowerWnd = nullptr;
     }
+    emebalachat::g_pDragIcon = nullptr;
     emebalachat::g_pMouseHook = nullptr;
     emebalachat::g_pHook = nullptr;
     emebalachat::g_pBadge = nullptr;

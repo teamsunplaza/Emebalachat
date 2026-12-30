@@ -19,6 +19,7 @@
 #include "engine_host_json_util.hpp" // enginehost::JsonParseObject + accessors
 #include "openai_compatible_client.hpp" // ScopedSecretScrub (shared idiom)
 #include "diag_logger.hpp"
+#include "unicode_utils.hpp" // 261230: ToUtf8/ToUtf16 for CreatePortalLink
 
 namespace emebalachat {
 namespace account {
@@ -626,7 +627,8 @@ AuthResult AuthClient::PostSession(const char* path, std::string body,
 
 AuthResult AuthClient::PostPlain(const char* path, std::string body,
                                  const HttpTimeouts& timeouts,
-                                 std::string_view bearer) {
+                                 std::string_view bearer,
+                                 std::string* body_out) {
     AuthResult result;
     AuthTransportResponse resp =
         transport_.Send("POST", path, body, timeouts, bearer, nullptr);
@@ -642,6 +644,10 @@ AuthResult AuthClient::PostPlain(const char* path, std::string body,
         result.error_code = ParseErrorCodeJson(resp.body);
         DIAG_F("AUTH/Post/005: http=%d err_code_present=%d\n", resp.status,
                result.error_code.empty() ? 0 : 1);
+    } else if (body_out != nullptr) {
+        // 261230: copy the 2xx body out BEFORE the scope-exit scrub so the
+        // caller (portal-link parse) owns and scrubs its own copy.
+        *body_out = resp.body;
     }
     return result;
 }
@@ -756,6 +762,45 @@ AuthResult AuthClient::PutPreferences(const std::string& bearer, bool news,
     }
     result.error_code = ParseErrorCodeJson(resp.body);
     return result;
+}
+
+// 261230 (account differentiation): the portal-link mint. The bearer travels
+// as wstring (the manager snapshots the session JWT as UTF-16 for the
+// ShellExecuteW-shaped surface) and converts to UTF-8 for the transport.
+bool AuthClient::CreatePortalLink(const std::wstring& bearer,
+                                  std::wstring& url_out,
+                                  int* http_status_out) {
+    url_out.clear();
+    std::string bearer_utf8 = ToUtf8(bearer);
+    std::string body;
+    const AuthResult r =
+        PostPlain(kPathPortalLink, "{}", kAuthTimeouts, bearer_utf8, &body);
+    SecureZeroMemory(bearer_utf8.data(), bearer_utf8.capacity());
+    bearer_utf8.clear();
+    if (http_status_out != nullptr) *http_status_out = r.http_status;
+    if (!r.ok()) {
+        // Shape-only DIAG rides PostPlain (AUTH/Post/005); scrub any leftover
+        // body copy (error bodies never carry the URL, but scrub anyway).
+        SecureZeroMemory(body.data(), body.capacity());
+        body.clear();
+        return false;
+    }
+    std::string url8;
+    JsonPairs pairs;
+    const bool ok = enginehost::JsonParseObject(body, pairs) &&
+                    FieldString(pairs, "url", url8) && !url8.empty();
+    SecureZeroMemory(body.data(), body.capacity());
+    body.clear();
+    if (!ok) {
+        SecureZeroMemory(url8.data(), url8.capacity());
+        url8.clear();
+        DIAG_F("AUTH/Portal/005: 2xx body carried no url field\n");
+        return false;
+    }
+    url_out = ToUtf16(url8);
+    SecureZeroMemory(url8.data(), url8.capacity());
+    url8.clear();
+    return true;
 }
 
 } // namespace account

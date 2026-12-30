@@ -1322,6 +1322,29 @@ enum class StringId {
     // the other 87 designated tables take the English trailing defaults.
     PromptEmptyNotice,         // "전송되는 시스템 프롬프트가 없습니다" / "No system prompt is sent"
 
+    // 261230 (screen-region explain fallback): the consent card text for a
+    // drag rect captured from the SCREEN (the viewer copied nothing, so the
+    // pixels came from BitBlt instead of the clipboard). ONE id carries the
+    // title line, '\n', then the body line; the popover splits on the first
+    // newline. Appended at the ENUM TAIL so every landed id keeps its value
+    // (EnumCount 482 -> 483; the P5 sentinel moves from EnumCount - 270 to
+    // EnumCount - 271).
+    ExplainScreenImageOffer,   // "화면 영역 이미지 설명\n선택한 화면 영역의 이미지를 설명 모델로 전송합니다. 계속할까요?"
+
+    // 261230 (account differentiation): the four account-gate strings — the
+    // hub portal button, its failure status line, the gated-feature hint and
+    // the signed-out shared-support-account guidance. Appended at the ENUM
+    // TAIL so every landed StringId keeps its value (EnumCount 483 -> 487;
+    // the P5 sentinel moves from EnumCount - 271 to EnumCount - 275). The
+    // STRUCT slots are trailing defaults in src/i18n.cpp ahead of
+    // language_search_auto_chip (the AUTO chip stays the struct-tail
+    // closer); Korean and English are authored, the other 87 designated
+    // tables take the English trailing defaults.
+    AccountPortalBtn,           // "계정 관리 페이지…" / "Manage account page…"
+    AccountPortalOpenFailed,    // "계정 페이지를 열지 못했습니다…" / "Could not open the account page…"
+    FeatureLoginRequiredHint,   // "로그인하면 사용할 수 있습니다." / "Sign in to use this feature."
+    AccountSupporterTabHint,    // shared support account (ID/PW) guidance
+
     // R6 Phase 5: sentinel for the table-completeness unit test
     // (every StringId below it must return a non-empty value in all locales
     // exposed by GetSupportedUiLocales() - 89 since UI-language-89 phase 3,

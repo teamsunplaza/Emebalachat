@@ -47,6 +47,7 @@ const char* WinnerToken(Winner winner) {
     case Winner::Explain: return "explain";
     case Winner::Invalid: return "invalid";
     case Winner::NotApplicable: return "not_applicable";
+    case Winner::BuiltinNoSystem: return "builtin_no_system";
     case Winner::Builtin:
     default: return "builtin";
     }
@@ -183,6 +184,16 @@ View BuildScopedView(const ViewInput& input) {
         if (input.scope == Scope::Local) {
             out.effective_user_role_text = out.builtin_user_instruction;
         }
+    }
+
+    // 261230 (LIAR PROVENANCE): an all-Inherit chain that resolves to nothing
+    // left the default Builtin winner in place, so Common / Local / User-GGUF
+    // read as the OpenAI built-in default while the box was empty and nothing
+    // is sent. Those scopes have NO built-in system prompt; the truthful
+    // terminal is BuiltinNoSystem. The OpenAI scope keeps Builtin because its
+    // built-in text truly IS sent (effective_includes_system is true there).
+    if (out.winner == Winner::Builtin && !out.effective_includes_system) {
+        out.winner = Winner::BuiltinNoSystem;
     }
 
     if (input.draft_present) {

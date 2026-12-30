@@ -1,4 +1,5 @@
 #include "hook.hpp"
+#include "account_manager.hpp" // 261230: FeaturesGateOpen for the bound hotkeys
 #include "diag_logger.hpp"
 #include "hook_thread.hpp"
 #include "sound.hpp"
@@ -1324,8 +1325,20 @@ LRESULT CALLBACK KeyboardHook::LowLevelKeyboardProc(int nCode, WPARAM wParam, LP
         };
         static_assert(sizeof(bound_hotkeys) / sizeof(bound_hotkeys[0]) == 3,
                       "B5 dispatch table = toggle, lang, mode rows in priority order");
-        const HotkeyAction hotkey_action = ResolveBoundHotkeyAction(
+        const HotkeyAction resolved_action = ResolveBoundHotkeyAction(
             bound_hotkeys, 3, kbd->vkCode, ctrl, shift, alt, win);
+        // 261230 (account differentiation): a CLOSED feature gate (flag ON +
+        // guest) must not consume a bound combo — the keydown falls through
+        // exactly as if no row matched, so F9/Ctrl+F9/Ctrl+Shift+Enter keep
+        // their normal meaning in other apps and no action runs. The gate
+        // read is skipped entirely when no row matched (no mutex on the
+        // ordinary keystroke path).
+        const HotkeyAction hotkey_action =
+            (resolved_action != HotkeyAction::None &&
+             !emebalachat::account::AccountManager::Instance()
+                  .FeaturesGateOpen())
+                ? HotkeyAction::None
+                : resolved_action;
         const bool toggle_edge = s_instance->toggle_repeat_filter_.OnKeyDown(
             hotkey_action == HotkeyAction::Toggle);
         if (hotkey_action == HotkeyAction::Toggle && !toggle_edge) {
@@ -1375,10 +1388,15 @@ LRESULT CALLBACK KeyboardHook::LowLevelKeyboardProc(int nCode, WPARAM wParam, LP
         // may fire in the inactive state). Gated on the registered callback:
         // with no callback the combo is NOT swallowed either (the keydown
         // keeps its normal meaning - no dead key while Phase-2 wave B has not
-        // wired the flow yet). The user callback runs on the hotkey-fx worker
-        // (Input P0-1 discipline): it captures a selection, runs inference
-        // and pastes - never on the hook thread.
-        if (s_instance->IsActive() && s_instance->selection_replace_cb_ &&
+        // wired the flow yet). 261230 (account differentiation): the feature
+        // gate joins the same AND chain — a closed gate passes the combo
+        // through to other apps, never consuming it. The user callback runs
+        // on the hotkey-fx worker (Input P0-1 discipline): it captures a
+        // selection, runs inference and pastes - never on the hook thread.
+        if (s_instance->IsActive() &&
+            emebalachat::account::AccountManager::Instance()
+                .FeaturesGateOpen() &&
+            s_instance->selection_replace_cb_ &&
             HotkeyMatches(s_instance->selection_spec_, kbd->vkCode, ctrl, shift, alt, win)) {
             DIAG_LOG("HOTKEY", "selection-translate combo matched (vk=0x%02X modifiers=%s%s%s%s) -> dispatched",
                      kbd->vkCode, ctrl ? "C" : "-", shift ? "S" : "-", alt ? "A" : "-", win ? "W" : "-");
@@ -1609,9 +1627,10 @@ LRESULT CALLBACK KeyboardHook::LowLevelKeyboardProc(int nCode, WPARAM wParam, LP
             // so with the hook active ANY Enter (bare or Shift-held) was
             // swallowed into the send-and-replace pipeline and Shift+Enter could
             // never produce a newline. Gate it BEFORE the interception below:
-            // only a BARE Enter may be hijacked. (Ctrl+Shift+Enter already
-            // returned above as the auto-send toggle; this branch sees only
-            // plain Shift+Enter.) The IME mirror intentionally KEEPS its state
+            // only a BARE Enter may be hijacked. (261230: for guests the
+            // feature gate demotes the auto-send combo before this branch, so
+            // Ctrl+Shift+Enter reaches the Shift+Enter pass-through above.)
+            // The IME mirror intentionally KEEPS its state
             // for a VK_RETURN (ImeMirrorNext), and we are returning without
             // touching the pipeline, so no mirror clear is needed here either.
             if (shift) {

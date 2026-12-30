@@ -784,6 +784,10 @@ constexpr HubStaticCaption kHubStaticCaptions[] = {
     {kIdAccountSignIn, StringId::AccountSignInBtn, false},
     {kIdAccountSignOut, StringId::AccountSignOutBtn, false},
     {kIdAccountReaderNotice, StringId::AccountReaderNotice, false},
+    // 261230 (account differentiation): the portal button + signed-out hint
+    // (the captions already carry their own ellipsis; no flag append).
+    {kIdAccountPortalBtn, StringId::AccountPortalBtn, false},
+    {kIdAccountGuestHint, StringId::AccountSupporterTabHint, false},
     // 261226_0001 Wave 4a Unit G: the Tab 4 telemetry section captions
     // (kIdTelemetryLastSent is dynamic and stays out of this table).
     {kIdTelemetrySection, StringId::TelemetrySection, false},
@@ -1974,57 +1978,27 @@ int RemoveHubChrome(HWND dlg) {
     return removed;
 }
 
-// ---- 261227 3B (audit §4.2): opt-in Mica Alt backdrop (fail-soft) ---------
-// DWMSBT_TABBEDWINDOW (Mica Alt) is SDK enum value 4 (dwmapi.h order: AUTO 0 /
-// NONE 1 / MAINWINDOW 2 / TRANSIENTWINDOW 3 / TABBEDWINDOW 4; the
-// window_chrome.hpp prose table and the audit's "(3, Mica Alt)" note are off
-// by one - 3 is TRANSIENTWINDOW). The gate is the pure HubMicaAltEligible:
-// build supports attr 38, NOT High Contrast, DWM composition on, and HKCU
-// Personalize EnableTransparency == 1. Fail-soft everywhere; the HC branch of
-// ApplyHubChrome re-runs this so a live High Contrast toggle reverts at once.
-inline constexpr int kHubBackdropMicaAlt = static_cast<int>(DWMSBT_TABBEDWINDOW);
+// ---- 261230: the hub is an OPAQUE window, full stop. ----------------------
+// The 261227 3B "opt-in Mica Alt" (tabbed-window system backdrop + full frame
+// extension) was removed on the CEO's directive: with the DWM frame extended
+// over the whole client, GDI-painted pixels composited against the
+// blurred-wallpaper backdrop and produced full-window banding plus desktop
+// bleed-through on real screens (headless WM_PRINT captures bypass DWM, which
+// is why the pins stayed green). One Surface already made every surface token
+// fully opaque; the only translucent layer left was this backdrop, so it is
+// gone. The function is kept (and still re-run on every re-style, the High
+// Contrast branch and DPI change) so the re-assertion of "no extension, no
+// backdrop" can never silently regress.
 inline constexpr int kHubBackdropNone = static_cast<int>(DWMSBT_NONE);
-bool g_hub_mica_active = false;
 
-bool HubPersonalizeTransparencyEnabled() {
-    DWORD value = 0;
-    DWORD size = sizeof(value);
-    const LSTATUS status = ::RegGetValueW(
-        HKEY_CURRENT_USER,
-        L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
-        L"EnableTransparency", RRF_RT_REG_DWORD, nullptr, &value, &size);
-    return status == ERROR_SUCCESS && value != 0;
-}
-
-bool HubCompositionEnabled() {
-    BOOL enabled = FALSE;
-    if (FAILED(::DwmIsCompositionEnabled(&enabled))) return false;
-    return enabled != FALSE;
-}
-
-// Applies or reverts the opt-in backdrop. Eligible: extend the DWM frame over
-// the client (the opaque page hosts + tab strip panels float above it) and set
-// DWMSBT_TABBEDWINDOW. Anywhere else (or if DWM refuses the extension): reset
-// the margins and answer DWMSBT_NONE - the opaque themed canvas is unchanged.
+// Always reverts: zero frame margins + DWMSBT_NONE. Never extends the frame,
+// never applies a system backdrop, regardless of build/composition/personalize
+// state (261230).
 bool ApplyHubMicaBackdrop(HWND dlg) {
-    const bool eligible = HubMicaAltEligible(
-        ui::chrome::SupportsSystemBackdrop(ui::chrome::QueryWindowsBuildNumber()),
-        ui::chrome::ShouldUseSystemHighContrastColors(),
-        HubCompositionEnabled(), HubPersonalizeTransparencyEnabled());
-    bool active = false;
-    if (eligible) {
-        const MARGINS full{-1, -1, -1, -1};
-        if (SUCCEEDED(::DwmExtendFrameIntoClientArea(dlg, &full))) {
-            active = ui::chrome::ApplySystemBackdrop(dlg, kHubBackdropMicaAlt);
-        }
-    }
-    if (!active) {
-        const MARGINS none{0, 0, 0, 0};
-        ::DwmExtendFrameIntoClientArea(dlg, &none);
-        ui::chrome::ApplySystemBackdrop(dlg, kHubBackdropNone);
-    }
-    g_hub_mica_active = active;
-    return active;
+    const MARGINS none{0, 0, 0, 0};
+    ::DwmExtendFrameIntoClientArea(dlg, &none);
+    ui::chrome::ApplySystemBackdrop(dlg, kHubBackdropNone);
+    return false;
 }
 
 void ApplyHubChrome(HWND dlg) {
@@ -2073,9 +2047,9 @@ void ApplyHubChrome(HWND dlg) {
     // DarkMode_Explorer on the root AND every hwnd child (edits, combos, the
     // runtime tab strip) — the designer's "all children" rule.
     ui::chrome::ApplyDarkExplorerThemeTree(dlg);
-    // 261227 3B (audit §4.2): opt-in Mica Alt backdrop, applied/reverted in
-    // the same re-style step so a theme preview, HC toggle and DPI change all
-    // re-evaluate it against the live build/composition/transparency gate.
+    // 261227 3B (audit §4.2): the retired Mica Alt path is reverted on every
+    // 261230 re-style so the hub canvas stays opaque across theme, HC and DPI
+    // changes; no live build/composition gate can opt back into a backdrop.
     ApplyHubMicaBackdrop(dlg);
 }
 
@@ -2482,7 +2456,8 @@ HBRUSH HubCustomStaticBrush(HWND dlg, HWND ctl, HDC dc) {
         brush = res.canvas_;
         ink = HubGdiColor(t.text_primary);
     } else if (id == kIdWarmupDesc || id == kIdUserLangSummary ||
-               id == kIdAccountReaderNotice || id == kIdTelemetryDescription ||
+               id == kIdAccountReaderNotice || id == kIdAccountGuestHint ||
+               id == kIdTelemetryDescription ||
                id == kIdSystemPromptStatus) {
         brush = res.canvas_;
         ink = HubGdiColor(t.text_dim);
@@ -2569,7 +2544,7 @@ const WORD kCardAccountDiagnostics[] = {
     kIdDiagLogEnabled, kIdDiagLogContent, kIdDiagContentWarning};
 const WORD kCardAccountAccount[] = {
     kIdAccountSection, kIdAccountStatus, kIdAccountSignIn, kIdAccountSignOut,
-    kIdAccountReaderNotice};
+    kIdAccountReaderNotice, kIdAccountPortalBtn, kIdAccountGuestHint};
 const WORD kCardAccountTelemetry[] = {
     kIdTelemetrySection, kIdTelemetryDontShare, kIdTelemetryShare,
     kIdTelemetryDescription, kIdTelemetryPreview, kIdTelemetryLastSent};
@@ -3585,6 +3560,13 @@ void ApplyHubMeasuredLayout(HWND dlg) {
                    HubRect{m.page_left + account_w + account_gap, y,
                            account_w, row_h});
         y += row_h;
+        // 261230: portal button (half row, left cell) + signed-out hint
+        // (full width) flow under the sign-in row; the hidden Reader notice
+        // keeps its own slot after them so the card union stays stable.
+        HubSetRect(dlg, kIdAccountPortalBtn,
+                   HubRect{m.page_left, y, account_w, row_h});
+        y += row_h;
+        flow_full(kIdAccountGuestHint, minimum_h(kIdAccountGuestHint, 11));
         flow_full(kIdAccountReaderNotice, minimum_h(kIdAccountReaderNotice, 22));
         flow_full(kIdTelemetrySection, header_line_h);
         flow_full(kIdTelemetryDontShare, row_h);
@@ -3794,8 +3776,22 @@ void ApplyAndClose(HWND dlg, HubDialogState* st) {
     // Atomic toggles: the tray's own GUI-thread flip idiom (on_toggle_sound /
     // on_toggle_back_translate), so hook / worker readers stay race-free.
     st->config->auto_send.store(plan.auto_send, std::memory_order_relaxed);
-    st->config->back_translation_enabled.store(plan.back_translation,
-                                               std::memory_order_relaxed);
+    // 261230 (account differentiation): while the feature gate is CLOSED the
+    // back-translation checkbox is disabled, so its control state is not the
+    // user's intent — preserve the LIVE persisted value instead of writing
+    // the stale draft back (the badge_live pattern: a tray/menu toggle that
+    // landed while the hub was open must not be reverted by an apply that
+    // could not touch the row).
+    {
+        const bool back_tx_gate_open =
+            emebalachat::account::AccountManager::Instance().FeaturesGateOpen();
+        const bool back_tx_live =
+            st->config->GetSnapshot().back_translation_enabled;
+        const bool back_tx_value =
+            back_tx_gate_open ? plan.back_translation : back_tx_live;
+        st->config->back_translation_enabled.store(back_tx_value,
+                                                   std::memory_order_relaxed);
+    }
     st->config->sound_enabled.store(plan.sound, std::memory_order_relaxed);
 
     // 261123_0001 ctx-pilot: local_context_enabled is a mutex-backed field, not
@@ -3860,7 +3856,15 @@ void ApplyAndClose(HWND dlg, HubDialogState* st) {
     // persisted above through its locked verb, then the post-apply callback
     // pushes the same snapshot value to the live badge.
     if (st->actions.apply_extra) {
-        st->actions.apply_extra(plan.extra);
+        settings_hub::HubExtraSettings edited_extra = plan.extra;
+        // 261230: a disabled guest row is display state, not user intent.
+        const bool explain_on_drag_gate_open =
+            emebalachat::account::AccountManager::Instance().FeaturesGateOpen();
+        if (!explain_on_drag_gate_open) {
+            edited_extra.explain_on_drag =
+                st->config->GetSnapshot().explain_on_drag;
+        }
+        st->actions.apply_extra(edited_extra);
     }
 
     if (edited.start_with_windows != st->seed.start_with_windows) {
@@ -4310,6 +4314,18 @@ INT_PTR CALLBACK SettingsHubDialogProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
                 return TRUE;
             }
             return FALSE;
+        // 261230 (account differentiation): the account portal button goes
+        // straight to the manager, same pattern as SignOut (the manager
+        // itself refuses while disabled or signed out, and its completion
+        // broadcasts kMsgAccountStateChanged -> RefreshLiveAccountSection).
+        case kIdAccountPortalBtn:
+            if (code == BN_CLICKED) {
+                emebalachat::account::AccountManager::Instance()
+                    .RequestAccountPortal();
+                RefreshLiveAccountSection();
+                return TRUE;
+            }
+            return FALSE;
         // 261226_0001 Wave 4a Unit G (T4a telemetry): Preview Exact JSON opens
         // the shared preview dialog over the SAME BuildTelemetryPayload() the
         // sender calls (live from the current config + model identity).
@@ -4443,13 +4459,8 @@ INT_PTR CALLBACK SettingsHubDialogProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         if (ui::chrome::ShouldUseSystemHighContrastColors()) {
             return FALSE;
         }
-        // 261227 3B (audit §4.2): under the opt-in Mica Alt backdrop the dialog
-        // canvas uses the black system brush so the opaque canvas page (page
-        // hosts, 261229) floats over DWM; the tab strip keeps its surface_card
-        // plate on top.
-        if (msg == WM_CTLCOLORDLG && g_hub_mica_active) {
-            return reinterpret_cast<INT_PTR>(::GetStockObject(BLACK_BRUSH));
-        }
+        // 261230: the Mica Alt backdrop is gone; the dialog canvas is the page
+        // token everywhere (One Surface), so no black-brush branch remains.
         // 261129_0200 debug-fix (spec S9, architect-report §156): a READ-ONLY
         // EDIT (the sampling preset lock, EM_SETREADONLY) renders as the
         // spec's static look - plain text on the page - so the pinned quad is
@@ -4707,9 +4718,8 @@ INT_PTR CALLBACK SettingsHubDialogProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         // must never outlive the dialog that reflected it).
         HubDarkBrushes().Reset();
         // 261227 3B: the section-card GDI holder (same theme-keyed lifetime
-        // rule) and the per-window Mica flag.
+        // rule). 261230: the per-window Mica flag died with the backdrop.
         HubCardResources().Reset();
-        g_hub_mica_active = false;
         if (st != nullptr) {
             st->hwnd = nullptr;
         }
@@ -5149,6 +5159,15 @@ void BuildSettingsHubTemplate(TemplateBuilder& tb) {
                caption(kIdAccountSignIn));
     tb.AddItem(BTN, 234, 134, 218, 15, kIdAccountSignOut, BTN_CLS,
                caption(kIdAccountSignOut));
+    // 261230 (account differentiation): the portal button sits under the
+    // sign-in row (shown only while signed in); the signed-out hint takes
+    // the line below it (shown only while flag ON + guest). The Reader
+    // notice row stays in the template for id/count stability but is
+    // PERMANENTLY hidden by RefreshLiveAccountSection.
+    tb.AddItem(BTN, 8, 156, 218, 15, kIdAccountPortalBtn, BTN_CLS,
+               caption(kIdAccountPortalBtn));
+    tb.AddItem(LBL, 8, 173, 444, 11, kIdAccountGuestHint, STATIC_CLS,
+               caption(kIdAccountGuestHint));
     tb.AddItem(LBL, 8, 156, 444, 22, kIdAccountReaderNotice, STATIC_CLS,
                caption(kIdAccountReaderNotice));
 
@@ -5371,6 +5390,16 @@ void RefreshLiveAccountSection() {
             status_text.replace(pos, 3, email);
         }
     }
+    // 261230 (account differentiation): a FAILED portal open reports on the
+    // status row (the hub's only always-visible account feedback surface).
+    // Completed failures only — an in-flight op still carries last_result
+    // None, so the signed-in line stays until the answer lands.
+    if (flag_on && acc.signed_in &&
+        acc.last_op == emebalachat::account::AccountOp::PortalLink &&
+        acc.last_result != emebalachat::account::AccountOpResult::None &&
+        acc.last_result != emebalachat::account::AccountOpResult::Ok) {
+        status_text = I18n::Get(StringId::AccountPortalOpenFailed);
+    }
     if (HWND c = ::GetDlgItem(dlg, kIdAccountStatus)) {
         ::SetWindowTextW(c, status_text.c_str());
     }
@@ -5394,8 +5423,42 @@ void RefreshLiveAccountSection() {
         ::EnableWindow(c, (flag_on && acc.signed_in && !acc.busy) ? TRUE
                                                                   : FALSE);
     }
+    // 261230 (account differentiation): the portal button shows exactly
+    // where SignOut does; the signed-out hint takes the line below it for
+    // flag-ON guests; the Reader notice is PERMANENTLY hidden — its StringId
+    // and template row stay for id/count stability, but no path ever
+    // SW_SHOWs it again (the CEO directive this wave implements).
+    if (HWND c = ::GetDlgItem(dlg, kIdAccountPortalBtn)) {
+        ::ShowWindow(c,
+                     (on_account_tab && flag_on && acc.signed_in) ? SW_SHOW
+                                                                 : SW_HIDE);
+        ::EnableWindow(c, (flag_on && acc.signed_in && !acc.busy) ? TRUE
+                                                                  : FALSE);
+    }
+    if (HWND c = ::GetDlgItem(dlg, kIdAccountGuestHint)) {
+        ::ShowWindow(c,
+                     (on_account_tab && flag_on && !acc.signed_in) ? SW_SHOW
+                                                                  : SW_HIDE);
+    }
     if (HWND c = ::GetDlgItem(dlg, kIdAccountReaderNotice)) {
-        ::ShowWindow(c, on_account_tab ? SW_SHOW : SW_HIDE);
+        ::ShowWindow(c, SW_HIDE); // 261230: never shown (portal button took over)
+    }
+    const bool feature_gate_open =
+        emebalachat::account::AccountManager::Instance().FeaturesGateOpen();
+    const bool extras_wired = g_live != nullptr &&
+                              static_cast<bool>(g_live->actions.apply_extra);
+    // 261230: the back-translation row follows the SAME feature gate the
+    // hook dispatch and the back-translate wrapper use — a guest under
+    // flag ON sees it greyed (and Apply preserves its checked value while
+    // disabled; see ApplyAndClose).
+    if (HWND c = ::GetDlgItem(dlg, kIdBackTranslation)) {
+        ::EnableWindow(c, feature_gate_open ? TRUE : FALSE);
+    }
+    if (HWND c = ::GetDlgItem(dlg, kIdExplainOnDrag)) {
+        ::EnableWindow(c, feature_gate_open && extras_wired ? TRUE : FALSE);
+    }
+    if (HWND c = ::GetDlgItem(dlg, kIdHotkeyExplain)) {
+        ::EnableWindow(c, feature_gate_open && extras_wired ? TRUE : FALSE);
     }
 }
 
@@ -5664,6 +5727,20 @@ spcore::ProfileInput PromptActiveProfile(const AppConfig& config) {
     return out;
 }
 
+// 261230 (COMMON IGNORES ACTIVE ENGINE): Common is route-dependent — the core
+// View carries BOTH route terminals (View::openai_branch / View::local_branch).
+// The hub renders the ACTIVE engine's route: openai -> the OpenAI route view
+// (active profile > openai global > common > built-in text); every other token
+// (local / user_gguf / auto / google) -> the local-root view, which has no
+// built-in system prompt. The same rule feeds the preview, the provenance
+// line and the compact summary so the surface never contradicts itself.
+SystemPromptScope HubPromptRouteScope(SystemPromptScope scope,
+                                      std::string_view active_engine_token) {
+    return scope == SystemPromptScope::kCommon && active_engine_token == "openai"
+               ? SystemPromptScope::kOpenAi
+               : scope;
+}
+
 spcore::ViewInput PromptCoreInput(const AppConfig& config, SystemPromptScope scope,
                                   const spcore::ProfileInput* profile) {
     spcore::ViewInput in;
@@ -5692,6 +5769,11 @@ std::wstring PromptWinnerLabel(const spcore::View& view) {
     case spcore::Winner::UserGguf: return I18n::Get(StringId::SystemPromptScopeUserGguf);
     case spcore::Winner::Explain: return I18n::Get(StringId::PromptFamilyExplain);
     case spcore::Winner::Builtin: return I18n::Get(StringId::SystemPromptModeBuiltin);
+    // 261230: a Builtin winner that resolves to NO system prompt (Common /
+    // Local / User-GGUF have no built-in system prompt) names that truth
+    // instead of claiming the OpenAI built-in default.
+    case spcore::Winner::BuiltinNoSystem:
+        return I18n::Get(StringId::SystemPromptNoSystemShort);
     case spcore::Winner::Invalid: return I18n::Get(StringId::SystemPromptInvalidShort);
     case spcore::Winner::NotApplicable:
         return I18n::Get(StringId::SystemPromptGoogleNotApplicable);
@@ -5740,7 +5822,8 @@ std::wstring SystemPromptCompactSummaryLine(const AppConfig& config,
         return {};
     }
     const spcore::ProfileInput profile = PromptActiveProfile(config);
-    const spcore::View view = spcore::BuildView(PromptCoreInput(config, scope, &profile));
+    const spcore::View view = spcore::BuildView(
+        PromptCoreInput(config, HubPromptRouteScope(scope, active_engine_token), &profile));
     std::wstring out = settings_hub::PromptReplaceTokenOnce(
         I18n::Get(StringId::SystemPromptEffective), L"{s}", PromptWinnerLabel(view));
     out += L" · ";
@@ -5833,6 +5916,11 @@ struct PromptDialogState {
     int scroll_top = 0;
     HWND hwnd = nullptr;
     bool syncing = false;
+    // 261230: the edit box currently shows the dim PromptEmptyNotice line
+    // (an empty effective preview in a locked state) instead of content. The
+    // read-backs treat that label as an empty box (never as prompt text) and
+    // the WM_CTLCOLOR answer paints it text_dim.
+    bool edit_empty_notice = false;
     int selected_preset_slot = 0;
     bool applied_clean = false;
     std::string model_display;
@@ -5926,9 +6014,13 @@ std::size_t PromptScopeIndex(const PromptDialogState& st) {
 
 COLORREF PromptGdiColor(UINT32 rgb);
 spcore::View PromptProfileView(const PromptDialogState& st);
+std::string PromptProfileName(const PromptDialogState& st); // 261230: PromptPreviewView
 void PromptRefresh(HWND dlg);
 void PromptReadCurrent(HWND dlg);
 std::string PromptActiveEngineToken(HWND dlg);
+// 261230: the same active-engine lookup from the state alone (no HWND), so the
+// const view builders can route Common through the active engine.
+std::string PromptEngineTokenFor(const PromptDialogState& st);
 bool PromptPersistConfig(HWND dlg, bool changed);
 // 261229 W7: the prompt edit's dark paper/ink pair (defined next to
 // PromptDarkBrushes below; declared here because PromptLayout and the dialog
@@ -5971,10 +6063,31 @@ spcore::View PromptCurrentView(const PromptDialogState& st) {
     }
     if (st.profile) return PromptProfileView(st);
     const spcore::ProfileInput profile = PromptActiveProfile(*st.config);
-    spcore::ViewInput in = PromptCoreInput(*st.config, st.scope, &profile);
+    // 261230 (COMMON IGNORES ACTIVE ENGINE): Common resolves through the ACTIVE
+    // engine's route, so the preview/provenance name what that route really
+    // sends (openai -> the OpenAI route view; otherwise the local-root view).
+    spcore::ViewInput in = PromptCoreInput(
+        *st.config, HubPromptRouteScope(st.scope, PromptEngineTokenFor(st)), &profile);
     in.draft_present = true;
     in.draft = st.draft.scope[PromptScopeIndex(st)];
     return spcore::BuildView(in);
+}
+
+// 261230 (PROFILE SURFACE PARITY): the view behind the edit box. The hub uses
+// PromptCurrentView (the saved resolution chain plus the draft marker); the
+// profile surface's own scope IS the draft (its slot is what the box edits), so
+// the SAME core view is built with the draft in the profile slot. The seed-based
+// PromptProfileView stays the summary line's saved truth.
+spcore::View PromptPreviewView(const PromptDialogState& st) {
+    if (!st.profile) return PromptCurrentView(st);
+    spcore::ProfileInput profile;
+    profile.prompt = st.draft.scope[0];
+    profile.name = PromptProfileName(st);
+    spcore::ViewInput input =
+        PromptCoreInput(*st.config, SystemPromptScope::kOpenAi, &profile);
+    input.draft_present = true;
+    input.draft = st.draft.scope[0];
+    return spcore::BuildView(input);
 }
 
 bool PromptHasUnsaved(const PromptDialogState& st) {
@@ -6586,8 +6699,7 @@ std::wstring PromptEditText(HWND dlg) {
     return text;
 }
 
-std::string PromptActiveEngineToken(HWND dlg) {
-    const PromptDialogState& st = PromptState(dlg);
+std::string PromptEngineTokenFor(const PromptDialogState& st) {
     if (!st.profile && settings_hub::g_live != nullptr &&
         settings_hub::g_live->hwnd != nullptr &&
         ::IsWindow(settings_hub::g_live->hwnd)) {
@@ -6600,6 +6712,10 @@ std::string PromptActiveEngineToken(HWND dlg) {
     }
     if (st.config != nullptr) return st.config->engine_type;
     return {};
+}
+
+std::string PromptActiveEngineToken(HWND dlg) {
+    return PromptEngineTokenFor(PromptState(dlg));
 }
 
 void PromptSyncModeComboLabels(HWND dlg) {
@@ -6975,7 +7091,39 @@ std::wstring PromptPreviewText(HWND dlg) {
         return ToUtf16(BuildExplainSystemPrompt(
             ExplainPromptMode::Plain, ExplainPromptDetail::Standard, "English"));
     }
-    return ToUtf16(PromptCurrentView(st).effective_text);
+    // 261230: the preview view is the route-aware hub view and, on the profile
+    // surface, the draft-slot view — one helper for both surfaces.
+    return ToUtf16(PromptPreviewView(st).effective_text);
+}
+
+// 261230 (IN-BOX EMPTY NOTICE): an empty effective preview used to leave the
+// big edit box blank — the only trace was a suffix on the provenance line
+// (hub-only). Both surfaces now show the PromptEmptyNotice line inside the
+// read-only box instead (painted text_dim by the WM_CTLCOLOR answer). The box
+// is still the LOCKED state: an empty Custom draft stays blank and editable.
+// Writes the edit box for the state the user is looking at and returns the
+// real preview text it was rendered from (the counter measures THAT text).
+std::wstring PromptShowEditText(HWND dlg) {
+    PromptDialogState& st = PromptState(dlg);
+    const std::wstring preview = PromptPreviewText(dlg);
+    const bool locked = PromptCurrentState(st).mode != SystemPromptMode::Custom;
+    st.edit_empty_notice = locked && preview.empty();
+    PromptSetCtrlText(dlg, PromptIds(st).edit,
+                      st.edit_empty_notice
+                          ? I18n::Get(StringId::PromptEmptyNotice) : preview);
+    return preview;
+}
+
+// 261230: the edit box's text as the user's own input. The dim empty-notice
+// line is a label, not content: every read-back (mode/scope switch, Edit as
+// Custom, preset Save, the profile over-cap gate) treats it as an empty box.
+std::wstring PromptEditUserText(HWND dlg) {
+    const PromptDialogState& st = PromptState(dlg);
+    std::wstring text = PromptEditText(dlg);
+    if (st.edit_empty_notice && text == I18n::Get(StringId::PromptEmptyNotice)) {
+        text.clear();
+    }
+    return text;
 }
 
 // 261229 W3: the [Load default] resolver. It reuses the exact spcore view the
@@ -7181,8 +7329,9 @@ void PromptRefresh(HWND dlg) {
                        static_cast<WPARAM>(static_cast<int>(st.scope)), 0);
         PromptSyncModeComboLabels(dlg);
         PromptSelectMode(dlg, state.mode);
-        const std::wstring preview = PromptPreviewText(dlg);
-        PromptSetCtrlText(dlg, ids.edit, preview);
+        // 261230: the box is written from the preview (PromptShowEditText adds
+        // the dim empty-notice line when the preview is empty).
+        const std::wstring preview = PromptShowEditText(dlg);
         PromptSetEditLocked(dlg, ids.edit, state.mode != SystemPromptMode::Custom);
         // 261229_0003 R1 (fix 1): the preview count goes through the same
         // UTF-16-unit choke point as the Custom counter.
@@ -7211,11 +7360,15 @@ void PromptRefresh(HWND dlg) {
     PromptSyncModeComboLabels(dlg);
     PromptSelectMode(dlg, state.mode);
     if (!st.profile) PromptRefreshModelLine(dlg);
-    PromptSetCtrlText(dlg, ids.edit, ToUtf16(state.text));
+    // 261230 (PROFILE SURFACE PARITY): the profile box is seeded from the
+    // SAME preview helper as the hub (an Inherit profile used to show a blank
+    // box instead of the text its route really sends, and an empty preview now
+    // shows the dim notice line). Custom drafts still show their own text.
+    const std::wstring preview = PromptShowEditText(dlg);
     PromptSetEditLocked(dlg, ids.edit, state.mode != SystemPromptMode::Custom);
     PromptSetCtrlText(dlg, ids.counter, PromptReplaceTokenOnce(
         I18n::Get(StringId::SystemPromptCounter), L"{n}",
-        std::to_wstring(SystemPromptUtf16Units(state.text))));
+        std::to_wstring(SystemPromptUtf16Units(ToUtf8(preview)))));
     PromptRefreshTruth(dlg);
     if (st.profile) {
         PromptSetStatus(dlg, state.mode == SystemPromptMode::Invalid
@@ -7244,8 +7397,9 @@ void PromptReadCurrent(HWND dlg) {
                    st.explain_draft.mode > SystemPromptMode::Invalid) {
             mode = SystemPromptMode::Invalid;
         }
+        // 261230: the dim empty-notice label is never content.
         const std::string text = mode == SystemPromptMode::Custom
-            ? ToUtf8(PromptEditText(dlg)) : std::string();
+            ? ToUtf8(PromptEditUserText(dlg)) : std::string();
         st.explain_draft = SystemPromptStateFromUiText(text, mode);
         // 261229_0003 R1 (fix 1): count UTF-16 code units - the SAME unit the
         // apply gate measures (SystemPromptUtf16Units > kSystemPromptUiCharCap),
@@ -7272,7 +7426,9 @@ void PromptReadCurrent(HWND dlg) {
                st.draft.scope[index].mode > SystemPromptMode::Invalid) {
         mode = SystemPromptMode::Invalid;
     }
-    const std::wstring text = PromptEditText(dlg);
+    // 261230: the dim empty-notice label is never content — the read-back
+    // treats it as an empty box (a mode/scope switch never adopts it).
+    const std::wstring text = PromptEditUserText(dlg);
     const std::string utf8 = ToUtf8(text);
     // 261203_0001 SP-3a designer F1 (sp-ui-r1): the read-back is the UNFOLDED
     // UI state - the Custom+"" -> Empty fold belongs to the explicit apply,
@@ -7290,7 +7446,9 @@ void PromptEditAsCustom(HWND dlg) {
     PromptDialogState& st = PromptState(dlg);
     if (st.profile) return;
     PromptReadCurrent(dlg);
-    const std::wstring preview = PromptEditText(dlg);
+    // 261230: an empty preview (dim notice in the box) unlocks to an EMPTY
+    // Custom draft, never the notice wording.
+    const std::wstring preview = PromptEditUserText(dlg);
     PromptCurrentState(st) = SystemPromptStateFromUiText(
         ToUtf8(preview), SystemPromptMode::Custom);
     st.applied_clean = false;
@@ -7334,7 +7492,8 @@ void PromptApply(HWND dlg) {
     if (st.profile) {
         // SP-3b apply gate: an over-cap read-back and an unrepaired Invalid
         // are REFUSED with the honest notice while the dialog stays open.
-        const std::wstring text = PromptEditText(dlg);
+        // 261230: the dim empty-notice line measures as an empty box.
+        const std::wstring text = PromptEditUserText(dlg);
         if (text.size() > kSystemPromptUiCharCap) {
             PromptFocusControl(dlg, ids.edit);
             PromptSetStatus(dlg, PromptStatusReason::TooLong);
@@ -7586,7 +7745,8 @@ void PromptPresetSave(HWND dlg, int slot) {
     if (slot < 0 || slot >= static_cast<int>(kSystemPromptPresetSlots)) return;
     if (st.config == nullptr) return;
     PromptReadCurrent(dlg);
-    const std::wstring text = PromptEditText(dlg);
+    // 261230: Save-current never stores the dim empty-notice label as text.
+    const std::wstring text = PromptEditUserText(dlg);
     if (text.size() > kSystemPromptUiCharCap) {
         PromptSetStatus(dlg, PromptStatusReason::TooLong);
         return;
@@ -8387,7 +8547,17 @@ INT_PTR CALLBACK SystemPromptDialogProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp
             // profile surface's read-back already updates hint/counter/edit
             // enable/truth and deliberately keeps the typed edit text, so a
             // non-Custom mode never wipes it (SP-3b parity).
-            if (!st.profile) PromptRefresh(dlg);
+            if (!st.profile) {
+                PromptRefresh(dlg);
+            } else if (PromptCurrentState(st).mode == SystemPromptMode::Custom &&
+                       st.edit_empty_notice) {
+                // 261230: the read-back treats the dim notice as empty, but
+                // the profile path skips PromptRefresh. Re-seed through the
+                // shared helper before typing so notice+"x" can never become
+                // a saved Custom prompt.
+                const std::wstring preview = PromptShowEditText(dlg);
+                PromptSetCtrlText(dlg, ids.edit, preview);
+            }
             return TRUE;
         }
         if (id == ids.preset_combo && code == CBN_SELCHANGE) {
@@ -8498,7 +8668,16 @@ INT_PTR CALLBACK SystemPromptDialogProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp
                 if (brushes.edit != nullptr) {
                     HDC dc = reinterpret_cast<HDC>(wp);
                     if (dc != nullptr) {
-                        ::SetTextColor(dc, brushes.text);
+                        // 261230: the empty-notice line inside the box is a dim
+                        // hint, not content (text_dim, not the text_primary ink).
+                        // A native EDIT has one ink per control, so the answer
+                        // switches it while the notice is shown.
+                        const PromptDialogState& pst = PromptState(dlg);
+                        const bool notice = pst.edit_empty_notice &&
+                            (ctl_id == kIdPromptEdit ? !pst.profile : pst.profile);
+                        ::SetTextColor(dc, notice
+                            ? PromptGdiColor(ui::GetActiveTheme().text_dim)
+                            : brushes.text);
                         ::SetBkColor(dc, brushes.edit_bg);
                     }
                     return reinterpret_cast<INT_PTR>(brushes.edit);

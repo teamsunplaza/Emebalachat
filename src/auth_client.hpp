@@ -163,12 +163,26 @@ public:
     AuthResult PutPreferences(const std::string& bearer, bool news,
                               bool& news_out);
 
+    // 261230 (account differentiation): POST /api/auth/portal-link with the
+    // session Bearer; parses the "url" field of a 2xx body into url_out
+    // (UTF-16, ready for ShellExecuteW). Returns true only when a non-empty
+    // url was parsed. http_status_out (optional) receives the raw HTTP status
+    // (0 on transport failure) so the manager can run its single 401
+    // refresh-and-retry; the bearer is converted to UTF-8 for PostPlain and
+    // the response body copy is scrubbed before return (SEC-03: the portal
+    // URL carries a one-time token, so callers scrub url_out after use).
+    bool CreatePortalLink(const std::wstring& bearer, std::wstring& url_out,
+                          int* http_status_out = nullptr);
+
 private:
     AuthResult PostSession(const char* path, std::string body,
                            const HttpTimeouts& timeouts, AuthSessionData& out);
     AuthResult PostPlain(const char* path, std::string body,
                          const HttpTimeouts& timeouts,
-                         std::string_view bearer = {});
+                         std::string_view bearer = {},
+                         // 261230: optional 2xx body hand-out (the portal-link
+                         // parse needs it); the caller scrubs its copy.
+                         std::string* body_out = nullptr);
     AuthHttpTransport& transport_;
 };
 

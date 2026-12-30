@@ -257,6 +257,9 @@ public:
     // GUI thread only (main.cpp calls this at startup and after a config
     // change). A live bar is re-measured and repainted in place.
     void SetBarModes(bool translate_enabled, bool explain_enabled);
+    // 261230: account gate removes Explain from the live bar while preserving
+    // the user's configured mode for a later sign-in.
+    void SetExplainAllowed(bool allowed);
     const DragBarLayout& GetBarLayout() const { return layout_; }
 
     // REQ-R15 (audit §5 latent item 3): logical pill size in DIPs. The window,
@@ -424,6 +427,9 @@ private:
     // translate-only 48x48 bar so a caller that never calls SetBarModes keeps
     // the pre-v0.10.14 geometry byte-identical.
     DragBarLayout layout_ = PlanDragBarLayout(true, false);
+    bool explain_enabled_ = false;
+    bool explain_allowed_ = true;
+    bool translate_enabled_ = true;
     HWND tooltip_hwnd_ = nullptr; // native TOOLTIPS_CLASSW for the two buttons
     bool tooltip_added_ = false;
     DragBarAction tooltip_action_ = DragBarAction::None;
