@@ -193,12 +193,14 @@ ExplainOneShotPlan PlanExplainOneShot(const ExplainRequestPolicy& policy,
 
 // 261229_0002 R1 (security #1): the consent preconditions the vision catalog
 // probe must obey. The probe (GET /v1/models, authenticated) may run ONLY when
-// the planner would allow the cloud run - an OpenAI profile exists AND the
-// origin-bound cloud consent is on - or when the user explicitly confirmed
-// this run once (the one-shot grant). Without a profile the OpenAi route is
+// the planner would allow the cloud run - the resolved explain model exists
+// (ResolveExplainModel: the explain override wins, falling back to the
+// translate model — pass !explain_model.empty()) AND the origin-bound cloud
+// consent is on - or when the user explicitly confirmed this run once (the
+// one-shot grant). Without a resolvable explain model the OpenAi route is
 // unreachable regardless of the one-shot flag, so the probe is denied too:
 // zero network on runs the planner would deny. Pure and headlessly testable.
-bool ShouldProbeExplainVision(bool cloud_consent, bool has_openai_model,
+bool ShouldProbeExplainVision(bool cloud_consent, bool has_explain_model,
                               bool user_confirmed_once);
 
 // 261229_0003 R1 (fix 6, security P2): the clipboard-image consent card NAMES

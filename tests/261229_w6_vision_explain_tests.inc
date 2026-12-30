@@ -406,7 +406,12 @@ void Test261229W6VisionExplainSuite() {
             }
             const bool gate_args_ok =
                 gate_args.find("cloud_consent") != std::string::npos &&
-                gate_args.find("!openai.model.empty()") != std::string::npos &&
+                // 261230 (vision trust fix): the reachability half keys the
+                // RESOLVED EXPLAIN model (the override wins over the translate
+                // model) — keying the translate-model field would skip the
+                // probe whenever the override alone resolves a model and
+                // fabricate Vision with zero catalog check.
+                gate_args.find("!explain_model.empty()") != std::string::npos &&
                 gate_args.find("job.user_confirmed_once") != std::string::npos;
             // 261230 (vision trust): the deferred-vision guard returns the
             // three-way verdict's proceed value now (probe outcome enum).

@@ -935,9 +935,18 @@ struct OpenAiModelCapability {
     // 261229 W6 (vision explain): true ONLY for a literal `"vision": true` key
     // in the catalog capability object (absent / false / any other value leaves
     // it false). Consumed by the Explain image trigger: a dropped image file
-    // becomes a multimodal explain request ONLY when the resolved explain model
-    // advertises vision here.
+    // becomes a multimodal explain request when the resolved explain model
+    // advertises vision here OR a listed-but-silent catalog entry wins explicit
+    // user trust (see ClassifyExplainModelVision / ExplainVisionVerdict).
     bool vision = false;
+    // 261230 (vision trust fix): true ONLY for an explicit literal
+    // `"vision": false` (boundary-checked like the true arm). It is the single
+    // definitive "no vision" a catalog can speak. Any other present value
+    // (null, string, number, junk, truncated body) leaves this false and
+    // classifies Unknown — the standard OpenAI /v1/models shape omits the key
+    // entirely, same result — so sloppy catalogs reach the trust confirm gate
+    // instead of a permanent hard refusal.
+    bool vision_specified = false;
 };
 inline constexpr std::size_t kMaxOpenAiReasoningEfforts = 8;
 std::vector<OpenAiModelCapability> ParseOpenAiModelCapabilitiesJson(std::string_view json);
@@ -951,17 +960,22 @@ bool OpenAiModelCatalogHasVision(const std::vector<OpenAiModelCapability>& caps,
 // 261230 (vision trust): the vision-probe's THREE outcomes. The bool above
 // collapsed "the catalog says no vision" and "we never got a usable catalog
 // answer" into the same false verdict, so a provider whose /v1/models GET
-// failed (or whose list omits the model) was refused as text-only. Only a
-// model that is LISTED with non-vision metadata is a definitive NotVision;
-// every other non-answer is Unknown.
+// failed (or whose list omits the model) was refused as text-only. 261230
+// (vision trust fix): only a model LISTED with an explicit `"vision": false`
+// is a definitive NotVision — the standard /v1/models shape has no per-model
+// capability fields, so a listed model with the key ABSENT is Unknown (the
+// trust confirm gate asks the user), never a hard refusal.
 enum class ExplainVisionVerdict {
     Vision,     // model listed, metadata advertises vision
-    NotVision,  // model listed, metadata says NO vision (definitive)
-    Unknown,    // transport failure, non-2xx, unparseable catalog, or model absent
+    NotVision,  // model listed, metadata EXPLICITLY says no vision (definitive)
+    Unknown,    // transport failure, non-2xx, unparseable catalog, model absent,
+                // or listed with no vision metadata (standard catalog shape)
 };
 
-// 261230: pure catalog classification. Exact id match: listed + vision -> Vision,
-// listed + no vision -> NotVision, absent (or empty/unparseable list) -> Unknown.
+// 261230: pure catalog classification. Exact id match: listed + vision:true ->
+// Vision, listed + explicit vision:false -> NotVision, listed with the vision
+// key absent -> Unknown (standard OpenAI catalog shape), model absent (or
+// empty/unparseable list) -> Unknown.
 ExplainVisionVerdict ClassifyExplainModelVision(
     const std::vector<OpenAiModelCapability>& caps, std::string_view model);
 

@@ -8169,8 +8169,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
     // is THREE-valued — a transport / non-2xx failure is Unknown and stays
     // UNCACHED (the next drag retries instead of inheriting a transient outage
     // as a permanent answer); a parsed catalog is classified by
-    // ClassifyExplainModelVision (listed + no vision = NotVision; listed +
-    // vision = Vision; model absent = Unknown). The probe sends no user
+    // ClassifyExplainModelVision (listed + explicit vision:false = NotVision;
+    // listed + vision:true = Vision; listed with the key absent — the standard
+    // OpenAI shape — or model absent = Unknown). The probe sends no user
     // content: same call class as the settings dialog's model list, against
     // the same configured endpoint.
     auto ProbeExplainModelVision =
@@ -8493,8 +8494,15 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
         }
         // 261229_0002 R1 (security #1): the pure gate mirrors the planner's
         // preconditions (profile + consent) plus the explicit one-shot confirm.
+        // 261230 (vision trust fix): the reachability half keys the RESOLVED
+        // EXPLAIN model (ResolveExplainModel — the override wins, falling back
+        // to the translate model), not the translate-model field: with an
+        // explain override set and the translate model empty, the OpenAI route
+        // is reachable and the probe must run (a skipped probe fabricates
+        // Vision and would egress image bytes with no catalog check and no
+        // trust card).
         const bool vision_probe_allowed = emebalachat::ShouldProbeExplainVision(
-            cloud_consent, !openai.model.empty(), job.user_confirmed_once);
+            cloud_consent, !explain_model.empty(), job.user_confirmed_once);
 
         bool is_image_run = !job.image_mime.empty() && !job.image_base64.empty();
         std::string image_mime = job.image_mime;
@@ -8526,6 +8534,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
                      [&] {
                          const std::string key = emebalachat::MakeOpenAiVisionTrustKey(
                              pinned_origin, explain_model);
+                         if (key.empty()) return false; // 261230 fix: "" never matches
                          std::lock_guard<std::mutex> lk(
                              explain_vision_trust_session_mu);
                          return std::find(explain_vision_trust_session.begin(),
@@ -9747,11 +9756,19 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
             {
                 const std::string key = emebalachat::MakeOpenAiVisionTrustKey(
                     live_origin, live_model);
-                std::lock_guard<std::mutex> lk(explain_vision_trust_session_mu);
-                if (std::find(explain_vision_trust_session.begin(),
-                              explain_vision_trust_session.end(),
-                              key) == explain_vision_trust_session.end()) {
-                    explain_vision_trust_session.push_back(key);
+                // 261230 (vision trust fix): MakeOpenAiVisionTrustKey yields ""
+                // for an empty part or a '|' in either side ("never stored and
+                // never matches"). The persisted list honors that via
+                // IsOpenAiVisionTrusted; the session set must too — storing ""
+                // would make ANY later empty-key lookup resolve trusted
+                // (cross-pair trust inheritance). Skip the empty sentinel.
+                if (!key.empty()) {
+                    std::lock_guard<std::mutex> lk(explain_vision_trust_session_mu);
+                    if (std::find(explain_vision_trust_session.begin(),
+                                  explain_vision_trust_session.end(),
+                                  key) == explain_vision_trust_session.end()) {
+                        explain_vision_trust_session.push_back(key);
+                    }
                 }
             }
             config.AddOpenAiVisionTrustedModel(live_origin, live_model);

@@ -1659,6 +1659,14 @@ void ParseModelCapabilityObject(std::string_view json, size_t& pos,
             // 261229 W6: ONLY a literal JSON true advertises vision; absent /
             // false / any other value (or a "true"-prefixed junk token from a
             // sloppy server) leaves the flag false.
+            // 261230 (vision trust fix): an explicit literal `false` is the
+            // ONLY definitive "no vision" a catalog can speak — vision_specified
+            // is set on that token alone (symmetric boundary check to the true
+            // arm). Any OTHER present value (null, string, number, junk, or a
+            // body truncated right after the key) says NOTHING and classifies
+            // Unknown; the standard OpenAI /v1/models shape omits the key
+            // entirely, same result. Sloppy catalogs thus reach the trust
+            // confirm gate instead of a permanent hard refusal.
             if (pos + 4 <= json.size() && json.compare(pos, 4, "true") == 0 &&
                 (pos + 4 == json.size() ||
                  !(json[pos + 4] >= 'a' && json[pos + 4] <= 'z') &&
@@ -1666,6 +1674,13 @@ void ParseModelCapabilityObject(std::string_view json, size_t& pos,
                      !(json[pos + 4] >= '0' && json[pos + 4] <= '9') &&
                      json[pos + 4] != '_')) {
                 cap.vision = true;
+            } else if (pos + 5 <= json.size() && json.compare(pos, 5, "false") == 0 &&
+                       (pos + 5 == json.size() ||
+                        !(json[pos + 5] >= 'a' && json[pos + 5] <= 'z') &&
+                            !(json[pos + 5] >= 'A' && json[pos + 5] <= 'Z') &&
+                            !(json[pos + 5] >= '0' && json[pos + 5] <= '9') &&
+                            json[pos + 5] != '_')) {
+                cap.vision_specified = true;
             }
             SkipValue(json, pos);
         } else if (mkey == "thinking" && pos < json.size() && json[pos] == '{') {
@@ -1758,16 +1773,20 @@ bool OpenAiModelCatalogHasVision(const std::vector<OpenAiModelCapability>& caps,
 
 // 261230 (vision trust): the tri-state classification the Explain vision gate
 // consumes. A listed model with vision metadata is definitive Vision; a listed
-// model WITHOUT vision metadata is the only definitive NotVision; a model the
-// catalog does not list (including an empty or unparseable catalog, which
-// parses to an empty list) is Unknown - the probe cannot claim the provider
-// said "no vision".
+// model with an EXPLICIT `"vision": false` is the only definitive NotVision —
+// the standard OpenAI /v1/models body carries no per-model capability fields,
+// so a listed model with an ABSENT vision key (the dominant real-world shape)
+// is Unknown, never a hard refusal: the trust confirm gate asks the user
+// instead. A model the catalog does not list (including an empty or
+// unparseable catalog, which parses to an empty list) is likewise Unknown —
+// the probe cannot claim the provider said "no vision".
 ExplainVisionVerdict ClassifyExplainModelVision(
     const std::vector<OpenAiModelCapability>& caps, std::string_view model) {
     for (const OpenAiModelCapability& cap : caps) {
         if (cap.id == model) {
-            return cap.vision ? ExplainVisionVerdict::Vision
-                              : ExplainVisionVerdict::NotVision;
+            if (cap.vision) return ExplainVisionVerdict::Vision;
+            return cap.vision_specified ? ExplainVisionVerdict::NotVision
+                                        : ExplainVisionVerdict::Unknown;
         }
     }
     return ExplainVisionVerdict::Unknown;

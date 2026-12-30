@@ -244,6 +244,25 @@ void Test261230VisionTrust() {
                            confirm_insert < persist_call,
                        "261230 vision: the confirm records the session trust BEFORE "
                        "persisting, so a full/failed save cannot re-loop the trust card");
+            // 261230 vision trust fix: MakeOpenAiVisionTrustKey yields "" for an
+            // empty part or a '|' in either side. That empty sentinel must be
+            // neither stored in the session set nor matched by the resolve-side
+            // lookup — storing it would let one (origin|model) pair's trust
+            // silently authorize every other empty-key lookup.
+            const std::size_t confirm_block =
+                main_src.find("MakeOpenAiVisionTrustKey(\n                    live_origin, live_model)");
+            const std::string confirm_scope =
+                confirm_block != std::string::npos
+                    ? main_src.substr(confirm_block, 1200)
+                    : std::string();
+            TEST_CHECK(!confirm_scope.empty() &&
+                           confirm_scope.find("if (!key.empty())") != std::string::npos &&
+                           confirm_scope.find("push_back(key)") != std::string::npos,
+                       "261230 vision: the session trust set refuses the empty key");
+            TEST_CHECK(main_src.find("if (key.empty()) return false;") !=
+                           std::string::npos,
+                       "261230 vision: the resolve-side session lookup refuses the "
+                       "empty key (\"\" never matches)");
         }
     }
 
@@ -252,7 +271,10 @@ void Test261230VisionTrust() {
         const std::string catalog =
             "{\"object\":\"list\",\"data\":["
             "{\"id\":\"kestrel-1\",\"vision\":true},"
-            "{\"id\":\"text-only\",\"vision\":false}]}";
+            "{\"id\":\"text-only\",\"vision\":false},"
+            "{\"id\":\"standard-shape\"},"
+            "{\"id\":\"null-cap\",\"vision\":null},"
+            "{\"id\":\"str-cap\",\"vision\":\"true\"}]}";
         const std::vector<OpenAiModelCapability> caps =
             ParseOpenAiModelCapabilitiesJson(catalog);
         TEST_CHECK(ClassifyExplainModelVision(caps, "kestrel-1") ==
@@ -264,6 +286,28 @@ void Test261230VisionTrust() {
         TEST_CHECK(ClassifyExplainModelVision(caps, "not-listed") ==
                        ExplainVisionVerdict::Unknown,
                    "261230 vision: a model absent from the catalog is Unknown (never NotVision)");
+        // 261230 vision trust fix: the standard OpenAI /v1/models shape lists a
+        // model with NO capability fields at all. An absent "vision" key is the
+        // catalog saying NOTHING, so it must classify Unknown (the trust confirm
+        // gate asks the user) — never the definitive NotVision hard refusal that
+        // permanently blocked image explain on standard-compatible providers.
+        TEST_CHECK(caps.size() == 5 && caps[2].id == "standard-shape" &&
+                       !caps[2].vision && !caps[2].vision_specified,
+                   "261230 vision: a listed model with no vision key parses to "
+                   "vision=false, vision_specified=false");
+        TEST_CHECK(ClassifyExplainModelVision(caps, "standard-shape") ==
+                       ExplainVisionVerdict::Unknown,
+                   "261230 vision: a listed model with no vision metadata is Unknown "
+                   "(standard catalog shape), never NotVision");
+        // 261230 vision trust fix: ONLY a literal false is a definitive no. A
+        // present non-boolean value (null, string) says nothing either — it
+        // must classify Unknown (trust gate), not NotVision (permanent block).
+        TEST_CHECK(ClassifyExplainModelVision(caps, "null-cap") ==
+                       ExplainVisionVerdict::Unknown &&
+                       ClassifyExplainModelVision(caps, "str-cap") ==
+                           ExplainVisionVerdict::Unknown,
+                   "261230 vision: a present non-boolean vision value (null, "
+                   "string) classifies Unknown, never NotVision");
         // The false-negative root cause: a catalog that could not be parsed (or
         // an empty / absent list) parses to ZERO capabilities, so the look-up
         // misses and the verdict is Unknown - the old bool said false == "no

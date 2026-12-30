@@ -565,9 +565,9 @@ ExplainDispatchPlan PlanExplainDispatch(const ExplainRequestPolicy& policy,
 // same preconditions the planner uses (a profile AND the origin-bound cloud
 // consent), plus the explicit one-shot confirm. Without a profile the OpenAi
 // route is unreachable regardless of the one-shot flag.
-bool ShouldProbeExplainVision(bool cloud_consent, bool has_openai_model,
+bool ShouldProbeExplainVision(bool cloud_consent, bool has_explain_model,
                               bool user_confirmed_once) {
-    if (!has_openai_model) return false;
+    if (!has_explain_model) return false;
     return cloud_consent || user_confirmed_once;
 }
 
