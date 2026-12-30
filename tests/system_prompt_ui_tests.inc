@@ -717,12 +717,19 @@ void TestSystemPromptEditorMessages() {
                        "261229_0003 R1 fix 1: the Korean Explain Custom counter reads "
                        "the UTF-16 unit count (5), not the UTF-8 byte count (15)");
             SpSelectMode(r1, 2); // Explain Empty
-            TEST_CHECK(Sp3aBigText(r1, sh::kIdPromptEdit).empty() &&
+            // 261230 C: the empty preview now renders the dim PromptEmptyNotice
+            // line INSIDE the read-only box (the blank box was the defect); the
+            // provenance body carries only scope + mode (the PromptEmptyNotice
+            // suffix was removed - the in-box notice already names the empty
+            // state and the suffix overflowed the 20px static).
+            TEST_CHECK(Sp3aBigText(r1, sh::kIdPromptEdit) ==
+                           I18n::Get(StringId::PromptEmptyNotice) &&
                            Sp3aText(r1, kPromptProvenance).find(
-                               I18n::Get(StringId::PromptEmptyNotice)) != std::wstring::npos &&
+                               I18n::Get(StringId::PromptEmptyNotice)) == std::wstring::npos &&
                            !r1_visible(r1_counter) && r1_visible(r1_unlock),
-                       "261229_0003 R1 fix 3: Explain Empty previews an empty box and "
-                       "the provenance body names PromptEmptyNotice");
+                       "261229_0003 R1 fix 3 / 261230 C: Explain Empty shows the dim "
+                       "PromptEmptyNotice line inside the box (provenance carries no "
+                       "notice suffix)");
             const std::wstring r1_builtin = sh::ToUtf16(BuildExplainSystemPrompt(
                 ExplainPromptMode::Plain, ExplainPromptDetail::Standard, "English"));
             SpSelectMode(r1, 3); // Explain Builtin
@@ -732,11 +739,20 @@ void TestSystemPromptEditorMessages() {
                        "shows the unlock button");
             ::SendMessageW(r1, WM_COMMAND, MAKEWPARAM(sh::kIdPromptFamily, BN_CLICKED), 0);
             SpSelectMode(r1, 2); // Translation Empty
-            TEST_CHECK(Sp3aBigText(r1, sh::kIdPromptEdit).empty() &&
-                           Sp3aText(r1, kPromptProvenance).find(
-                               I18n::Get(StringId::PromptEmptyNotice)) != std::wstring::npos,
-                       "261229_0003 R1 fix 3: translation Empty shows an empty box with "
-                       "PromptEmptyNotice in the provenance body");
+            // 261230 (BUILT-IN REFERENCE): translation Empty is the Common
+            // scope, so the box keeps the notice first and adds the scope's
+            // reference below it; the provenance still carries no notice.
+            const std::wstring r1_translation_box = Sp3aBigText(r1, sh::kIdPromptEdit);
+            TEST_CHECK(
+                r1_translation_box.rfind(I18n::Get(StringId::PromptEmptyNotice), 0) == 0 &&
+                    r1_translation_box.find(sh::ToUtf16(BuildOpenAiSystemPrompt(
+                        r1_cfg.type_source_language, r1_cfg.type_target_language))) !=
+                        std::wstring::npos &&
+                    Sp3aText(r1, kPromptProvenance).find(
+                        I18n::Get(StringId::PromptEmptyNotice)) == std::wstring::npos,
+                "261229_0003 R1 fix 3 / 261230 C: translation Empty shows the dim "
+                "PromptEmptyNotice line plus the Common reference inside the box "
+                "(no provenance suffix)");
         }
         sh::CloseSystemPromptEditorForTest();
     }
@@ -2232,6 +2248,394 @@ void TestSystemPromptEditorMessages() {
                 }
             }
             SetHubActions(saved_actions);
+        }
+    }
+
+    // ---- 261230: truthful no-system provenance (A), route-aware Common
+    // preview (B), in-box empty notice (C) and profile-surface parity (D). ----
+    {
+        I18n::SetLocale(UiLocale::Korean);
+        const std::wstring no_system = I18n::Get(StringId::SystemPromptNoSystemShort);
+        const std::wstring builtin_label = I18n::Get(StringId::SystemPromptModeBuiltin);
+        const std::wstring empty_notice = I18n::Get(StringId::PromptEmptyNotice);
+        const std::wstring openai_builtin =
+            sh::ToUtf16(BuildOpenAiSystemPrompt("KO", "EN"));
+        // 261230 (BUILT-IN REFERENCE): the reference text each scope renders
+        // below the no-system notice, and the exact box form (a multiline EDIT
+        // reads back CRLF line breaks).
+        const auto scope_reference = [](const AppConfig& cfg,
+                                        sh::SystemPromptScope scope) -> std::wstring {
+            if (scope == sh::SystemPromptScope::kCommon) {
+                return sh::ToUtf16(BuildOpenAiSystemPrompt(cfg.type_source_language,
+                                                           cfg.type_target_language));
+            }
+            if (scope == sh::SystemPromptScope::kLocal) {
+                return sh::ToUtf16(sh::system_prompt_editor_core::kOfficialHymt3UserReference);
+            }
+            if (scope == sh::SystemPromptScope::kUserGguf) {
+                return I18n::Get(StringId::SystemPromptUserGgufNoTemplate);
+            }
+            return {};
+        };
+        const auto scope_state = [](const AppConfig& cfg,
+                                    sh::SystemPromptScope scope)
+            -> const sh::SystemPromptScopeState& {
+            switch (scope) {
+                case sh::SystemPromptScope::kOpenAi: return cfg.openai_prompt;
+                case sh::SystemPromptScope::kLocal: return cfg.local_prompt;
+                case sh::SystemPromptScope::kUserGguf: return cfg.user_gguf_prompt;
+                default: return cfg.common_system_prompt;
+            }
+        };
+        const auto composed = [&](const std::wstring& reference) {
+            std::wstring out;
+            for (wchar_t ch : empty_notice + L"\n\n" + reference) {
+                if (ch == L'\n') out += L"\r\n";
+                else if (ch != L'\r') out.push_back(ch);
+            }
+            return out;
+        };
+        // A multiline EDIT rewrites line breaks on read-back (CRLF next to a
+        // bare LF), so box comparisons strip CR on both sides - the same
+        // contract PromptIsSyntheticBoxText applies in production.
+        const auto same_box = [](const std::wstring& a, const std::wstring& b) {
+            std::wstring x, y;
+            for (wchar_t ch : a) { if (ch != L'\r') x.push_back(ch); }
+            for (wchar_t ch : b) { if (ch != L'\r') y.push_back(ch); }
+            return x == y;
+        };
+        TEST_CHECK(scope_reference(AppConfig{}, sh::SystemPromptScope::kOpenAi).empty(),
+                   "261230 reference: the OpenAI scope keeps its real preview and adds no "
+                   "reference text");
+        TEST_CHECK(no_system == L"시스템 프롬프트 없음" &&
+                       builtin_label == L"내장 기본값" &&
+                       empty_notice == L"전송되는 시스템 프롬프트가 없습니다" &&
+                       no_system != builtin_label &&
+                       !openai_builtin.empty(),
+                   "261230: the reused KO strings are the no-system short label, the "
+                   "built-in label and the empty notice (no new StringId)");
+        const auto is_readonly = [](HWND dlg, int id) {
+            HWND ctrl = ::GetDlgItem(dlg, id);
+            return ctrl != nullptr &&
+                   (::GetWindowLongW(ctrl, GWL_STYLE) & ES_READONLY) != 0;
+        };
+        ::CreateDirectoryW(L"docs", nullptr);
+        ::CreateDirectoryW(L"docs/261230_prompt-truth", nullptr);
+
+        // (A)+(C): all four scopes, Inherit with no custom text anywhere.
+        struct InheritCase { sh::SystemPromptScope scope; bool openai_builtin_sent; };
+        const InheritCase inherit_cases[] = {
+            {sh::SystemPromptScope::kCommon, false},
+            {sh::SystemPromptScope::kOpenAi, true},
+            {sh::SystemPromptScope::kLocal, false},
+            {sh::SystemPromptScope::kUserGguf, false},
+        };
+        for (const InheritCase& c : inherit_cases) {
+            AppConfig cfg;
+            cfg.SetEngineTypeName("local");
+            cfg.type_source_language = "KO";
+            cfg.type_target_language = "EN";
+            HWND dlg = sh::CreateSystemPromptEditorForTest(
+                cfg, sh::SystemPromptEditorActions{}, c.scope);
+            TEST_CHECK(dlg != nullptr, "261230: Inherit-without-custom editor created hidden");
+            if (dlg == nullptr) continue;
+            const std::wstring provenance = Sp3aText(dlg, kPromptProvenance);
+            const std::wstring box = Sp3aBigText(dlg, sh::kIdPromptEdit);
+            if (c.openai_builtin_sent) {
+                TEST_CHECK(provenance.find(builtin_label) != std::wstring::npos &&
+                               provenance.find(no_system) == std::wstring::npos &&
+                               provenance.find(empty_notice) == std::wstring::npos &&
+                               box == openai_builtin && is_readonly(dlg, sh::kIdPromptEdit),
+                           "261230 A: OpenAI Inherit keeps showing the built-in default (its "
+                           "built-in text truly is sent) and previews that exact text");
+            } else {
+                // 261230: the provenance body no longer carries the
+                // PromptEmptyNotice suffix (the in-box notice names the empty
+                // state; the suffix overflowed the 20px static).
+                // 261230 (BUILT-IN REFERENCE): the box now also renders the
+                // scope's built-in reference text below the notice, still dim
+                // and still read-only (the scope sends no system prompt).
+                if (!same_box(box, composed(scope_reference(cfg, c.scope)))) {
+                    std::cout << "[261230 REF-A] scope=" << static_cast<int>(c.scope)
+                              << " box='" << sh::ToUtf8(box) << "'" << std::endl;
+                }
+                TEST_CHECK(provenance.find(no_system) != std::wstring::npos &&
+                               provenance.find(builtin_label) == std::wstring::npos &&
+                               provenance.find(empty_notice) == std::wstring::npos &&
+                               same_box(box, composed(scope_reference(cfg, c.scope))) &&
+                               is_readonly(dlg, sh::kIdPromptEdit),
+                           "261230 A/C + reference: Common/Local/User-GGUF Inherit-without-custom "
+                           "name 'no system prompt' and show the notice plus the scope's "
+                           "built-in reference inside the read-only box (no provenance suffix)");
+                if (c.scope == sh::SystemPromptScope::kLocal) {
+                    TEST_CHECK(box.find(sh::ToUtf16(BuildOpenAiSystemPrompt("KO", "EN"))) ==
+                                   std::wstring::npos,
+                               "261230 reference: the Local box never borrows the OpenAI "
+                               "built-in default (no mixed routes)");
+                }
+            }
+            if (c.scope == sh::SystemPromptScope::kCommon) {
+                TEST_CHECK(Sp3aSavePng(dlg, L"docs/261230_prompt-truth/"
+                                            L"hub-common-empty-notice-ko.png"),
+                           "261230 C: the empty-notice editor captured offscreen");
+            }
+            sh::CloseSystemPromptEditorForTest();
+        }
+
+        // (B): Common + Inherit follows the ACTIVE engine's route.
+        for (const char* token : {"local", "auto", "user_gguf", "google"}) {
+            AppConfig cfg;
+            cfg.SetEngineTypeName(token);
+            cfg.type_source_language = "KO";
+            cfg.type_target_language = "EN";
+            HWND dlg = sh::CreateSystemPromptEditorForTest(
+                cfg, sh::SystemPromptEditorActions{}, sh::SystemPromptScope::kCommon);
+            TEST_CHECK(dlg != nullptr &&
+                           same_box(Sp3aBigText(dlg, sh::kIdPromptEdit), composed(openai_builtin)) &&
+                           Sp3aText(dlg, kPromptProvenance).find(no_system) !=
+                               std::wstring::npos &&
+                           Sp3aText(dlg, kPromptProvenance).find(builtin_label) ==
+                               std::wstring::npos,
+                       "261230 B + reference: Common on a non-OpenAI engine previews the "
+                       "local-root route (no system prompt) and still shows the OpenAI "
+                       "built-in default as the box's reference text — one probe per engine "
+                       "token");
+            sh::CloseSystemPromptEditorForTest();
+        }
+        {
+            AppConfig openai_cfg;
+            openai_cfg.SetEngineTypeName("openai");
+            openai_cfg.type_source_language = "KO";
+            openai_cfg.type_target_language = "EN";
+            HWND openai_dlg = sh::CreateSystemPromptEditorForTest(
+                openai_cfg, sh::SystemPromptEditorActions{}, sh::SystemPromptScope::kCommon);
+            TEST_CHECK(openai_dlg != nullptr &&
+                           Sp3aBigText(openai_dlg, sh::kIdPromptEdit) == openai_builtin &&
+                           Sp3aText(openai_dlg, kPromptProvenance).find(builtin_label) !=
+                               std::wstring::npos &&
+                           Sp3aText(openai_dlg, kPromptProvenance).find(empty_notice) ==
+                               std::wstring::npos &&
+                           Sp3aText(openai_dlg, sh::kIdPromptSummary).find(builtin_label) !=
+                               std::wstring::npos,
+                       "261230 B: Common on the OpenAI engine previews the OpenAI route's "
+                       "built-in text — the box, the provenance and the summary agree");
+            sh::CloseSystemPromptEditorForTest();
+        }
+
+        // (C): Edit as Custom on the empty-notice state unlocks to an EMPTY
+        // draft (the notice wording is a label, never content).
+        {
+            AppConfig cfg;
+            cfg.SetEngineTypeName("local");
+            HWND dlg = sh::CreateSystemPromptEditorForTest(
+                cfg, sh::SystemPromptEditorActions{}, sh::SystemPromptScope::kCommon);
+            if (dlg != nullptr) {
+                ::SendMessageW(dlg, WM_COMMAND,
+                               MAKEWPARAM(kPromptEditAsCustom, BN_CLICKED), 0);
+                TEST_CHECK(SpSelectedMode(dlg) ==
+                                   static_cast<int>(SystemPromptMode::Custom) &&
+                               Sp3aBigText(dlg, sh::kIdPromptEdit).empty() &&
+                               !is_readonly(dlg, sh::kIdPromptEdit) &&
+                               cfg.common_system_prompt.mode == SystemPromptMode::Inherit,
+                           "261230 C: Edit as Custom on the empty-notice state unlocks to an "
+                           "EMPTY editable draft and never adopts the notice wording");
+                SpSelectMode(dlg, 0);
+                TEST_CHECK(SpSelectedMode(dlg) ==
+                                   static_cast<int>(SystemPromptMode::Inherit) &&
+                               same_box(Sp3aBigText(dlg, sh::kIdPromptEdit),
+                                   composed(scope_reference(cfg, sh::SystemPromptScope::kCommon))) &&
+                               is_readonly(dlg, sh::kIdPromptEdit),
+                           "261230 C + reference: returning to Inherit restores the notice and "
+                           "the reference line inside the read-only box");
+            }
+            sh::CloseSystemPromptEditorForTest();
+        }
+
+        // (D): the OpenAI profile editor box seeds from the SAME preview helper.
+        {
+            AppConfig pcfg;
+            pcfg.SetEngineTypeName("openai");
+            pcfg.type_source_language = "KO";
+            pcfg.type_target_language = "EN";
+            sh::SystemPromptProfileEditorRequest req;
+            req.config = &pcfg;
+            req.profile_name = "261230 Profile";
+            req.title = L"261230";
+            req.modeless = true;
+            req.seed = sh::SystemPromptScopeState{}; // Inherit
+            sh::SystemPromptScopeState out_state;
+            bool applied = false;
+            req.out_state = &out_state;
+            req.out_applied = &applied;
+            HWND profile_dlg = sh::OpenSystemPromptProfileEditor(req);
+            TEST_CHECK(profile_dlg != nullptr && !::IsWindowVisible(profile_dlg),
+                       "261230 D: profile editor opens hidden");
+            if (profile_dlg != nullptr) {
+                TEST_CHECK(Sp3aBigText(profile_dlg, sh::kIdSpEdit) == openai_builtin &&
+                               is_readonly(profile_dlg, sh::kIdSpEdit) &&
+                               Sp3aText(profile_dlg, sh::kIdSpSummary).find(builtin_label) !=
+                                   std::wstring::npos,
+                           "261230 D: an Inherit profile box shows the built-in OpenAI preview "
+                           "its route truly sends (was a blank box) with the built-in summary");
+                TEST_CHECK(Sp3aSavePng(profile_dlg, L"docs/261230_prompt-truth/"
+                                                    L"profile-inherit-preview-ko.png"),
+                           "261230 D: the profile Inherit preview captured offscreen");
+                // The hub's Edit-as-Custom twin: choosing Custom adopts the preview.
+                HWND pcombo = ::GetDlgItem(profile_dlg, sh::kIdSpModeCombo);
+                ::SendMessageW(pcombo, CB_SETCURSEL, 1, 0);
+                ::SendMessageW(profile_dlg, WM_COMMAND,
+                               MAKEWPARAM(sh::kIdSpModeCombo, CBN_SELCHANGE),
+                               reinterpret_cast<LPARAM>(pcombo));
+                TEST_CHECK(static_cast<int>(::SendMessageW(pcombo, CB_GETCURSEL, 0, 0)) ==
+                                   static_cast<int>(SystemPromptMode::Custom) &&
+                               Sp3aBigText(profile_dlg, sh::kIdSpEdit) == openai_builtin &&
+                               !is_readonly(profile_dlg, sh::kIdSpEdit),
+                           "261230 D: choosing Custom on the profile surface adopts the preview "
+                           "text into an editable draft (hub Edit-as-Custom parity)");
+                ::SendMessageW(profile_dlg, WM_COMMAND,
+                               MAKEWPARAM(sh::kIdSpCancel, BN_CLICKED), 0);
+            }
+            sh::CloseSystemPromptProfileEditorForTest();
+            // Empty profile: the same dim notice line renders on the profile box.
+            req.seed = sh::SystemPromptScopeState{};
+            req.seed.mode = SystemPromptMode::Empty;
+            HWND empty_profile = sh::OpenSystemPromptProfileEditor(req);
+            TEST_CHECK(empty_profile != nullptr, "261230 D: Empty profile editor created");
+            if (empty_profile != nullptr) {
+                TEST_CHECK(Sp3aBigText(empty_profile, sh::kIdSpEdit) == empty_notice &&
+                               is_readonly(empty_profile, sh::kIdSpEdit),
+                           "261230 D: an Empty profile shows the empty-notice line inside the "
+                           "read-only box");
+                HWND empty_combo = ::GetDlgItem(empty_profile, sh::kIdSpModeCombo);
+                ::SendMessageW(empty_combo, CB_SETCURSEL, 1, 0);
+                ::SendMessageW(empty_profile, WM_COMMAND,
+                               MAKEWPARAM(sh::kIdSpModeCombo, CBN_SELCHANGE),
+                               reinterpret_cast<LPARAM>(empty_combo));
+                TEST_CHECK(Sp3aBigText(empty_profile, sh::kIdSpEdit).find(empty_notice) ==
+                               std::wstring::npos &&
+                               Sp3aBigText(empty_profile, sh::kIdSpEdit).empty() &&
+                               !is_readonly(empty_profile, sh::kIdSpEdit),
+                           "261230 D: profile mode to Custom clears the empty-notice "
+                           "label before typing so Apply cannot persist it as content");
+                ::SendMessageW(empty_profile, WM_COMMAND,
+                               MAKEWPARAM(sh::kIdSpCancel, BN_CLICKED), 0);
+            }
+            sh::CloseSystemPromptProfileEditorForTest();
+            TEST_CHECK(!applied, "261230 D: cancelled profile probes never applied");
+        }
+
+        // (E): 261230 (BUILT-IN REFERENCE) - the built-in default must stay
+        // VISIBLE for the scopes that send no system prompt, as a dim
+        // reference below the notice; it is display-only and never becomes
+        // draft or preset content.
+        {
+            const sh::SystemPromptScope reference_scopes[] = {
+                sh::SystemPromptScope::kCommon,
+                sh::SystemPromptScope::kLocal,
+                sh::SystemPromptScope::kUserGguf,
+            };
+            for (sh::SystemPromptScope scope : reference_scopes) {
+                AppConfig cfg;
+                cfg.SetEngineTypeName("local");
+                cfg.type_source_language = "KO";
+                cfg.type_target_language = "EN";
+                sh::SystemPromptEditorActions actions;
+                actions.save_config = [](AppConfig&) { return true; };
+                HWND dlg = sh::CreateSystemPromptEditorForTest(cfg, actions, scope);
+                TEST_CHECK(dlg != nullptr, "261230 reference: editor created hidden");
+                if (dlg == nullptr) continue;
+                const std::wstring reference = scope_reference(cfg, scope);
+                const std::wstring box_now = Sp3aBigText(dlg, sh::kIdPromptEdit);
+                const std::wstring expected_now = composed(reference);
+                if (box_now != expected_now) {
+                    std::size_t at = 0;
+                    while (at < box_now.size() && at < expected_now.size() &&
+                           box_now[at] == expected_now[at]) {
+                        ++at;
+                    }
+                    std::cout << "[261230 REF] scope=" << static_cast<int>(scope)
+                              << " box=" << box_now.size()
+                              << " expected=" << expected_now.size()
+                              << " first_diff=" << at << " box_tail='"
+                              << sh::ToUtf8(box_now.substr(at > 20 ? at - 20 : 0, 60))
+                              << "' expected_tail='"
+                              << sh::ToUtf8(expected_now.substr(at > 20 ? at - 20 : 0, 60))
+                              << "'" << std::endl;
+                }
+                TEST_CHECK(!reference.empty() &&
+                               same_box(box_now, expected_now) &&
+                               is_readonly(dlg, sh::kIdPromptEdit) &&
+                               Sp3aText(dlg, kPromptProvenance).find(no_system) !=
+                                   std::wstring::npos,
+                           "261230 reference: a non-Custom mode renders the scope's built-in "
+                           "text as a dim reference below the no-system notice (the box stays "
+                           "read-only and the provenance never claims it is sent)");
+                // Read-back: the reference is never prompt content. A preset
+                // Save from this state stores an EMPTY text.
+                SpSelectPreset(dlg, 0);
+                ::SendMessageW(dlg, WM_COMMAND,
+                               MAKEWPARAM(sh::kIdPromptPresetSave, BN_CLICKED), 0);
+                TEST_CHECK(cfg.system_prompt_presets[0].text.empty(),
+                           "261230 reference: preset Save treats the notice+reference box as "
+                           "empty and never stores it");
+                // Edit as Custom opens an EMPTY editable draft.
+                ::SendMessageW(dlg, WM_COMMAND,
+                               MAKEWPARAM(kPromptEditAsCustom, BN_CLICKED), 0);
+                TEST_CHECK(SpSelectedMode(dlg) == static_cast<int>(SystemPromptMode::Custom) &&
+                               Sp3aBigText(dlg, sh::kIdPromptEdit).empty() &&
+                               !is_readonly(dlg, sh::kIdPromptEdit),
+                           "261230 reference: Edit as Custom yields an EMPTY draft (the "
+                           "reference text never leaks into content)");
+                // Applying that empty Custom draft folds it to the explicit
+                // Empty - the reference text is nowhere in the saved state.
+                ::SendMessageW(dlg, WM_COMMAND,
+                               MAKEWPARAM(sh::kIdPromptApply, BN_CLICKED), 0);
+                const sh::SystemPromptScopeState& applied_state = scope_state(cfg, scope);
+                TEST_CHECK(applied_state.text.empty() &&
+                               applied_state.mode == SystemPromptMode::Empty,
+                           "261230 reference: applying the empty Custom draft saves the "
+                           "explicit Empty, never the reference text");
+                sh::CloseSystemPromptEditorForTest();
+            }
+        }
+
+        // (E) source contract: ONE helper composes the reference from the three
+        // shared sources and ONE exact-match predicate keeps it out of content.
+        {
+            const std::filesystem::path prompt_cpp =
+                ResolveRepoFile(L"src\\ui\\settings_hub_window.cpp");
+            if (!prompt_cpp.empty()) {
+                std::ifstream in(prompt_cpp, std::ios::binary);
+                const std::string src((std::istreambuf_iterator<char>(in)),
+                                      std::istreambuf_iterator<char>());
+                const std::size_t helper = src.find(
+                    "std::wstring PromptBuiltinReferenceText(const PromptDialogState& st)");
+                const std::size_t helper_end = helper == std::string::npos
+                    ? std::string::npos : src.find("\nstd::wstring PromptShowEditText", helper);
+                const std::string body = (helper != std::string::npos &&
+                                          helper_end != std::string::npos)
+                    ? src.substr(helper, helper_end - helper) : std::string();
+                TEST_CHECK(helper != std::string::npos &&
+                               body.find("BuildOpenAiSystemPrompt(") != std::string::npos &&
+                               body.find("kOfficialHymt3UserReference") != std::string::npos &&
+                               body.find("StringId::SystemPromptUserGgufNoTemplate") !=
+                                   std::string::npos,
+                           "261230 reference: PromptBuiltinReferenceText resolves Common / "
+                           "Local / User-GGUF from the three shared sources");
+                const std::size_t edit_user = src.find(
+                    "std::wstring PromptEditUserText(HWND dlg) {");
+                const std::size_t edit_user_end = edit_user == std::string::npos
+                    ? std::string::npos : src.find("\n}\n", edit_user);
+                TEST_CHECK(edit_user != std::string::npos &&
+                               edit_user_end != std::string::npos &&
+                               src.substr(edit_user, edit_user_end - edit_user)
+                                       .find("PromptIsSyntheticBoxText(") != std::string::npos,
+                           "261230 reference: every read-back goes through the one "
+                           "PromptIsSyntheticBoxText exact match");
+            } else {
+                std::cout << "[SKIP] 261230 reference: prompt source not resolvable."
+                          << std::endl;
+            }
         }
     }
     I18n::SetLocale(UiLocale::English);

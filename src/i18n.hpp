@@ -1345,6 +1345,21 @@ enum class StringId {
     FeatureLoginRequiredHint,   // "로그인하면 사용할 수 있습니다." / "Sign in to use this feature."
     AccountSupporterTabHint,    // shared support account (ID/PW) guidance
 
+    // 261230 (vision trust): the "could not verify vision support" trust
+    // confirm card for an image explain run whose vision probe returned
+    // Unknown (transport failure, non-2xx, unparseable catalog, or the model
+    // absent from the catalog). Wording never claims the model lacks vision;
+    // the decline path reuses ExplainNeedsVisionModel. Appended at the ENUM
+    // TAIL so every landed StringId keeps its value (EnumCount 487 -> 490; the
+    // P5 sentinel moves from EnumCount - 275 to EnumCount - 278). The STRUCT
+    // slots are trailing defaults in src/i18n.cpp ahead of
+    // language_search_auto_chip (the AUTO chip stays the struct-tail closer);
+    // Korean and English are authored, the other 87 designated tables take
+    // the English trailing defaults.
+    ExplainVisionUnknownTitle, // "비전 지원 여부를 확인하지 못했습니다" / "Could not verify vision support"
+    ExplainVisionUnknownBody,  // "이 모델의 비전(이미지) 지원 여부를 확인하지 못했습니다. 이 모델을 비전 모델로 신뢰하고 이미지를 전송할까요?" / EN equivalent
+    ExplainVisionUnknownTrust, // "비전 모델로 신뢰" / "Trust as vision model"
+
     // R6 Phase 5: sentinel for the table-completeness unit test
     // (every StringId below it must return a non-empty value in all locales
     // exposed by GetSupportedUiLocales() - 89 since UI-language-89 phase 3,

@@ -300,6 +300,73 @@ void TestSystemPromptEditorCore() {
     TEST_CHECK(view.invalid && view.effective_text.empty() && view.draft_changed,
                "SP-CORE: a repair draft cannot be labelled saved effective while Invalid remains");
 
+    // ---- 261230: truthful no-system terminal + route-aware Common preview ---
+    {
+        // Common, all Inherit: no built-in system prompt on the local route, but
+        // the OpenAI route terminal still carries the exact built-in text.
+        core::ViewInput common_inherit = in;
+        common_inherit.scope = core::Scope::Common;
+        common_inherit.common = State(SystemPromptMode::Inherit);
+        common_inherit.openai = State(SystemPromptMode::Inherit);
+        common_inherit.active_profile = nullptr;
+        core::View common_view = core::BuildView(common_inherit);
+        TEST_CHECK(common_view.winner == core::Winner::BuiltinNoSystem &&
+                       core::WinnerToken(common_view.winner) ==
+                           std::string("builtin_no_system") &&
+                       !common_view.effective_includes_system &&
+                       common_view.effective_text.empty() &&
+                       common_view.route_dependent &&
+                       common_view.openai_branch.effective_includes_system &&
+                       common_view.openai_branch.effective_text ==
+                           BuildOpenAiSystemPrompt("KO", "EN") &&
+                       !common_view.local_branch.effective_includes_system &&
+                       common_view.local_branch.effective_text.empty(),
+                   "SP-CORE 261230: all-Inherit Common names BuiltinNoSystem (never the "
+                   "OpenAI built-in default) while its OpenAI route terminal keeps the built-in text");
+
+        // Local / User-GGUF, all Inherit: the same truthful terminal.
+        for (core::Scope scope : {core::Scope::Local, core::Scope::UserGguf}) {
+            core::ViewInput no_system = in;
+            no_system.scope = scope;
+            no_system.common = State(SystemPromptMode::Inherit);
+            no_system.local = State(SystemPromptMode::Inherit);
+            no_system.user_gguf = State(SystemPromptMode::Inherit);
+            no_system.active_profile = nullptr;
+            const core::View view_no = core::BuildView(no_system);
+            TEST_CHECK(view_no.winner == core::Winner::BuiltinNoSystem &&
+                           !view_no.effective_includes_system &&
+                           view_no.effective_text.empty(),
+                       "SP-CORE 261230: all-Inherit Local/User-GGUF names BuiltinNoSystem "
+                       "(a changed winner label, no longer 'builtin')");
+        }
+
+        // The OpenAI scope KEEPS Builtin: its built-in text truly is sent.
+        core::ViewInput openai_inherit = in;
+        openai_inherit.scope = core::Scope::OpenAi;
+        openai_inherit.common = State(SystemPromptMode::Inherit);
+        openai_inherit.openai = State(SystemPromptMode::Inherit);
+        openai_inherit.active_profile = nullptr;
+        const core::View openai_view = core::BuildView(openai_inherit);
+        TEST_CHECK(openai_view.winner == core::Winner::Builtin &&
+                       openai_view.effective_includes_system &&
+                       openai_view.effective_text == BuildOpenAiSystemPrompt("KO", "EN"),
+                   "SP-CORE 261230: OpenAI Inherit keeps the Builtin winner because its "
+                   "built-in text truly is sent");
+
+        // A Common scope that resolves a real Custom text keeps its Common
+        // winner on both routes — BuiltinNoSystem only replaces the empty
+        // Builtin default, never an explicit winner.
+        core::ViewInput common_custom = common_inherit;
+        common_custom.common = State(SystemPromptMode::Custom, "shared {target}");
+        const core::View custom_view = core::BuildView(common_custom);
+        TEST_CHECK(custom_view.winner == core::Winner::Common &&
+                       custom_view.effective_text == "shared English" &&
+                       custom_view.openai_branch.effective_text == "shared English" &&
+                       custom_view.local_branch.effective_text == "shared English",
+                   "SP-CORE 261230: an explicit Common Custom keeps the Common winner and "
+                   "feeds both route terminals");
+    }
+
     TEST_CHECK(core::ScopeToken(core::Scope::UserGguf) == std::string("user_gguf") &&
                    core::WinnerToken(core::Winner::NotApplicable) == std::string("not_applicable") &&
                    core::ModeToken(SystemPromptMode::Empty) == std::string("empty"),

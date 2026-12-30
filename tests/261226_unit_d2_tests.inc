@@ -183,18 +183,18 @@ void TestUnitD2I18n() {
     volatile int explain_first = static_cast<int>(StringId::SettingsExplainOnDrag);
     volatile int explain_last = static_cast<int>(StringId::ExplainModeContext);
     // 261229_0003 R1 (fix 3): PromptEmptyNotice at the enum tail: 481 -> 482.
-    TEST_CHECK(enum_count == 482 && unit_c_last + 1 == features &&
+    TEST_CHECK(enum_count == 490 && unit_c_last + 1 == features &&
                    features + 1 == account && account + 1 == tray_auto &&
                    tray_auto + 1 == explain_first && explain_last == explain_first + 23 &&
                    explain_last + 1 == static_cast<int>(StringId::AccountAuthDisabled) &&
                    static_cast<int>(StringId::AuthResetSentExpiry) + 1 == static_cast<int>(StringId::TelemetryConsentTitle) &&
                    static_cast<int>(StringId::TelemetryPreviewTitle) == static_cast<int>(StringId::TelemetryConsentTitle) + 16 &&
                    static_cast<int>(StringId::TelemetryPreviewTitle) + 1 == static_cast<int>(StringId::SupporterNoticeTitle) &&
-                   static_cast<int>(StringId::SupporterNoticeBody) + 1 == static_cast<int>(StringId::OpenAiSectionConnection) && static_cast<int>(StringId::OpenAiSectionConnection) + 1 == static_cast<int>(StringId::OpenAiSectionTranslateModel) && static_cast<int>(StringId::OpenAiSectionTranslateModel) + 1 == static_cast<int>(StringId::OpenAiSectionExplainModel) && static_cast<int>(StringId::OpenAiSectionExplainModel) + 1 == static_cast<int>(StringId::OpenAiExplainModelLabel) && static_cast<int>(StringId::OpenAiExplainModelLabel) + 1 == static_cast<int>(StringId::OpenAiExplainModelSameAsTranslate) && static_cast<int>(StringId::OpenAiExplainModelSameAsTranslate) + 1 == static_cast<int>(StringId::OpenAiExplainModelHint) && static_cast<int>(StringId::OpenAiExplainModelHint) + 1 == static_cast<int>(StringId::OpenAiSectionParameters) && static_cast<int>(StringId::OpenAiSectionParameters) + 38 == enum_count && enum_count - 270 == no_match,
-               "D2 i18n: EnumCount is 471 (the 24 Wave 2 Explain ids + the 30 Wave 3 "
+                   static_cast<int>(StringId::SupporterNoticeBody) + 1 == static_cast<int>(StringId::OpenAiSectionConnection) && static_cast<int>(StringId::OpenAiSectionConnection) + 1 == static_cast<int>(StringId::OpenAiSectionTranslateModel) && static_cast<int>(StringId::OpenAiSectionTranslateModel) + 1 == static_cast<int>(StringId::OpenAiSectionExplainModel) && static_cast<int>(StringId::OpenAiSectionExplainModel) + 1 == static_cast<int>(StringId::OpenAiExplainModelLabel) && static_cast<int>(StringId::OpenAiExplainModelLabel) + 1 == static_cast<int>(StringId::OpenAiExplainModelSameAsTranslate) && static_cast<int>(StringId::OpenAiExplainModelSameAsTranslate) + 1 == static_cast<int>(StringId::OpenAiExplainModelHint) && static_cast<int>(StringId::OpenAiExplainModelHint) + 1 == static_cast<int>(StringId::OpenAiSectionParameters) && static_cast<int>(StringId::OpenAiSectionParameters) + 46 == enum_count && enum_count - 278 == no_match,
+               "D2 i18n: EnumCount is 490 (the 24 Wave 2 Explain ids + the 30 Wave 3 "
                "account ids + the 2 FIX-1 F1 supporter-notice ids + the 3 261227 5B ids "
-               "+ the 1 261229 SystemPromptLoadDefault id close the tail) "
-               "and both tail sentinels are re-derived");
+               "+ the 1 261229 SystemPromptLoadDefault id + the 5 261230 ids close the "
+               "tail) and both tail sentinels are re-derived");
 
     std::string i18n_cpp;
     std::string tray_cpp;

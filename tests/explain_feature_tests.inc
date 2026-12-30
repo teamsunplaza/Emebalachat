@@ -294,9 +294,13 @@ void TestExplainFeatureSuite() {
                        "Explain exemption: OwnsPoint is defined and consulted by the mouse-down callback");
             TEST_CHECK(main_src.find("explain_popover.IsPinned()") != std::string::npos,
                        "Explain exemption: an unpinned popover dismisses on outside click, a pinned one ignores it");
-            // Both entry points share the ONE capture submitter.
-            TEST_CHECK(main_src.find("submit_explain_capture()") != std::string::npos &&
-                           ExplainFeatureCount(main_src, "submit_explain_capture()") >= 2,
+            // Both entry points share the ONE capture submitter (261230: the
+            // gesture flag distinguishes the drag rect from the hotkey path).
+            TEST_CHECK(main_src.find("submit_explain_capture(/*from_drag_gesture=*/true)") !=
+                               std::string::npos &&
+                           main_src.find("submit_explain_capture(/*from_drag_gesture=*/false)") !=
+                               std::string::npos &&
+                           ExplainFeatureCount(main_src, "submit_explain_capture(") >= 2,
                        "Explain entry points: the drag bar Explain half and the hotkey share one submitter");
             TEST_CHECK(main_src.find("g_request_explain_hotkey = [&submit_explain_capture]()") != std::string::npos &&
                            main_src.find("RegisterHotKey(hController, emebalachat::kExplainHotkeyId") != std::string::npos,
@@ -516,15 +520,15 @@ void TestExplainFeatureSuite() {
         volatile int last_new = static_cast<int>(StringId::ExplainModeContext);
         volatile int no_match = static_cast<int>(StringId::LanguageSearchNoMatch);
         // 261229_0003 R1 (fix 3): PromptEmptyNotice at the enum tail: 481 -> 482.
-        TEST_CHECK(enum_count == 482 && last_new == first_new + 23 &&
+        TEST_CHECK(enum_count == 490 && last_new == first_new + 23 &&
                        last_new + 1 == static_cast<int>(StringId::AccountAuthDisabled) &&
                        static_cast<int>(StringId::AuthResetSentExpiry) + 1 == static_cast<int>(StringId::TelemetryConsentTitle) &&
                    static_cast<int>(StringId::TelemetryPreviewTitle) == static_cast<int>(StringId::TelemetryConsentTitle) + 16 &&
                    static_cast<int>(StringId::TelemetryPreviewTitle) + 1 == static_cast<int>(StringId::SupporterNoticeTitle) &&
-                   static_cast<int>(StringId::SupporterNoticeBody) + 1 == static_cast<int>(StringId::OpenAiSectionConnection) && static_cast<int>(StringId::OpenAiSectionConnection) + 1 == static_cast<int>(StringId::OpenAiSectionTranslateModel) && static_cast<int>(StringId::OpenAiSectionTranslateModel) + 1 == static_cast<int>(StringId::OpenAiSectionExplainModel) && static_cast<int>(StringId::OpenAiSectionExplainModel) + 1 == static_cast<int>(StringId::OpenAiExplainModelLabel) && static_cast<int>(StringId::OpenAiExplainModelLabel) + 1 == static_cast<int>(StringId::OpenAiExplainModelSameAsTranslate) && static_cast<int>(StringId::OpenAiExplainModelSameAsTranslate) + 1 == static_cast<int>(StringId::OpenAiExplainModelHint) && static_cast<int>(StringId::OpenAiExplainModelHint) + 1 == static_cast<int>(StringId::OpenAiSectionParameters) && static_cast<int>(StringId::OpenAiSectionParameters) + 38 == enum_count &&
-                       enum_count - 270 == no_match,
-                   "Explain i18n: EnumCount is 444, the 24 ids stay contiguous before the "
-                   "29 Wave 3 account ids, and the P5 sentinel reads EnumCount - 270");
+                   static_cast<int>(StringId::SupporterNoticeBody) + 1 == static_cast<int>(StringId::OpenAiSectionConnection) && static_cast<int>(StringId::OpenAiSectionConnection) + 1 == static_cast<int>(StringId::OpenAiSectionTranslateModel) && static_cast<int>(StringId::OpenAiSectionTranslateModel) + 1 == static_cast<int>(StringId::OpenAiSectionExplainModel) && static_cast<int>(StringId::OpenAiSectionExplainModel) + 1 == static_cast<int>(StringId::OpenAiExplainModelLabel) && static_cast<int>(StringId::OpenAiExplainModelLabel) + 1 == static_cast<int>(StringId::OpenAiExplainModelSameAsTranslate) && static_cast<int>(StringId::OpenAiExplainModelSameAsTranslate) + 1 == static_cast<int>(StringId::OpenAiExplainModelHint) && static_cast<int>(StringId::OpenAiExplainModelHint) + 1 == static_cast<int>(StringId::OpenAiSectionParameters) && static_cast<int>(StringId::OpenAiSectionParameters) + 46 == enum_count &&
+                       enum_count - 278 == no_match,
+                   "Explain i18n: EnumCount is 490, the 24 ids stay contiguous before the "
+                   "29 Wave 3 account ids, and the P5 sentinel reads EnumCount - 278");
 
         const UiLocale before = I18n::GetCurrentLocale();
         I18n::SetLocale(UiLocale::English);

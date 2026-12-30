@@ -84,8 +84,8 @@ void TestWave3Contracts() {
                       sh::HubSectionCardsForTab(4) == 3 && sh::HubSectionCardsForTab(5) == 3 &&
                       sh::HubSectionCardsForTab(6) == 0 && sh::HubSectionCardsForTab(-1) == 0,
                   "261227 3C: HubSectionCardsForTab stays 3/2/3/2/3/3 for tabs 0..5");
-    static_assert(sh::kHubPageControlCount == static_cast<std::size_t>(94) &&
-                      sh::kHubItemCount == 97,
+    static_assert(sh::kHubPageControlCount == static_cast<std::size_t>(96) &&
+                      sh::kHubItemCount == 99,
                   "261227 3C: the section cards add zero page controls / template items");
     static_assert(
         static_cast<int>(hc::HubBannerKind::kNone) == 0 &&
@@ -112,29 +112,12 @@ void TestWave3Contracts() {
                "261227 3C behavior 3B: HubSectionCardsForTab returns 3/2/3/2/3/3 and sums to 16");
     int runtime_cards = sh::kHubSectionCardCount;
     std::size_t runtime_page_controls = sh::kHubPageControlCount;
-    TEST_CHECK(runtime_cards == 16 && runtime_page_controls == static_cast<std::size_t>(94),
-               "261227 3C behavior 3B: 16 cards over the unchanged 94 page controls");
+    TEST_CHECK(runtime_cards == 16 && runtime_page_controls == static_cast<std::size_t>(96),
+               "261227 3C behavior 3B: 16 cards over the 96 page controls");
 
-    bool mica_truth_table = true;
-    for (int bits = 0; bits < 16; ++bits) {
-        const bool backdrop = (bits & 1) != 0;
-        const bool high_contrast = (bits & 2) != 0;
-        const bool composition = (bits & 4) != 0;
-        const bool transparency = (bits & 8) != 0;
-        const bool expected = backdrop && !high_contrast && composition && transparency;
-        if (sh::HubMicaAltEligible(backdrop, high_contrast, composition, transparency) !=
-            expected) {
-            mica_truth_table = false;
-        }
-    }
-    TEST_CHECK(mica_truth_table &&
-                   sh::HubMicaAltEligible(true, false, true, true) &&
-                   !sh::HubMicaAltEligible(false, false, true, true) &&
-                   !sh::HubMicaAltEligible(true, true, true, true) &&
-                   !sh::HubMicaAltEligible(true, false, false, true) &&
-                   !sh::HubMicaAltEligible(true, false, true, false),
-               "261227 3C behavior 3B: HubMicaAltEligible is the four-input AND "
-               "(backdrop, not HC, composition, transparency)");
+    // 261230: the Mica Alt opt-in is REMOVED (CEO directive, opaque hub).
+    // HubMicaAltEligible no longer exists; the compile itself proves the gate
+    // is gone. The source pins below pin the always-revert body instead.
 
     // ---- source pins --------------------------------------------------------
     std::string chrome_hpp, hub_hpp, hub_cpp, window_chrome_hpp;
@@ -312,53 +295,30 @@ void TestWave3Contracts() {
                                        "if (!plan.any_change && plan.ok) return;"),
                    "261227 3C pin 3B: the dirty dot reads the same fold [OK] applies");
 
-        // ---- 3B: Mica Alt opt-in gate ------------------------------------------
-        TEST_CHECK(hub_hpp.find("constexpr bool HubMicaAltEligible(bool build_supports_backdrop,") !=
-                           std::string::npos &&
-                       hub_hpp.find("return build_supports_backdrop && !high_contrast && "
-                                    "composition_enabled &&") != std::string::npos &&
-                       hub_hpp.find("transparency_enabled;") != std::string::npos,
-                   "261227 3C pin 3B: HubMicaAltEligible is the pure four-input gate");
+        // ---- 3B: Mica Alt REMOVED - the hub is always opaque (261230) ----------
+        TEST_CHECK(hub_hpp.find("HubMicaAltEligible") == std::string::npos,
+                   "261230 pin 3B: HubMicaAltEligible is gone from the header");
+        TEST_CHECK(hub_cpp.find("g_hub_mica_active") == std::string::npos &&
+                       hub_cpp.find("kHubBackdropMicaAlt") == std::string::npos &&
+                       hub_cpp.find("DWMSBT_TABBEDWINDOW") == std::string::npos &&
+                       hub_cpp.find("MARGINS full{-1, -1, -1, -1}") == std::string::npos,
+                   "261230 pin 3B: no Mica constant, flag, TABBEDWINDOW or full "
+                   "frame extension survives anywhere in the hub");
         const std::string mica =
             DefinitionBody(hub_cpp, "bool ApplyHubMicaBackdrop(HWND dlg) {",
                            "void ApplyHubChrome(HWND dlg) {");
         TEST_CHECK(!mica.empty() &&
-                       ContainsInOrder(mica, "const bool eligible = HubMicaAltEligible(",
-                                       "ui::chrome::SupportsSystemBackdrop(ui::chrome::"
-                                       "QueryWindowsBuildNumber()),",
-                                       "ui::chrome::ShouldUseSystemHighContrastColors(),") &&
-                       mica.find("HubCompositionEnabled(), HubPersonalizeTransparencyEnabled());") !=
-                           std::string::npos,
-                   "261227 3C pin 3B: the Mica Alt gate asks build, High Contrast, composition "
-                   "and transparency");
-        TEST_CHECK(!mica.empty() &&
-                       ContainsInOrder(mica, "const MARGINS full{-1, -1, -1, -1};",
-                                       "::DwmExtendFrameIntoClientArea(dlg, &full)",
-                                       "ui::chrome::ApplySystemBackdrop(dlg, kHubBackdropMicaAlt)") &&
-                       ContainsInOrder(mica, "const MARGINS none{0, 0, 0, 0};",
-                                       "::DwmExtendFrameIntoClientArea(dlg, &none);",
-                                       "ui::chrome::ApplySystemBackdrop(dlg, kHubBackdropNone);"),
-                   "261227 3C pin 3B: eligible extends the frame + applies TABBEDWINDOW, "
-                   "refusal resets margins + DWMSBT_NONE");
-        const std::string composition =
-            DefinitionBody(hub_cpp, "bool HubCompositionEnabled() {",
-                           "// Applies or reverts the opt-in backdrop.");
-        TEST_CHECK(!composition.empty() &&
-                       composition.find("::DwmIsCompositionEnabled(&enabled)") != std::string::npos,
-                   "261227 3C pin 3B: the composition input asks DwmIsCompositionEnabled");
-        const std::string transparency =
-            DefinitionBody(hub_cpp, "bool HubPersonalizeTransparencyEnabled() {",
-                           "bool HubCompositionEnabled() {");
-        TEST_CHECK(!transparency.empty() &&
-                       transparency.find("L\"EnableTransparency\"") != std::string::npos &&
-                       transparency.find("RRF_RT_REG_DWORD") != std::string::npos,
-                   "261227 3C pin 3B: the transparency input reads HKCU Personalize "
-                   "EnableTransparency");
-        TEST_CHECK(hub_cpp.find("inline constexpr int kHubBackdropMicaAlt = "
-                                "static_cast<int>(DWMSBT_TABBEDWINDOW);") != std::string::npos &&
-                       hub_cpp.find("inline constexpr int kHubBackdropNone = "
-                                    "static_cast<int>(DWMSBT_NONE);") != std::string::npos,
-                   "261227 3C pin 3B: Mica Alt uses the SDK DWMSBT_TABBEDWINDOW symbol");
+                       mica.find("const MARGINS none{0, 0, 0, 0};") != std::string::npos &&
+                       mica.find("::DwmExtendFrameIntoClientArea(dlg, &none);") !=
+                           std::string::npos &&
+                       mica.find("ui::chrome::ApplySystemBackdrop(dlg, kHubBackdropNone);") !=
+                           std::string::npos &&
+                       mica.find("return false;") != std::string::npos,
+                   "261230 pin 3B: ApplyHubMicaBackdrop only ever resets margins to "
+                   "zero and answers DWMSBT_NONE");
+        TEST_CHECK(hub_cpp.find("inline constexpr int kHubBackdropNone = "
+                                "static_cast<int>(DWMSBT_NONE);") != std::string::npos,
+                   "261230 pin 3B: only the DWMSBT_NONE revert constant remains");
         if (!window_chrome_hpp.empty()) {
             TEST_CHECK(window_chrome_hpp.find("inline constexpr DWORD kBuildWin11_22H2 = 22523;") !=
                                std::string::npos &&
@@ -373,6 +333,62 @@ void TestWave3Contracts() {
         TEST_CHECK(!apply.empty() && CountOccurrences(apply, "ApplyHubMicaBackdrop(dlg);") == 2,
                    "261227 3C pin 3B: ApplyHubChrome re-evaluates the backdrop on both the "
                    "High Contrast and themed paths");
+
+        // ---- 261230: shared opaque dialog chrome (every themed dialog) ---------
+        // The hub's banding fix (zero margins + DWMSBT_NONE) is mirrored into
+        // the two shared chokepoints so dialogs with no explicit backdrop
+        // declaration stop banding on real screens too.
+        {
+            std::string kit_hpp;
+            const bool kit_ok = ReadSource(L"src/ui/dialog_chrome_kit.hpp", kit_hpp);
+            const std::string shared_opaque = DefinitionBody(
+                window_chrome_hpp, "inline bool ApplyOpaqueSystemBackdrop(HWND hwnd) {",
+                "inline bool ApplyDialogDarkChrome(HWND hwnd, COLORREF caption_color,");
+            TEST_CHECK(!shared_opaque.empty() &&
+                           shared_opaque.find("const MARGINS none{0, 0, 0, 0};") !=
+                               std::string::npos &&
+                           shared_opaque.find("::DwmExtendFrameIntoClientArea(hwnd, &none);") !=
+                               std::string::npos &&
+                           shared_opaque.find(
+                               "ApplySystemBackdrop(hwnd, static_cast<int>(DWMSBT_NONE))") !=
+                               std::string::npos,
+                       "261230 pin: ApplyOpaqueSystemBackdrop (window_chrome.hpp) zeroes the "
+                       "frame margins and answers DWMSBT_NONE");
+            const std::string dark = DefinitionBody(
+                window_chrome_hpp, "inline bool ApplyDialogDarkChrome(HWND hwnd, COLORREF caption_color,",
+                "inline bool UsesClassicDialogTheme(HWND hwnd) {");
+            TEST_CHECK(!dark.empty() &&
+                           dark.find("ApplyOpaqueSystemBackdrop(hwnd)") != std::string::npos,
+                       "261230 pin: ApplyDialogDarkChrome applies the explicit opaque "
+                       "declaration on every themed dialog");
+            TEST_CHECK(kit_ok &&
+                           kit_hpp.find("inline void ApplyOpaqueSystemBackdrop(HWND dlg) noexcept {") !=
+                               std::string::npos &&
+                           kit_hpp.find("kDwmAttrSystemBackdropType = 38") != std::string::npos &&
+                           kit_hpp.find("kDwmBackdropNone = 1") != std::string::npos &&
+                           kit_hpp.find("kDwmBackdropBuild = 22523") != std::string::npos &&
+                           kit_hpp.find("\"DwmExtendFrameIntoClientArea\"") !=
+                               std::string::npos,
+                       "261230 pin: the dialog-chrome kit resolves DwmExtendFrameIntoClientArea "
+                       "dynamically and keeps the attr-38 DWMSBT_NONE constants");
+            const std::string kit_apply =
+                DefinitionBody(kit_hpp, "inline bool ApplyDialogChrome(HWND dlg, const ThemeTokens& t, int corner_pref) {",
+                               "} // namespace dialogchrome");
+            TEST_CHECK(!kit_apply.empty() &&
+                           kit_apply.find("ApplyOpaqueSystemBackdrop(dlg);") != std::string::npos,
+                       "261230 pin: the kit's ApplyDialogChrome applies the explicit opaque "
+                       "declaration (the shared chokepoint for every themed dialog)");
+            const std::string kit_opaque = DefinitionBody(
+                kit_hpp, "inline void ApplyOpaqueSystemBackdrop(HWND dlg) noexcept {",
+                "// Explorer themes by class.");
+            TEST_CHECK(!kit_opaque.empty() &&
+                           kit_opaque.find("const int none[4] = {0, 0, 0, 0};") !=
+                               std::string::npos &&
+                           kit_opaque.find("kDwmBackdropBuild") != std::string::npos &&
+                           kit_opaque.find("kDwmBackdropNone") != std::string::npos,
+                       "261230 pin: the kit's opaque helper passes zero margins and gates "
+                       "attr 38 on build >= 22523");
+        }
 
         // ---- 3B: semantic static brush answers before the shared holder --------
         const std::string ctlcolor_line =

@@ -802,7 +802,7 @@ void TestP5LanguagePicker() {
         volatile int phase2_first = static_cast<int>(StringId::PinTooltipCard);
         volatile int sentinel = static_cast<int>(StringId::EnumCount);
         TEST_CHECK(first_new > theme_tail && last_new > first_new && last_new < sentinel &&
-                       phase2_first == last_new + 1 && sentinel - 270 == last_new,
+                       phase2_first == last_new + 1 && sentinel - 278 == last_new,
                    "P5 (11): the two ids are contiguous; the 8 261122_0002 Phase-2 ids "
                    "and the 7 261122_0002 Phase-3 ids and the 19 261122_0002 Phase-3 "
                    "micro-pass ids and the 1 261123_0001 hint id and the 1 261123_0001 "
@@ -815,7 +815,7 @@ void TestP5LanguagePicker() {
                    "prompt-editor-v2 ids, the 1 261205_0002 S6 model-identity id, "
                    "the 20 261206_0001 Wave 1C ids and the 2 FIX-1 F1 supporter-notice "
                    "ids close the enum tail "
-                   "(EnumCount - 270 == LanguageSearchNoMatch)");
+                   "(EnumCount - 278 == LanguageSearchNoMatch)");
     }
 
     if (g_failed_count == failures_before) {

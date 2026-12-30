@@ -5916,10 +5916,10 @@ struct PromptDialogState {
     int scroll_top = 0;
     HWND hwnd = nullptr;
     bool syncing = false;
-    // 261230: the edit box currently shows the dim PromptEmptyNotice line
-    // (an empty effective preview in a locked state) instead of content. The
-    // read-backs treat that label as an empty box (never as prompt text) and
-    // the WM_CTLCOLOR answer paints it text_dim.
+    // 261230: the edit box currently shows dialog-authored dim text (the
+    // PromptEmptyNotice line, plus the scope's built-in reference below it)
+    // instead of content. The read-backs treat that text as an empty box
+    // (never as prompt text) and the WM_CTLCOLOR answer paints it text_dim.
     bool edit_empty_notice = false;
     int selected_preset_slot = 0;
     bool applied_clean = false;
@@ -6554,7 +6554,17 @@ void PromptLayout(HWND dlg) {
         }
     };
     place_fixed(kIdPromptStatus, px(14), footer_top, px(300), px(20));
-    place_fixed(kIdPromptDraftMarker, px(322), footer_top, px(150), px(20));
+    // 261230: the draft marker is right-anchored against [Apply] and widened to
+    // 290 DIP - the Korean draft string ("● 미저장 초안, [적용]을 눌러야 저장됩니다")
+    // needs ~290px and the old 150px left-placed rect clipped it. Review F-02:
+    // on monitors narrow enough that the dialog clamp (WM_INITDIALOG monitor
+    // fit) shrinks the client below ~800 DIP, the right-anchored rect would
+    // cross the status label (which ends at px(314)); clamp the left edge and
+    // shrink the width instead of overlapping.
+    const int marker_right = static_cast<int>(client.right) - px(196);
+    const int marker_left = (std::max)(marker_right - px(290), px(322));
+    place_fixed(kIdPromptDraftMarker, marker_left, footer_top,
+                marker_right - marker_left, px(20));
     place_fixed(kIdPromptApply, static_cast<int>(client.right) - px(196),
                 footer_top - px(6), px(84), px(32));
     place_fixed(kIdPromptCancel, static_cast<int>(client.right) - px(104),
@@ -7096,11 +7106,39 @@ std::wstring PromptPreviewText(HWND dlg) {
     return ToUtf16(PromptPreviewView(st).effective_text);
 }
 
+// 261230 (BUILT-IN REFERENCE): the CEO report - Common / Local / User-GGUF in
+// a non-Custom mode showed ONLY the dim no-system notice, so the built-in
+// default the user asked to see was invisible ("내장 기본값을 클릭하더라도
+// 아무것도 안 나와"). Those scopes genuinely send no system prompt on the local
+// route, so the text below the notice is an honest REFERENCE, never prompt
+// content and never a claim that it is sent: Common shows the OpenAI built-in
+// default (BuildOpenAiSystemPrompt, the same bytes [Load default] stages),
+// Local shows the official Hy-MT3 user-message instruction verbatim, and
+// User-GGUF explains its per-model template. OpenAI keeps its real preview.
+std::wstring PromptBuiltinReferenceText(const PromptDialogState& st) {
+    if (st.config == nullptr) return {};
+    if (st.profile || PromptIsExplain(st)) return {};
+    switch (st.scope) {
+        case SystemPromptScope::kOpenAi:
+            return {};
+        case SystemPromptScope::kCommon:
+            return ToUtf16(BuildOpenAiSystemPrompt(st.config->type_source_language,
+                                                   st.config->type_target_language));
+        case SystemPromptScope::kLocal:
+            return ToUtf16(spcore::kOfficialHymt3UserReference);
+        case SystemPromptScope::kUserGguf:
+            return I18n::Get(StringId::SystemPromptUserGgufNoTemplate);
+        default:
+            return {};
+    }
+}
+
 // 261230 (IN-BOX EMPTY NOTICE): an empty effective preview used to leave the
 // big edit box blank — the only trace was a suffix on the provenance line
 // (hub-only). Both surfaces now show the PromptEmptyNotice line inside the
-// read-only box instead (painted text_dim by the WM_CTLCOLOR answer). The box
-// is still the LOCKED state: an empty Custom draft stays blank and editable.
+// read-only box instead (painted text_dim by the WM_CTLCOLOR answer), followed
+// by the built-in reference text of the scope when it has one. The box is
+// still the LOCKED state: an empty Custom draft stays blank and editable.
 // Writes the edit box for the state the user is looking at and returns the
 // real preview text it was rendered from (the counter measures THAT text).
 std::wstring PromptShowEditText(HWND dlg) {
@@ -7108,19 +7146,46 @@ std::wstring PromptShowEditText(HWND dlg) {
     const std::wstring preview = PromptPreviewText(dlg);
     const bool locked = PromptCurrentState(st).mode != SystemPromptMode::Custom;
     st.edit_empty_notice = locked && preview.empty();
-    PromptSetCtrlText(dlg, PromptIds(st).edit,
-                      st.edit_empty_notice
-                          ? I18n::Get(StringId::PromptEmptyNotice) : preview);
+    std::wstring box = preview;
+    if (st.edit_empty_notice) {
+        box = I18n::Get(StringId::PromptEmptyNotice);
+        const std::wstring reference = PromptBuiltinReferenceText(st);
+        if (!reference.empty()) box += std::wstring(L"\r\n\r\n") + reference;
+    }
+    PromptSetCtrlText(dlg, PromptIds(st).edit, box);
     return preview;
 }
 
+// 261230: the box text the dialog writes for itself (the no-system notice and
+// the built-in reference below it) is a label, never content. A native
+// multiline EDIT normalizes line breaks to CRLF on read-back, so the exact
+// match strips CR on both sides before comparing the composed form.
+bool PromptIsSyntheticBoxText(const PromptDialogState& st,
+                              const std::wstring& text) {
+    if (!st.edit_empty_notice) return false;
+    const auto strip_cr = [](const std::wstring& in) {
+        std::wstring out;
+        out.reserve(in.size());
+        for (wchar_t ch : in) {
+            if (ch != L'\r') out.push_back(ch);
+        }
+        return out;
+    };
+    const std::wstring notice = strip_cr(I18n::Get(StringId::PromptEmptyNotice));
+    const std::wstring plain = strip_cr(text);
+    if (plain == notice) return true;
+    const std::wstring reference = strip_cr(PromptBuiltinReferenceText(st));
+    return !reference.empty() && plain == notice + L"\n\n" + reference;
+}
+
 // 261230: the edit box's text as the user's own input. The dim empty-notice
-// line is a label, not content: every read-back (mode/scope switch, Edit as
-// Custom, preset Save, the profile over-cap gate) treats it as an empty box.
+// line and the built-in reference under it are labels, not content: every
+// read-back (mode/scope switch, Edit as Custom, preset Save, the profile
+// over-cap gate) treats them as an empty box.
 std::wstring PromptEditUserText(HWND dlg) {
     const PromptDialogState& st = PromptState(dlg);
     std::wstring text = PromptEditText(dlg);
-    if (st.edit_empty_notice && text == I18n::Get(StringId::PromptEmptyNotice)) {
+    if (PromptIsSyntheticBoxText(st, text)) {
         text.clear();
     }
     return text;
@@ -7213,14 +7278,11 @@ void PromptRefreshTruth(HWND dlg) {
         PromptSetCtrlText(dlg, ids.preset_provenance, PromptProvenanceText(dlg));
     }
     if (ids.provenance != 0) {
-        std::wstring provenance = PromptAppliedProvenanceText(dlg);
-        // 261229_0003 R1 (fix 3): an EMPTY effective payload (Explain Empty,
-        // translation Empty) carries no system prompt on the wire, so the
-        // provenance body names that explicitly - an empty edit box must never
-        // read as a missing or built-in prompt.
-        if (PromptPreviewText(dlg).empty()) {
-            provenance += L" \u00b7 " + I18n::Get(StringId::PromptEmptyNotice);
-        }
+        // 261230: the 261229_0003 R1 PromptEmptyNotice suffix is gone from the
+        // provenance body - the in-box notice (PromptShowEditText) already
+        // names the empty state, and the suffix overflowed the 20px static.
+        // The provenance line carries only scope + mode.
+        const std::wstring provenance = PromptAppliedProvenanceText(dlg);
         PromptSetCtrlText(dlg, ids.provenance, provenance);
         PromptSetCtrlText(dlg, ids.route_line, PromptRouteText(dlg));
         PromptSetCtrlEnabled(dlg, ids.unlock,
@@ -8890,7 +8952,8 @@ void BuildSystemPromptEditorTemplate(TemplateBuilder& tb) {
                I18n::Get(StringId::SystemPromptModeLabel));
     tb.AddItem(SEG, 0, 82, 500, 32, kIdPromptModeBar, BTN_CLS, L"");
     tb.AddItem(LBL, 0, 118, 500, 36, kIdPromptModeHint, STATIC_CLS, L"");
-    tb.AddItem(LBL, 0, 204, 330, 20, kIdPromptProvenance, STATIC_CLS, L"");
+    tb.AddItem(LBL | SS_ENDELLIPSIS | SS_NOPREFIX, 0, 204, 330, 20,
+               kIdPromptProvenance, STATIC_CLS, L"");
     tb.AddItem(LBL | SS_RIGHT | SS_ENDELLIPSIS, 330, 204, 170, 20,
                kIdPromptRouteLine, STATIC_CLS, L"");
     tb.AddItem(BTN, 360, 176, 140, 28, kIdPromptEditAsCustom, BTN_CLS,
@@ -8926,7 +8989,8 @@ void BuildSystemPromptEditorTemplate(TemplateBuilder& tb) {
     tb.AddItem(CMB, 0, 0, 100, 80, kIdPromptScope, COMBO_CLS, L"");
     tb.AddItem(CMB, 0, 0, 100, 80, kIdPromptModeCombo, COMBO_CLS, L"");
     tb.AddItem(LBL, 0, 1120, 500, 18, kIdPromptSummary, STATIC_CLS, L"");
-    tb.AddItem(LBL, 0, 1120, 500, 18, kIdPromptDraftMarker, STATIC_CLS, L"");
+    tb.AddItem(LBL | SS_ENDELLIPSIS, 0, 1120, 500, 18, kIdPromptDraftMarker,
+               STATIC_CLS, L"");
     tb.AddItem(LBL, 0, 1144, 300, 20, kIdPromptStatus, STATIC_CLS, L"");
     tb.AddItem(BTN, 320, 1144, 84, 32, kIdPromptApply, BTN_CLS,
                I18n::Get(StringId::SystemPromptApply));

@@ -104,6 +104,13 @@ enum class ExplainPopoverState {
     // is empty or the vision probe resolved non-capable. Body = the vision
     // requirement; footer = the jump action that opens the OpenAI settings.
     VisionRequired,
+    // 261230 (vision trust): an image payload reached the vision gate and the
+    // catalog probe returned UNKNOWN (transport failure, non-2xx, unparseable
+    // catalog, or the model absent from the catalog) for an untrusted
+    // (origin, model) pair. Body = the trust wording (never claims the model
+    // lacks vision); footer = Cancel (default, honest refusal card, zero
+    // egress) + the accent trust confirm.
+    VisionTrust,
 };
 
 // ---- pure layout contract (blueprint §2.5 + F3b redesign §1-§2) -----------
@@ -244,6 +251,9 @@ enum class ExplainFooterAction {
     // 261229_0003 B U7: the vision-required jump action (ExplainNeedsVisionAction)
     // — the SAME OpenAI-settings opener as Configure, with its own label.
     ConfigureExplainModel,
+    // 261230 (vision trust): the unknown-vision trust confirm button
+    // (ExplainVisionUnknownTrust) — an accent CTA like ImageConfirm.
+    VisionTrustConfirm,
 };
 
 struct ExplainFooterButtonPlan {
@@ -276,6 +286,7 @@ struct ExplainFooterLabelWidthsDip {
     float image_confirm; // 261229_0003 B U7: the image-consent confirm label
     float image_explain; // 261229_0003 B U7: the consent card's secondary label
     float configure_explain_model; // 261229_0003 B U7: the vision-required action label
+    float vision_trust_confirm; // 261230: the unknown-vision trust confirm label
 };
 
 ExplainFooterPlan PlanExplainPopoverFooter(float width_dip, float footer_top_dip,
@@ -362,6 +373,15 @@ struct ExplainPopoverCallbacks {
     // staged attachment mirror for `gen` and re-submits with the consent flag.
     std::function<void(uint64_t gen, ExplainPromptMode mode,
                        ExplainPromptDetail detail)> on_confirm_image;
+    // 261230 (vision trust): the unknown-vision trust card's confirm. The
+    // owner persists the (origin, model) trust decision and re-submits the
+    // staged attachment under the EXISTING image consent rules.
+    std::function<void(uint64_t gen, ExplainPromptMode mode,
+                       ExplainPromptDetail detail)> on_confirm_vision_trust;
+    // 261230 (vision trust): the unknown-vision trust card's decline (Cancel).
+    // The owner drops the staged attachment (zero egress) and shows the honest
+    // refusal card.
+    std::function<void(uint64_t gen)> on_decline_vision_trust;
     std::function<void()> on_dismissed;
 };
 
@@ -493,6 +513,7 @@ private:
         Configure,
         UseOnce,
         ImageConfirm,
+        VisionTrustConfirm, // 261230 (vision trust)
         Count
     };
 

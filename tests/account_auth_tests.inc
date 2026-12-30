@@ -27,6 +27,7 @@
 #include <commctrl.h>  // TCM_SETCURSEL / TCN_SELCHANGE (hub runtime visibility)
 
 #include <cstdio>
+#include <deque>   // 261230: ordered per-call response queue for the portal flow
 #include <filesystem>
 #include <fstream>
 #include <vector>
@@ -69,6 +70,10 @@ public:
     };
     std::vector<Call> calls;
     AuthTransportResponse scripted;
+    // 261230 (account differentiation): ordered per-call answers consumed
+    // BEFORE `scripted` — the portal 401 -> refresh -> retry sequence needs
+    // a different response per hop while `scripted` stays the catch-all.
+    std::deque<AuthTransportResponse> script;
 
     AuthTransportResponse Send(const char* method, const char* path,
                                std::string_view body,
@@ -77,6 +82,11 @@ public:
                                const std::atomic<bool>* /*abort*/) override {
         calls.push_back(Call{method, path, std::string(body),
                              std::string(bearer_token)});
+        if (!script.empty()) {
+            AuthTransportResponse r = std::move(script.front());
+            script.pop_front();
+            return r;
+        }
         return scripted;
     }
 };
@@ -935,20 +945,20 @@ void TestAccountI18nPins() {
     volatile int last = static_cast<int>(StringId::AuthResetSentExpiry);
     volatile int no_match = static_cast<int>(StringId::LanguageSearchNoMatch);
     volatile int explain_last = static_cast<int>(StringId::ExplainModeContext);
-    // 261229_0003 R1 (fix 3): PromptEmptyNotice at the enum tail: 481 -> 482.
-    TEST_CHECK(enum_count == 482,
-               "account i18n: StringId::EnumCount is 444 (435 + the 2 FIX-1 F1 "
-               "supporter-notice ids)");
+    // 261230: EnumCount is 490 after the five 261230 tail ids.
+    TEST_CHECK(enum_count == 490,
+               "account i18n: StringId::EnumCount is 490 (435 + the 2 FIX-1 F1 "
+               "supporter-notice ids + the later 261230 tail ids)");
     TEST_CHECK(first == explain_last + 1 && last - first == 29 &&
                    last + 1 == static_cast<int>(StringId::TelemetryConsentTitle) &&
                    static_cast<int>(StringId::TelemetryPreviewTitle) == static_cast<int>(StringId::TelemetryConsentTitle) + 16 &&
                    static_cast<int>(StringId::TelemetryPreviewTitle) + 1 == static_cast<int>(StringId::SupporterNoticeTitle) &&
-                   static_cast<int>(StringId::SupporterNoticeBody) + 1 == static_cast<int>(StringId::OpenAiSectionConnection) && static_cast<int>(StringId::OpenAiSectionConnection) + 1 == static_cast<int>(StringId::OpenAiSectionTranslateModel) && static_cast<int>(StringId::OpenAiSectionTranslateModel) + 1 == static_cast<int>(StringId::OpenAiSectionExplainModel) && static_cast<int>(StringId::OpenAiSectionExplainModel) + 1 == static_cast<int>(StringId::OpenAiExplainModelLabel) && static_cast<int>(StringId::OpenAiExplainModelLabel) + 1 == static_cast<int>(StringId::OpenAiExplainModelSameAsTranslate) && static_cast<int>(StringId::OpenAiExplainModelSameAsTranslate) + 1 == static_cast<int>(StringId::OpenAiExplainModelHint) && static_cast<int>(StringId::OpenAiExplainModelHint) + 1 == static_cast<int>(StringId::OpenAiSectionParameters) && static_cast<int>(StringId::OpenAiSectionParameters) + 38 == enum_count,
+                   static_cast<int>(StringId::SupporterNoticeBody) + 1 == static_cast<int>(StringId::OpenAiSectionConnection) && static_cast<int>(StringId::OpenAiSectionConnection) + 1 == static_cast<int>(StringId::OpenAiSectionTranslateModel) && static_cast<int>(StringId::OpenAiSectionTranslateModel) + 1 == static_cast<int>(StringId::OpenAiSectionExplainModel) && static_cast<int>(StringId::OpenAiSectionExplainModel) + 1 == static_cast<int>(StringId::OpenAiExplainModelLabel) && static_cast<int>(StringId::OpenAiExplainModelLabel) + 1 == static_cast<int>(StringId::OpenAiExplainModelSameAsTranslate) && static_cast<int>(StringId::OpenAiExplainModelSameAsTranslate) + 1 == static_cast<int>(StringId::OpenAiExplainModelHint) && static_cast<int>(StringId::OpenAiExplainModelHint) + 1 == static_cast<int>(StringId::OpenAiSectionParameters) && static_cast<int>(StringId::OpenAiSectionParameters) + 46 == enum_count,
                "account i18n: the 30 ids are contiguous at the enum tail "
                "(AccountAuthDisabled .. AuthResetSentExpiry) and the 2 FIX-1 F1 "
                "ids close the tail");
-    TEST_CHECK(enum_count - 270 == no_match,
-               "account i18n: the P5 sentinel re-derives to EnumCount - 270");
+    TEST_CHECK(enum_count - 278 == no_match,
+               "account i18n: the P5 sentinel re-derives to EnumCount - 278");
 
     // Every new id resolves non-empty in KO and EN (authored, not defaulted).
     const UiLocale before = I18n::GetCurrentLocale();
@@ -1268,8 +1278,10 @@ void TestAccountHubTab4Visibility() {
                    sh::HubControlTab(sh::kIdAccountStatus) == 4 &&
                    sh::HubControlTab(sh::kIdAccountSignIn) == 4 &&
                    sh::HubControlTab(sh::kIdAccountSignOut) == 4 &&
-                   sh::HubControlTab(sh::kIdAccountReaderNotice) == 4,
-               "hub tab4: all five account controls map to Tab 4");
+                   sh::HubControlTab(sh::kIdAccountReaderNotice) == 4 &&
+                   sh::HubControlTab(sh::kIdAccountPortalBtn) == 4 &&
+                   sh::HubControlTab(sh::kIdAccountGuestHint) == 4,
+               "hub tab4: all seven account controls map to Tab 4");
 
     // Runtime: real hidden hub, TCN_SELCHANGE walk (the production path).
     emebalachat::AppConfig cfg;
@@ -1297,13 +1309,22 @@ void TestAccountHubTab4Visibility() {
         // The hub opens on Tab 0 -> the account rows carry no WS_VISIBLE bit.
         TEST_CHECK(!visible_bit(hub, sh::kIdAccountStatus) &&
                        !visible_bit(hub, sh::kIdAccountSignIn) &&
-                       !visible_bit(hub, sh::kIdAccountSignOut),
+                       !visible_bit(hub, sh::kIdAccountSignOut) &&
+                       !visible_bit(hub, sh::kIdAccountPortalBtn) &&
+                       !visible_bit(hub, sh::kIdAccountGuestHint),
                    "hub tab4: account rows are hidden while Tab 0 shows");
         select_tab(hub, 4);
+        // 261230 (account differentiation): the Reader notice is PERMANENTLY
+        // hidden (the portal button took its place), the portal button needs
+        // signed-in (this suite runs Guest), and the signed-out hint shows
+        // for a flag-ON guest (config default true).
         TEST_CHECK(visible_bit(hub, sh::kIdAccountStatus) &&
                        visible_bit(hub, sh::kIdAccountSignIn) &&
-                       visible_bit(hub, sh::kIdAccountReaderNotice),
-                   "hub tab4: account rows appear on Tab 4 (TCN_SELCHANGE)");
+                       !visible_bit(hub, sh::kIdAccountReaderNotice) &&
+                       !visible_bit(hub, sh::kIdAccountPortalBtn) &&
+                       visible_bit(hub, sh::kIdAccountGuestHint),
+                   "hub tab4: account rows appear on Tab 4 (TCN_SELCHANGE), "
+                   "the Reader notice stays hidden and the guest hint shows");
         select_tab(hub, 0);
         TEST_CHECK(!visible_bit(hub, sh::kIdAccountStatus),
                    "hub tab4: the account rows hide again when Tab 0 returns");

@@ -1025,6 +1025,17 @@ struct LocalizedStrings {
         L"To use every feature without an account, type the shared support "
         L"account (ID/PW) shown in the sign-in window.";
 
+    // 261230 (vision trust): the unknown-vision trust confirm card — title,
+    // body and confirm button. The body never claims the model lacks vision
+    // (the catalog answer was Unknown, not NotVision). Trailing defaults ahead
+    // of the AUTO chip, like the block above — Korean/English tables author
+    // their own, the other 87 designated tables inherit these English texts.
+    const wchar_t* explain_vision_unknown_title = L"Could not verify vision support";
+    const wchar_t* explain_vision_unknown_body =
+        L"Could not confirm whether this model supports vision (images). "
+        L"Trust this model as a vision model and send the image?";
+    const wchar_t* explain_vision_unknown_trust = L"Trust as vision model";
+
     // 261116_0003 P9b-3 U5 (language-menu redesign, CEO decision 1.b,
     // decisions.md:540): the picker AUTO-view chip's dedicated label. The Auto
     // view's old chip reused MenuEngineLocal ("내장 로컬 엔진"), hiding that
@@ -1747,6 +1758,12 @@ const LocalizedStrings kStringsKorean = {
     .account_supporter_tab_hint =
         L"로그인 없이 모든 기능을 이용하려면 로그인 창에 표시된 공용 지원 "
         L"계정(ID/PW)을 입력하세요.",
+    // 261230 (vision trust): the unknown-vision trust confirm card (ahead of
+    // the AUTO chip so it stays this table's last initializer).
+    .explain_vision_unknown_title = L"비전 지원 여부를 확인하지 못했습니다",
+    .explain_vision_unknown_body =
+        L"이 모델의 비전(이미지) 지원 여부를 확인하지 못했습니다. 이 모델을 비전 모델로 신뢰하고 이미지를 전송할까요?",
+    .explain_vision_unknown_trust = L"비전 모델로 신뢰",
     .language_search_auto_chip = L"자동 - 지원 언어는 로컬, 나머지는 클라우드",
 };
 // 2. Japanese (ja)
@@ -4232,6 +4249,10 @@ const LocalizedStrings kStringsEnglish = {
     L"Could not open the account page. Please try again in a moment.",
     L"Sign in to use this feature.",
     L"To use every feature without an account, type the shared support account (ID/PW) shown in the sign-in window.",
+    L"Could not verify vision support",
+    L"Could not confirm whether this model supports vision (images). "
+    L"Trust this model as a vision model and send the image?",
+    L"Trust as vision model",
     L"Auto - local for supported languages, cloud for the rest",
 };
 // ---- REQ-037 (P4 Batch B-3, design §2.1.2): 30 new locale tables below.
@@ -31958,6 +31979,13 @@ std::wstring I18n::Get(StringId id) {
         case StringId::AccountPortalOpenFailed:  return s.account_portal_open_failed;
         case StringId::FeatureLoginRequiredHint: return s.feature_login_required_hint;
         case StringId::AccountSupporterTabHint:  return s.account_supporter_tab_hint;
+        // 261230 (vision trust): the unknown-vision trust confirm card title,
+        // body and confirm button (struct slots ahead of
+        // language_search_auto_chip; the switch order is irrelevant, only
+        // completeness matters).
+        case StringId::ExplainVisionUnknownTitle: return s.explain_vision_unknown_title;
+        case StringId::ExplainVisionUnknownBody:  return s.explain_vision_unknown_body;
+        case StringId::ExplainVisionUnknownTrust: return s.explain_vision_unknown_trust;
 
         // 261116_0003 P9c-1b (language-menu redesign, plan Phase 3 / P9c): the
         // OpenAI settings declaration checklist's section title + fail-open

@@ -408,8 +408,11 @@ void Test261229W6VisionExplainSuite() {
                 gate_args.find("cloud_consent") != std::string::npos &&
                 gate_args.find("!openai.model.empty()") != std::string::npos &&
                 gate_args.find("job.user_confirmed_once") != std::string::npos;
+            // 261230 (vision trust): the deferred-vision guard returns the
+            // three-way verdict's proceed value now (probe outcome enum).
             const std::size_t guard_at =
-                src.find("if (!vision_probe_allowed) return true;");
+                src.find("if (!vision_probe_allowed) return emebalachat::"
+                         "ExplainVisionVerdict::Vision;");
             const std::size_t probe_call_at =
                 src.find("ProbeExplainModelVision(openai, explain_model)");
             TEST_CHECK(consent_at != std::string::npos &&

@@ -1220,6 +1220,20 @@ bool PrivacyNoticeOutstanding(bool privacy_notice_shown);
 inline constexpr std::size_t kOpenAiModelHistoryCap = 32;
 std::vector<std::string> NormalizeOpenAiModelHistory(std::vector<std::string> models);
 
+// 261230 (vision trust): the persisted "trust this model as vision-capable
+// although the catalog could not confirm it" list. Each entry binds BOTH the
+// canonical origin of the base URL and the explain model id in ONE string
+// "origin|model" (the canonical origin never contains '|'), so a trust entry
+// can never apply across providers or across models. Cap + trim + exact dedupe
+// with the same posture as the model history; an entry WITHOUT both parts
+// (empty origin, empty model, or a stray '|' in either part) is dropped.
+inline constexpr std::size_t kOpenAiVisionTrustedModelsCap = 32;
+inline constexpr std::size_t kOpenAiVisionTrustEntryMaxBytes = 1024;
+std::string MakeOpenAiVisionTrustKey(std::string_view origin, std::string_view model);
+std::vector<std::string> NormalizeOpenAiVisionTrustedModels(std::vector<std::string> entries);
+bool IsOpenAiVisionTrusted(const std::vector<std::string>& trusted, std::string_view origin,
+                           std::string_view model);
+
 // Application configuration backed by JSON with zero external dependencies.
 //
 // I4 (data-race fix): this object is shared by reference between the UI (main)
@@ -1461,6 +1475,23 @@ struct AppConfig {
     std::string explain_reasoning_effort;
     bool explain_send_temperature = false;
     float explain_temperature = 0.2f;
+
+    // ---- 261230 (vision trust): per-(origin, model) vision trust list ------
+    // Written when the user confirms the "could not verify vision support"
+    // card for an image explain run (the vision catalog probe returned
+    // Unknown). Entries are "origin|model" strings (MakeOpenAiVisionTrustKey);
+    // persisted INSIDE the "openai" block as "vision_trusted_models", emitted
+    // only while non-empty (the openai_model_history posture: absent == no
+    // trust entries, so every pre-261230 config.json stays byte-identical).
+    //
+    // WRITE RULE (the openai_http_consent_origin discipline): every runtime
+    // write goes through the locked verb AddOpenAiVisionTrustedModel() below
+    // (the same mutex_ ToJsonStringLocked()/SaveToFile() hold while they
+    // serialise the block); off-thread readers use
+    // GetSnapshot().openai_vision_trusted_models. Direct assignment stays legal
+    // only before threads exist (startup seeding, unit tests) and in the
+    // FromJsonString load path (already under mutex_).
+    std::vector<std::string> openai_vision_trusted_models;
 
     // ---- 261203_0001 SP-1: the Option 2 system-prompt scope states --------
     // (grammar + helpers documented above the SystemPromptMode enum.)
@@ -1841,6 +1872,10 @@ struct AppConfig {
         std::string explain_reasoning_effort;
         bool explain_send_temperature = false;
         float explain_temperature = 0.2f;
+        // 261230 (vision trust): the persisted (origin|model) trust list, copied
+        // under mutex_ like the rest; the explain worker reads it to turn an
+        // Unknown vision verdict for a trusted pair into a proceed.
+        std::vector<std::string> openai_vision_trusted_models;
         std::string explain_system_prompt;
         // 261226_0001 Wave 3 Unit F: the account readiness flag + the Family
         // news opt-in, copied under mutex_ like the rest (the Hub Tab 4
@@ -1954,6 +1989,12 @@ struct AppConfig {
     // is exactly what the next save emits and the next load reconstructs. An
     // empty vector clears the history (the writer then omits the key).
     void SetOpenAiModelHistory(std::vector<std::string> models);
+
+    // 261230 (vision trust): locked write that records ONE (origin, model)
+    // trust entry ("origin|model"; empty/invalid pairs are ignored) and returns
+    // the normalized stored list. Same discipline as SetOpenAiModelHistory.
+    std::vector<std::string> AddOpenAiVisionTrustedModel(const std::string& origin,
+                                                         const std::string& model);
 
     // 261122_0001 fix-A1 (R1-02): locked write of the profile library (same
     // discipline as SetOpenAiDeclaredLanguages - takes mutex_, so a save that

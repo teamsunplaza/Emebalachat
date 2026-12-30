@@ -964,7 +964,7 @@ void Test261123LocalContextI18nWiring() {
     // micro-pass pins).
     volatile int observed_enum_count = static_cast<int>(StringId::EnumCount);
     // 261229_0003 R1 (fix 3): the tail PromptEmptyNotice id moved EnumCount 481 -> 482.
-    TEST_CHECK(observed_enum_count == 482,
+    TEST_CHECK(observed_enum_count == 490,
                "261123 ctx: StringId::EnumCount is 364 after the Unit-C +1 id, the 261124_0001 +2 ids, the 261128_0001 +18 ids, the 261128_0001 fix-r1 +1 id, the 261128_0001 fix-r1-remaining +4 ids, the 261128_0001 final-completion +1 save-failure id, the 261203_0001 MT3 +2 ids and the 261204 SP1-09 +1 host-unsupported id, the 261205_0002 +1 support id, the 261205_0002 prompt-editor-v2 +27 ids, the 261205_0002 S6 +1 model-identity id, and the 261206_0001 Wave 1C +20 ids");
 
     I18n::SetLocale(before); // restore the shared locale state for later suites

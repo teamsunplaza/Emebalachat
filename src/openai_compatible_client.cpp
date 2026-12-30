@@ -1756,6 +1756,23 @@ bool OpenAiModelCatalogHasVision(const std::vector<OpenAiModelCapability>& caps,
     return false;
 }
 
+// 261230 (vision trust): the tri-state classification the Explain vision gate
+// consumes. A listed model with vision metadata is definitive Vision; a listed
+// model WITHOUT vision metadata is the only definitive NotVision; a model the
+// catalog does not list (including an empty or unparseable catalog, which
+// parses to an empty list) is Unknown - the probe cannot claim the provider
+// said "no vision".
+ExplainVisionVerdict ClassifyExplainModelVision(
+    const std::vector<OpenAiModelCapability>& caps, std::string_view model) {
+    for (const OpenAiModelCapability& cap : caps) {
+        if (cap.id == model) {
+            return cap.vision ? ExplainVisionVerdict::Vision
+                              : ExplainVisionVerdict::NotVision;
+        }
+    }
+    return ExplainVisionVerdict::Unknown;
+}
+
 bool ProtectOpenAiApiKey(const std::string& cleartext, std::string& out_dpapi_base64) {
     out_dpapi_base64.clear();
     if (cleartext.empty()) return false;

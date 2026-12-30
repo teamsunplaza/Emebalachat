@@ -224,12 +224,17 @@ void Test261229BU7ImageConsentSuite() {
                    "U7 taxonomy: the non-vision / model-empty clipboard image routes to "
                    "VisionRequired with ExplainNeedsVisionModel");
         // The failed-vision branch no longer shows "nothing to explain".
-        const std::size_t vision_retry = src.find("if (is_image_run && !resolve_vision()) {");
+        // 261230 (vision trust): the gate is three-way now — it resolves the
+        // carried-image verdict and branches Unknown -> VisionTrust,
+        // NotVision -> VisionRequired.
+        const std::size_t vision_retry =
+            src.find("const emebalachat::ExplainVisionVerdict carried_vision = resolve_vision();");
         TEST_CHECK(vision_retry != std::string::npos, "U7 taxonomy: the carried-image "
                    "vision gate exists");
         if (vision_retry != std::string::npos) {
-            const std::string branch = src.substr(vision_retry, 700);
+            const std::string branch = src.substr(vision_retry, 2200);
             TEST_CHECK(branch.find("ExplainPopoverState::VisionRequired") != std::string::npos &&
+                           branch.find("ExplainPopoverState::VisionTrust") != std::string::npos &&
                            branch.find("ExplainNothingToExplain") == std::string::npos,
                        "U7 taxonomy: the carried-image non-vision branch shows the "
                        "vision-required card, never the text-only notice");
@@ -462,6 +467,21 @@ void Test261229BU7ImageConsentSuite() {
                        confirm_at < check_at && check_at < drop_at && drop_at < submit_at,
                    "R1 fix 6: on_confirm_image validates the live origin+model BEFORE "
                    "submit, and the mismatch branch drops the attachment and returns");
+        const std::size_t once_at = main_src.find("cbs.on_use_openai_once =");
+        const std::size_t once_check =
+            main_src.find("ExplainImageOfferStillMatches(", once_at);
+        const std::size_t once_drop =
+            main_src.find("DropExplainImageMirror();", once_check);
+        const std::size_t once_submit =
+            main_src.find("submit_explain_text(", once_check);
+        const std::size_t next_callback =
+            main_src.find("cbs.on_confirm_image =", once_at);
+        TEST_CHECK(once_at != std::string::npos && once_check != std::string::npos &&
+                       once_check > once_at && once_check < next_callback &&
+                       once_check < once_drop && once_drop < once_submit &&
+                       once_submit < next_callback,
+                   "261230: use-openai-once revalidates the image offer before "
+                   "resubmit and drops the attachment on mismatch");
         const std::string coord_hpp = b7::ReadSrc(L"src\\explain_coordinator.hpp");
         TEST_CHECK(coord_hpp.find("ExplainImageOfferStillMatches") != std::string::npos,
                    "R1 fix 6: the pure offer-binding predicate is declared in the header");

@@ -8025,6 +8025,14 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
     std::string explain_image_mime;
     std::string explain_image_base64;
     uint64_t explain_image_gen = 0;
+    // 261230 security review F-C-1: process-session vision-trust set. The
+    // persisted config list is capped (32); without this, a full list would
+    // discard the newest grant and the resubmit would re-resolve Unknown and
+    // re-show the trust card in a loop. The session set (user-confirmed only,
+    // dies with the process) guarantees the confirmed run always proceeds,
+    // while persistence stays best-effort for FUTURE sessions.
+    std::mutex explain_vision_trust_session_mu;
+    std::vector<std::string> explain_vision_trust_session;
     // 261229_0002 R1 (security #3): true when the mirrored text is a dropped
     // image PATH (the mirror stored an image for this gen) - cancel/dismiss
     // then drop the path text too so a later pill re-run cannot egress it as
@@ -8157,15 +8165,18 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
     // 261229 W6 (vision explain): the vision-probe verdict cache. ONE catalog
     // GET /v1/models per (origin, model) per process decides whether the
     // resolved EXPLAIN model accepts images; the image bytes themselves still
-    // ride the explain consent gates below. A probe that FAILS (transport /
-    // non-200) is deliberately NOT cached — the next drag retries instead of
-    // inheriting a transient outage as a permanent "text-only" verdict. The
-    // probe sends no user content: same call class as the settings dialog's
-    // model list, against the same configured endpoint.
-    auto ProbeExplainModelVision = [](const emebalachat::OpenAiConfig& cfg,
-                                      const std::string& model) {
+    // ride the explain consent gates below. 261230 (vision trust): the verdict
+    // is THREE-valued — a transport / non-2xx failure is Unknown and stays
+    // UNCACHED (the next drag retries instead of inheriting a transient outage
+    // as a permanent answer); a parsed catalog is classified by
+    // ClassifyExplainModelVision (listed + no vision = NotVision; listed +
+    // vision = Vision; model absent = Unknown). The probe sends no user
+    // content: same call class as the settings dialog's model list, against
+    // the same configured endpoint.
+    auto ProbeExplainModelVision =
+        [](const emebalachat::OpenAiConfig& cfg, const std::string& model) {
         static std::mutex mu;
-        static std::map<std::string, bool> verdicts;
+        static std::map<std::string, emebalachat::ExplainVisionVerdict> verdicts;
         const std::string key =
             emebalachat::CanonicalOpenAiOrigin(cfg.base_url) + "\n" + model;
         {
@@ -8177,11 +8188,14 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
         std::vector<emebalachat::OpenAiModelCapability> caps;
         if (!emebalachat::OpenAiCompatibleClient::FetchModelsAndCapabilities(
                 cfg, &ids, &caps)) {
-            return false; // transient: uncached, the next image drag retries
+            // transport / non-2xx failure: Unknown, uncached, the next image
+            // drag retries instead of inheriting an outage as a verdict.
+            return emebalachat::ExplainVisionVerdict::Unknown;
         }
-        const bool vision = emebalachat::OpenAiModelCatalogHasVision(caps, model);
+        const emebalachat::ExplainVisionVerdict verdict =
+            emebalachat::ClassifyExplainModelVision(caps, model);
         std::lock_guard<std::mutex> lk(mu);
-        return verdicts.emplace(key, vision).first->second;
+        return verdicts.emplace(key, verdict).first->second;
     };
 
     // 261229_0003 B (U7): mirror text for a CLIPBOARD-image explain run (the
@@ -8492,9 +8506,38 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
         // consent preconditions are absent the probe is SKIPPED (no network);
         // the deferred verdict reads as "attachable" and is resolved on the
         // consented re-run below.
-        const auto resolve_vision = [&]() -> bool {
-            if (!vision_probe_allowed) return true;
-            return ProbeExplainModelVision(openai, explain_model);
+        // 261230 (vision trust): the resolver now yields the THREE-way verdict.
+        // A persisted (origin|model) trust entry turns an Unknown verdict into
+        // Vision (proceed); a definitive NotVision is never overridden. The
+        // probe runs at most ONCE per run (memoized here) so a re-check at the
+        // gate never repeats the catalog GET.
+        bool vision_verdict_resolved = false;
+        emebalachat::ExplainVisionVerdict vision_verdict_cached =
+            emebalachat::ExplainVisionVerdict::Vision;
+        const auto resolve_vision = [&]() -> emebalachat::ExplainVisionVerdict {
+            if (!vision_probe_allowed) return emebalachat::ExplainVisionVerdict::Vision;
+            if (!vision_verdict_resolved) {
+                emebalachat::ExplainVisionVerdict verdict =
+                    ProbeExplainModelVision(openai, explain_model);
+                if (verdict == emebalachat::ExplainVisionVerdict::Unknown &&
+                    (emebalachat::IsOpenAiVisionTrusted(
+                         snap.openai_vision_trusted_models, pinned_origin,
+                         explain_model) ||
+                     [&] {
+                         const std::string key = emebalachat::MakeOpenAiVisionTrustKey(
+                             pinned_origin, explain_model);
+                         std::lock_guard<std::mutex> lk(
+                             explain_vision_trust_session_mu);
+                         return std::find(explain_vision_trust_session.begin(),
+                                          explain_vision_trust_session.end(),
+                                          key) != explain_vision_trust_session.end();
+                     }())) {
+                    verdict = emebalachat::ExplainVisionVerdict::Vision;
+                }
+                vision_verdict_cached = verdict;
+                vision_verdict_resolved = true;
+            }
+            return vision_verdict_cached;
         };
         if (!is_image_run && !emebalachat::ShouldExplain(text)) {
             std::wstring candidate = dropped_file;
@@ -8526,7 +8569,12 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
                 // consent preconditions allow it (or the user confirmed once);
                 // otherwise the image attaches on file/ext/size alone and the
                 // vision verdict resolves on the consented re-run.
-                const bool vision = file_ok && resolve_vision();
+                // 261230 (vision trust): Unknown attaches here — the dedicated
+                // vision gate below offers the trust confirm instead of
+                // collapsing into the definitive NotVision rejection.
+                const bool vision =
+                    file_ok &&
+                    resolve_vision() != emebalachat::ExplainVisionVerdict::NotVision;
                 if (emebalachat::GateExplainImageAttachment(candidate, file_size,
                                                             file_ok, vision) ==
                     emebalachat::ExplainImageGateVerdict::kExplain) {
@@ -8602,7 +8650,11 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
                 // vision-capable — the gate's kNotVisionCapable verdict routes
                 // it to the vision-requirement card (never "nothing to
                 // explain"). A non-empty model keeps the deferred resolve_vision.
-                const bool vision = !openai.model.empty() && resolve_vision();
+                // 261230 (vision trust): Unknown attaches (the trust confirm
+                // gate below asks); only a definitive NotVision rejects here.
+                const bool vision =
+                    !openai.model.empty() &&
+                    resolve_vision() != emebalachat::ExplainVisionVerdict::NotVision;
                 const emebalachat::ExplainImageGateVerdict image_verdict =
                     emebalachat::GateExplainImageAttachment(
                         candidate_is_screen ? kExplainScreenImagePath
@@ -8842,19 +8894,43 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
         // gates, so a run the planner denies (e.g. a one-shot origin mismatch)
         // still makes zero network calls; a non-vision verdict shows the
         // existing "nothing to explain" card.
-        if (is_image_run && !resolve_vision()) {
-            // 261229_0003 B U7 (failure taxonomy): the image payload reached
-            // the gate but the vision probe resolved non-capable (or the model
-            // is empty) — the vision-requirement card with its jump action,
-            // never the "nothing to explain" notice.
-            emebalachat::ExplainShowPayload p;
-            p.gen = job.gen;
-            p.state = emebalachat::ExplainPopoverState::VisionRequired;
-            p.source_text = quote;
-            p.initial_body =
-                emebalachat::I18n::Get(emebalachat::StringId::ExplainNeedsVisionModel);
-            explain_popover.PostShow(std::move(p));
-            return;
+        // 261230 (vision trust): the gate is THREE-way. A definitive NotVision
+        // keeps the vision-requirement card; Unknown (the catalog could not
+        // confirm vision) offers the dedicated trust confirm instead, which
+        // names the destination host/model and never claims the model lacks
+        // vision. A trusted (origin|model) pair already resolved to Vision
+        // inside resolve_vision. Zero egress on this path (no transport yet).
+        if (is_image_run) {
+            const emebalachat::ExplainVisionVerdict carried_vision = resolve_vision();
+            if (carried_vision != emebalachat::ExplainVisionVerdict::Vision) {
+                emebalachat::ExplainShowPayload p;
+                p.gen = job.gen;
+                p.source_text = quote;
+                if (carried_vision == emebalachat::ExplainVisionVerdict::Unknown) {
+                    DIAG_F("MAIN/Explain/011: explain model vision support unknown "
+                           "(catalog could not confirm); offering the trust confirm "
+                           "gen=%llu\n",
+                           static_cast<unsigned long long>(job.gen));
+                    p.state = emebalachat::ExplainPopoverState::VisionTrust;
+                    p.provider_label = emebalachat::ToUtf16(
+                        pinned_origin.empty() ? openai.model : pinned_origin);
+                    p.engine_label = emebalachat::ToUtf16(explain_model);
+                    p.consented_origin = emebalachat::ToUtf16(pinned_origin);
+                    p.initial_body = emebalachat::I18n::Get(
+                        emebalachat::StringId::ExplainVisionUnknownBody);
+                    explain_popover.PostShow(std::move(p));
+                    return;
+                }
+                // 261229_0003 B U7 (failure taxonomy): the image payload
+                // reached the gate but the vision probe resolved non-capable
+                // (or the model is empty) — the vision-requirement card with
+                // its jump action, never the "nothing to explain" notice.
+                p.state = emebalachat::ExplainPopoverState::VisionRequired;
+                p.initial_body = emebalachat::I18n::Get(
+                    emebalachat::StringId::ExplainNeedsVisionModel);
+                explain_popover.PostShow(std::move(p));
+                return;
+            }
         }
         emebalachat::ExplainRun run;
         run.dispatch = plan;
@@ -9618,6 +9694,89 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
                                 false, std::move(image_mime), std::move(image_base64),
                                 /*requires_consent=*/true,
                                 /*consent_confirmed=*/true, screen_capture);
+        };
+        // 261230 (vision trust): the unknown-vision trust card's confirm. The
+        // card displayed host + model from the capture-time snapshot; the click
+        // re-reads the live config and DROPS the attachment with zero egress
+        // when the destination pair changed while the card was open (the same
+        // fail-closed check as on_confirm_image).
+        cbs.on_confirm_vision_trust = [&](uint64_t gen, emebalachat::ExplainPromptMode mode,
+                                          emebalachat::ExplainPromptDetail detail) {
+            std::wstring text;
+            std::string image_mime, image_base64;
+            std::string offered_origin, offered_model;
+            bool requires_consent = false;
+            bool consent_confirmed = false;
+            bool screen_capture = false; // 261230
+            {
+                std::lock_guard<std::mutex> lk(explain_text_mu);
+                if (explain_text_gen == gen) text = explain_text;
+                if (explain_image_gen == gen) {
+                    image_mime = explain_image_mime;
+                    image_base64 = explain_image_base64;
+                    offered_origin = explain_image_offer_origin;
+                    offered_model = explain_image_offer_model;
+                    requires_consent = explain_image_requires_consent;
+                    consent_confirmed = explain_image_consent_confirmed;
+                    screen_capture = explain_image_screen_capture;
+                }
+            }
+            emebalachat::OpenAiConfig live_openai = config.GetOpenAiConfig();
+            live_openai.explain_openai_model = config.GetExplainOpenAiModel();
+            const std::string live_origin =
+                emebalachat::CanonicalOpenAiOrigin(live_openai.base_url);
+            const std::string live_model(emebalachat::ResolveExplainModel(live_openai));
+            if (!emebalachat::ExplainImageOfferStillMatches(
+                    offered_origin, offered_model, live_origin, live_model)) {
+                DIAG_F("MAIN/Explain/012: vision-trust confirm destination changed "
+                       "since the card was shown (origin_match=%d model_match=%d); "
+                       "attachment dropped, zero egress\n",
+                       offered_origin == live_origin ? 1 : 0,
+                       offered_model == live_model ? 1 : 0);
+                if (image_base64.capacity() != 0) {
+                    SecureZeroMemory(image_base64.data(), image_base64.capacity());
+                }
+                DropExplainImageMirror();
+                return;
+            }
+            // Persist the trust decision bound to BOTH the canonical origin and
+            // the resolved explain model ("origin|model"), so it is asked only
+            // once and never applies across providers or models. The session
+            // set is recorded FIRST so the resubmit below resolves Vision even
+            // when the persisted list is full or the save fails (F-C-1).
+            {
+                const std::string key = emebalachat::MakeOpenAiVisionTrustKey(
+                    live_origin, live_model);
+                std::lock_guard<std::mutex> lk(explain_vision_trust_session_mu);
+                if (std::find(explain_vision_trust_session.begin(),
+                              explain_vision_trust_session.end(),
+                              key) == explain_vision_trust_session.end()) {
+                    explain_vision_trust_session.push_back(key);
+                }
+            }
+            config.AddOpenAiVisionTrustedModel(live_origin, live_model);
+            const bool trust_saved = config.SaveToFile();
+            DIAG_LOG("UI", "explain_vision_trust_granted saved=%d",
+                     trust_saved ? 1 : 0);
+            // Re-submit the staged attachment under the EXISTING image consent
+            // rules (the confirmation pair rides through from the mirror).
+            submit_explain_text(std::move(text), mode, detail, false, std::wstring(),
+                                false, std::move(image_mime), std::move(image_base64),
+                                requires_consent, consent_confirmed, screen_capture);
+        };
+        // 261230 (vision trust): the unknown-vision trust card's decline (Cancel
+        // or close). Honest refusal: drop the staged attachment (zero egress)
+        // and show the existing vision-requirement card.
+        cbs.on_decline_vision_trust = [&](uint64_t gen) {
+            DropExplainImageMirror();
+            DIAG_LOG("UI", "explain_vision_trust_declined gen=%llu",
+                     static_cast<unsigned long long>(gen));
+            emebalachat::ExplainShowPayload p;
+            p.gen = gen;
+            p.state = emebalachat::ExplainPopoverState::VisionRequired;
+            p.initial_body =
+                emebalachat::I18n::Get(emebalachat::StringId::ExplainNeedsVisionModel);
+            explain_popover.PostShow(std::move(p));
         };
         cbs.on_dismissed = [&]() {
             DropExplainImageMirror(); // 261229_0002 R1 (security #3)

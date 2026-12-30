@@ -137,8 +137,8 @@ void TestP3C3TabStripAndPageMapping() {
     // 261128_0001 hub-interaction: 65 -> 70 (General +4 hotkey inline-message
     // rows + the cheat-sheet button moved up from Advanced, Advanced +1 reset
     // scope label).
-    TEST_CHECK(settings_hub::kHubPageControlCount == 94,
-               "P3-C3 + SP-3a + Wave 3 Unit F + Wave 2.5: kHubPageControlIds carries exactly 88 page controls");
+    TEST_CHECK(settings_hub::kHubPageControlCount == 96,
+               "P3-C3 + SP-3a + Wave 3 Unit F + Wave 2.5 + 261230: kHubPageControlIds carries exactly 96 page controls");
     bool all_mapped = true;
     for (std::size_t i = 0; i < settings_hub::kHubPageControlCount; ++i) {
         if (settings_hub::HubControlTab(settings_hub::kHubPageControlIds[i]) < 0) {
@@ -540,9 +540,9 @@ void TestP3C3TemplateShapes() {
                    "P3-C3 UX-2: the hub dialog style carries WS_VISIBLE");
         const unsigned int cdit = static_cast<unsigned int>(hub_bytes[8]) |
                                   (static_cast<unsigned int>(hub_bytes[9]) << 8);
-        TEST_CHECK(cdit == settings_hub::kHubItemCount && cdit == 97,
-                   "P3-C3 + SP-3a + 261205_0002 heart-links + Wave 3 Unit F + Wave 2.5: the hub template emits exactly 91 items "
-                   "(88 page controls + OK + Cancel + heart)");
+        TEST_CHECK(cdit == settings_hub::kHubItemCount && cdit == 99,
+                   "P3-C3 + SP-3a + 261205_0002 heart-links + Wave 3 Unit F + Wave 2.5 + 261230: the hub template emits exactly 99 items "
+                   "(96 page controls + OK + Cancel + heart)");
     }
 
     // The manager dialog: the UX-4 CRUD pair is a RUNTIME row, so the template

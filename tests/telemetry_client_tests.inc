@@ -1205,12 +1205,13 @@ void TestTelemetryI18n() {
 
     volatile int enum_count = static_cast<int>(StringId::EnumCount);
     volatile int sentinel_id = static_cast<int>(StringId::LanguageSearchNoMatch);
-    // 261229_0003 R1 (fix 3): PromptEmptyNotice at the enum tail: 481 -> 482.
-    TEST_CHECK(enum_count == 482,
-               "telemetry i18n: EnumCount is 482 (435 + the 2 FIX-1 F1 supporter-notice ids + "
-               "the 38 trailing 261226/261227/261229 ids + the 1 261229_0003 R1 PromptEmptyNotice id)");
-    TEST_CHECK(enum_count - 270 == sentinel_id,
-               "telemetry i18n: P5 sentinel re-derives to EnumCount - 270");
+    // 261230: the tail grew to the five 261230 ids; EnumCount is 490.
+    TEST_CHECK(enum_count == 490,
+               "telemetry i18n: EnumCount is 490 (435 + the 2 FIX-1 F1 supporter-notice ids + "
+               "the 38 trailing 261226/261227/261229 ids + the 1 261229_0003 R1 PromptEmptyNotice id "
+               "+ the 5 261230 ids)");
+    TEST_CHECK(enum_count - 278 == sentinel_id,
+               "telemetry i18n: P5 sentinel re-derives to EnumCount - 278");
 
     const UiLocale before = I18n::GetCurrentLocale();
     I18n::SetLocale(UiLocale::Korean);
@@ -1504,8 +1505,8 @@ void TestTelemetryHubSection() {
                "hub tab4: all six telemetry controls map to Tab 4");
     volatile int hub_page_controls = static_cast<int>(sh::kHubPageControlCount);
     volatile int hub_item_count = static_cast<int>(sh::kHubItemCount);
-    TEST_CHECK(hub_page_controls == 94 && hub_item_count == 97,
-               "hub tab4: telemetry rows raised the counts to 94 page controls / 97 items");
+    TEST_CHECK(hub_page_controls == 96 && hub_item_count == 99,
+               "hub tab4: telemetry rows raised the counts to 96 page controls / 99 items");
 
     // Radio order (remediation P2-12): Don't Share FIRST, Share second.
     {

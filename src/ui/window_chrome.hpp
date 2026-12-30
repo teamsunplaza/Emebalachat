@@ -174,9 +174,11 @@ inline bool ApplyWin11WindowChrome(HWND hwnd, COLORREF caption_color,
     return accepted;
 }
 
-// Attr 38: system backdrop type (0=auto, 1=main, 2=transient, 3=tabbed,
-// 4=none). Opt-in only — the design keeps solid canvas fills and explicitly
-// does not require Mica; pre-22523 builds are gated out fail-soft.
+// Attr 38: system backdrop type (DWMSBT_AUTO=0, DWMSBT_NONE=1,
+// DWMSBT_MAINWINDOW=2, DWMSBT_TRANSIENTWINDOW=3, DWMSBT_TABBEDWINDOW=4).
+// Opt-in only — the design keeps solid canvas fills and explicitly does not
+// require Mica; pre-22523 builds are gated out fail-soft. 261230: the only
+// production call left is the explicit DWMSBT_NONE opaque declaration below.
 inline bool ApplySystemBackdrop(HWND hwnd, int backdrop_type) {
     if (!hwnd || !SupportsSystemBackdrop(QueryWindowsBuildNumber())) {
         return false;
@@ -447,12 +449,28 @@ struct DarkDialogBrushes {
     }
 };
 
+// 261230: explicitly opaque. Same treatment as the settings hub
+// (ApplyHubMicaBackdrop): without the declaration, GDI-painted client
+// pixels composite with row banding on some desktops; headless captures
+// bypass DWM so only a live screen shows it. Zero frame margins and
+// DWMSBT_NONE (fail-soft: the attr-38 call keeps the ApplySystemBackdrop
+// build gate, and zero margins are a no-op on Win10).
+inline bool ApplyOpaqueSystemBackdrop(HWND hwnd) {
+    if (hwnd == nullptr) {
+        return false;
+    }
+    const MARGINS none{0, 0, 0, 0};
+    ::DwmExtendFrameIntoClientArea(hwnd, &none);
+    return ApplySystemBackdrop(hwnd, static_cast<int>(DWMSBT_NONE));
+}
+
 // One call a dialog makes on WM_INITDIALOG (and again after a live theme
 // preview moves the active tokens): dark caption (attr 20), the Win11 trio
 // (33/34/35, caption = caption_color, border = border_color; fail-soft on
-// Win10 per designer §9), and the DarkMode_Explorer root theme. Every step
-// keeps the current look when its gate refuses, so a pre-1903 build renders
-// exactly as before.
+// Win10 per designer §9), the DarkMode_Explorer root theme, and the
+// 261230 explicit opaque declaration (zero frame margins + DWMSBT_NONE).
+// Every step keeps the current look when its gate refuses, so a pre-1903
+// build renders exactly as before.
 inline bool ApplyDialogDarkChrome(HWND hwnd, COLORREF caption_color,
                                   COLORREF border_color) {
     if (hwnd == nullptr) {
@@ -462,6 +480,7 @@ inline bool ApplyDialogDarkChrome(HWND hwnd, COLORREF caption_color,
     applied = ApplyWin11WindowChrome(hwnd, caption_color, border_color) ||
               applied;
     applied = ApplyDarkExplorerTheme(hwnd) || applied;
+    applied = ApplyOpaqueSystemBackdrop(hwnd) || applied;
     return applied;
 }
 

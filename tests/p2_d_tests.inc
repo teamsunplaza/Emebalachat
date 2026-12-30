@@ -486,10 +486,15 @@ void TestP2DInputAndHookPins() {
                    "P2-D L4-C: the match block sits AFTER the REQ-022 bound rows and BEFORE the Alt/Win funnel");
         // V10F-R1 F-05: gated on IsActive() FIRST - an inactive hook swallows
         // nothing, so the combo keeps its normal app meaning while translation
-        // is off.
-        TEST_CHECK(hook_cpp.find("if (s_instance->IsActive() && s_instance->selection_replace_cb_ &&") !=
+        // is off. 261230: the feature gate joins the same AND chain (a closed
+        // gate passes the combo through, never consuming it).
+        TEST_CHECK(hook_cpp.find("if (s_instance->IsActive() &&\n"
+                                 "            emebalachat::account::AccountManager::Instance()\n"
+                                 "                .FeaturesGateOpen() &&\n"
+                                 "            s_instance->selection_replace_cb_ &&") !=
                        std::string::npos,
-                   "P2-D L4-C + F-05: the combo is swallowed only while ACTIVE and a callback is registered");
+                   "P2-D L4-C + F-05: the combo is swallowed only while ACTIVE, "
+                   "the 261230 feature gate is open, and a callback is registered");
         TEST_CHECK(hook_cpp.find("self->DispatchHotkeyFx([self, selection_target] {") != std::string::npos &&
                        hook_cpp.find("self->selection_replace_cb_(selection_target);") != std::string::npos,
                    "P2-D L4-C: the user callback runs off the hook thread via DispatchHotkeyFx");

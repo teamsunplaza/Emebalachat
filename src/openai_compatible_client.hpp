@@ -948,6 +948,23 @@ std::vector<OpenAiModelCapability> ParseOpenAiModelCapabilitiesJson(std::string_
 bool OpenAiModelCatalogHasVision(const std::vector<OpenAiModelCapability>& caps,
                                  std::string_view model);
 
+// 261230 (vision trust): the vision-probe's THREE outcomes. The bool above
+// collapsed "the catalog says no vision" and "we never got a usable catalog
+// answer" into the same false verdict, so a provider whose /v1/models GET
+// failed (or whose list omits the model) was refused as text-only. Only a
+// model that is LISTED with non-vision metadata is a definitive NotVision;
+// every other non-answer is Unknown.
+enum class ExplainVisionVerdict {
+    Vision,     // model listed, metadata advertises vision
+    NotVision,  // model listed, metadata says NO vision (definitive)
+    Unknown,    // transport failure, non-2xx, unparseable catalog, or model absent
+};
+
+// 261230: pure catalog classification. Exact id match: listed + vision -> Vision,
+// listed + no vision -> NotVision, absent (or empty/unparseable list) -> Unknown.
+ExplainVisionVerdict ClassifyExplainModelVision(
+    const std::vector<OpenAiModelCapability>& caps, std::string_view model);
+
 // ---- 261226_0001 Wave 2 Unit E (v0.10.14 blueprint §2.4): the Explain leg ----
 //
 // The drag bar's [Explain] half and the tooltip 💡 entry call ONE read-only

@@ -300,6 +300,9 @@ float FooterMinWidth(ExplainFooterAction action, float label) {
             // 261229_0003 B U7: the image-consent confirm is the accent CTA
             // (same 24 DIP label budget as the other padded actions).
             return label + 24.0f;
+        case ExplainFooterAction::VisionTrustConfirm:
+            // 261230 (vision trust): the trust confirm is the accent CTA too.
+            return label + 24.0f;
     }
     return 0.0f;
 }
@@ -326,6 +329,7 @@ float FooterNaturalWidth(ExplainFooterAction action, float label) {
         case ExplainFooterAction::UseOnce:
         case ExplainFooterAction::ConfigureExplainModel:
         case ExplainFooterAction::ImageConfirm:
+        case ExplainFooterAction::VisionTrustConfirm:
             break;
     }
     return natural;
@@ -342,6 +346,7 @@ float FooterLabelFor(ExplainFooterAction action, const ExplainFooterLabelWidthsD
         case ExplainFooterAction::UseOnce: return lw.use_once;
         case ExplainFooterAction::ImageConfirm: return lw.image_confirm;
         case ExplainFooterAction::ConfigureExplainModel: return lw.configure_explain_model;
+        case ExplainFooterAction::VisionTrustConfirm: return lw.vision_trust_confirm;
     }
     return 0.0f;
 }
@@ -415,6 +420,14 @@ ExplainFooterPlan PlanExplainPopoverFooter(float width_dip, float footer_top_dip
             right_actions[0] = ExplainFooterAction::ConfigureExplainModel;
             right_count = 1;
             break;
+        case ExplainPopoverState::VisionTrust:
+            // 261230 (vision trust): [취소] default (decline -> honest refusal
+            // card, zero egress) + the accent trust confirm.
+            has_left = true;
+            left_action = ExplainFooterAction::Cancel;
+            right_actions[0] = ExplainFooterAction::VisionTrustConfirm;
+            right_count = 1;
+            break;
         case ExplainPopoverState::Error:
         default:
             break;
@@ -477,8 +490,10 @@ ExplainFooterPlan PlanExplainPopoverFooter(float width_dip, float footer_top_dip
             tmp[i].action = right_actions[i];
             tmp[i].rect_dip = ExplainRectDip{x, y0, x + right_w[i], y1};
             // 261229_0003 B U7: the image-consent confirm is the accent CTA too.
+            // 261230 (vision trust): the trust confirm is the accent CTA too.
             tmp[i].primary = right_actions[i] == ExplainFooterAction::ViewTranslation ||
-                             right_actions[i] == ExplainFooterAction::ImageConfirm;
+                             right_actions[i] == ExplainFooterAction::ImageConfirm ||
+                             right_actions[i] == ExplainFooterAction::VisionTrustConfirm;
             tmp[i].icon = right_actions[i] == ExplainFooterAction::ViewTranslation;
             x -= gap;
         }
@@ -1131,6 +1146,11 @@ std::wstring ExplainPopoverWindow::TitleLabel() const {
         }
         return I18n::Get(StringId::ExplainImageOfferTitle);
     }
+    if (state_ == ExplainPopoverState::VisionTrust) {
+        // 261230 (vision trust): the unknown-vision trust card names its own
+        // question (never the generic explain title).
+        return I18n::Get(StringId::ExplainVisionUnknownTitle);
+    }
     return I18n::Get(StringId::ExplainTitle);
 }
 
@@ -1156,6 +1176,9 @@ std::wstring ExplainPopoverWindow::ActionLabel(ExplainFooterAction action) const
         case ExplainFooterAction::ConfigureExplainModel:
             // 261229_0003 B U7: the vision-required jump action label.
             return I18n::Get(StringId::ExplainNeedsVisionAction);
+        case ExplainFooterAction::VisionTrustConfirm:
+            // 261230 (vision trust): the unknown-vision trust confirm label.
+            return I18n::Get(StringId::ExplainVisionUnknownTrust);
     }
     return std::wstring();
 }
@@ -1183,6 +1206,9 @@ void ExplainPopoverWindow::RefreshLabelWidths() {
         m(I18n::Get(StringId::DragModeImageExplain), 9.0f, 400);
     label_widths_.configure_explain_model =
         m(ActionLabel(ExplainFooterAction::ConfigureExplainModel), 9.0f, 400);
+    // 261230 (vision trust): the trust confirm label width (accent weight).
+    label_widths_.vision_trust_confirm =
+        m(ActionLabel(ExplainFooterAction::VisionTrustConfirm), 9.0f, 600);
 }
 
 int ExplainPopoverWindow::MeasureQuoteLineCount(float text_width_dip) const {
@@ -1878,6 +1904,7 @@ ExplainPopoverWindow::HitTarget ExplainPopoverWindow::TargetForAction(ExplainFoo
         case ExplainFooterAction::UseOnce: return HitTarget::UseOnce;
         case ExplainFooterAction::ImageConfirm: return HitTarget::ImageConfirm;
         case ExplainFooterAction::ConfigureExplainModel: return HitTarget::Configure;
+        case ExplainFooterAction::VisionTrustConfirm: return HitTarget::VisionTrustConfirm;
     }
     return HitTarget::None;
 }
@@ -2505,6 +2532,11 @@ bool ExplainPopoverWindow::IsTargetShown(HitTarget target) const {
             // 261229_0003 B U7: the jump-to-settings action only.
             return target == HitTarget::Pin || target == HitTarget::Close ||
                    target == HitTarget::Body || target == HitTarget::Configure;
+        case ExplainPopoverState::VisionTrust:
+            // 261230 (vision trust): [취소] (default decline) + the trust CTA.
+            return target == HitTarget::Pin || target == HitTarget::Close ||
+                   target == HitTarget::Body || target == HitTarget::Cancel ||
+                   target == HitTarget::VisionTrustConfirm;
         case ExplainPopoverState::Error:
             return target == HitTarget::Pin || target == HitTarget::Close ||
                    target == HitTarget::Body;
@@ -2641,6 +2673,15 @@ void ExplainPopoverWindow::ActivateTarget(HitTarget target) {
                 // cancel too — dismiss drops the staged attachment (the
                 // on_dismissed callback runs DropExplainImageMirror in main).
                 DoDismiss();
+            } else if (state_ == ExplainPopoverState::VisionTrust) {
+                // 261230 (vision trust): declining the trust gate is the honest
+                // refusal — the owner drops the staged attachment (zero egress)
+                // and shows the vision-requirement card.
+                if (callbacks_.on_decline_vision_trust) {
+                    callbacks_.on_decline_vision_trust(gen);
+                } else {
+                    DoDismiss();
+                }
             } else if (callbacks_.on_cancel) {
                 callbacks_.on_cancel(gen);
             }
@@ -2687,6 +2728,14 @@ void ExplainPopoverWindow::ActivateTarget(HitTarget target) {
             // using the staged clipboard image (owner reads the mirror for gen).
             if (callbacks_.on_confirm_image) {
                 callbacks_.on_confirm_image(gen, mode_, detail_);
+            }
+            return;
+        case HitTarget::VisionTrustConfirm:
+            // 261230 (vision trust): confirm persists the (origin, model) trust
+            // decision and re-submits the staged image under the existing image
+            // consent rules (owner reads the mirror for gen).
+            if (callbacks_.on_confirm_vision_trust) {
+                callbacks_.on_confirm_vision_trust(gen, mode_, detail_);
             }
             return;
         default:
@@ -3031,6 +3080,19 @@ void ExplainPopoverWindow::ApplyShow(const ExplainShowPayload& payload) {
         // 261229_0003 B U7: the vision-requirement notice; the footer action
         // opens the OpenAI settings (on_configure_openai).
         SetBodyRichText(I18n::Get(StringId::ExplainNeedsVisionModel));
+    } else if (state_ == ExplainPopoverState::VisionTrust) {
+        // 261230 (vision trust): the unknown-vision trust confirm names the
+        // destination host + explain model, then asks the trust question. The
+        // wording never claims the model lacks vision.
+        std::wstring body;
+        if (!provider_label_.empty()) body = provider_label_;
+        if (!engine_label_.empty()) {
+            if (!body.empty()) body += L" \u00B7 ";
+            body += engine_label_;
+        }
+        if (!body.empty()) body += L"\n\n";
+        body += I18n::Get(StringId::ExplainVisionUnknownBody);
+        SetBodyRichText(body);
     } else if (state_ == ExplainPopoverState::Error) {
         SetBodyRichText(payload.initial_body);
     } else {

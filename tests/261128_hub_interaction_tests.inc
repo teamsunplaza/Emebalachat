@@ -399,8 +399,8 @@ void TestHubInteraction() {
                    "261128 hub-i: the message rows are General, the reset scope "
                    "label is Advanced");
         TEST_CHECK(sh::kHubItemCount == sh::kHubPageControlCount + 3 &&
-                       sh::kHubItemCount == 97,
-                   "261128 hub-i + SP-3a + 261205_0002 heart-links + Wave 3 Unit F + Wave 2.5: 91 items = 88 page controls + OK + Cancel + heart");
+                       sh::kHubItemCount == 99,
+                   "261128 hub-i + SP-3a + 261205_0002 heart-links + Wave 3 Unit F + Wave 2.5: 99 items = 96 page controls + OK + Cancel + heart");
     }
 
     if (g_failed_count == failures_before) {

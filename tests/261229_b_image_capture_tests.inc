@@ -417,9 +417,13 @@ void Test261229BImageCaptureSuite() {
                        "the fallback for every rejection");
             // The planner's consent ordering is untouched: the probe gate and
             // the consent evaluation still precede any network/egress point.
+            // 261230 (vision trust): the deferred-vision guard now returns the
+            // three-way verdict's proceed value (the probe outcome is no longer
+            // a bool); the consent ordering itself is unchanged.
             TEST_CHECK(src.find("bool cloud_consent = snap.explain_cloud_consent;") !=
                            std::string::npos &&
-                           src.find("if (!vision_probe_allowed) return true;") !=
+                           src.find("if (!vision_probe_allowed) return emebalachat::"
+                                    "ExplainVisionVerdict::Vision;") !=
                                std::string::npos,
                        "U6 pins: the consent evaluation and the deferred-vision "
                        "guard remain in place (egress ordering unchanged)");

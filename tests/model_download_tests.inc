@@ -1436,6 +1436,16 @@ void TestModelDownloadLogic() {
                 "    L\"Open explain model settings\",\n"
                 "    L\"Image explain\",\n"
                 "    L\"No system prompt is sent\",\n"
+                "    L\"Screen region image explanation\\n\"\n"
+                "    L\"Send the selected screen region image to the explain model. Continue?\",\n"
+                "    L\"Manage account page…\",\n"
+                "    L\"Could not open the account page. Please try again in a moment.\",\n"
+                "    L\"Sign in to use this feature.\",\n"
+                "    L\"To use every feature without an account, type the shared support account (ID/PW) shown in the sign-in window.\",\n"
+                "    L\"Could not verify vision support\",\n"
+                "    L\"Could not confirm whether this model supports vision (images). \"\n"
+                "    L\"Trust this model as a vision model and send the image?\",\n"
+                "    L\"Trust as vision model\",\n"
                 "    L\"Auto - local for supported languages, cloud for the rest\",\n};";
             TEST_CHECK(i18n_src.find(en_tail) != std::string::npos,
                        "U5b-i18n: the English positional table carries the pair ahead of the "

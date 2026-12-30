@@ -96,12 +96,17 @@ void TestR3SelectionGateAndDefault() {
     TEST_CHECK(!hook_cpp.empty() && !hook_hpp.empty() && !config_hpp.empty(),
                "R3 F-05: hook/config sources resolve for the pins");
 
-    // The gate: IsActive() FIRST, before the callback + spec match.
+    // The gate: IsActive() FIRST, before the callback + spec match; the
+    // 261230 feature gate rides the same AND chain right after IsActive().
     const size_t gate = hook_cpp.find(
-        "if (s_instance->IsActive() && s_instance->selection_replace_cb_ &&\n"
+        "if (s_instance->IsActive() &&\n"
+        "            emebalachat::account::AccountManager::Instance()\n"
+        "                .FeaturesGateOpen() &&\n"
+        "            s_instance->selection_replace_cb_ &&\n"
         "            HotkeyMatches(s_instance->selection_spec_, kbd->vkCode, ctrl, shift, alt, win)) {");
     TEST_CHECK(gate != std::string::npos,
-               "R3 F-05: the dispatch gate carries the IsActive() conjunct");
+               "R3 F-05: the dispatch gate carries the IsActive() conjunct "
+               "and the 261230 feature gate");
     TEST_CHECK(hook_cpp.find("V10F-R1 F-05") != std::string::npos,
                "R3 F-05: the gate hunk carries its V10F-R1 tag");
     // The default: config string + compiled spec agree on Ctrl+Alt+T.

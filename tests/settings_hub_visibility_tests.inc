@@ -413,9 +413,9 @@ void TestSettingsHubVisibility() {
                 in_table = true;
             }
         }
-        TEST_CHECK(!in_table && sh::kHubPageControlCount == 94 &&
-                       sh::kHubItemCount == 97,
-                   "261129 u2 + SP-3a + 261205_0002 heart-links + Wave 3 Unit F + Wave 2.5 + 261227 FR-2b: hosts stay out of page controls (94/97)");
+        TEST_CHECK(!in_table && sh::kHubPageControlCount == 96 &&
+                       sh::kHubItemCount == 99,
+                   "261129 u2 + SP-3a + 261205_0002 heart-links + Wave 3 Unit F + Wave 2.5 + 261227 FR-2b: hosts stay out of page controls (96/99)");
         TEST_CHECK(sh::HubControlTab(sh::kIdPageHostGeneral) == -1 &&
                        sh::HubControlTab(sh::kIdPageHostAdvanced) == -1,
                    "261129 u2: hosts are chrome to HubControlTab (-1)");
@@ -697,11 +697,11 @@ void TestSettingsHubVisibility() {
         // pin precedent (req051 / model_download tests).
         // 261227 FR-5: message counts refreshed to the live 97/94 pins;
         // the asserted condition is unchanged.
-        static_assert(sh::kHubPageControlCount == 94 &&
-                          sh::kHubItemCount == 97 &&
+        static_assert(sh::kHubPageControlCount == 96 &&
+                          sh::kHubItemCount == 99 &&
                           sh::kIdPageHostGeneral == 4878 &&
                           sh::kIdPageHostAdvanced == 4881,
-                      "261203_0001 SP-3a + 261205_0002 heart-links + 261226_0001 Wave 3 Unit F + 261227 FR-5: cdit 97 / page controls 94 and host ids 4878..4881");
+                      "261203_0001 SP-3a + 261205_0002 heart-links + 261226_0001 Wave 3 Unit F + 261227 FR-5: cdit 99 / page controls 96 and host ids 4878..4881");
     }
 
     // ---- the real hidden hub ---------------------------------------------
@@ -815,6 +815,31 @@ void TestSettingsHubVisibility() {
                             .signed_in;
                     expected = expected && flag_on && signed_in;
                 }
+                // 261230 (account differentiation): three more rows whose
+                // live bits RefreshLiveAccountSection corrects after
+                // ShowPage's blanket SW_SHOW — the same correction class as
+                // SignOut above: the Reader notice is NEVER shown, the
+                // portal button needs flag + signed-in, and the signed-out
+                // hint needs flag + guest.
+                if (id == sh::kIdAccountReaderNotice) {
+                    expected = false;
+                } else if (id == sh::kIdAccountPortalBtn) {
+                    const bool flag_on =
+                        cfg.GetSnapshot().account_auth_enabled;
+                    const bool signed_in =
+                        emebalachat::account::AccountManager::Instance()
+                            .GetSnapshot()
+                            .signed_in;
+                    expected = expected && flag_on && signed_in;
+                } else if (id == sh::kIdAccountGuestHint) {
+                    const bool flag_on =
+                        cfg.GetSnapshot().account_auth_enabled;
+                    const bool signed_in =
+                        emebalachat::account::AccountManager::Instance()
+                            .GetSnapshot()
+                            .signed_in;
+                    expected = expected && flag_on && !signed_in;
+                }
                 if (own != expected) {
                     if (sh::HubControlTab(id) < 0 &&
                         sh::HubPageHostIndex(id) < 0 && id != sh::kIdTab &&
@@ -837,10 +862,10 @@ void TestSettingsHubVisibility() {
                           << " unknown=" << unknown
                           << " first=" << first_bad << std::endl;
             }
-            TEST_CHECK(direct == 104 && mismatch == 0 && unknown == 0,
-                       "261226 Wave 2.5 T1 #1: every direct child's own WS_VISIBLE "
-                       "bit matches HubChildVisibleOnTab on the showing tab "
-                       "(hosts included; 104 = 94 page controls + 6 hosts + "
+            TEST_CHECK(direct == 106 && mismatch == 0 && unknown == 0,
+                       "261226 Wave 2.5 T1 #1 + 261230: every direct child's own "
+                       "WS_VISIBLE bit matches HubChildVisibleOnTab on the showing "
+                       "tab (hosts included; 106 = 96 page controls + 6 hosts + "
                        "tab + OK + Cancel + heart)");
         }
 

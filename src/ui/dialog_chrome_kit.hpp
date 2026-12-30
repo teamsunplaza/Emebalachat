@@ -1771,6 +1771,69 @@ inline DwmSetWindowAttributeFn DwmSetter() noexcept {
     return fn;
 }
 
+// 261230: the kit resolves DwmExtendFrameIntoClientArea and the OS build the
+// same dynamic way (this header names no DWM import library and no sibling
+// chrome header). The frame-extension struct is declared numerically so the
+// kit keeps its dwmapi-free include set: MARGINS is four ints
+// (cxLeftWidth/cxRightWidth/cyTopHeight/cyBottomHeight) and this call only
+// ever passes {0,0,0,0}.
+using DwmExtendFrameIntoClientAreaFn = HRESULT(WINAPI*)(HWND, const void*);
+
+inline DwmExtendFrameIntoClientAreaFn DwmFrameExtender() noexcept {
+    static const DwmExtendFrameIntoClientAreaFn fn =
+        []() -> DwmExtendFrameIntoClientAreaFn {
+        HMODULE module = ::GetModuleHandleW(L"dwmapi.dll");
+        if (module == nullptr) {
+            module = ::LoadLibraryExW(L"dwmapi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        }
+        return module != nullptr ? reinterpret_cast<DwmExtendFrameIntoClientAreaFn>(
+                                       ::GetProcAddress(module,
+                                                        "DwmExtendFrameIntoClientArea"))
+                                 : nullptr;
+    }();
+    return fn;
+}
+
+// Attr 38 (DWMWA_SYSTEMBACKDROP_TYPE) value 1 = DWMSBT_NONE; the build gate
+// (22523+) mirrors the shared chrome header's SupportsSystemBackdrop so Win10
+// stays fail-soft: a pre-22523 build omits the attr-38 call entirely.
+inline constexpr DWORD kDwmAttrSystemBackdropType = 38;
+inline constexpr int kDwmBackdropNone = 1;
+inline constexpr DWORD kDwmBackdropBuild = 22523;
+
+inline DWORD WindowsBuildNumberForKit() noexcept {
+    using RtlGetVersionFn = LONG(WINAPI*)(LPOSVERSIONINFOW);
+    HMODULE ntdll = ::GetModuleHandleW(L"ntdll.dll");
+    const RtlGetVersionFn get_version =
+        ntdll != nullptr ? reinterpret_cast<RtlGetVersionFn>(
+                               ::GetProcAddress(ntdll, "RtlGetVersion"))
+                         : nullptr;
+    if (get_version == nullptr) return 0;
+    OSVERSIONINFOW info{};
+    info.dwOSVersionInfoSize = sizeof(info);
+    if (get_version(&info) != 0) return 0;
+    return info.dwBuildNumber;
+}
+
+// 261230: explicitly opaque. Same treatment as the settings hub
+// (ApplyHubMicaBackdrop): without the declaration, GDI-painted client
+// pixels composite with row banding on some desktops; headless captures
+// bypass DWM so only a live screen shows it. Fail-soft end to end: a missing
+// dwmapi export skips the frame call, and the attr-38 call keeps the same
+// build >= 22523 gate as the shared chrome helpers.
+inline void ApplyOpaqueSystemBackdrop(HWND dlg) noexcept {
+    if (dlg == nullptr || ::IsWindow(dlg) == FALSE) return;
+    if (DwmExtendFrameIntoClientAreaFn extend = DwmFrameExtender()) {
+        const int none[4] = {0, 0, 0, 0};
+        extend(dlg, none);
+    }
+    if (WindowsBuildNumberForKit() < kDwmBackdropBuild) return;
+    if (DwmSetWindowAttributeFn setter = DwmSetter()) {
+        const int backdrop = kDwmBackdropNone;
+        setter(dlg, kDwmAttrSystemBackdropType, &backdrop, sizeof(backdrop));
+    }
+}
+
 // Explorer themes by class. Only the classes the audit names, plus the scrollbar
 // that appears inside two of them; every other control keeps its native theme so
 // nothing is stripped of visual styles. The returned sub-app id is also what the
@@ -2074,6 +2137,9 @@ inline bool ApplyDialogChrome(HWND dlg, const ThemeTokens& t, int corner_pref) {
     // 261227 1H-fix (W1R3 F-03): never theme a High Contrast desktop.
     ApplyDialogThemesForCurrentAccessibility(dlg);
     ApplyCornerPreference(dlg, corner_pref);
+    // 261230: explicitly opaque (zero frame margins + DWMSBT_NONE) on every
+    // dialog the kit themes.
+    ApplyOpaqueSystemBackdrop(dlg);
     ::InvalidateRect(dlg, nullptr, TRUE);
     ::RedrawWindow(dlg, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_ERASE);
     return true;

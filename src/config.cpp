@@ -1206,6 +1206,31 @@ std::vector<std::string> ParseOpenAiDeclaredLanguagesArray(std::string_view raw)
 
 } // namespace
 
+namespace {
+
+// 261230 (vision trust): reads the "vision_trusted_models" key out of the raw
+// nested "openai" block text (the ParseOpenAiHttpConsentOrigin posture: the
+// ACTIVE block only, so a profile-library entry carrying the key is ignored).
+// Absent key or malformed block -> empty list (no trust entries). The value is
+// a JSON array of strings collected by the shared array walker; the normalizer
+// applies the cap / trim / origin|model binding rules.
+std::vector<std::string> ParseOpenAiVisionTrustedModels(const std::string& raw) {
+    SimpleJsonReader reader(raw);
+    std::vector<std::pair<std::string, std::string>> pairs;
+    if (!reader.ParseObject(pairs)) {
+        return {};
+    }
+    for (const auto& [k, v] : pairs) {
+        if (k == "vision_trusted_models") {
+            return NormalizeOpenAiVisionTrustedModels(
+                ParseOpenAiDeclaredLanguagesArray(v));
+        }
+    }
+    return {};
+}
+
+} // namespace
+
 // ---- 261203_0001 SP-1 (exported pure helpers + the shared pair parser) -----
 
 SystemPromptMode SystemPromptModeFromToken(std::string_view token) {
@@ -4531,6 +4556,7 @@ AppConfig::Snapshot AppConfig::GetSnapshot() const {
     s.explain_reasoning_effort = openai.explain_reasoning_effort;
     s.explain_send_temperature = explain_send_temperature;
     s.explain_temperature = explain_temperature;
+    s.openai_vision_trusted_models = openai_vision_trusted_models; // 261230
     s.explain_system_prompt = explain_system_prompt;
     s.account_auth_enabled = account_auth_enabled; // 261226_0001 Wave 3 Unit F
     s.account_news_optin = account_news_optin;
@@ -4655,6 +4681,86 @@ std::vector<std::string> NormalizeOpenAiModelHistory(std::vector<std::string> mo
 void AppConfig::SetOpenAiModelHistory(std::vector<std::string> models) {
     std::lock_guard<std::mutex> lock(mutex_);
     openai_model_history = NormalizeOpenAiModelHistory(std::move(models));
+}
+
+// 261230 (vision trust): the ONE encoding of a trust entry. Binds the canonical
+// origin AND the model id in a single "origin|model" string. An empty origin,
+// an empty model, or a '|' inside either part yields "" (an unusable key is
+// never stored and never matches), so the separator can never be forged to
+// cross a provider or model boundary.
+std::string MakeOpenAiVisionTrustKey(std::string_view origin, std::string_view model) {
+    if (origin.empty() || model.empty()) return {};
+    if (origin.find('|') != std::string_view::npos ||
+        model.find('|') != std::string_view::npos) {
+        return {};
+    }
+    if (origin.size() + 1 + model.size() > kOpenAiVisionTrustEntryMaxBytes) return {};
+    std::string key;
+    key.reserve(origin.size() + 1 + model.size());
+    key.append(origin);
+    key.push_back('|');
+    key.append(model);
+    return key;
+}
+
+// 261230: the trust-list normalizer (the ONE rule the load path and the locked
+// verb share). Trim surrounding ASCII whitespace, drop empty entries, drop
+// entries without both an origin and a model part (and over-cap entries),
+// dedupe exactly, keep the first occurrence, stop at the cap.
+std::vector<std::string> NormalizeOpenAiVisionTrustedModels(std::vector<std::string> entries) {
+    std::vector<std::string> out;
+    out.reserve(entries.size() < kOpenAiVisionTrustedModelsCap
+                    ? entries.size()
+                    : kOpenAiVisionTrustedModelsCap);
+    for (std::string& raw : entries) {
+        if (out.size() >= kOpenAiVisionTrustedModelsCap) break;
+        std::size_t begin = 0;
+        std::size_t end = raw.size();
+        while (begin < end &&
+               (raw[begin] == ' ' || raw[begin] == '\t' || raw[begin] == '\r' ||
+                raw[begin] == '\n')) {
+            ++begin;
+        }
+        while (end > begin &&
+               (raw[end - 1] == ' ' || raw[end - 1] == '\t' || raw[end - 1] == '\r' ||
+                raw[end - 1] == '\n')) {
+            --end;
+        }
+        if (begin == end) continue;
+        std::string token = raw.substr(begin, end - begin);
+        if (token.size() > kOpenAiVisionTrustEntryMaxBytes) continue;
+        const std::size_t bar = token.find('|');
+        if (bar == std::string::npos || bar == 0 || bar + 1 >= token.size()) continue;
+        if (token.find('|', bar + 1) != std::string::npos) continue;
+        if (std::find(out.begin(), out.end(), token) != out.end()) continue;
+        out.push_back(std::move(token));
+    }
+    return out;
+}
+
+// 261230: does `trusted` hold the exact "origin|model" entry? Both parts must
+// match: a trust entry never applies across providers or across models.
+bool IsOpenAiVisionTrusted(const std::vector<std::string>& trusted, std::string_view origin,
+                           std::string_view model) {
+    const std::string key = MakeOpenAiVisionTrustKey(origin, model);
+    if (key.empty()) return false;
+    return std::find(trusted.begin(), trusted.end(), key) != trusted.end();
+}
+
+// 261230 (vision trust): the locked write surface for the trust list (same
+// discipline as SetOpenAiModelHistory: mutex_ is the SAME lock the serialiser
+// holds while it iterates the vector). One entry per confirm click; the
+// normalizer dedupes a repeat grant.
+std::vector<std::string> AppConfig::AddOpenAiVisionTrustedModel(const std::string& origin,
+                                                                const std::string& model) {
+    const std::string key = MakeOpenAiVisionTrustKey(origin, model);
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!key.empty()) {
+        openai_vision_trusted_models.push_back(key);
+        openai_vision_trusted_models =
+            NormalizeOpenAiVisionTrustedModels(openai_vision_trusted_models);
+    }
+    return openai_vision_trusted_models;
 }
 
 // ---- 261122_0001 fix-A1 R1-02 BEGIN openai_profiles write surface ---------
@@ -5587,8 +5693,22 @@ std::string AppConfig::ToJsonStringLocked() const {
     // the translate pair never leaks into the explain leg.
     ss << "    \"explain_send_temperature\": "
        << (explain_send_temperature ? "true" : "false") << ",\n";
-    ss << "    \"explain_temperature\": " << explain_temperature << "\n";
-    ss << "  },\n";
+    ss << "    \"explain_temperature\": " << explain_temperature;
+    // 261230 (vision trust): the per-(origin, model) trust list, emitted ONLY
+    // while non-empty (the openai_model_history posture: absent == no trust
+    // entries, so every pre-261230 config.json round-trips byte-identical and
+    // an older reader ignores the unknown in-block key).
+    if (!openai_vision_trusted_models.empty()) {
+        ss << ",\n    \"vision_trusted_models\": [";
+        for (std::size_t i = 0; i < openai_vision_trusted_models.size(); ++i) {
+            if (i != 0) {
+                ss << ", ";
+            }
+            ss << "\"" << EscapeJsonString(openai_vision_trusted_models[i]) << "\"";
+        }
+        ss << "]";
+    }
+    ss << "\n  },\n";
     // 261203_0001 SP-1: the COMMON pair (two top-level keys), emitted ONLY
     // while the scope is non-inherit. A pre-SP-1 config.json has neither key,
     // so the round trip stays byte-identical until the user edits the scope.
@@ -5876,6 +5996,10 @@ bool AppConfig::FromJsonString(std::string_view json) {
             // Inherit+untouched, so every pre-SP-1 config loads untouched and
             // the request bytes stay identical).
             openai_prompt = ParseSystemPromptPair(v);
+            // 261230 (vision trust): the (origin|model) trust list rides the
+            // same raw block (the ParseOpenAiHttpConsentOrigin posture: absent
+            // key -> empty list, so every pre-261230 config loads untrusted).
+            openai_vision_trusted_models = ParseOpenAiVisionTrustedModels(v);
         } else if (k == "system_prompt") {
             // 261203_0001 SP-1: the COMMON pair's payload (a top-level
             // string, decoded by the reader). Key absent on every pre-SP-1

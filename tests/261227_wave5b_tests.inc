@@ -39,20 +39,20 @@ void TestWave5BI18nPins() {
     volatile int fallback_id = static_cast<int>(StringId::HubExplainFallbackCaption);
     volatile int hotkey_id = static_cast<int>(StringId::HubExplainHotkeyCaption);
     volatile int no_match = static_cast<int>(StringId::LanguageSearchNoMatch);
-    // 261229_0003 R1 (fix 3): the tail PromptEmptyNotice id moved EnumCount
-    // 481 -> 482 and the P5 sentinel to EnumCount - 270.
-    TEST_CHECK(enum_count == 482,
-               "261227 5B i18n: EnumCount is 482 (467 + the 3 Wave 5 ids + the 1 261229 "
+    // 261230: the tail grew to the five 261230 ids; EnumCount is 490 and the
+    // P5 sentinel is EnumCount - 278.
+    TEST_CHECK(enum_count == 490,
+               "261227 5B i18n: EnumCount is 490 (467 + the 3 Wave 5 ids + the 1 261229 "
                "SystemPromptLoadDefault id + the 10 261229_0003 B U8 ids + the 1 "
-               "261229_0003 R1 PromptEmptyNotice id)");
+               "261229_0003 R1 PromptEmptyNotice id + the 5 261230 ids)");
     TEST_CHECK(about_id + 1 == fallback_id && fallback_id + 1 == hotkey_id &&
                    hotkey_id + 1 == static_cast<int>(StringId::PromptProvenanceLine) &&
                    static_cast<int>(StringId::DragModeImageExplain) + 1 ==
                        static_cast<int>(StringId::PromptEmptyNotice) &&
-                   static_cast<int>(StringId::PromptEmptyNotice) + 1 == enum_count,
+                   static_cast<int>(StringId::PromptEmptyNotice) + 9 == enum_count,
                "261227 5B i18n: the 3 ids close into the 261229_0003 B U8 block, which ends at EnumCount");
-    TEST_CHECK(enum_count - 270 == no_match,
-               "261227 5B i18n: the P5 sentinel re-derives to EnumCount - 270");
+    TEST_CHECK(enum_count - 278 == no_match,
+               "261227 5B i18n: the P5 sentinel re-derives to EnumCount - 278");
 
     const UiLocale initial_locale = I18n::GetCurrentLocale();
     I18n::SetLocale(UiLocale::Korean);
