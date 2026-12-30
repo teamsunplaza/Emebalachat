@@ -1036,6 +1036,18 @@ struct LocalizedStrings {
         L"Trust this model as a vision model and send the image?";
     const wchar_t* explain_vision_unknown_trust = L"Trust as vision model";
 
+    // 261230 (prompt reference substitution): the Local reference's
+    // explanatory note (the engine sends no system prompt; the official
+    // instruction below rides in the user message) and the display slot that
+    // replaces the raw {source_text} placeholder. Trailing defaults ahead of
+    // the AUTO chip, like the block above — Korean/English tables author
+    // their own, the other 87 designated tables inherit these English texts.
+    const wchar_t* system_prompt_local_reference_note =
+        L"This engine does not use system prompts. When translating, the "
+        L"official instruction below is automatically included in the user "
+        L"message.";
+    const wchar_t* prompt_reference_source_slot = L"<text to translate>";
+
     // 261116_0003 P9b-3 U5 (language-menu redesign, CEO decision 1.b,
     // decisions.md:540): the picker AUTO-view chip's dedicated label. The Auto
     // view's old chip reused MenuEngineLocal ("내장 로컬 엔진"), hiding that
@@ -1764,6 +1776,13 @@ const LocalizedStrings kStringsKorean = {
     .explain_vision_unknown_body =
         L"이 모델의 비전(이미지) 지원 여부를 확인하지 못했습니다. 이 모델을 비전 모델로 신뢰하고 이미지를 전송할까요?",
     .explain_vision_unknown_trust = L"비전 모델로 신뢰",
+    // 261230 (prompt reference substitution): the Local reference note +
+    // the {source_text} display slot (ahead of the AUTO chip so it stays
+    // this table's last initializer).
+    .system_prompt_local_reference_note =
+        L"이 엔진은 시스템 프롬프트를 사용하지 않습니다. 번역할 때는 아래 공식 "
+        L"지시문이 사용자 메시지에 자동으로 포함되어 전송됩니다.",
+    .prompt_reference_source_slot = L"〈번역할 텍스트〉",
     .language_search_auto_chip = L"자동 - 지원 언어는 로컬, 나머지는 클라우드",
 };
 // 2. Japanese (ja)
@@ -4253,6 +4272,8 @@ const LocalizedStrings kStringsEnglish = {
     L"Could not confirm whether this model supports vision (images). "
     L"Trust this model as a vision model and send the image?",
     L"Trust as vision model",
+    L"This engine does not use system prompts. When translating, the official instruction below is automatically included in the user message.",
+    L"<text to translate>",
     L"Auto - local for supported languages, cloud for the rest",
 };
 // ---- REQ-037 (P4 Batch B-3, design §2.1.2): 30 new locale tables below.
@@ -31986,6 +32007,13 @@ std::wstring I18n::Get(StringId id) {
         case StringId::ExplainVisionUnknownTitle: return s.explain_vision_unknown_title;
         case StringId::ExplainVisionUnknownBody:  return s.explain_vision_unknown_body;
         case StringId::ExplainVisionUnknownTrust: return s.explain_vision_unknown_trust;
+        // 261230 (prompt reference substitution): the Local reference's
+        // explanatory note and the {source_text} display slot (struct slots
+        // ahead of language_search_auto_chip; the switch order is irrelevant,
+        // only completeness matters).
+        case StringId::SystemPromptLocalReferenceNote:
+            return s.system_prompt_local_reference_note;
+        case StringId::PromptReferenceSourceSlot: return s.prompt_reference_source_slot;
 
         // 261116_0003 P9c-1b (language-menu redesign, plan Phase 3 / P9c): the
         // OpenAI settings declaration checklist's section title + fail-open

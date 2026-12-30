@@ -1446,6 +1446,8 @@ void TestModelDownloadLogic() {
                 "    L\"Could not confirm whether this model supports vision (images). \"\n"
                 "    L\"Trust this model as a vision model and send the image?\",\n"
                 "    L\"Trust as vision model\",\n"
+                "    L\"This engine does not use system prompts. When translating, the official instruction below is automatically included in the user message.\",\n"
+                "    L\"<text to translate>\",\n"
                 "    L\"Auto - local for supported languages, cloud for the rest\",\n};";
             TEST_CHECK(i18n_src.find(en_tail) != std::string::npos,
                        "U5b-i18n: the English positional table carries the pair ahead of the "

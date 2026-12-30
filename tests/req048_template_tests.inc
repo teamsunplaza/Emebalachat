@@ -993,6 +993,8 @@ void TestReq048OpenAiTemplateSerialization() {
                                "    L\"Could not confirm whether this model supports vision (images). \"\n"
                                "    L\"Trust this model as a vision model and send the image?\",\n"
                                "    L\"Trust as vision model\",\n"
+                               "    L\"This engine does not use system prompts. When translating, the official instruction below is automatically included in the user message.\",\n"
+                               "    L\"<text to translate>\",\n"
                                "    L\"Auto - local for supported languages, cloud for the "
                                "rest\",\n"
                                "};") != std::string::npos;

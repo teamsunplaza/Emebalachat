@@ -7124,13 +7124,52 @@ std::wstring PromptBuiltinReferenceText(const PromptDialogState& st) {
         case SystemPromptScope::kCommon:
             return ToUtf16(BuildOpenAiSystemPrompt(st.config->type_source_language,
                                                    st.config->type_target_language));
-        case SystemPromptScope::kLocal:
-            return ToUtf16(spcore::kOfficialHymt3UserReference);
+        case SystemPromptScope::kLocal: {
+            // 261230 (CEO report): the Local reference reached the box with
+            // its raw placeholders ({target_lang} / {source_text}), which read
+            // as a broken display. The template is the engine's real
+            // user-message instruction, so the box keeps it but SUBSTITUTES
+            // the braces: the target slot becomes the configured target
+            // language's display name, the source slot the display-only
+            // "<text to translate>" label.
+            std::wstring reference = ToUtf16(spcore::kOfficialHymt3UserReference);
+            const auto replace_all = [&reference](const wchar_t* needle,
+                                                  const std::wstring& value) {
+                std::size_t at = 0;
+                while ((at = reference.find(needle, at)) != std::wstring::npos) {
+                    reference.replace(at, std::wcslen(needle), value);
+                    at += value.size();
+                }
+            };
+            replace_all(L"{target_lang}",
+                        I18n::GetLanguageDisplayName(st.config->type_target_language));
+            replace_all(L"{source_text}",
+                        I18n::Get(StringId::PromptReferenceSourceSlot));
+            return reference;
+        }
         case SystemPromptScope::kUserGguf:
             return I18n::Get(StringId::SystemPromptUserGgufNoTemplate);
         default:
             return {};
     }
+}
+
+// 261230: the box text the dialog writes for itself — the no-system notice,
+// then (Local only, when a reference exists) the explanatory note, then the
+// built-in reference. ONE helper feeds BOTH the writer (PromptShowEditText)
+// and the matcher (PromptIsSyntheticBoxText) so the two can never drift: the
+// note line is display-only explanation, never prompt content.
+std::wstring PromptSyntheticBoxText(const PromptDialogState& st) {
+    std::wstring box = I18n::Get(StringId::PromptEmptyNotice);
+    const std::wstring reference = PromptBuiltinReferenceText(st);
+    if (!reference.empty()) {
+        if (st.scope == SystemPromptScope::kLocal) {
+            box += std::wstring(L"\r\n\r\n") +
+                   I18n::Get(StringId::SystemPromptLocalReferenceNote);
+        }
+        box += std::wstring(L"\r\n\r\n") + reference;
+    }
+    return box;
 }
 
 // 261230 (IN-BOX EMPTY NOTICE): an empty effective preview used to leave the
@@ -7148,9 +7187,9 @@ std::wstring PromptShowEditText(HWND dlg) {
     st.edit_empty_notice = locked && preview.empty();
     std::wstring box = preview;
     if (st.edit_empty_notice) {
-        box = I18n::Get(StringId::PromptEmptyNotice);
-        const std::wstring reference = PromptBuiltinReferenceText(st);
-        if (!reference.empty()) box += std::wstring(L"\r\n\r\n") + reference;
+        // 261230: ONE composed form (notice [+ Local note] + reference) shared
+        // with the matcher below.
+        box = PromptSyntheticBoxText(st);
     }
     PromptSetCtrlText(dlg, PromptIds(st).edit, box);
     return preview;
@@ -7159,7 +7198,8 @@ std::wstring PromptShowEditText(HWND dlg) {
 // 261230: the box text the dialog writes for itself (the no-system notice and
 // the built-in reference below it) is a label, never content. A native
 // multiline EDIT normalizes line breaks to CRLF on read-back, so the exact
-// match strips CR on both sides before comparing the composed form.
+// match strips CR on both sides before comparing the composed form — the
+// SAME helper the writer used, so notice/note/reference can never drift.
 bool PromptIsSyntheticBoxText(const PromptDialogState& st,
                               const std::wstring& text) {
     if (!st.edit_empty_notice) return false;
@@ -7171,11 +7211,7 @@ bool PromptIsSyntheticBoxText(const PromptDialogState& st,
         }
         return out;
     };
-    const std::wstring notice = strip_cr(I18n::Get(StringId::PromptEmptyNotice));
-    const std::wstring plain = strip_cr(text);
-    if (plain == notice) return true;
-    const std::wstring reference = strip_cr(PromptBuiltinReferenceText(st));
-    return !reference.empty() && plain == notice + L"\n\n" + reference;
+    return strip_cr(text) == strip_cr(PromptSyntheticBoxText(st));
 }
 
 // 261230: the edit box's text as the user's own input. The dim empty-notice

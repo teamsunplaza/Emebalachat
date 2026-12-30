@@ -1360,6 +1360,19 @@ enum class StringId {
     ExplainVisionUnknownBody,  // "이 모델의 비전(이미지) 지원 여부를 확인하지 못했습니다. 이 모델을 비전 모델로 신뢰하고 이미지를 전송할까요?" / EN equivalent
     ExplainVisionUnknownTrust, // "비전 모델로 신뢰" / "Trust as vision model"
 
+    // 261230 (prompt reference substitution): the hub prompt editor's Local
+    // reference note (why a no-system-prompt engine still sends an official
+    // instruction, inside the USER message) and the display slot that
+    // replaces the raw {source_text} placeholder in that reference. Appended
+    // at the ENUM TAIL so every landed StringId keeps its value (EnumCount
+    // 490 -> 492; the P5 sentinel moves from EnumCount - 278 to EnumCount -
+    // 280). The STRUCT slots are trailing defaults in src/i18n.cpp ahead of
+    // language_search_auto_chip (the AUTO chip stays the struct-tail closer);
+    // Korean and English are authored, the other 87 designated tables take
+    // the English trailing defaults.
+    SystemPromptLocalReferenceNote, // "이 엔진은 시스템 프롬프트를 사용하지 않습니다. ..." / "This engine does not use system prompts. ..."
+    PromptReferenceSourceSlot,      // "〈번역할 텍스트〉" / "<text to translate>"
+
     // R6 Phase 5: sentinel for the table-completeness unit test
     // (every StringId below it must return a non-empty value in all locales
     // exposed by GetSupportedUiLocales() - 89 since UI-language-89 phase 3,

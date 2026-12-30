@@ -5,7 +5,7 @@
 //   3. First-run "Try it here" sandbox one-shot policy + `sandbox_shown`
 //   4. OpenAI HTTP-400 parameter-strip indicator state (OpenAiParamStripState)
 // plus the i18n tail pins for the 8 new StringIds (EnumCount 353 -> 361, the P5
-// sentinel EnumCount - 278 == LanguageSearchNoMatch; 261229_0003 R1).
+// sentinel EnumCount - 280 == LanguageSearchNoMatch; 261229_0003 R1).
 
 void TestSmartBypassPulseTriggerMap() {
     std::cout << "[RUN] Testing Unit C Smart-Bypass pulse trigger map..." << std::endl;
@@ -649,9 +649,10 @@ void TestUnitCPolishI18nSentinelPins() {
 
     volatile int explain_first = static_cast<int>(StringId::SettingsExplainOnDrag);
     volatile int explain_last = static_cast<int>(StringId::ExplainModeContext);
-    // 261230: EnumCount is 490 after the five 261230 tail ids.
-    TEST_CHECK(enum_count == 490,
-               "Unit C i18n: StringId::EnumCount is 490 (435 + the 2 FIX-1 F1 "
+    // 261230: EnumCount is 492 after the five 261230 tail ids + the two
+    // prompt-reference ids.
+    TEST_CHECK(enum_count == 492,
+               "Unit C i18n: StringId::EnumCount is 492 (435 + the 2 FIX-1 F1 "
                "supporter-notice ids + the later Wave 2/3/5B/261229/261230 tail ids)");
     TEST_CHECK(pulse_target == close_btn + 1 && pulse_link == pulse_target + 1 &&
                    pulse_script == pulse_link + 1 && chip_local == pulse_script + 1 &&
@@ -664,10 +665,10 @@ void TestUnitCPolishI18nSentinelPins() {
                    static_cast<int>(StringId::AuthResetSentExpiry) + 1 == static_cast<int>(StringId::TelemetryConsentTitle) &&
                    static_cast<int>(StringId::TelemetryPreviewTitle) == static_cast<int>(StringId::TelemetryConsentTitle) + 16 &&
                    static_cast<int>(StringId::TelemetryPreviewTitle) + 1 == static_cast<int>(StringId::SupporterNoticeTitle) &&
-                   static_cast<int>(StringId::SupporterNoticeBody) + 1 == static_cast<int>(StringId::OpenAiSectionConnection) && static_cast<int>(StringId::OpenAiSectionConnection) + 1 == static_cast<int>(StringId::OpenAiSectionTranslateModel) && static_cast<int>(StringId::OpenAiSectionTranslateModel) + 1 == static_cast<int>(StringId::OpenAiSectionExplainModel) && static_cast<int>(StringId::OpenAiSectionExplainModel) + 1 == static_cast<int>(StringId::OpenAiExplainModelLabel) && static_cast<int>(StringId::OpenAiExplainModelLabel) + 1 == static_cast<int>(StringId::OpenAiExplainModelSameAsTranslate) && static_cast<int>(StringId::OpenAiExplainModelSameAsTranslate) + 1 == static_cast<int>(StringId::OpenAiExplainModelHint) && static_cast<int>(StringId::OpenAiExplainModelHint) + 1 == static_cast<int>(StringId::OpenAiSectionParameters) && static_cast<int>(StringId::OpenAiSectionParameters) + 46 == enum_count,
+                   static_cast<int>(StringId::SupporterNoticeBody) + 1 == static_cast<int>(StringId::OpenAiSectionConnection) && static_cast<int>(StringId::OpenAiSectionConnection) + 1 == static_cast<int>(StringId::OpenAiSectionTranslateModel) && static_cast<int>(StringId::OpenAiSectionTranslateModel) + 1 == static_cast<int>(StringId::OpenAiSectionExplainModel) && static_cast<int>(StringId::OpenAiSectionExplainModel) + 1 == static_cast<int>(StringId::OpenAiExplainModelLabel) && static_cast<int>(StringId::OpenAiExplainModelLabel) + 1 == static_cast<int>(StringId::OpenAiExplainModelSameAsTranslate) && static_cast<int>(StringId::OpenAiExplainModelSameAsTranslate) + 1 == static_cast<int>(StringId::OpenAiExplainModelHint) && static_cast<int>(StringId::OpenAiExplainModelHint) + 1 == static_cast<int>(StringId::OpenAiSectionParameters) && static_cast<int>(StringId::OpenAiSectionParameters) + 48 == enum_count,
                "Unit C i18n: the 8 new ids are contiguous at the enum tail right before EnumCount");
-    TEST_CHECK(enum_count - 278 == no_match,
-               "Unit C i18n: the P5 sentinel moved from EnumCount - 176 to EnumCount - 278");
+    TEST_CHECK(enum_count - 280 == no_match,
+               "Unit C i18n: the P5 sentinel moved from EnumCount - 176 to EnumCount - 280");
 
     // All 8 resolve non-empty in every authored locale (English trailing default).
     const auto& locales = GetSupportedUiLocales();
@@ -869,6 +870,8 @@ void TestUnitCPolishI18nSentinelPins() {
                        "    L\"Could not confirm whether this model supports vision (images). \"\n"
                        "    L\"Trust this model as a vision model and send the image?\",\n"
                        "    L\"Trust as vision model\",\n"
+                       "    L\"This engine does not use system prompts. When translating, the official instruction below is automatically included in the user message.\",\n"
+                       "    L\"<text to translate>\",\n"
                        "    L\"Auto - local for supported languages, cloud for the rest\",\n};") !=
                        std::string::npos,
                    "Unit C i18n: the English positional tail carries the new block before the AUTO chip");

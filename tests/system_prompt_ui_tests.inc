@@ -2270,7 +2270,25 @@ void TestSystemPromptEditorMessages() {
                                                            cfg.type_target_language));
             }
             if (scope == sh::SystemPromptScope::kLocal) {
-                return sh::ToUtf16(sh::system_prompt_editor_core::kOfficialHymt3UserReference);
+                // 261230 (prompt reference substitution): the production
+                // reference reaches the box with its placeholders replaced —
+                // {target_lang} -> the configured target language's display
+                // name, {source_text} -> the display-only slot string.
+                std::wstring ref = sh::ToUtf16(
+                    sh::system_prompt_editor_core::kOfficialHymt3UserReference);
+                const auto replace_all = [&ref](const wchar_t* needle,
+                                                const std::wstring& value) {
+                    std::size_t at = 0;
+                    while ((at = ref.find(needle, at)) != std::wstring::npos) {
+                        ref.replace(at, std::wstring(needle).size(), value);
+                        at += value.size();
+                    }
+                };
+                replace_all(L"{target_lang}",
+                            I18n::GetLanguageDisplayName(cfg.type_target_language));
+                replace_all(L"{source_text}",
+                            I18n::Get(StringId::PromptReferenceSourceSlot));
+                return ref;
             }
             if (scope == sh::SystemPromptScope::kUserGguf) {
                 return I18n::Get(StringId::SystemPromptUserGgufNoTemplate);
@@ -2287,9 +2305,19 @@ void TestSystemPromptEditorMessages() {
                 default: return cfg.common_system_prompt;
             }
         };
-        const auto composed = [&](const std::wstring& reference) {
+        // 261230: the exact box form (a multiline EDIT reads back CRLF line
+        // breaks). Local inserts the explanatory note line between the notice
+        // and the substituted reference — the production composition rule.
+        const std::wstring local_reference_note =
+            I18n::Get(StringId::SystemPromptLocalReferenceNote);
+        const auto composed = [&](const std::wstring& reference,
+                                  sh::SystemPromptScope scope) {
+            std::wstring body = reference;
+            if (scope == sh::SystemPromptScope::kLocal && !reference.empty()) {
+                body = local_reference_note + L"\n\n" + body;
+            }
             std::wstring out;
-            for (wchar_t ch : empty_notice + L"\n\n" + reference) {
+            for (wchar_t ch : empty_notice + L"\n\n" + body) {
                 if (ch == L'\n') out += L"\r\n";
                 else if (ch != L'\r') out.push_back(ch);
             }
@@ -2355,14 +2383,14 @@ void TestSystemPromptEditorMessages() {
                 // 261230 (BUILT-IN REFERENCE): the box now also renders the
                 // scope's built-in reference text below the notice, still dim
                 // and still read-only (the scope sends no system prompt).
-                if (!same_box(box, composed(scope_reference(cfg, c.scope)))) {
+                if (!same_box(box, composed(scope_reference(cfg, c.scope), c.scope))) {
                     std::cout << "[261230 REF-A] scope=" << static_cast<int>(c.scope)
                               << " box='" << sh::ToUtf8(box) << "'" << std::endl;
                 }
                 TEST_CHECK(provenance.find(no_system) != std::wstring::npos &&
                                provenance.find(builtin_label) == std::wstring::npos &&
                                provenance.find(empty_notice) == std::wstring::npos &&
-                               same_box(box, composed(scope_reference(cfg, c.scope))) &&
+                               same_box(box, composed(scope_reference(cfg, c.scope), c.scope)) &&
                                is_readonly(dlg, sh::kIdPromptEdit),
                            "261230 A/C + reference: Common/Local/User-GGUF Inherit-without-custom "
                            "name 'no system prompt' and show the notice plus the scope's "
@@ -2391,7 +2419,7 @@ void TestSystemPromptEditorMessages() {
             HWND dlg = sh::CreateSystemPromptEditorForTest(
                 cfg, sh::SystemPromptEditorActions{}, sh::SystemPromptScope::kCommon);
             TEST_CHECK(dlg != nullptr &&
-                           same_box(Sp3aBigText(dlg, sh::kIdPromptEdit), composed(openai_builtin)) &&
+                           same_box(Sp3aBigText(dlg, sh::kIdPromptEdit), composed(openai_builtin, sh::SystemPromptScope::kCommon)) &&
                            Sp3aText(dlg, kPromptProvenance).find(no_system) !=
                                std::wstring::npos &&
                            Sp3aText(dlg, kPromptProvenance).find(builtin_label) ==
@@ -2443,7 +2471,8 @@ void TestSystemPromptEditorMessages() {
                 TEST_CHECK(SpSelectedMode(dlg) ==
                                    static_cast<int>(SystemPromptMode::Inherit) &&
                                same_box(Sp3aBigText(dlg, sh::kIdPromptEdit),
-                                   composed(scope_reference(cfg, sh::SystemPromptScope::kCommon))) &&
+                                   composed(scope_reference(cfg, sh::SystemPromptScope::kCommon),
+                                            sh::SystemPromptScope::kCommon)) &&
                                is_readonly(dlg, sh::kIdPromptEdit),
                            "261230 C + reference: returning to Inherit restores the notice and "
                            "the reference line inside the read-only box");
@@ -2546,7 +2575,7 @@ void TestSystemPromptEditorMessages() {
                 if (dlg == nullptr) continue;
                 const std::wstring reference = scope_reference(cfg, scope);
                 const std::wstring box_now = Sp3aBigText(dlg, sh::kIdPromptEdit);
-                const std::wstring expected_now = composed(reference);
+                const std::wstring expected_now = composed(reference, scope);
                 if (box_now != expected_now) {
                     std::size_t at = 0;
                     while (at < box_now.size() && at < expected_now.size() &&
@@ -2570,6 +2599,25 @@ void TestSystemPromptEditorMessages() {
                            "261230 reference: a non-Custom mode renders the scope's built-in "
                            "text as a dim reference below the no-system notice (the box stays "
                            "read-only and the provenance never claims it is sent)");
+                if (scope == sh::SystemPromptScope::kLocal) {
+                    // 261230 (CEO report): the Local box must EXPLAIN the
+                    // no-system engine and show the SUBSTITUTED reference —
+                    // never the raw template braces.
+                    TEST_CHECK(box_now.find(I18n::Get(
+                                   StringId::SystemPromptLocalReferenceNote)) !=
+                                   std::wstring::npos &&
+                                   box_now.find(I18n::GetLanguageDisplayName(
+                                       cfg.type_target_language)) !=
+                                       std::wstring::npos &&
+                                   box_now.find(L"{target_lang}") ==
+                                       std::wstring::npos &&
+                                   box_now.find(L"{source_text}") ==
+                                       std::wstring::npos,
+                               "261230 reference: the Local box carries the "
+                               "no-system note and the substituted target "
+                               "language name, never the raw {target_lang} / "
+                               "{source_text} placeholders");
+                }
                 // Read-back: the reference is never prompt content. A preset
                 // Save from this state stores an EMPTY text.
                 SpSelectPreset(dlg, 0);

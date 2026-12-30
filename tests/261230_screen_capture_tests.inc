@@ -148,12 +148,14 @@ void Test261230ScreenRegionCapture() {
         emebalachat::StringId::PromptEmptyNotice);
     volatile int no_match = static_cast<int>(
         emebalachat::StringId::LanguageSearchNoMatch);
-    TEST_CHECK(enum_count == 490,
-               "261230: StringId::EnumCount is 490 after the four account-gate ids");
-    TEST_CHECK(prompt_empty + 1 == screen_offer && screen_offer + 8 == enum_count,
-               "261230: the screen-offer id stays next to PromptEmptyNotice and four account-gate ids close the tail");
-    TEST_CHECK(enum_count - 278 == no_match,
-               "261230: the P5 sentinel re-derives to EnumCount - 278");
+    TEST_CHECK(enum_count == 492,
+               "261230: StringId::EnumCount is 492 after the four account-gate ids, the "
+               "three vision-trust ids and the two prompt-reference ids");
+    TEST_CHECK(prompt_empty + 1 == screen_offer && screen_offer + 10 == enum_count,
+               "261230: the screen-offer id stays next to PromptEmptyNotice and the four "
+               "account-gate, three vision-trust and two prompt-reference ids close the tail");
+    TEST_CHECK(enum_count - 280 == no_match,
+               "261230: the P5 sentinel re-derives to EnumCount - 280");
 
     // ---- (g) production ordering pins (source scans) ----------------------
     std::string main_src;
@@ -403,10 +405,15 @@ void Test261230VisionTrust() {
         volatile int unknown_title = static_cast<int>(StringId::ExplainVisionUnknownTitle);
         volatile int unknown_body = static_cast<int>(StringId::ExplainVisionUnknownBody);
         volatile int unknown_trust = static_cast<int>(StringId::ExplainVisionUnknownTrust);
+        // 261230 prompt-reference ids follow the vision-trust trio.
+        volatile int ref_note = static_cast<int>(StringId::SystemPromptLocalReferenceNote);
+        volatile int src_slot = static_cast<int>(StringId::PromptReferenceSourceSlot);
         volatile int enum_count = static_cast<int>(StringId::EnumCount);
         TEST_CHECK(supporter_hint + 1 == unknown_title && unknown_title + 1 == unknown_body &&
-                       unknown_body + 1 == unknown_trust && unknown_trust + 1 == enum_count,
-                   "261230 vision trust i18n: the three ids close the enum tail (487 -> 490)");
+                       unknown_body + 1 == unknown_trust && unknown_trust + 1 == ref_note &&
+                       ref_note + 1 == src_slot && src_slot + 1 == enum_count,
+                   "261230 vision trust i18n: the three ids stay contiguous ahead of the "
+                   "two prompt-reference ids that close the enum tail (487 -> 492)");
     }
 
     // ---- (e) the popover: VisionTrust state, label, hit target, footer ------
