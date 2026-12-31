@@ -19924,6 +19924,8 @@ void TestR107PeerIdentityGate() {
 #include "261226_fix4_popover_tests.inc" // 261226_0001 F3b: Explain popover redesign tests
 #include "261229_b_u7_image_consent_tests.inc" // 261229_0003 B (U7/U5): image-consent popover + vision taxonomy + OpenAI chrome pins
 #include "261231_image_flow_fixes_tests.inc" // 261231: footer CTA overlap, one-time image consent, Group element gate
+#include "261231_phase1_pipeline_tests.inc" // 261231_P1: pipeline/clipboard Phase-1 fixes (FIX-001..FIX-005)
+#include "261231_phase1_capture_tests.inc"  // 261231_P1: explain-capture privacy + hotkey restore (FIX-010/011)
 // 261230_0001 A5/A6: custom-prompt-to-local-engine close-out suite — engine
 // protocol pins (custom_prompt_v1 token, WireCustomPrompt cap, worker parse/
 // build, host relay/capture), the client emission gate + 13/14-arg forwarders
@@ -28349,6 +28351,8 @@ int main() {
     // one-time image consent, and the UIA Group element gate.
     Test261231ImageFlowFixes();
     Test261230ScreenRegionCapture();
+    Test261231Phase1Pipeline();
+    Test261231Phase1Capture();
     // 261230 (vision trust): the three-way vision probe outcome and the
     // Unknown trust confirm (never a hard refusal on an unconfirmed catalog).
     Test261230VisionTrust();

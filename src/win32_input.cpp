@@ -4,9 +4,11 @@
 
 #include <atomic>
 #include <chrono>
+#include <condition_variable> // 261231_P1 (FIX-002): bounded clipboard-backup wait
 #include <cstdio>
 #include <cwctype>
 #include <imm.h> // ImmGetContext/ImmGetCompositionStringW (imm32.lib already linked)
+#include <memory> // 261231_P1 (FIX-002): shared helper/waiter state
 #include <mutex>
 #include <shellapi.h> // 261229 W6: DragQueryFileW for the CF_HDROP explain capture
 #include <thread>
@@ -18,6 +20,22 @@
 #include <wrl/client.h> // 261229_0003 B: Microsoft::WRL::ComPtr (tutorial_window idiom)
 
 namespace emebalachat {
+
+// 261231_P1 (FIX-001): upper bound on a CF_UNICODETEXT block's byte size
+// (GlobalSize result) before the reader is allowed to lock/scan/assign it.
+// GlobalSize is clipboard-owner controlled: a pathological block can report a
+// multi-gigabyte size while the NUL-scan length (<= sz / sizeof(wchar_t)) still
+// reaches a huge std::wstring::assign -> std::bad_alloc / std::length_error
+// unwinding the worker thread. 64 MiB comfortably covers any real text
+// clipboard payload; anything larger is refused with the reader's established
+// false/untouched-out contract.
+const SIZE_T kClipboardTextReadCapBytes = 64u * 1024u * 1024u; // 64 MiB
+
+// 261231_P1 (FIX-001): pure size-cap predicate - ONE definition shared by the
+// clipboard text reader below and the unit tests (boundary values pinned).
+bool ClipboardTextSizeWithinReadCap(SIZE_T byte_size) {
+    return byte_size != 0 && byte_size <= kClipboardTextReadCapBytes;
+}
 
 namespace {
 
@@ -191,6 +209,19 @@ bool ReadClipboardUnicodeText(std::wstring& out) {
     if (sz == 0) {
         return false; // original order: size probed BEFORE locking (no lock/unlock churn)
     }
+    // 261231_P1 (FIX-001): cap BEFORE the lock/NUL-scan/assign below. The
+    // pre-fix reader had NO upper bound on the owner-controlled GlobalSize, so
+    // a pathological CF_UNICODETEXT block reached out.assign(ptr, len) with a
+    // length up to sz / sizeof(wchar_t) and threw bad_alloc/length_error on the
+    // worker thread (which had no exception boundary -> std::terminate).
+    // Over-cap blocks take the reader's normal failure contract: return false,
+    // `out` untouched (callers keep their conditional-assignment semantics).
+    if (!ClipboardTextSizeWithinReadCap(sz)) {
+        DIAG_F("WIN32_INPUT/ReadClipboardUnicodeText/001: CF_UNICODETEXT block reports %zu bytes "
+               "(cap %zu bytes); refusing to read, empty text returned\n",
+               static_cast<size_t>(sz), static_cast<size_t>(kClipboardTextReadCapBytes));
+        return false;
+    }
     const auto* ptr = static_cast<const wchar_t*>(::GlobalLock(hData));
     if (!ptr) {
         return false;
@@ -296,6 +327,11 @@ DWORD MakeSyntheticMarker() {
     }
     return marker;
 }
+
+// 261231_P1 (FIX-003): the paste-chord test seam (nullptr in production ->
+// SendModifiedKey(VK_CONTROL, 'V')). Kept in the anonymous namespace; the
+// extern setter below (SetPasteSelectionHookForTest) is the only access path.
+std::atomic<bool (*)()> g_paste_selection_hook{nullptr};
 
 } // namespace
 
@@ -799,7 +835,20 @@ bool CopySelectionWithSequenceWait(uint32_t change_timeout_ms) {
 }
 
 bool PasteSelection() {
+    // 261231_P1 (FIX-003): test seam. g_paste_selection_hook is nullptr in
+    // production (falls through to the real Ctrl+V chord); the unit tests
+    // inject a failing/succeeding chord so PasteAndRestore's propagation
+    // contract can be exercised headlessly without faking real chords.
+    if (const auto hook = g_paste_selection_hook.load(std::memory_order_acquire)) {
+        return hook();
+    }
     return SendModifiedKey(VK_CONTROL, 'V');
+}
+
+// 261231_P1 (FIX-003): install/clear the paste-chord test hook. nullptr restores
+// the production chord.
+void SetPasteSelectionHookForTest(bool (*hook)()) {
+    g_paste_selection_hook.store(hook, std::memory_order_release);
 }
 
 // REQ-051 (symptom A-1): the shared copy-chord retry driver - see the header
@@ -827,7 +876,10 @@ std::wstring GetClipboardText(DWORD timeout_ms) {
     }
 
     std::wstring result;
-    ReadClipboardUnicodeText(result); // W1/A2: shared reader (assign-only-on-success preserved)
+    // W1/A2: shared reader (assign-only-on-success preserved). 261231_P1
+    // (FIX-001): this delegation is the same reader the cap guard protects -
+    // GetClipboardText cannot reach out.assign() with an over-cap block.
+    ReadClipboardUnicodeText(result);
     return result;
 }
 
@@ -1770,13 +1822,61 @@ bool SetClipboardTextAsUserCopy(std::wstring_view text, DWORD timeout_ms) {
 // formats (starvation: one giant format could evict later text formats).
 static constexpr SIZE_T kClipboardBackupFormatCap = 4 * 1024 * 1024; // 4 MiB per format
 
-bool BackupClipboard(ClipboardBackup& out, DWORD timeout_ms) {
-    out.text.reset();
-    out.formats.clear();
-    out.seq_at_backup = 0;
-    out.partial = false;
-    out.was_originally_empty = false;
+namespace {
 
+// 261231_P1 (FIX-002): bounded delayed-render clipboard backup.
+//
+// Pre-fix BackupClipboard called GetClipboardData(format) on the calling
+// (worker) thread while holding the clipboard OPEN. A delay-render owner that
+// does not answer its WM_RENDERFORMAT (hung UI thread) blocks that call inside
+// the OS clipboard manager for the built-in 30 s render timeout (measured on
+// this Windows build 2026-12-31: the blocked GetClipboardData returns NULL only
+// at ~30 s; an intervening OpenClipboard+CloseClipboard or EmptyClipboard from
+// another thread does NOT unblock it). The worker therefore stayed busy for up
+// to 30 s and the clipboard stayed open the whole time. Since no Win32 API can
+// cancel a pending render early, the bound is enforced on the CALLER:
+//   - the unchanged open -> sample -> enumerate -> capture sequence runs on a
+//     dedicated helper thread (same code, same seq-under-lock atomicity: the
+//     sequence is still sampled while the helper owns the open clipboard);
+//   - BackupClipboard waits for the helper at most
+//     g_clipboard_backup_render_timeout_ms (production default 2000 ms, test
+//     seam SetClipboardBackupRenderTimeoutMsForTest);
+//   - on timeout the helper is abandoned (detached) and the backup FAILS with
+//     the empty snapshot. The caller's R1-6 contract then applies unchanged:
+//     BackupClipboard == false -> ClipboardRestoreArmable false -> the RAII
+//     restorer is NOT armed and the clipboard is never emptied. The abandoned
+//     helper returns when the OS clipboard timeout ends (<= 30 s), closes its
+//     own open clipboard through its ScopedClipboard destructor from the same
+//     thread that opened it, and exits without touching `out`;
+//   - while an abandoned helper is still stuck, later backups fail fast instead
+//     of stacking more blocked threads behind the same hung owner.
+// Formats that fail to fetch are still skipped exactly as before (a NULL
+// GetClipboardData, the per-format 4 MiB cap); the hung-fetch case degrades to
+// a failed (empty) backup rather than a partial snapshot because the blocked
+// fetch runs on the same open-clipboard thread as the capture.
+// ClipboardBackup fields come from the SAME open-clipboard window as before
+// (nothing is re-read after a close), so DecideClipboardRestore and the
+// ClipboardRestorer RAII semantics are unchanged.
+constexpr DWORD kClipboardBackupRenderTimeoutDefaultMs = 2000;
+std::atomic<DWORD> g_clipboard_backup_render_timeout_ms{kClipboardBackupRenderTimeoutDefaultMs};
+std::atomic<int> g_clipboard_backup_stuck_helpers{0};
+// 261231_P1 (FIX-002 follow-up): format id the last timed-out backup was
+// fetching when the bounded wait expired (shape-only observability + test seam).
+std::atomic<UINT> g_clipboard_backup_last_timeout_format{0};
+
+struct ClipboardBackupShared {
+    std::mutex mu;
+    std::condition_variable cv;
+    bool finished = false;
+    bool abandoned = false;
+    bool ok = false;
+    ClipboardBackup backup;
+    std::atomic<UINT> current_format{0};
+};
+
+// The pre-261231_P1 BackupClipboard body, run on the helper thread.
+bool CaptureClipboardSnapshot(ClipboardBackup& out, DWORD timeout_ms,
+                              std::atomic<UINT>& current_format) {
     // R6 Phase 3 (audit item 5): RAII scope - this is the function the
     // exception-safety note above is about (std::vector allocations inside).
     ScopedClipboard clip(nullptr, timeout_ms);
@@ -1798,7 +1898,11 @@ bool BackupClipboard(ClipboardBackup& out, DWORD timeout_ms) {
 
     // Capture text if available (W1/A2: shared reader; on success out.text is
     // assigned exactly like the old inline block; on every missing/empty/
-    // unlockable failure out.text stays nullopt as before).
+    // unlockable/over-cap failure out.text stays nullopt as before).
+    // 261231_P1 (FIX-002 follow-up): record the format id BEFORE the text read.
+    // The realistic hang is the delayed-render CF_UNICODETEXT read below, and
+    // the shape-only timeout log must name that format (13) instead of 0.
+    current_format.store(CF_UNICODETEXT, std::memory_order_relaxed);
     {
         std::wstring clip_text;
         if (ReadClipboardUnicodeText(clip_text)) {
@@ -1813,6 +1917,9 @@ bool BackupClipboard(ClipboardBackup& out, DWORD timeout_ms) {
             continue;
         }
 
+        // Shape-only progress for the timeout log (the blocked call is this
+        // fetch when the wait expires).
+        current_format.store(fmt, std::memory_order_relaxed);
         HANDLE hData = ::GetClipboardData(fmt);
         if (!hData) {
             continue;
@@ -1837,6 +1944,142 @@ bool BackupClipboard(ClipboardBackup& out, DWORD timeout_ms) {
     }
 
     return true;
+}
+
+void RunClipboardBackupHelper(std::shared_ptr<ClipboardBackupShared> shared, DWORD timeout_ms) {
+    ClipboardBackup captured;
+    bool ok = false;
+    try {
+        ok = CaptureClipboardSnapshot(captured, timeout_ms, shared->current_format);
+    } catch (const std::exception& e) {
+        // Shape-only: the exception CLASS only (same discipline as the worker's
+        // back-translate boundary; e.what() can carry free-form paths/sizes).
+        const char* failure_class = "std_exception";
+        if (dynamic_cast<const std::bad_alloc*>(&e) != nullptr) {
+            failure_class = "bad_alloc";
+        } else if (dynamic_cast<const std::length_error*>(&e) != nullptr) {
+            failure_class = "length_error";
+        } else if (dynamic_cast<const std::logic_error*>(&e) != nullptr) {
+            failure_class = "logic_error";
+        } else if (dynamic_cast<const std::runtime_error*>(&e) != nullptr) {
+            failure_class = "runtime_error";
+        }
+        DIAG_F("WIN32_INPUT/BackupClipboard/004: clipboard capture threw class=%s; backup failed\n",
+               failure_class);
+        ok = false;
+    } catch (...) {
+        DIAG_F("WIN32_INPUT/BackupClipboard/005: clipboard capture threw unknown exception; backup failed\n");
+        ok = false;
+    }
+    bool orphan = false;
+    {
+        std::lock_guard<std::mutex> lock(shared->mu);
+        orphan = shared->abandoned;
+        if (!orphan) {
+            shared->ok = ok;
+            shared->backup = std::move(captured);
+            shared->finished = true;
+        }
+    }
+    if (orphan) {
+        // The waiter already counted this helper as stuck (it incremented under
+        // the same mutex before leaving it; the lock above ordered the pair).
+        g_clipboard_backup_stuck_helpers.fetch_sub(1, std::memory_order_acq_rel);
+    }
+    shared->cv.notify_all();
+}
+
+} // namespace
+
+bool BackupClipboard(ClipboardBackup& out, DWORD timeout_ms) {
+    out.text.reset();
+    out.formats.clear();
+    out.seq_at_backup = 0;
+    out.partial = false;
+    out.was_originally_empty = false;
+
+    // 261231_P1 (FIX-002): fail fast while a previous fetch is still stuck
+    // behind a hung delayed-render owner: another helper would only block too.
+    if (g_clipboard_backup_stuck_helpers.load(std::memory_order_acquire) > 0) {
+        DIAG_F("WIN32_INPUT/BackupClipboard/002: a previous delayed-render fetch is still blocked behind a hung clipboard owner; backup skipped\n");
+        return false;
+    }
+
+    const DWORD render_timeout_ms =
+        g_clipboard_backup_render_timeout_ms.load(std::memory_order_relaxed);
+    auto shared = std::make_shared<ClipboardBackupShared>();
+    std::thread helper;
+    try {
+        helper = std::thread(RunClipboardBackupHelper, shared, timeout_ms);
+    } catch (...) {
+        DIAG_F("WIN32_INPUT/BackupClipboard/006: clipboard capture helper thread could not be started; backup skipped\n");
+        return false;
+    }
+
+    bool finished = false;
+    {
+        std::unique_lock<std::mutex> lock(shared->mu);
+        finished = shared->cv.wait_for(lock, std::chrono::milliseconds(render_timeout_ms),
+                                       [&shared]() { return shared->finished; });
+        if (!finished) {
+            // Still holding the lock: the helper's finalize path takes the same
+            // lock before reading `abandoned`, so it either publishes a result
+            // we pick up on the next branch or becomes an orphan that
+            // self-releases when the OS clipboard timeout ends.
+            shared->abandoned = true;
+            g_clipboard_backup_stuck_helpers.fetch_add(1, std::memory_order_acq_rel);
+        }
+    }
+    if (!finished) {
+        if (helper.joinable()) {
+            helper.detach();
+        }
+        const UINT blocked_format = shared->current_format.load(std::memory_order_relaxed);
+        g_clipboard_backup_last_timeout_format.store(blocked_format, std::memory_order_relaxed);
+        DIAG_F("WIN32_INPUT/BackupClipboard/003: delayed-render fetch did not finish within %lu ms "
+               "(format=%u); backup abandoned (the detached helper returns at the OS clipboard "
+               "timeout and closes its clipboard; stuck=%d)\n",
+               static_cast<unsigned long>(render_timeout_ms),
+               static_cast<unsigned int>(blocked_format),
+               g_clipboard_backup_stuck_helpers.load(std::memory_order_acquire));
+        return false;
+    }
+    if (helper.joinable()) {
+        helper.join();
+    }
+    if (shared->ok) {
+        out = std::move(shared->backup);
+        return true;
+    }
+    return false;
+}
+
+// 261231_P1 (FIX-002): test seams for the bounded backup.
+//   - SetClipboardBackupRenderTimeoutMsForTest installs the wait budget the
+//     synthetic hung-delayed-render test needs (production default 2000 ms);
+//     passing 0 restores the default via the getter-free contract below.
+//   - ClipboardBackupStuckHelperCountForTest exposes the abandoned-helper count
+//     so the test can wait for the orphan to finish before restoring the
+//     ambient clipboard.
+void SetClipboardBackupRenderTimeoutMsForTest(DWORD timeout_ms) {
+    g_clipboard_backup_render_timeout_ms.store(
+        timeout_ms == 0 ? kClipboardBackupRenderTimeoutDefaultMs : timeout_ms,
+        std::memory_order_relaxed);
+}
+
+DWORD ClipboardBackupRenderTimeoutMsForTest() {
+    return g_clipboard_backup_render_timeout_ms.load(std::memory_order_relaxed);
+}
+
+int ClipboardBackupStuckHelperCountForTest() {
+    return g_clipboard_backup_stuck_helpers.load(std::memory_order_acquire);
+}
+
+// 261231_P1 (FIX-002 follow-up): format id of the last timed-out backup fetch
+// (0 = no timeout yet). The hung CF_UNICODETEXT test asserts this names the
+// text format, not the enumeration-loop default 0.
+UINT ClipboardBackupLastTimeoutFormatForTest() {
+    return g_clipboard_backup_last_timeout_format.load(std::memory_order_relaxed);
 }
 
 ClipboardRestoreAction DecideClipboardRestore(const ClipboardBackup& backup, DWORD current_seq,
@@ -3389,8 +3632,14 @@ bool PasteAndRestore(std::wstring_view text, const ClipboardBackup& backup, HWND
     }
 
     bool ok = SetClipboardText(text);
+    bool pasted = false;
     if (ok) {
-        PasteSelection();
+        // 261231_P1 (FIX-003): the chord result is no longer discarded. A
+        // failed injection (UIPI, a removed hook, a chord the target never
+        // received) used to return true (= clipboard write only), so the
+        // caller recorded a ledger success, disarmed its restorer and skipped
+        // the REQ-R03 release for a paste that never landed.
+        pasted = PasteSelection();
         ::Sleep(kPasteSettleDelayMs); // M1: minimal paste settle (Electron/Slate.js IPC stability)
     }
 
@@ -3402,6 +3651,9 @@ bool PasteAndRestore(std::wstring_view text, const ClipboardBackup& backup, HWND
     // extra window (it may still be releasing the clipboard right after its
     // async read), then report the ACTUAL outcome so the caller never disarms
     // its own scope-exit restorer on a restore that did not happen.
+    // 261231_P1 (FIX-003): this restore path runs UNCONDITIONALLY - also when
+    // the chord failed - so the mid-task re-baseline stash (FIX-B1 R2-4, see
+    // above) is always re-published; the failure is reported only afterwards.
     bool restored = RestoreClipboard(*restore_target);
     if (!restored) {
         ::Sleep(50);
@@ -3413,6 +3665,15 @@ bool PasteAndRestore(std::wstring_view text, const ClipboardBackup& backup, HWND
     if (!restored) {
         DIAG_F("WIN32_INPUT/PasteAndRestore/001: original clipboard restore NOT confirmed after retries (OpenClipboard contention, or a "
                "deliberate skip logged as WIN32_INPUT/RestoreClipboard/001-003); caller RAII restorer is the final fallback\n");
+    }
+    // 261231_P1 (FIX-003): the paste chord failed after the clipboard write
+    // succeeded. The restore above already ran; report failure so the caller
+    // skips the ledger write / REQ-R03 release skip / restorer disarm and
+    // treats the task as a no-paste outcome (shape-only log: hwnd only).
+    if (ok && !pasted) {
+        DIAG_F("WIN32_INPUT/PasteAndRestore/004: paste chord injection failed (hwnd=%p); translation not pasted, reporting failure (restore path already ran)\n",
+               reinterpret_cast<void*>(expected_target));
+        return false;
     }
     return ok;
 }

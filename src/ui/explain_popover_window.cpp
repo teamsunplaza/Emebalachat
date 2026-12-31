@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cwchar>
+#include <unordered_map>
 #include <wrl/client.h>
 
 namespace emebalachat {
@@ -750,6 +751,36 @@ const wchar_t kExplainClassName[] = L"Emebalachat_ExplainPopoverClass";
 const wchar_t kExplainCaretClassName[] = L"Emebalachat_ExplainCaretClass";
 ExplainPopoverWindow* g_active_popover = nullptr;
 
+// 261231_P1 (FIX-010 F1, security re-review): "a show is queued" bookkeeping.
+// ExplainPopoverDismissForCapture runs on the pipeline worker: PostShow only
+// enqueues the payload and posts a wake-up, so between those and the GUI
+// thread's DrainShow the window is still hidden but WILL present. A dismiss
+// that trusted IsWindowVisible() alone would miss exactly that window and the
+// unchecked card would enter the BitBlt. PostShow marks the HWND, DrainShow
+// (GUI thread, after it swaps the queue) clears it. Keyed by HWND so the
+// suite's transient instances never see each other's pending state.
+std::mutex g_queued_show_mu;
+std::unordered_map<HWND, unsigned> g_queued_shows;
+
+void MarkShowQueued(HWND hwnd) {
+    if (!hwnd) return;
+    std::lock_guard<std::mutex> lk(g_queued_show_mu);
+    ++g_queued_shows[hwnd];
+}
+
+void ClearQueuedShows(HWND hwnd) {
+    if (!hwnd) return;
+    std::lock_guard<std::mutex> lk(g_queued_show_mu);
+    g_queued_shows.erase(hwnd);
+}
+
+bool HasQueuedShow(HWND hwnd) {
+    if (!hwnd) return false;
+    std::lock_guard<std::mutex> lk(g_queued_show_mu);
+    const auto it = g_queued_shows.find(hwnd);
+    return it != g_queued_shows.end() && it->second != 0;
+}
+
 // 261227 2E (audit §2.2 P1-10): the private 33 ms WM_TIMER is gone. Every
 // beat is driven by the shared ui::AnimationScheduler (15 ms, reduced motion =
 // one synchronous terminal tick and zero timers). The copied-feedback revert
@@ -1059,6 +1090,9 @@ void ExplainPopoverWindow::Destroy() {
         error_q_.clear();
         dismiss_q_.clear();
     }
+    // 261231_P1 (FIX-010 F1): the HWND is going away; drop its queued-show
+    // mark so a later instance that reuses the handle value never inherits it.
+    ClearQueuedShows(hwnd_);
     ExplainScrubWString(source_text_);
     ExplainScrubWString(body_text_);
     ExplainScrubWString(consented_origin_);
@@ -2971,6 +3005,9 @@ void ExplainPopoverWindow::PostShow(ExplainShowPayload payload) {
         std::lock_guard<std::mutex> lk(queue_mu_);
         show_q_.push_back(std::move(payload));
     }
+    // 261231_P1 (FIX-010 F1): mark BEFORE the wake-up post so a worker's
+    // capture preamble that observes the post also observes "queued".
+    MarkShowQueued(hwnd_);
     ::PostMessageW(hwnd_, kMsgExplainShow, 0, 0);
 }
 
@@ -3029,6 +3066,11 @@ void ExplainPopoverWindow::DrainShow() {
         std::lock_guard<std::mutex> lk(queue_mu_);
         local.swap(show_q_);
     }
+    // 261231_P1 (FIX-010 F1): the GUI thread has taken every queued show, so
+    // nothing is left that could present later; a superseded (stale-gen)
+    // payload is also gone. A re-show from here on is a NEW post and marks
+    // itself again.
+    ClearQueuedShows(hwnd_);
     for (auto& payload : local) {
         if (payload.gen < latest_gen_) {
             continue; // a newer show superseded this one (monotonic gen guard)
@@ -3359,6 +3401,50 @@ void ExplainPopoverWindow::DoDismiss() {
 void ExplainPopoverWindow::CloseSelf() {
     if (pinned_) return; // a pinned popover ignores closes
     DoDismiss();
+}
+
+// ---------------------------------------------------------------------------
+// 261231_P1 (FIX-010, privacy): capture-preamble dismissal.
+//
+// ApplyExplainJob hides the translation tooltip and the drag bar before its
+// BitBlt, but the Explain popover was never in that list. The popover is
+// WS_EX_TOPMOST, and a pinned card refuses every user route out (CloseSelf,
+// Esc and the outside-click arm all bail on pinned_), so a sticky card
+// overlapping the drag rect used to leak the previous explanation (user
+// content) into the vision payload.
+//
+// These two entry points are the free-function form of the spec's
+// ExplainPopover::DismissForCapture()/WaitForHidden() pair (the pair's natural
+// home, explain_popover_window.hpp, is owned by another unit): main.cpp
+// declares them at global ::emebalachat scope. The dismiss rides the EXISTING
+// PostDismiss() -> DrainDismiss() -> DoDismiss() route - the one path that
+// RELEASES a pin (DoDismiss clears pinned_ unconditionally, while CloseSelf
+// keeps its pin gate for the user's close/Esc route). It also counts a
+// QUEUED-but-undrained show as visible (HasQueuedShow) so a show posted from
+// another thread cannot present after the dismiss was skipped. The wait mirrors
+// TooltipWindow::WaitForCardHidden: bounded, 10 ms poll, visibility-based.
+// ---------------------------------------------------------------------------
+void ExplainPopoverDismissForCapture(ExplainPopoverWindow& popover) {
+    const HWND hwnd = popover.GetHwnd();
+    if (hwnd == nullptr) return;
+    // 261231_P1 (FIX-010 F1): a queued-but-undrained show is invisible THIS
+    // instant but WILL present, so it counts as visible here and gets the same
+    // dismiss. Skipping the post on an idle hidden card still keeps the
+    // on_dismissed callback out of an idle popover.
+    if (!popover.IsVisible() && !HasQueuedShow(hwnd)) return;
+    popover.PostDismiss();
+}
+
+bool ExplainPopoverWaitForHidden(const ExplainPopoverWindow& popover,
+                                 unsigned timeout_ms) {
+    const HWND hwnd = popover.GetHwnd();
+    if (hwnd == nullptr) return true;
+    constexpr unsigned kPollStepMs = 10;
+    for (unsigned waited = 0;; waited += kPollStepMs) {
+        if (!::IsWindowVisible(hwnd)) return true;
+        if (waited >= timeout_ms) return false;
+        ::Sleep(kPollStepMs);
+    }
 }
 
 // ---- window proc -------------------------------------------------------------

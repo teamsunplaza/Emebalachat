@@ -16,6 +16,21 @@
 
 namespace emebalachat {
 
+// 261231_P1 (FIX-005): foreground gate for the early send-through arms. ONE
+// definition (shared with the unit tests) consumed by
+// SendThroughWithNewlineTracking: every one of the nine early arms (IME
+// backstop, F3 empty-block, tail-unchanged short-circuit, pasted-prefix skip,
+// rescue-raw consume, paste-window suppress, promote-to-send, has_text=0
+// fastpath, smart-bypass/empty) injects the synthetic VK_RIGHT + Enter through
+// that helper, so this single gate covers all nine at the one choke point.
+// Mirrors the H1 final-leg gate (IsSameWindowForInjection(task.target_hwnd,
+// ::GetForegroundWindow())): a fast Alt-Tab during the capture retry window
+// used to hand the Enter to a foreign window. A null target (untargeted
+// callers/tests) keeps the helper's legacy allow-always contract.
+bool SendThroughForegroundGateOpen(HWND target_hwnd, HWND foreground_hwnd) {
+    return IsSameWindowForInjection(target_hwnd, foreground_hwnd);
+}
+
 namespace {
 
 // REQ-R03: the single selection-release primitive (VK_RIGHT key-down/key-up pair,
@@ -89,14 +104,41 @@ bool ConsumeRescueSelectionIdentityPaste(std::wstring_view captured_text, HWND t
     return consume_ok;
 }
 
+// 261231_P1 (FIX-005 follow-up): did the most recent SendThroughWithNewlineTracking
+// call actually inject VK_RIGHT + Enter? The helper keeps its pinned void
+// signature, so the arms that own ledger state read this worker-thread-local
+// result after the call: a foreground-gate skip injects nothing and must not
+// clear or re-anchor the paste ledger as if the Enter had been sent.
+thread_local bool g_send_through_injected = false;
+bool SendThroughInjectedLastCall() {
+    return g_send_through_injected;
+}
+
 void SendThroughWithNewlineTracking(HWND target_hwnd, bool is_shift_enter,
                                     std::optional<DWORD> pre_sampled_caret = std::nullopt) {
+    // Reset before every early return: a gate skip always reports "not injected".
+    g_send_through_injected = false;
+    // 261231_P1 (FIX-005): the foreground gate for every early send-through arm.
+    // The H1-gated final paste/Enter legs verified the foreground window; these
+    // early arms injected VK_RIGHT + Enter without any such check, so a fast
+    // Alt-Tab during the capture retry window delivered the synthetic Enter to
+    // a foreign window. On mismatch the injection is skipped (the arm's
+    // existing pass-through state is kept: no tone, no notice, no error).
+    if (!SendThroughForegroundGateOpen(target_hwnd, ::GetForegroundWindow())) {
+        DIAG_F("WORKER/SendThroughWithNewlineTracking/001: foreground window no longer matches the "
+               "captured send-through target (target=%p fg=%p); synthetic VK_RIGHT+Enter skipped "
+               "(pass-through state kept)\n",
+               reinterpret_cast<const void*>(target_hwnd),
+               reinterpret_cast<const void*>(::GetForegroundWindow()));
+        return;
+    }
     const DWORD pre_caret = pre_sampled_caret.has_value()
                                 ? *pre_sampled_caret
                                 : EditCaretTracker_SampleCaret(target_hwnd);
     ReleaseSelectionOnce();
     SendEnterKey(is_shift_enter);
     EditCaretTracker_NotifySentNewline(target_hwnd, pre_caret);
+    g_send_through_injected = true;
 }
 
 // 261121_0002 (T5) cancel-token scope guard, hoisted to namespace scope in
@@ -170,6 +212,50 @@ static_assert(RescueLiveSelectionNeedsConsume(true, false, false) == false, "BUG
 static_assert(RescueLiveSelectionNeedsConsume(false, true, false) == false, "BUG-005: non-rescued capture never consumes regardless of arm");
 
 } // namespace
+
+// 261231_P1 (FIX-005 follow-up): test seam for the gate-skip reporting path.
+// Returns 1 when the helper ran its refusal path and reported "not injected",
+// 0 when a gate-skip path wrongly reported an injection (regression), -1 when
+// the target was already the foreground (the seam declines so it can never
+// inject synthetic input from a test).
+int SendThroughGateSkipProbeForTest(HWND target_hwnd) {
+    if (SendThroughForegroundGateOpen(target_hwnd, ::GetForegroundWindow())) {
+        return -1;
+    }
+    SendThroughWithNewlineTracking(target_hwnd, /*is_shift_enter=*/false);
+    return SendThroughInjectedLastCall() ? 0 : 1;
+}
+
+// 261231_P1 (FIX-001): catch-all exception boundary for one worker task.
+// WorkerLoop hands the ExecuteTask call through this single seam (the unit
+// tests drive the same function with a throwing body). An exception escaping
+// the task body used to unwind out of the worker std::jthread -> std::terminate
+// (whole-app crash). The boundary logs shape-only (exception CLASS, never
+// what(): it can carry free-form paths/sizes - same discipline as the
+// back-translate callback boundary) and returns false so the caller marks the
+// task failed and releases the busy publication. Nothing propagates.
+bool RunWorkerTaskGuarded(const std::function<void()>& body, const char* stage_tag) {
+    try {
+        body();
+        return true;
+    } catch (const std::exception& e) {
+        const char* failure_class = "std_exception";
+        if (dynamic_cast<const std::bad_alloc*>(&e) != nullptr) {
+            failure_class = "bad_alloc";
+        } else if (dynamic_cast<const std::length_error*>(&e) != nullptr) {
+            failure_class = "length_error";
+        } else if (dynamic_cast<const std::logic_error*>(&e) != nullptr) {
+            failure_class = "logic_error";
+        } else if (dynamic_cast<const std::runtime_error*>(&e) != nullptr) {
+            failure_class = "runtime_error";
+        }
+        DIAG_F("WORKER/task exception: stage=%s class=%s\n", stage_tag, failure_class);
+        return false;
+    } catch (...) {
+        DIAG_F("WORKER/task exception: stage=%s class=unknown\n", stage_tag);
+        return false;
+    }
+}
 
 // S2 (session 260914_0001, design spec 222500 §1/§6): the ledger canonical
 // form. Definition of the ONE declaration in worker.hpp (shared with the
@@ -379,7 +465,26 @@ void PipelineWorker::WorkerLoop(std::stop_token stop_token) {
             queue_.pop();
         }
 
-        ExecuteTask(task);
+        // 261231_P1 (FIX-001): every task runs behind the catch-all boundary.
+        // An exception (e.g. std::bad_alloc from a pathological clipboard
+        // block) used to escape the worker thread -> std::terminate. On
+        // failure the task is marked failed (shape-only log), the busy state
+        // is released and the loop continues; nothing propagates.
+        const bool task_ok =
+            RunWorkerTaskGuarded([this, &task]() { ExecuteTask(task); }, "ExecuteTask");
+        if (!task_ok) {
+            // ExecuteTask's RAII guards (RestorerGuard / BusyGuard) unwind
+            // normally on a throw, but an exception raised BEFORE BusyGuard is
+            // constructed (e.g. inside ClipboardTaskScope or BackupClipboard)
+            // has no guard yet - release the busy publication explicitly here.
+            is_busy_.store(false, std::memory_order_release);
+            busy_target_hwnd_.store(nullptr, std::memory_order_relaxed);
+            {
+                std::lock_guard<std::mutex> lock(cancel_mutex_);
+                cancel_token_.reset();
+            }
+            DIAG_LOG("PIPELINE", "stage=task_end exception=1 busy_released=1");
+        }
     }
 }
 
@@ -957,13 +1062,22 @@ void PipelineWorker::ExecuteTask(const PipelineTask& task) {
     DIAG_F("WORKER/ExecuteTask/034: captured %zu chars, should_translate=%d\n",
             line.size(), should_translate ? 1 : 0);
     // REQ-051 (symptom A-2): a non-empty capture is the recovery signal for
-    // the dropped-chord streak latch (and the B-2 engine-failure streak) -
-    // the capture seam demonstrably reads the target again, so a later
-    // dropped-chord notice may re-arm. Benign empty shapes (provably-empty
-    // exemption, smart bypass) leave the streak untouched.
+    // the dropped-chord streak latch - the capture seam demonstrably reads the
+    // target again, so a later dropped-chord notice may re-arm. Benign empty
+    // shapes (provably-empty exemption, smart bypass) leave the streak
+    // untouched.
+    // 261231_P1 (FIX-004): the B-2 engine-failure streak is NO LONGER reset
+    // here. A non-empty capture only proves Ctrl+C worked, not that the engine
+    // answered; resetting on every capture pinned consecutive_engine_failures_
+    // at 0 right before the +1 increments below, so the REQ-051 B-2 threshold
+    // (EnterEngineFailureSurfacesModal: 3) was unreachable and the repair
+    // modal could never fire. The streak resets only at the engine-success
+    // convergence (the `else if (!translated.empty())` arm of the
+    // engine_unavailable_cb_ block) and on a legitimate smart-bypass
+    // pass-through (the bypass send-through arm below) - both non-failure
+    // outcomes.
     if (!line.empty()) {
         dropped_chord_streak_ = 0;
-        consecutive_engine_failures_ = 0;
     }
     // Session 260913_0001 (Phase B, debug report 022121 §8-1): an empty
     // capture is no longer one flat `capture_empty` label - the capture
@@ -1107,17 +1221,26 @@ void PipelineWorker::ExecuteTask(const PipelineTask& task) {
         // Site 5: pass the pre-sampled caret (sampled above before the promote
         // gate); the helper skips its own SampleCaret - the /039 baseline stays.
         SendThroughWithNewlineTracking(task.target_hwnd, task.is_shift_enter, now_caret);
-        // Same one-shot ledger contract as the ExactMatch skip: this output
-        // has now been sent, so a fresh accumulation context starts.
-        last_paste_target_ = nullptr;
-        last_paste_text_.clear();
-        // S2 (spec §7.1.1): the canonical twin clears ADJACENT to the
-        // original - no code path may clear one without the other.
-        last_paste_canonical_.clear();
-        // 261209_0001 U6: the target-revision identity resets with the same
-        // adjacency discipline (0 = the meaningless/no-memory value).
-        last_paste_type_target_revision_ = 0;
-        last_paste_end_offset_ = kEditCaretUnknown;
+        // 261231_P1 (FIX-005 follow-up): the one-shot clear below assumes the
+        // Enter was actually handed to the app. A foreground-gate skip injected
+        // nothing, so the ledger must stay intact - the next bare Enter then
+        // still promotes to send-of-output instead of losing the memory (the
+        // user's Enter is swallowed either way).
+        if (SendThroughInjectedLastCall()) {
+            // Same one-shot ledger contract as the ExactMatch skip: this output
+            // has now been sent, so a fresh accumulation context starts.
+            last_paste_target_ = nullptr;
+            last_paste_text_.clear();
+            // S2 (spec §7.1.1): the canonical twin clears ADJACENT to the
+            // original - no code path may clear one without the other.
+            last_paste_canonical_.clear();
+            // 261209_0001 U6: the target-revision identity resets with the same
+            // adjacency discipline (0 = the meaningless/no-memory value).
+            last_paste_type_target_revision_ = 0;
+            last_paste_end_offset_ = kEditCaretUnknown;
+        } else {
+            DIAG_F("WORKER/ExecuteTask/067: send-through injection skipped on the /039 promote arm (foreground mismatch); paste ledger preserved\n");
+        }
         return;
     }
     // A-004 Option A (user-approved decisions.md 09-09 08:32): has_text=0
@@ -1207,6 +1330,14 @@ void PipelineWorker::ExecuteTask(const PipelineTask& task) {
                 smart_bypass_bypassed_cb_(pulse_reason);
             }
         }
+        // 261231_P1 (FIX-004): a legitimate smart-bypass pass-through (the
+        // capture was non-empty and the translation decision said it needs no
+        // engine call) is a non-failure outcome - the repair streak recovers
+        // here. An empty capture is NOT a pass-through signal and leaves the
+        // streak untouched (same discipline as the dropped-chord streak).
+        if (translate_decision_bypassed) {
+            consecutive_engine_failures_ = 0;
+        }
         // 261108_0002 (WS2) item 3: ledger re-anchor on a smart-bypassed
         // Enter after a prior paste. The reported sequence: the user typed
         // ":laughing:", the editor's emoji popup opened, and the Enter that
@@ -1231,7 +1362,16 @@ void PipelineWorker::ExecuteTask(const PipelineTask& task) {
         // This arm RETURNS below, so the task-end ledger-maintenance block
         // (which clears on cross-window / empty-ledger shapes) never runs
         // here - the re-anchor is the only ledger action on this path.
-        if (!line.empty() && !last_paste_canonical_.empty() &&
+        // 261231_P1 (FIX-005 follow-up): the re-anchor assumes the Enter is
+        // actually handed to the app. The same foreground gate the helper uses
+        // is checked BEFORE mutating the ledger (a known mismatch skips the
+        // re-anchor entirely); the helper's actual injection report below
+        // covers the race where the foreground changes between the two samples.
+        std::wstring reanchor_prev_text;
+        std::wstring reanchor_prev_canonical;
+        bool reanchor_applied = false;
+        if (SendThroughForegroundGateOpen(task.target_hwnd, ::GetForegroundWindow()) &&
+            !line.empty() && !last_paste_canonical_.empty() &&
             PasteLedgerTargetRevisionMatches(last_paste_target_, task.target_hwnd,
                                              last_paste_type_target_revision_,
                                              snap.type_target_revision)) {
@@ -1242,8 +1382,11 @@ void PipelineWorker::ExecuteTask(const PipelineTask& task) {
                 DIAG_LOG("PIPELINE", "stage=ledger_maint decision=reanchor reason=smart_bypass_after_paste target=%p old_len=%zu new_len=%zu",
                          reinterpret_cast<const void*>(task.target_hwnd),
                          last_paste_canonical_.size(), line_canonical_reanchor.size());
+                reanchor_prev_text = last_paste_text_;
+                reanchor_prev_canonical = last_paste_canonical_;
                 last_paste_text_ = line;
                 last_paste_canonical_ = line_canonical_reanchor;
+                reanchor_applied = true;
             }
         }
         // BUG-005: the smart-bypass arm is a send-through terminal that can be
@@ -1260,6 +1403,14 @@ void PipelineWorker::ExecuteTask(const PipelineTask& task) {
         // contract as the paste-window branch above - sample the caret BEFORE
         // the release, advance the stored offset past the terminator after.
         SendThroughWithNewlineTracking(task.target_hwnd, task.is_shift_enter);
+        if (reanchor_applied && !SendThroughInjectedLastCall()) {
+            // Foreground changed between the pre-sample and the helper's gate:
+            // nothing was sent, so undo the re-anchor. .assign() (not `=`) keeps
+            // the S0 G6-4 store-site inventory unchanged (three stores only).
+            last_paste_text_.assign(reanchor_prev_text);
+            last_paste_canonical_.assign(reanchor_prev_canonical);
+            DIAG_F("WORKER/ExecuteTask/068: send-through injection skipped after smart-bypass re-anchor (foreground mismatch); ledger re-anchor rolled back\n");
+        }
         return;
     }
 
@@ -1490,12 +1641,15 @@ void PipelineWorker::ExecuteTask(const PipelineTask& task) {
     bool pasted = false;
     // F6 (session 260908_0002, verify 164500 §7): true when this task reached
     // the paste attempt (translation non-empty and != source). PasteAndRestore
-    // then fails on exactly ONE path - the H1 foreground-guard abort (the
-    // foreground changed while the translation network call was in flight).
-    // Distinguishing that abort from the other no-paste outcomes (translation
-    // empty / identity) lets the C3 ledger maintenance below preserve a
-    // still-valid same-window ledger entry instead of wiping it (the V5
-    // defect: the next Enter then re-translated earlier blocks).
+    // then fails without injecting anything on three paths: the H1
+    // foreground-guard abort (the foreground changed while the translation
+    // network call was in flight), a failed clipboard write, or - 261231_P1
+    // (FIX-003) - a failed Ctrl+V chord injection (the result PasteAndRestore
+    // now propagates). Distinguishing any of those no-paste outcomes from the
+    // other no-paste shapes (translation empty / identity) lets the C3 ledger
+    // maintenance below preserve a still-valid same-window ledger entry
+    // instead of wiping it (the V5 defect: the next Enter then re-translated
+    // earlier blocks).
     bool paste_attempted = false;
     // B-6a: set when NotifyReplacement still owes its post-newline call (see
     // branch comment at the paste site and the injection block below).
@@ -1512,7 +1666,11 @@ void PipelineWorker::ExecuteTask(const PipelineTask& task) {
                                   EqualsSourceNeedsSendThrough(line.empty(), was_smart_bypassed);
     if (!translated.empty() && translated != line) {
         // F6: this branch is the ONLY paste attempt in ExecuteTask; a false
-        // `pasted` below therefore means the H1 foreground-guard abort.
+        // `pasted` below therefore means the paste did not land: the H1
+        // foreground/focus guard aborted it, the clipboard write failed, or -
+        // 261231_P1 (FIX-003) - the Ctrl+V chord injection failed (surfaced by
+        // PasteAndRestore). All are no-paste outcomes: no ledger write, the
+        // scope-exit restorer stays armed, and the REQ-R03 release below runs.
         paste_attempted = true;
         // H1 guard: pass the captured target HWND. PasteAndRestore re-verifies the
         // foreground window immediately before Ctrl+V and aborts on mismatch.
@@ -1530,7 +1688,10 @@ void PipelineWorker::ExecuteTask(const PipelineTask& task) {
                              "clipboard_restored=%d",
                  pasted ? 1 : 0, reinterpret_cast<const void*>(task.target_hwnd),
                  ::GetTickCount64() - t_paste_start, restore_ok ? 1 : 0);
-        // If !pasted (focus shifted): clipboard untouched, nothing leaked. The
+        // If !pasted (H1/focus abort, failed clipboard write, or - 261231_P1
+        // FIX-003 - a failed Ctrl+V chord): nothing was inserted into the
+        // target; PasteAndRestore's own restore already ran, the scope-exit
+        // restorer stays armed and the ledger is not stamped. The
         // block selection is still live and is released ONLY when the
         // injection target is verifiably the captured window: the Input P1-4
         // gate below (release_injection_safe, session 261104_0001) suppresses
@@ -1890,7 +2051,10 @@ void PipelineWorker::ExecuteTask(const PipelineTask& task) {
     //     hwnd still describes live text. KEEP it; wiping it (the V5 defect)
     //     emptied the memory and the next Enter's fallback whole-input
     //     selection [0..caret) re-translated and overwrote earlier blocks
-    //     (verify 164500 example-3 chain).
+    //     (verify 164500 example-3 chain). 261231_P1 (FIX-003): the same keep
+    //     covers every non-pasted paste attempt - a failed clipboard write or
+    //     a failed Ctrl+V chord injected nothing either, so the log reason
+    //     label keeps its legacy "h1_abort_same_hwnd" spelling.
     //   - translation empty / identity, SAME window (F3 C3 re-arm, session
     //     260908_0003, verify 220750 §2 R4): the engine produced nothing new
     //     and NOTHING was injected into the window either, so the live text

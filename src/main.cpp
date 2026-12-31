@@ -102,6 +102,17 @@ extern HWND g_live_gguf_manager_hwnd;
 extern const UINT kMsgGgufManagerReload;
 } // namespace emebalachat
 
+// 261231_P1 (FIX-010): the capture-preamble dismiss/wait pair for the Explain
+// popover (defined in src/ui/explain_popover_window.cpp at ::emebalachat
+// scope). Declared at GLOBAL scope here for the same reason as the block
+// above: a nested reopen of namespace emebalachat would shadow ::emebalachat
+// for the whole anonymous region below.
+namespace emebalachat {
+void ExplainPopoverDismissForCapture(ExplainPopoverWindow& popover);
+bool ExplainPopoverWaitForHidden(const ExplainPopoverWindow& popover,
+                                 unsigned timeout_ms);
+} // namespace emebalachat
+
 namespace emebalachat {
 
 namespace {
@@ -8395,6 +8406,14 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
                     // still be fading out). Hide it and wait the same bounded
                     // way before the BitBlt.
                     drag_icon.Hide();
+                    // 261231_P1 (FIX-010, privacy): the Explain popover is
+                    // WS_EX_TOPMOST and a PINNED card refuses every user route
+                    // out, so it used to survive this preamble and leak the
+                    // previous explanation into the vision payload. Dismiss it
+                    // through the pin-releasing DoDismiss route (the free
+                    // function posts PostDismiss) and wait the same bounded
+                    // way below.
+                    emebalachat::ExplainPopoverDismissForCapture(explain_popover);
                     if (!tooltip.WaitForCardHidden(300)) {
                         DIAG_F("MAIN/Explain/014: translation tooltip still "
                                "visible after bounded wait; screen capture "
@@ -8402,6 +8421,20 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
                     } else if (!drag_icon.WaitForHidden(300)) {
                         DIAG_F("MAIN/Explain/016: drag icon still visible after "
                                "bounded wait; screen capture skipped\n");
+                    } else if (!emebalachat::ExplainPopoverWaitForHidden(
+                                   explain_popover, 300)) {
+                        // 261231_P1 (FIX-010): skip-rather-than-leak - our own
+                        // card pixels (prior explanation text) must never ride
+                        // the egressing image. Shape-only reason.
+                        DIAG_F("MAIN/Explain/017: explain popover still visible "
+                               "after bounded wait; screen capture skipped\n");
+                    } else if (explain_popover.IsVisible()) {
+                        // 261231_P1 (FIX-010 F1, security re-review): re-arm the
+                        // gate IMMEDIATELY before the BitBlt - a queued show that
+                        // drained between the bounded wait and here re-exposed
+                        // the card. Same skip path as the timeout arm.
+                        DIAG_F("MAIN/Explain/017: explain popover still visible "
+                               "after bounded wait; screen capture skipped\n");
                     } else {
                         emebalachat::ClipboardImagePng shot =
                             emebalachat::CaptureScreenRectPng(cap_rect);
@@ -10854,6 +10887,20 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
             // owned by main.cpp/hook.cpp's own statics, neither of which the
             // reinstall touches, and the paused/active flag survives Stop/Start
             // through the hook's own active-state restore.
+            // 261231_P1 (FIX-011): the hotkey-recovery notice surface shared by
+            // the Explain block below. Declared BEFORE the R1-13 region (which
+            // starts at `hotkeys_changed`) so the existing R1-13 source pin
+            // keeps counting exactly the translation path's two declared
+            // dialog surfaces; this helper raises the SAME parented foreground
+            // notice, and the explain block never fails silently either.
+            const auto show_hotkey_reapply_notice =
+                [](emebalachat::StringId body, UINT icon) {
+                    ::MessageBoxW(
+                        emebalachat::g_hControllerWnd,
+                        emebalachat::I18n::Get(body).c_str(),
+                        emebalachat::I18n::Get(emebalachat::StringId::AppName).c_str(),
+                        MB_OK | icon | MB_SETFOREGROUND);
+                };
             const bool hotkeys_changed =
                 config.hotkey_toggle != extra.hotkey_toggle ||
                 config.hotkey_lang != extra.hotkey_lang ||
@@ -10872,21 +10919,61 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
             config.SetHotkeySelectionTranslate(extra.hotkey_selection_translate);
             const bool explain_hotkey_changed =
                 config.hotkey_explain_selection != extra.hotkey_explain_selection;
+            // 261231_P1 (FIX-011): keep the PRE-change string so a failed
+            // RegisterHotKey can put the previously working global combo back.
+            // The old block unregistered first and then reported the failure
+            // with one opt-in DIAG line, leaving the hotkey dead until
+            // restart. Same failure contract as the translation-hotkey R1-13
+            // path below: restore the PREVIOUS binding at runtime, keep the
+            // NEW string in config (the hub's one save persists the user's
+            // edit; it compiles at the next start) and surface the restart
+            // hint.
+            const std::string prev_hotkey_explain = config.hotkey_explain_selection;
             config.SetHotkeyExplainSelection(extra.hotkey_explain_selection);
             if (explain_hotkey_changed) {
                 ::UnregisterHotKey(hController, emebalachat::kExplainHotkeyId);
-            }
-            const auto explain_spec = emebalachat::KeyboardHook::ParseHotkey(
-                extra.hotkey_explain_selection);
-            if (explain_hotkey_changed && explain_spec.valid) {
-                UINT explain_mods = 0;
-                if (explain_spec.ctrl) explain_mods |= MOD_CONTROL;
-                if (explain_spec.shift) explain_mods |= MOD_SHIFT;
-                if (explain_spec.alt) explain_mods |= MOD_ALT;
-                if (explain_spec.win) explain_mods |= MOD_WIN;
-                if (!::RegisterHotKey(hController, emebalachat::kExplainHotkeyId,
-                                      explain_mods, explain_spec.vk)) {
-                    DIAG_LOG("UI", "hub explain_hotkey_register_failed err=%lu", ::GetLastError());
+                const auto register_explain_hotkey =
+                    [hController](const emebalachat::KeyboardHook::HotkeySpec& spec) {
+                        if (!spec.valid) return false;
+                        UINT mods = 0;
+                        if (spec.ctrl) mods |= MOD_CONTROL;
+                        if (spec.shift) mods |= MOD_SHIFT;
+                        if (spec.alt) mods |= MOD_ALT;
+                        if (spec.win) mods |= MOD_WIN;
+                        return ::RegisterHotKey(hController, emebalachat::kExplainHotkeyId,
+                                                mods, spec.vk) != FALSE;
+                    };
+                const auto explain_spec = emebalachat::KeyboardHook::ParseHotkey(
+                    extra.hotkey_explain_selection);
+                // An empty / invalid new combo is the user turning the feature
+                // OFF: the unregister above IS the whole apply (startup also
+                // registers only a valid spec), so it never restores the
+                // previous binding.
+                if (explain_spec.valid && !register_explain_hotkey(explain_spec)) {
+                    const DWORD explain_reg_err = ::GetLastError();
+                    const auto prev_explain_spec =
+                        emebalachat::KeyboardHook::ParseHotkey(prev_hotkey_explain);
+                    const bool restored = register_explain_hotkey(prev_explain_spec);
+                    if (restored) {
+                        DIAG_LOG("UI",
+                                 "hub explain_hotkey_register_failed err=%lu; previous spec "
+                                 "restored, new combo applies at restart",
+                                 explain_reg_err);
+                        // The same R1-13 posture as the translation path: a
+                        // parented, foreground notice so the outcome is never
+                        // lost behind the modeless hub.
+                        show_hotkey_reapply_notice(
+                            emebalachat::StringId::HotkeyReapplyRestartHint,
+                            MB_ICONWARNING);
+                    } else {
+                        DIAG_LOG("UI",
+                                 "hub explain_hotkey_register_failed err=%lu; previous spec "
+                                 "would not reinstall; hotkey down until restart",
+                                 explain_reg_err);
+                        show_hotkey_reapply_notice(
+                            emebalachat::StringId::HotkeyReapplyFailedBody,
+                            MB_ICONERROR);
+                    }
                 }
             }
             config.SetSamplingParams(extra.temperature, extra.top_p, extra.top_k,
