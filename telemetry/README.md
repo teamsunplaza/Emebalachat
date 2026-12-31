@@ -34,8 +34,43 @@ fail-silent: an offline / 429 / 5xx / 404 ping changes nothing locally.
 Responses: `204` recorded, `400` malformed / any extra or missing key (the
 validator is `additionalProperties: false`), `405` any method other than POST,
 `404` any path other than `/v1/ping`, `413` missing / invalid `Content-Length`
-or body over 1024 bytes, `503` the `TELEMETRY_AE` binding is missing. No
+or body over 1024 bytes, `503` the `TELEMETRY_AE` binding is missing, `401`
+the shared-token gate refused the request (see Auth below), `429` the
+per-client daily write cap is exhausted (with `Retry-After: 3600`). No
 `Access-Control-Allow-Origin` header is ever emitted.
+
+## Auth, write cap and deployment contract (261231_P2 FIX-055)
+
+- **Shared-token gate (enforced only when bound).** The Worker reads the
+  `TELEMETRY_TOKEN` secret binding. When it is set, every `POST /v1/ping` must
+  present the matching `x-emebala-token` header; the compare is constant-time
+  (`constantTimeEqual`) and a missing/empty/wrong header answers `401` before
+  the body is read. When the binding is ABSENT the Worker accepts the write
+  (the shipped v0.10.14 client does not send the header yet) and flags the
+  `204` response with `x-emebala-auth-warning: TELEMETRY_TOKEN-unbound`.
+  `TELEMETRY_DEBUG=1` in the Worker env is the local-dev bypass. Because the
+  shipped client sends no token header, binding the token WITHOUT shipping a
+  client that sends `x-emebala-token` would 401 every ping; the client-side
+  header is a separate change (telemetry_client.cpp is not modified by this
+  fix). Resolution for now: enforce-only-when-bound + the warning header.
+- **Production MUST bind the token** (`wrangler secret put TELEMETRY_TOKEN`)
+  and ship a client that sends `x-emebala-token`; until both land the token
+  gate is a no-op that only warns. The token is a bot deterrent shipped in the
+  client (not a secret); never log its value.
+- **Per-client daily write cap.** `DAILY_WRITE_CAP_PER_CLIENT = 120` writes
+  per `CF-Connecting-IP` per UTC day, counted in-isolate (best-effort; the
+  Worker contract forbids KV/D1/R2), counted only after payload validation.
+  Past the cap: `429` + `Retry-After: 3600`, no data point written. The IP is
+  used as a transient map key only and is never stored in a data point.
+- **WAF precondition is unchanged:** the Cloudflare Free-plan rate-limit rule
+  (1 rule, 10 s period, 10 s block) is a hard activation precondition; the
+  Worker cap is an application-level backstop, not a replacement.
+
+Deployment order: (1) bind `TELEMETRY_TOKEN` + deploy the header-sending
+client together, or accept the warning and bind the token before any public
+announcement; (2) enable the WAF rule; (3) run the smoke tests below
+(including `401` on a wrong token once bound, and the warning header absent
+once bound).
 
 ## Isolation (SEC-05)
 
@@ -85,7 +120,12 @@ or body over 1024 bytes, `503` the `TELEMETRY_AE` binding is missing. No
    - body with one extra key -> `400`;
    - `GET /v1/ping` -> `405`;
    - body > 1024 bytes -> `413`;
-   - `utc_date` two days away -> `400`.
+   - `utc_date` two days away -> `400`;
+   - with `TELEMETRY_TOKEN` bound: wrong/missing `x-emebala-token` -> `401`,
+     matching header -> `204` with NO `x-emebala-auth-warning` header;
+   - with the binding absent: `204` carries
+     `x-emebala-auth-warning: TELEMETRY_TOKEN-unbound` (must be fixed before
+     public activation).
 7. Verify one Analytics Engine point appears with only the allowlisted blobs
    and doubles (no IP / User-Agent columns).
 8. Observe 24-48 h of traffic: confirm no 5xx/429 storm (the client never

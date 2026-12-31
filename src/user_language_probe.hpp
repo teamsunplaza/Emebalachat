@@ -28,8 +28,8 @@
 // terminal state instead of a use-after-free. fix-list-round15 R18 (unit F-4):
 // the sweep ALSO latches BeginShutdown() before the language-sync drain that
 // can spawn, so no probe starts after the exit intent - a probe started there
-// meets the cancel latch inside Translate and would persist a false
-// Unsupported verdict for a language that was never really probed. The
+// meets the cancel latch inside Translate and is discarded without persisting a
+// false Unsupported verdict for a language that was never really probed. The
 // in-flight set is GUI-thread-only, exactly like the AppConfig::user_languages
 // read rule (config.hpp:999-1003): the trigger and every drain run on the GUI
 // thread, so no lock is needed.
@@ -73,12 +73,15 @@ namespace emebalachat {
 // idiom, tests/p9a_user_languages_tests.inc:29): sentence = the fixed probe
 // sentence, engine_id = UserLanguageEngineId, model = the OpenAI model string
 // or the user-.gguf registry id, target_name = the entry's stored name (the
-// free-form dispatch payload). An empty return means engine failure or empty
-// output - the fold maps either to Unsupported, so the seam needs no status
-// channel (the production transport logs the real status, shape-only).
+// free-form dispatch payload). The legacy four-argument form models a successful
+// transport call; the status-aware form carries EngineFailed/Canceled separately
+// so a transient failure never becomes a persisted Unsupported verdict.
 using UserLanguageProbeTransport = std::function<std::wstring(
     std::string_view sentence, std::string_view engine_id,
     std::string_view model, std::string_view target_name)>;
+using UserLanguageProbeStatusTransport = std::function<std::wstring(
+    std::string_view sentence, std::string_view engine_id,
+    std::string_view model, std::string_view target_name, TranslationStatus& status)>;
 
 // ---- V10F (BUG-09, 261122_0002 P1-U4): the production transport factory -----
 // Wraps TranslationManager::Translate (the status-aware form). The two-arg
@@ -87,9 +90,9 @@ using UserLanguageProbeTransport = std::function<std::wstring(
 // BeginShutdown()); the one-arg form keeps the pre-V10F source contract with
 // no token (the legacy/test wiring — a nullptr token reproduces the
 // byte-identical default TranslationTaskContext).
-UserLanguageProbeTransport MakeProductionUserLanguageProbeTransport(
+UserLanguageProbeStatusTransport MakeProductionUserLanguageProbeTransport(
     TranslationManager& engine, const std::atomic<bool>* shutdown_token);
-UserLanguageProbeTransport MakeProductionUserLanguageProbeTransport(
+UserLanguageProbeStatusTransport MakeProductionUserLanguageProbeTransport(
     TranslationManager& engine);
 
 // The completion wake-up. WM_APP + 0x600 sits above every allocated id (the
@@ -177,14 +180,15 @@ public:
     // engine.hpp:419-424, request-serialized by translate_mutex_).
     UserLanguageProbeService(AppConfig& config, TranslationManager& engine, HWND controller);
     // Test seam: no production transport (the suite injects a fake before
-    // firing; an empty transport folds every probe to Unsupported, never a
-    // crash).
+    // firing; an empty transport is treated as EngineFailed and persists no
+    // verdict).
     UserLanguageProbeService(AppConfig& config, HWND controller);
     ~UserLanguageProbeService();
 
     UserLanguageProbeService(const UserLanguageProbeService&) = delete;
     UserLanguageProbeService& operator=(const UserLanguageProbeService&) = delete;
 
+    void SetTransportForTest(UserLanguageProbeStatusTransport transport);
     void SetTransportForTest(UserLanguageProbeTransport transport);
 
     // ---- trigger entry points (GUI thread only) ----
@@ -218,10 +222,9 @@ public:
     // BEFORE the language-sync drain, whose accepted-plan path can still call
     // MaybeTriggerForPick. Both spawn seams decline while it is set, so no
     // probe ever starts once shutdown has begun: a probe started there would
-    // find the cancel latch inside Translate, the transport would map the
-    // empty output to {}, the fold would read Unsupported(reason=empty) and
-    // the locked verb would PERSIST that false verdict - suppressing the
-    // language's first-use trigger until the user runs a manual retest.
+    // find the cancel latch inside Translate, the transport would report
+    // Canceled, and the completion would be discarded rather than persisted as
+    // a false Unsupported verdict.
     // Deliberately wider than `retired`: intent stops NEW spawns, retired
     // additionally turns a landing completion into a discard. The join/drain
     // mechanics are untouched; the exhaustive claim of ShutdownJoinWorkers
@@ -259,7 +262,8 @@ private:
         std::string engine;
         std::string model;
         std::uint32_t script_mask = 0;
-        std::wstring output; // L"" = transport failure / empty output
+        std::wstring output; // L"" = empty output; status distinguishes failure
+        TranslationStatus status = TranslationStatus::Ok; // 261231_P2 FIX-031
     };
     // Shared with the worker threads: the threads capture this state (never
     // `this`; fix-list-round15 R15-11: the shutdown join guarantees a worker
@@ -268,7 +272,7 @@ private:
     struct SharedState {
         std::mutex outcomes_mu;
         std::deque<Outcome> outcomes;
-        UserLanguageProbeTransport transport;
+        UserLanguageProbeStatusTransport transport;
         bool retired = false;
         // fix-list-round15 R18 (unit F-4): the shutdown-intent latch (see
         // BeginShutdown) - set before the shutdown drain that can spawn and

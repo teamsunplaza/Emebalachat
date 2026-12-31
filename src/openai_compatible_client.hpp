@@ -505,6 +505,65 @@ bool ShouldSendOpenAiReasoningEffort(const OpenAiRequestRetryState& state,
 // budget of 2. Request-constant: derived from the switch, never from the flags.
 int OpenAiChatMaxAttempts(const OpenAiConfig& cfg);
 
+// ---- 261231_P2 (FIX-037): the HTTP-400 parameter-retry backoff ------------
+//
+// Contract: the two 400 arms in ChatCompletion (reasoning_effort, temperature)
+// and the Explain twin are PARAMETER NEGOTIATION only. Before 261231 they
+// re-POSTed immediately (up to 3 requests back to back), so a throttling or
+// slow-to-settle server saw a burst. Every parameter retry now waits a fixed
+// backoff (kOpenAiParamRetryBackoffMs, in the 300-500 ms band) before the next
+// attempt, and honours a Retry-After header on the 400 response when it asks
+// for LONGER — clamped at kOpenAiRetryAfterMaxMs (5 s) so a hostile or
+// misconfigured server cannot park the worker thread. The wait is interruptible
+// (cancel/abort is polled through the slices).
+//
+// A transport failure (http_status == 0) and every non-400 status are NEVER
+// retried here: the attempt loop breaks, the attempt counter does not advance,
+// and the failure path records the cause exactly as before. Pure + unit-pinned.
+inline constexpr std::uint64_t kOpenAiParamRetryBackoffMs = 400; // fixed floor
+inline constexpr std::uint64_t kOpenAiRetryAfterMaxMs = 5000;    // Retry-After clamp
+
+struct OpenAiParamRetryPlan {
+    bool retry = false;           // another attempt follows (a parameter was stripped)
+    std::uint64_t backoff_ms = 0; // wait before it (0 when !retry)
+};
+
+// Parses a Retry-After header value in its delta-seconds form ("3", " 12 ")
+// into milliseconds, clamped at cap_ms. The HTTP-date form and any non-numeric
+// value yield 0 (treated as absent: the fixed backoff still applies). The
+// digit run saturates at the clamp — an absurd value can never overflow.
+inline std::uint64_t ParseOpenAiRetryAfterMs(std::string_view value, std::uint64_t cap_ms) {
+    std::size_t p = 0;
+    while (p < value.size() &&
+           (value[p] == ' ' || value[p] == '\t' || value[p] == '\r' || value[p] == '\n')) {
+        ++p;
+    }
+    if (p >= value.size() || value[p] < '0' || value[p] > '9') return 0;
+    const std::uint64_t cap_s = cap_ms / 1000;
+    std::uint64_t seconds = 0;
+    while (p < value.size() && value[p] >= '0' && value[p] <= '9') {
+        seconds = seconds * 10 + static_cast<std::uint64_t>(value[p] - '0');
+        if (seconds > cap_s) return cap_ms;
+        ++p;
+    }
+    return seconds * 1000;
+}
+
+// The pure retry decision. HTTP 400 with a strip key still on the wire plans a
+// retry: the wait is the fixed backoff, extended to Retry-After (clamped) when
+// the server asked for more. Everything else — status 0 (transport), non-400,
+// or a 400 with nothing left to strip — plans NO retry.
+inline constexpr OpenAiParamRetryPlan PlanOpenAiParamRetry(unsigned long http_status,
+                                                           bool effort_sent,
+                                                           bool temperature_sent,
+                                                           std::uint64_t retry_after_ms) {
+    if (http_status != 400) return {};
+    if (!effort_sent && !temperature_sent) return {};
+    const std::uint64_t capped =
+        retry_after_ms > kOpenAiRetryAfterMaxMs ? kOpenAiRetryAfterMaxMs : retry_after_ms;
+    return {true, capped > kOpenAiParamRetryBackoffMs ? capped : kOpenAiParamRetryBackoffMs};
+}
+
 // ---- 261226_0001 Wave 0.2 follow-up (Unit C wire, v0.10.14 §7.1-5): the
 // HTTP-400 parameter-strip EVENT seam. ----
 //
@@ -906,6 +965,233 @@ inline std::string CanonicalOpenAiOrigin(std::string_view base_url) {
     return scheme + host + ":" + port;
 }
 
+// ---- 261231_P2 (FIX-033): the plaintext-http consent allowlist ------------
+//
+// The consent scope above is an origin MATCH, but an http:// origin outside
+// the local machine is a different risk tier: one YES would put the API key
+// and every translated text on the wire in cleartext to a LAN/WAN address,
+// permanently (no expiry, no re-confirmation when the address class changes).
+// The consent is therefore limited to LOOPBACK and LINK-LOCAL origins — the
+// local-server design (REQ-045 §3b) is the only plaintext use this binary
+// honours:
+//   * IPv4 loopback 127.0.0.0/8 and the IPv6 loopback ::1;
+//   * IPv4 link-local 169.254.0.0/16 and IPv6 link-local fe80::/10;
+//   * the literal name "localhost" (RFC 6761 reserves it for loopback);
+//   * an IPv4-mapped IPv6 literal ("[::ffff:127.0.0.1]") whose embedded
+//     IPv4 address is itself in one of those ranges.
+// Everything else is FALSE (fail closed): 0.0.0.0, "::", any routable
+// LAN/WAN literal, any other DNS name, any unparsable form. Numeric forms
+// with leading zeros or shorthand ("127.1") are refused as well: they resolve
+// differently across parsers, so they are never classified as loopback.
+//
+// IsLoopbackOrLinkLocal accepts a stored origin ("host:port", the
+// OpenAiHttpConsentScope form), a canonical origin ("scheme://host:port") or a
+// full base URL. The three request gates (ListModels, ChatCompletion,
+// ExplainCompletion) refuse an http request whose base URL fails this
+// predicate even when the boolean and the origin match are both present. The
+// settings row renders OpenAiHttpConsentRefusalReason(...) as its reason text,
+// so gate and row share one predicate and can never disagree.
+namespace openai_origin_detail {
+
+// Extracts the lowercased host from a stored origin ("host:port"), a canonical
+// origin or a full base URL. A bracketed IPv6 literal comes back WITHOUT its
+// brackets. FALSE on any malformed authority (fail closed).
+inline bool ExtractOriginHost(std::string_view input, std::string& out_host) {
+    out_host.clear();
+    std::string lowered(input);
+    for (char& c : lowered) {
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    }
+    std::string_view rest(lowered);
+    const std::size_t scheme = rest.find("://");
+    if (scheme != std::string_view::npos) {
+        const std::string_view name = rest.substr(0, scheme);
+        if (name != "http" && name != "https") return false;
+        rest.remove_prefix(scheme + 3);
+    }
+    const std::size_t end = rest.find_first_of("/?#");
+    std::string_view authority = rest.substr(0, end);
+    const std::size_t at = authority.rfind('@');
+    if (at != std::string_view::npos) authority.remove_prefix(at + 1);
+    if (authority.empty()) return false;
+    auto port_is_digits = [](std::string_view p) {
+        if (p.empty()) return false;
+        for (const char c : p) {
+            if (c < '0' || c > '9') return false;
+        }
+        return true;
+    };
+    if (authority.front() == '[') {
+        const std::size_t close = authority.find(']');
+        if (close == std::string_view::npos) return false;
+        const std::string_view tail = authority.substr(close + 1);
+        if (!tail.empty()) {
+            if (tail.front() != ':') return false;
+            if (!port_is_digits(tail.substr(1))) return false;
+        }
+        out_host.assign(authority.substr(1, close - 1));
+        return !out_host.empty();
+    }
+    std::string_view host = authority;
+    const std::size_t colon = authority.rfind(':');
+    if (colon != std::string_view::npos) {
+        if (!port_is_digits(authority.substr(colon + 1))) return false;
+        host = authority.substr(0, colon);
+    }
+    if (host.empty() || host.find('[') != std::string_view::npos ||
+        host.find(']') != std::string_view::npos) {
+        return false;
+    }
+    out_host.assign(host);
+    return true;
+}
+
+// Strict dotted-quad IPv4 ("127.0.0.1"). Leading zeros (octal ambiguity) and
+// short forms ("127.1") are refused.
+inline bool ParseIpv4Dotted(std::string_view host, unsigned octets[4]) {
+    std::size_t pos = 0;
+    for (int i = 0; i < 4; ++i) {
+        if (i == 3 && host.find('.', pos) != std::string_view::npos) return false;
+        const std::size_t dot = host.find('.', pos);
+        const std::string_view part = host.substr(
+            pos, dot == std::string_view::npos ? std::string_view::npos : dot - pos);
+        if (part.empty() || part.size() > 3) return false;
+        if (part.size() > 1 && part.front() == '0') return false;
+        unsigned value = 0;
+        for (const char c : part) {
+            if (c < '0' || c > '9') return false;
+            value = value * 10 + static_cast<unsigned>(c - '0');
+        }
+        if (value > 255) return false;
+        octets[i] = value;
+        if (i < 3) {
+            if (dot == std::string_view::npos) return false;
+            pos = dot + 1;
+        }
+    }
+    return true;
+}
+
+inline bool IsLoopbackOrLinkLocalIpv4(const unsigned octets[4]) {
+    if (octets[0] == 127) return true;                     // 127.0.0.0/8
+    if (octets[0] == 169 && octets[1] == 254) return true; // 169.254.0.0/16
+    return false;
+}
+
+inline bool ParseHextet(std::string_view s, std::uint16_t& out) {
+    if (s.empty() || s.size() > 4) return false;
+    std::uint16_t v = 0;
+    for (const char c : s) {
+        std::uint16_t d = 0;
+        if (c >= '0' && c <= '9') d = static_cast<std::uint16_t>(c - '0');
+        else if (c >= 'a' && c <= 'f') d = static_cast<std::uint16_t>(c - 'a' + 10);
+        else return false;
+        v = static_cast<std::uint16_t>(v * 16 + d);
+    }
+    out = v;
+    return true;
+}
+
+// Parses one side of an IPv6 literal (a ':'-separated hextet list, optionally
+// ending in an embedded dotted-quad). `allow_v4_tail` is true for the side
+// after "::" and for a literal without "::".
+inline bool ParseIpv6Side(std::string_view side, bool allow_v4_tail,
+                          std::vector<std::uint16_t>& out) {
+    if (side.empty()) return true;
+    std::size_t pos = 0;
+    while (pos <= side.size()) {
+        const std::size_t colon = side.find(':', pos);
+        const std::string_view part = side.substr(
+            pos, colon == std::string_view::npos ? std::string_view::npos : colon - pos);
+        if (part.empty()) return false;
+        if (part.find('.') != std::string_view::npos) {
+            if (!allow_v4_tail || colon != std::string_view::npos) return false;
+            unsigned octets[4] = {};
+            if (!ParseIpv4Dotted(part, octets)) return false;
+            out.push_back(static_cast<std::uint16_t>((octets[0] << 8) | octets[1]));
+            out.push_back(static_cast<std::uint16_t>((octets[2] << 8) | octets[3]));
+            return true;
+        }
+        std::uint16_t group = 0;
+        if (!ParseHextet(part, group)) return false;
+        out.push_back(group);
+        if (colon == std::string_view::npos) return true;
+        pos = colon + 1;
+    }
+    return true;
+}
+
+// Strict IPv6 literal (no brackets) into 8 hextets. A zone id ("%12") is
+// stripped first: a zone-scoped link-local address is still link-local.
+inline bool ParseIpv6Groups(std::string_view host, std::uint16_t groups[8]) {
+    for (int i = 0; i < 8; ++i) groups[i] = 0;
+    const std::size_t pct = host.find('%');
+    if (pct != std::string_view::npos) host = host.substr(0, pct);
+    if (host.empty()) return false;
+    std::vector<std::uint16_t> head;
+    std::vector<std::uint16_t> tail;
+    const std::size_t dc = host.find("::");
+    if (dc != std::string_view::npos) {
+        if (host.find("::", dc + 2) != std::string_view::npos) return false;
+        if (!ParseIpv6Side(host.substr(0, dc), false, head)) return false;
+        if (!ParseIpv6Side(host.substr(dc + 2), true, tail)) return false;
+        if (head.size() + tail.size() >= 8) return false;
+        const std::size_t zeros = 8 - head.size() - tail.size();
+        std::size_t i = 0;
+        for (const std::uint16_t g : head) groups[i++] = g;
+        for (std::size_t z = 0; z < zeros; ++z) groups[i++] = 0;
+        for (const std::uint16_t g : tail) groups[i++] = g;
+        return true;
+    }
+    if (!ParseIpv6Side(host, true, head)) return false;
+    if (head.size() != 8) return false;
+    for (std::size_t i = 0; i < 8; ++i) groups[i] = head[i];
+    return true;
+}
+
+inline bool IsLoopbackOrLinkLocalIpv6(const std::uint16_t groups[8]) {
+    // ::1
+    if (groups[0] == 0 && groups[1] == 0 && groups[2] == 0 && groups[3] == 0 &&
+        groups[4] == 0 && groups[5] == 0 && groups[6] == 0 && groups[7] == 1) {
+        return true;
+    }
+    // fe80::/10
+    if ((groups[0] & 0xFFC0u) == 0xFE80u) return true;
+    // IPv4-mapped ::ffff:a.b.c.d: classify the embedded IPv4 address.
+    if (groups[0] == 0 && groups[1] == 0 && groups[2] == 0 && groups[3] == 0 &&
+        groups[4] == 0 && groups[5] == 0xFFFFu) {
+        const unsigned octets[4] = {
+            static_cast<unsigned>(groups[6] >> 8), static_cast<unsigned>(groups[6] & 0xFFu),
+            static_cast<unsigned>(groups[7] >> 8), static_cast<unsigned>(groups[7] & 0xFFu)};
+        return IsLoopbackOrLinkLocalIpv4(octets);
+    }
+    return false;
+}
+
+} // namespace openai_origin_detail
+
+inline bool IsLoopbackOrLinkLocal(std::string_view origin) {
+    std::string host;
+    if (!openai_origin_detail::ExtractOriginHost(origin, host)) return false;
+    if (host == "localhost") return true;
+    if (host.find(':') != std::string::npos) {
+        std::uint16_t groups[8] = {};
+        if (!openai_origin_detail::ParseIpv6Groups(host, groups)) return false;
+        return openai_origin_detail::IsLoopbackOrLinkLocalIpv6(groups);
+    }
+    unsigned octets[4] = {};
+    if (!openai_origin_detail::ParseIpv4Dotted(host, octets)) return false;
+    return openai_origin_detail::IsLoopbackOrLinkLocalIpv4(octets);
+}
+
+// 261231_P2 (FIX-033): the settings-row reason token for the plaintext-http
+// consent allowlist. "" when the origin may be consented (loopback/link-local),
+// "not-loopback-or-link-local" otherwise. The request gates refuse the same
+// origins, so the row text and the gate can never disagree.
+inline const char* OpenAiHttpConsentRefusalReason(std::string_view origin) {
+    return IsLoopbackOrLinkLocal(origin) ? "" : "not-loopback-or-link-local";
+}
+
 // ---- 261121_0001 U-F: C4 — per-model reasoning-effort discovery ----
 //
 // vp-plan C4 / report §2.3 option 2: ONE GET /v1/models yields both the model
@@ -1198,11 +1484,20 @@ public:
     //     model name is not a known reasoning name), an HTTP 400 also gets
     //     ONE retry with the temperature dropped — max 3 attempts, only when
     //     cfg.send_temperature is active; the default path keeps 2.
+    //     (261231_P2 FIX-037: each parameter retry waits a fixed 400 ms
+    //     backoff before re-POSTing — extended to a Retry-After header on the
+    //     400 response, clamped at 5 s (PlanOpenAiParamRetry). Status 0 and
+    //     every non-400 status never retry here.)
     //   * 2A-4: ParseOpenAiChatJson handles array/null content, strips think
     //     blocks and surfaces the provider's finish_reason as a diagnosis.
     //   * §3.2: the source is split at kOpenAiChatChunkMaxUnits and translated
     //     chunk by chunk (no head/tail clamp, no deleted middle); any chunk
     //     failure fails the whole request with the provider's message.
+    //   * 261231_P2 FIX-040: a whitespace-only source yields an EMPTY chunk
+    //     plan and returns the ORIGINAL text unchanged (identity, which the
+    //     caller reads as Ok) — aligned with GoogleTranslate::Translate's
+    //     `if (chunks.empty()) return std::wstring(text);` contract instead
+    //     of returning an empty (failure-looking) string.
     //   * §3.2 fix round 1 F-1: a chunk with no translatable content (empty or
     //     whitespace-only, see OpenAiChunkNeedsRequest) is never POSTed; its
     //     bytes ride into the joined output verbatim.

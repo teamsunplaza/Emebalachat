@@ -54,6 +54,21 @@ inline constexpr std::wstring_view kChromeUserAgent =
 inline constexpr std::wstring_view kProductUserAgent =
     L"Emebalachat/0.10 (+https://github.com/teamsunplaza/Emebalachat)";
 
+// 261231_P2 FIX-034: one primary response decides whether the gtx fallback may
+// run. Throttling is final for this chunk; transport failures and server errors
+// retain the previous failover behavior.
+enum class GoogleHttpStatusClass {
+    Ok,
+    Throttled,
+    FailoverAllowed,
+};
+
+inline constexpr GoogleHttpStatusClass classify_google_status(unsigned int status) {
+    if (status == 200) return GoogleHttpStatusClass::Ok;
+    if (status == 403 || status == 429) return GoogleHttpStatusClass::Throttled;
+    return GoogleHttpStatusClass::FailoverAllowed;
+}
+
 class GoogleTranslate {
 public:
     // Translates text using Google Translate free endpoint via native WinHTTP.

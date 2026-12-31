@@ -345,6 +345,14 @@ public:
             target_->Release();
             target_ = nullptr;
         }
+        // 261231_P2 (FIX-061 companion): a release reached with an unbalanced
+        // selection must neither delete a still-selected DIB nor delete the DC
+        // with it selected, and the handle must never outlive its DC. On the
+        // balanced path old_bitmap_ is already null, so this is a no-op.
+        if (mem_dc_ != nullptr && old_bitmap_ != nullptr) {
+            ::SelectObject(mem_dc_, old_bitmap_);
+        }
+        old_bitmap_ = nullptr;
         if (dib_ != nullptr) {
             ::DeleteObject(dib_);
             dib_ = nullptr;
@@ -419,6 +427,15 @@ public:
         if (width <= 0 || height <= 0) return nullptr;
         if (mem_dc_ == nullptr) mem_dc_ = ::CreateCompatibleDC(nullptr);
         if (mem_dc_ == nullptr) return nullptr;
+        // 261231_P2 (FIX-061): an unbalanced painter (a second BeginBuffer
+        // without the matching EndBuffer) must never DeleteObject a still-
+        // selected DIB nor overwrite the handle that restores the stock
+        // bitmap. Put the previous selection back before any reallocation;
+        // on the balanced path old_bitmap_ is null and this is a no-op.
+        if (old_bitmap_ != nullptr) {
+            ::SelectObject(mem_dc_, old_bitmap_);
+            old_bitmap_ = nullptr;
+        }
         if (dib_ == nullptr || width > buf_w_ || height > buf_h_) {
             if (dib_ != nullptr) {
                 ::DeleteObject(dib_);

@@ -21,6 +21,7 @@
 #include <chrono>
 #include <cstdarg>
 #include <cstdio>
+#include <cerrno> // 261231_P2 FIX-053: EEXIST from the _O_EXCL claim
 #include <cstdlib>
 #include <cwchar>
 #include <deque>
@@ -233,7 +234,7 @@ void SplitMirrorTag(std::string_view text, std::string& tag, std::string& body) 
 }
 
 // Defined below (with the other directory helpers); needed by the lazy open.
-std::wstring BuildLogName(const std::wstring& dir);
+std::wstring BuildLogName(const std::wstring& dir, unsigned attempt);
 
 // Open (or re-open) the per-run log file. CALLER CONTRACT: hold file_mtx,
 // do NOT hold mtx (this function takes mtx internally for the SESSION-header
@@ -254,20 +255,44 @@ std::wstring OpenLogFileLocked() {
         // enabled session that crossed the cap without restarting gets
         // bounded at its next open instead of never.
         PruneLogs(g.dir, kLogDirCapBytes);
-        const std::wstring path = BuildLogName(g.dir);
-        // Open with FULL sharing (_SH_DENYNO). The CRT _wfopen default is
-        // deny-all, which (a) made the headless mid-run readbacks fail in
-        // this feature's own tests and (b) would stop the user from opening/
-        // tailing the log in Notepad WHILE the app reproduces the bug - the
-        // exact scenario this feature exists for. _wsopen_s + _fdopen keeps
-        // plain stdio append semantics underneath.
+        // 261231_P2 FIX-053: exclusive create with a "-N" collision suffix
+        // retry (config.cpp SaveToFileLocked's discipline). The old path asked
+        // BuildLogName for a name that fs::exists() called free and then
+        // opened it with _O_CREAT - a TOCTOU window in which a same-second
+        // co-process chose the same name and both runs appended into ONE file
+        // (the forensic log then interleaves two pids). The name is now
+        // claimed atomically: _O_CREAT|_O_EXCL fails EEXIST when anyone (a
+        // sibling run, a planted file) already owns the name and the loop
+        // advances to the next "-N" candidate; any other error stops it (a
+        // failing volume is not hammered 100 times).
+        std::wstring path;
         FILE* fp = nullptr;
-        int fd = -1;
-        if (_wsopen_s(&fd, path.c_str(), _O_WRONLY | _O_CREAT | _O_APPEND | _O_BINARY,
-                      _SH_DENYNO, _S_IREAD | _S_IWRITE) == 0 && fd != -1) {
-            fp = _fdopen(fd, "ab");
-            if (!fp) {
-                _close(fd);
+        for (unsigned attempt = 0; attempt < 100 && fp == nullptr; ++attempt) {
+            const std::wstring candidate = BuildLogName(g.dir, attempt);
+            int fd = -1;
+            // Open with FULL sharing (_SH_DENYNO). The CRT _wfopen default is
+            // deny-all, which (a) made the headless mid-run readbacks fail in
+            // this feature's own tests and (b) would stop the user from opening/
+            // tailing the log in Notepad WHILE the app reproduces the bug - the
+            // exact scenario this feature exists for. _wsopen_s + _fdopen keeps
+            // plain stdio append semantics underneath.
+            const errno_t rc = _wsopen_s(
+                &fd, candidate.c_str(),
+                _O_WRONLY | _O_CREAT | _O_EXCL | _O_APPEND | _O_BINARY,
+                _SH_DENYNO, _S_IREAD | _S_IWRITE);
+            if (rc == 0 && fd != -1) {
+                fp = _fdopen(fd, "ab");
+                if (!fp) {
+                    _close(fd); // fdopen failure is not a name collision
+                    break;
+                }
+                path = candidate;
+                break;
+            }
+            // _wsopen_s returns the errno-class code directly; check errno as
+            // a belt for CRT flavors that also set it.
+            if (rc != EEXIST && errno != EEXIST) {
+                break; // not a collision: stop (best-effort open contract)
             }
         }
         if (fp) {
@@ -402,12 +427,17 @@ std::wstring ResolveLogDir(const std::filesystem::path& dir_override) {
     return {};
 }
 
-// <stem>_yymmddhhmmss.log (LOCAL time in the name, user-specified format;
+// <stem>_yymmddhhmmss[-N].log (LOCAL time in the name, user-specified format;
 // the stem defaults to "emebalachat" — REQ-051 U-1 FIX 3 lets the engine host
-// override it with "emebala_engine"). One file per run: an already-existing
-// name (two runs inside the same second) gets a "-N" collision suffix.
+// override it with "emebala_engine"). One file per run.
+// 261231_P2 FIX-053: this helper no longer probes fs::exists (that probe plus
+// a later _O_CREAT was a TOCTOU window two same-second runs could both pass,
+// after which both appended into ONE file). It now only renders the candidate
+// for an attempt index; OpenLogFileLocked claims each candidate atomically
+// with _O_CREAT|_O_EXCL and advances on EEXIST (config.cpp SaveToFileLocked's
+// discipline). attempt 0 is the bare <stem>_<ts>.log, attempt n>0 adds "-n".
 // CALLER CONTRACT: file_mtx is held (every caller is the lazy-open path).
-std::wstring BuildLogName(const std::wstring& dir) {
+std::wstring BuildLogName(const std::wstring& dir, unsigned attempt) {
     SYSTEMTIME st = {};
     ::GetLocalTime(&st);
     const std::wstring stem =
@@ -417,24 +447,13 @@ std::wstring BuildLogName(const std::wstring& dir) {
                static_cast<unsigned>(st.wYear % 100), static_cast<unsigned>(st.wMonth),
                static_cast<unsigned>(st.wDay), static_cast<unsigned>(st.wHour),
                static_cast<unsigned>(st.wMinute), static_cast<unsigned>(st.wSecond));
-    const std::wstring base = stem + L"_" + ts;
-    namespace fs = std::filesystem;
-    for (unsigned n = 0; n < 100; ++n) {
-        std::wstring name = base;
-        if (n > 0) {
-            wchar_t suffix[16] = {};
-            swprintf_s(suffix, L"-%u", n);
-            name += suffix;
-        }
-        fs::path cand = fs::path(dir) / (name + L".log");
-        std::error_code ec;
-        if (!fs::exists(cand, ec)) {
-            return cand.wstring();
-        }
+    std::wstring name = stem + L"_" + ts;
+    if (attempt > 0) {
+        wchar_t suffix[16] = {};
+        swprintf_s(suffix, L"-%u", attempt);
+        name += suffix;
     }
-    // Absurd collision case (100 runs within one second): reuse the base name
-    // anyway — "ab" append keeps both runs' records instead of losing logs.
-    return (fs::path(dir) / (base + L".log")).wstring();
+    return (std::filesystem::path(dir) / (name + L".log")).wstring();
 }
 
 } // namespace

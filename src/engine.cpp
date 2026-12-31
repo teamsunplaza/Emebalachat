@@ -1567,6 +1567,97 @@ LocalFrameOutcome TranslateLocalFrames(const EngineHostConfig& host_cfg,
 
 } // namespace
 
+// 261231_P2 FIX-030: the request-side Google capability gate. Unknown free-form
+// targets keep the historical pass-through; a registered row without the
+// publisher-declared kLangGoogle bit is refused before any cloud request.
+bool GoogleTargetRoutingAllowed(std::string_view target_code) {
+    const LanguageInfo* target = FindLanguageByCode(NormalizeLanguageCode(target_code));
+    return target == nullptr || (target->engine_mask & kLangGoogle) != 0;
+}
+
+// 261231_P2 FIX-035: mtime/size-cached single-key read of the active OpenAI
+// block's http_consent_origin. A torn parse keeps the last-known-good value;
+// an unreadable file returns false so the request-time consent gate fails closed.
+bool ReadOpenAiHttpConsentOriginCached(const std::filesystem::path& path,
+                                       std::string& origin) {
+    static std::mutex cache_mu;
+    static unsigned long long cached_mtime = 0;
+    static unsigned long long cached_size = 0;
+    static bool signature_valid = false;
+    static bool value_valid = false;
+    static std::string cached_origin;
+
+    if (path.empty()) {
+        origin.clear();
+        return false;
+    }
+    WIN32_FILE_ATTRIBUTE_DATA data{};
+    if (!::GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &data)) {
+        origin.clear();
+        return false;
+    }
+    ULARGE_INTEGER mtime{};
+    mtime.LowPart = data.ftLastWriteTime.dwLowDateTime;
+    mtime.HighPart = data.ftLastWriteTime.dwHighDateTime;
+    ULARGE_INTEGER size{};
+    size.LowPart = data.nFileSizeLow;
+    size.HighPart = data.nFileSizeHigh;
+
+    std::lock_guard<std::mutex> lock(cache_mu);
+    if (signature_valid && cached_mtime == mtime.QuadPart && cached_size == size.QuadPart) {
+        origin = cached_origin;
+        return value_valid;
+    }
+
+    std::string text;
+    if (engine_host_json::ReadTextFileUtf8(path, text) !=
+        engine_host_json::FileReadOutcome::Ok) {
+        origin.clear();
+        return false;
+    }
+    const std::string_view document = engine_host_json::SkipUtf8Bom(text);
+    enginehost::JsonPairs root;
+    if (!enginehost::JsonParseObject(document, root)) {
+        origin = value_valid ? cached_origin : std::string();
+        return value_valid;
+    }
+
+    std::string parsed_origin;
+    const auto* openai = enginehost::detail::FindField(root, "openai");
+    if (openai != nullptr) {
+        enginehost::JsonPairs block;
+        if (openai->is_string || openai->text.empty() || openai->text.front() != '{' ||
+            !enginehost::JsonParseObject(openai->text, block)) {
+            origin = value_valid ? cached_origin : std::string();
+            return value_valid;
+        }
+        const auto* field = enginehost::detail::FindField(block, "http_consent_origin");
+        if (field != nullptr) {
+            parsed_origin = field->text;
+            constexpr std::size_t kMaxConsentOriginBytes = 256;
+            if (parsed_origin.size() > kMaxConsentOriginBytes) {
+                parsed_origin.resize(kMaxConsentOriginBytes);
+                while (!parsed_origin.empty() &&
+                       (static_cast<unsigned char>(parsed_origin.back()) & 0xC0u) == 0x80u) {
+                    parsed_origin.pop_back();
+                }
+                if (!parsed_origin.empty() &&
+                    static_cast<unsigned char>(parsed_origin.back()) >= 0x80u) {
+                    parsed_origin.pop_back();
+                }
+            }
+        }
+    }
+
+    cached_origin = std::move(parsed_origin);
+    cached_mtime = mtime.QuadPart;
+    cached_size = size.QuadPart;
+    signature_valid = true;
+    value_valid = true;
+    origin = cached_origin;
+    return true;
+}
+
 // REQ-R02 (Batch D1, audit §2.1 / §5-C4): every path that produces no
 // translation reports a TranslationStatus the worker can react to (error
 // tone / tooltip), and the Auto policy is restored to its documented
@@ -1835,7 +1926,21 @@ std::wstring TranslationManager::Translate(
 
     // Single cloud seam: records EngineFailed when the request itself produced
     // nothing (network error, 403, malformed response), Ok otherwise.
+    constexpr TranslationStatus kGoogleTargetUnsupportedStatus = TranslationStatus::EngineFailed;
     auto cloud_call = [&]() -> std::wstring {
+        // 261231_P2 FIX-030: routing may select Google for a target outside its
+        // published capability set. Refuse before starting WinHTTP so a
+        // degenerate upstream answer can never be pasted as a translation.
+        if (!GoogleTargetRoutingAllowed(norm_tgt)) {
+            DIAG_F("ENGINE/Translate/044: Google target capability missing (norm=%s); cloud request refused\n",
+                   norm_tgt.c_str());
+            if (req_ctx.out_error_detail != nullptr) {
+                *req_ctx.out_error_detail =
+                    "google_target_unsupported (target is outside Google's published language set)";
+            }
+            set_status(kGoogleTargetUnsupportedStatus);
+            return {};
+        }
         // V10F (261122_0002 P2-B Fix 2): arm the bounded cancel forwarder for
         // the cloud leg itself. Before this, the forwarder existed only inside
         // the local pipe block, so a shutdown or user cancel could not reach a
@@ -1961,10 +2066,21 @@ std::wstring TranslationManager::Translate(
         if (cfg_path.empty()) {
             return true; // no config evidence at all: fail closed
         }
-        AppConfig consent_cfg;
-        if (!consent_cfg.LoadFromFile(cfg_path)) {
+        std::string consent_origin;
+        if (!ReadOpenAiHttpConsentOriginCached(cfg_path, consent_origin)) {
             return true; // unreadable config: no consent evidence, fail closed
         }
+        // Lightweight request-time view: the cached file read supplies only the
+        // origin, while the manager snapshot supplies the legacy consent flag.
+        struct ConsentOriginView {
+            std::string origin;
+            struct {
+                bool http_consent_given = false;
+            } openai;
+            std::string GetHttpConsentOrigin() const { return origin; }
+        } consent_cfg;
+        consent_cfg.origin = std::move(consent_origin);
+        consent_cfg.openai.http_consent_given = openai_cfg.http_consent_given;
         // V10F-R2 (fix-list round 2, F-26) LEGACY CARRY: a config written
         // before the F-17 origin persistence carries http_consent_given=true
         // with an EMPTY http_consent_origin. The settings dialog's own
@@ -1987,8 +2103,6 @@ std::wstring TranslationManager::Translate(
         // 261228_0001 F-09: same bridge for the persisted origin so
         // ChatCompletion's parity gate sees the request-time evidence.
         openai_cfg.http_consent_origin = consent_cfg.GetHttpConsentOrigin();
-        // Pure contract helper (openai_compatible_client, R1) + the persisted
-        // origin accessor (config, R3); both may land after this unit.
         return !OpenAiHttpConsentOriginMatches(openai_cfg.base_url,
                                                consent_cfg.GetHttpConsentOrigin());
     };

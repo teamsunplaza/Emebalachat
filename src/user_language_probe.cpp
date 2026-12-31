@@ -16,13 +16,14 @@
 
 namespace emebalachat {
 
-UserLanguageProbeTransport MakeProductionUserLanguageProbeTransport(
+UserLanguageProbeStatusTransport MakeProductionUserLanguageProbeTransport(
     TranslationManager& engine, const std::atomic<bool>* shutdown_token) {
     return [&engine, shutdown_token](std::string_view sentence, std::string_view engine_id,
-                                     std::string_view model, std::string_view target_name) -> std::wstring {
+                                     std::string_view model, std::string_view target_name,
+                                     TranslationStatus& status) -> std::wstring {
         (void)engine_id; // the engine is latched by the manager's own config;
         (void)model;     // the key halves ride along for the cache, not the call
-        TranslationStatus status = TranslationStatus::Ok;
+        status = TranslationStatus::Ok;
         // Source = the AUTO-style constant (the probe judges TARGET capability,
         // research-report-p9b3-map §5); the status-aware form distinguishes an
         // engine failure from an empty output for the (shape-only) log line.
@@ -35,7 +36,7 @@ UserLanguageProbeTransport MakeProductionUserLanguageProbeTransport(
         const std::wstring output =
             engine.Translate(ToUtf16(sentence), "Auto Detect", target_name, &status, ctx);
         if (status != TranslationStatus::Ok || output.empty()) {
-            DIAG_LOG("PROBE", "transport status=%u out_len=%zu (fold -> Unsupported)",
+            DIAG_LOG("PROBE", "transport status=%u out_len=%zu (status carried to completion)",
                      static_cast<unsigned>(status), output.size());
             return {};
         }
@@ -43,7 +44,7 @@ UserLanguageProbeTransport MakeProductionUserLanguageProbeTransport(
     };
 }
 
-UserLanguageProbeTransport MakeProductionUserLanguageProbeTransport(
+UserLanguageProbeStatusTransport MakeProductionUserLanguageProbeTransport(
     TranslationManager& engine) {
     return MakeProductionUserLanguageProbeTransport(engine, nullptr);
 }
@@ -74,8 +75,22 @@ UserLanguageProbeService::~UserLanguageProbeService() {
     ShutdownJoinWorkers(std::chrono::milliseconds(kUserLanguageProbeShutdownJoinBoundMs));
 }
 
-void UserLanguageProbeService::SetTransportForTest(UserLanguageProbeTransport transport) {
+void UserLanguageProbeService::SetTransportForTest(UserLanguageProbeStatusTransport transport) {
     state_->transport = std::move(transport);
+}
+
+void UserLanguageProbeService::SetTransportForTest(UserLanguageProbeTransport transport) {
+    state_->transport = [transport = std::move(transport)](
+                            std::string_view sentence, std::string_view engine_id,
+                            std::string_view model, std::string_view target_name,
+                            TranslationStatus& status) -> std::wstring {
+        status = TranslationStatus::Ok;
+        if (!transport) {
+            status = TranslationStatus::EngineFailed;
+            return {};
+        }
+        return transport(sentence, engine_id, model, target_name);
+    };
 }
 
 std::string UserLanguageProbeService::InFlightKey(std::string_view stored_name,
@@ -131,12 +146,15 @@ bool UserLanguageProbeService::StartProbe(LanguageEngine engine,
             if (state->transport) {
                 outcome.output = state->transport(kUserLanguageProbeSentence,
                                                   outcome.engine, outcome.model,
-                                                  outcome.stored_name);
+                                                  outcome.stored_name, outcome.status);
+            } else {
+                outcome.status = TranslationStatus::EngineFailed;
             }
         } catch (...) {
-            // An engine failure must fold to Unsupported, never crash the
-            // runner (a throwing transport leaves output L"").
+            // A transport exception is transient: release the slot without a
+            // persisted verdict so the next pick can probe again.
             outcome.output.clear();
+            outcome.status = TranslationStatus::EngineFailed;
         }
         {
             std::lock_guard<std::mutex> lk(state->outcomes_mu);
@@ -190,8 +208,8 @@ bool UserLanguageProbeService::MaybeTriggerForPick(LanguageEngine engine,
 bool UserLanguageProbeService::RequestRetest(LanguageEngine engine,
                                              std::string_view stored_name) {
     // fix-list-round15 R18 (unit F-4): same shutdown-intent gate as the
-    // first-use seam - a retest started during teardown would also fold the
-    // canceled/empty output to Unsupported and persist it.
+    // first-use seam - a retest started during teardown would carry Canceled
+    // into the completion path and must not persist a verdict.
     if (state_->shutdown_intent || state_->retired) {
         return false;
     }
@@ -208,14 +226,20 @@ bool UserLanguageProbeService::RequestRetest(LanguageEngine engine,
 }
 
 void UserLanguageProbeService::CompleteOutcome(const Outcome& outcome) {
+    // 261231_P2 FIX-031: only an actual engine response is capability evidence.
+    // EngineFailed/Canceled release the in-flight slot without writing, so the
+    // next pick re-probes instead of inheriting a transient failure forever.
+    in_flight_.erase(InFlightKey(outcome.stored_name, outcome.engine, outcome.model));
+    if (outcome.status != TranslationStatus::Ok) {
+        DIAG_LOG("PROBE", "transport status=%u out_len=%zu (verdict discarded)",
+                 static_cast<unsigned>(outcome.status), outcome.output.size());
+        return;
+    }
     const ProbeEvaluation evaluation =
         FoldUserLanguageProbeOutput(ToUtf8(outcome.output), outcome.script_mask);
     const UserLanguageWriteResult wr = config_.RecordUserLanguageProbeResultFor(
         outcome.stored_name, outcome.engine, outcome.model, evaluation,
         UserLanguageProbeTimestampNowUtc());
-    // The slot frees regardless of the write result: the probe finished, and
-    // an entry removed mid-flight must not pin its row to "checking" forever.
-    in_flight_.erase(InFlightKey(outcome.stored_name, outcome.engine, outcome.model));
     if (wr == UserLanguageWriteResult::Applied && recorded_cb_) {
         recorded_cb_();
     }
@@ -346,10 +370,14 @@ bool UserLanguageProbeService::RunOneBlockingForTest(LanguageEngine engine,
     try {
         if (state_->transport) {
             outcome.output = state_->transport(kUserLanguageProbeSentence, outcome.engine,
-                                               outcome.model, outcome.stored_name);
+                                               outcome.model, outcome.stored_name,
+                                               outcome.status);
+        } else {
+            outcome.status = TranslationStatus::EngineFailed;
         }
     } catch (...) {
         outcome.output.clear();
+        outcome.status = TranslationStatus::EngineFailed;
     }
     CompleteOutcome(outcome);
     return true;

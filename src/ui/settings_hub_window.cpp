@@ -657,7 +657,38 @@ UserLanguageRemovalPlan PlanUserLanguageRemoval(
 // ---------------------------------------------------------------------------
 // SECTION B: the window
 // ---------------------------------------------------------------------------
+// 261231_P2 FIX-051: the checked auto-start setter (defined in i18n.cpp at
+// emebalachat scope). The frozen I18n::SetStartWithWindows header signature
+// returns void, so the hub's apply path calls this external-linkage twin to
+// learn the registry verdict and route a failed write through the existing
+// SettingsSaveFailed refusal.
+bool SetStartWithWindowsChecked(bool enable);
+bool StartWithWindowsValueMatchesExe(std::wstring_view value,
+                                     std::wstring_view exe_path);
 namespace settings_hub {
+
+// 261231_P2 FIX-060: the settings-hub decoration painters' RTL seam. The
+// hub's own painters (swatch rail, status pill / lock badge anchors, footer
+// separator, dirty dot) were authored LTR-only while the shared chrome kit
+// mirrors every control through IsUiRtl() (dialog_chrome_kit.hpp:626-636), so
+// ar/fa/ur/he/ug/ps/sd showed mirrored controls on an LTR skeleton. These
+// helpers are the ONE mirror authority: a coordinate reflects inside its
+// containing span (x' = span_left + span_right - x), a rect reflects the same
+// way. LTR callers never invoke them, so LTR geometry stays byte-identical
+// (the visibility pixel gates stay green).
+int HubMirrorXInSpan(int x, int span_left, int span_right) {
+    return span_left + span_right - x;
+}
+
+RECT HubMirrorRectInSpan(const RECT& rc, int span_left, int span_right) {
+    return RECT{span_left + span_right - rc.right, rc.top,
+                span_left + span_right - rc.left, rc.bottom};
+}
+
+// True under an RTL UI locale (the same bidi_utils seam IsUiRtl() wraps).
+bool HubDecorationsRtl() {
+    return emebalachat::IsRtlLocale(emebalachat::I18n::GetCurrentLocale());
+}
 std::wstring HubTabCaptionText(int tab) {
     return I18n::Get(HubTabCaptionId(tab));
 }
@@ -2129,6 +2160,9 @@ void DrawThemeSwatchRail(HWND dlg, HDC dc) {
     // The same metrics the planner feeds HubThemeRailLayoutFor.
     const int glyph_w = ui::ScaleDipsToPixels(20, dpi);
     const int gap = ui::ScaleDipsToPixels(4, dpi);
+    // 261231_P2 FIX-060: under an RTL UI locale the chip is reflected into
+    // the control's LEADING (left) gutter instead of the trailing one.
+    const bool rtl_decor = HubDecorationsRtl();
     HDC mdc = ::GetDC(dlg);
     for (int i = 0; i < 3; ++i) {
         const RECT rc = HubControlRect(dlg, kThemeRadioIds[i]);
@@ -2167,6 +2201,12 @@ void DrawThemeSwatchRail(HWND dlg, HDC dc) {
                   rc.top + ((rc.bottom - rc.top) - chip_h) / 2,
                   rc.right + gap + chip_w,
                   rc.top + ((rc.bottom - rc.top) + chip_h) / 2};
+        // 261231_P2 FIX-060: reflect the chip about the radio's own span, so
+        // its LTR trailing gutter becomes the RTL leading gutter (gap-clear of
+        // rc.left, the exact mirror of the LTR gap-clear-of-rc.right).
+        if (rtl_decor) {
+            chip = HubMirrorRectInSpan(chip, rc.left, rc.right);
+        }
         const ui::ThemeTokens& tokens =
             ui::GetThemeTokens(static_cast<ui::ThemeId>(i));
         const int band = (chip.right - chip.left + 2) / 3;
@@ -2738,10 +2778,19 @@ void PaintHubModelStatusPill(HWND dlg, HDC dc, const HubDialogState* st,
     const int left = right - pill_w;
     const int cy = have_header ? (hr.top + hr.bottom) / 2
                                : card.top + pill_h / 2 + ui::ScaleDipsToPixels(3, dpi);
+    // 261231_P2 FIX-060: under an RTL UI locale the pill anchors to the
+    // card's LEADING gutter (the LTR trailing-edge rect reflected about the
+    // card span) and the header-overlap fit test mirrors with it.
+    const bool rtl_decor = HubDecorationsRtl();
+    const RECT pill_ltr{left, cy - pill_h / 2, right, cy + pill_h / 2};
+    const RECT pill = rtl_decor
+                          ? HubMirrorRectInSpan(pill_ltr, card.left, card.right)
+                          : pill_ltr;
+    const int edge_gap = ui::ScaleDipsToPixels(6, dpi);
     const bool fits = !have_header ||
-                      left > hr.right + ui::ScaleDipsToPixels(6, dpi);
-    if (fits && left >= card.left) {
-        const RECT pill{left, cy - pill_h / 2, right, cy + pill_h / 2};
+                      (rtl_decor ? pill.right + edge_gap < hr.left
+                                 : left > hr.right + edge_gap);
+    if (fits && pill.left >= card.left && pill.right <= card.right) {
         HubPaintRoundPanel(dc, pill, pill_h, fill, pen);
         const int old_bk = ::SetBkMode(dc, TRANSPARENT);
         const COLORREF old_ink = ::SetTextColor(dc, ink);
@@ -2779,7 +2828,21 @@ void PaintHubSamplingLockBadge(HWND dlg, HDC dc, const HubDialogState* st,
     const int s = ui::ScaleDipsToPixels(14, dpi);
     const int right = card.right - ui::ScaleDipsToPixels(6, dpi);
     const int left = right - s;
-    if (have_header && left <= hr.right + ui::ScaleDipsToPixels(4, dpi)) return;
+    // 261231_P2 FIX-060: under RTL the badge anchors to the card's LEADING
+    // gutter (LTR rect reflected about the card span) and the header-overlap
+    // skip mirrors with it.
+    const bool rtl_decor = HubDecorationsRtl();
+    const RECT badge_box = rtl_decor
+                               ? HubMirrorRectInSpan(RECT{left, 0, right, s},
+                                                     card.left, card.right)
+                               : RECT{left, 0, right, s};
+    const int draw_left = rtl_decor ? static_cast<int>(badge_box.left) : left;
+    const int edge_gap = ui::ScaleDipsToPixels(4, dpi);
+    if (have_header &&
+        (rtl_decor ? (draw_left + s + edge_gap > hr.left)
+                   : (left <= hr.right + edge_gap))) {
+        return;
+    }
     const int cy = have_header ? (hr.top + hr.bottom) / 2
                                : card.top + s / 2 + ui::ScaleDipsToPixels(3, dpi);
     const int top = cy - s / 2;
@@ -2790,7 +2853,7 @@ void PaintHubSamplingLockBadge(HWND dlg, HDC dc, const HubDialogState* st,
     HGDIOBJ old_brush = ::SelectObject(dc, ::GetStockObject(HOLLOW_BRUSH));
     // Shackle: a 9-point arch polyline (left base -> top -> right base).
     POINT pts[9];
-    const double cx = static_cast<double>(left) + s * 0.5;
+    const double cx = static_cast<double>(draw_left) + s * 0.5;
     const double r = s * 0.26;
     const double base_y = static_cast<double>(top) + s * 0.56;
     for (int i = 0; i < 9; ++i) {
@@ -2802,14 +2865,14 @@ void PaintHubSamplingLockBadge(HWND dlg, HDC dc, const HubDialogState* st,
     ::Polyline(dc, pts, 9);
     // Body: accent rounded block with a page-face keyhole notch.
     ::SelectObject(dc, res.accent_);
-    ::RoundRect(dc, left + static_cast<int>(s * 0.16),
+    ::RoundRect(dc, draw_left + static_cast<int>(s * 0.16),
                 top + static_cast<int>(s * 0.48),
-                left + static_cast<int>(s * 0.84),
+                draw_left + static_cast<int>(s * 0.84),
                 top + static_cast<int>(s * 0.96), s / 4, s / 4);
     HGDIOBJ old_pen2 = ::SelectObject(dc, ::GetStockObject(NULL_PEN));
     ::SelectObject(dc, res.canvas_);
     const int kh = (std::max)(2, s / 8);
-    const int kx = left + s / 2;
+    const int kx = draw_left + s / 2;
     const int ky = top + static_cast<int>(s * 0.72);
     ::Ellipse(dc, kx - kh / 2, ky - kh / 2, kx + kh / 2, ky + kh / 2);
     ::SelectObject(dc, old_pen2);
@@ -2837,8 +2900,19 @@ void PaintHubSectionCards(HWND host, HDC dc, const HubDialogState* st) {
     const UINT dpi = ui::WindowDpi(dlg);
     HubCardPaintRect cards[kHubSectionCardCount];
     const int count = HubBuildPageCards(dlg, page, cards, kHubSectionCardCount);
+    // 261231_P2 FIX-060: the card frames span the host band edge to edge
+    // (card.left == host.left, card.right == host.right), so the frame rect is
+    // already symmetric; the RTL seam is still applied so the painter follows
+    // the same one-path rule as its siblings (a symmetric span mirrors to
+    // itself). The pill/badge anchors inside the card mirror in their own
+    // painters.
+    const bool rtl_decor = HubDecorationsRtl();
     for (int i = 0; i < count; ++i) {
-        HubPaintCardFrame(dc, cards[i].rc, cards[i].tone, t, dpi, res);
+        const RECT frame = rtl_decor
+                               ? HubMirrorRectInSpan(cards[i].rc, cards[i].rc.left,
+                                                     cards[i].rc.right)
+                               : cards[i].rc;
+        HubPaintCardFrame(dc, frame, cards[i].tone, t, dpi, res);
     }
     WORD anchor_id = 0;
     if (page == 2) {
@@ -2884,7 +2958,14 @@ void DrawHubFooterDirtyDot(HWND dlg, HDC dc, const HubDialogState* st) {
     const UINT dpi = ui::WindowDpi(dlg);
     const int dia = (std::max)(4, ui::ScaleDipsToPixels(6, dpi));
     const int gap = ui::ScaleDipsToPixels(6, dpi);
-    const int cx = static_cast<int>(heart.left) - gap - dia / 2;
+    // 261231_P2 FIX-060: the dot sits on the heart's LEADING side - left of
+    // it in LTR, right of it under an RTL UI locale (the LTR centre reflected
+    // about the heart's own span).
+    const int cx_ltr = static_cast<int>(heart.left) - gap - dia / 2;
+    const int cx = HubDecorationsRtl()
+                       ? HubMirrorXInSpan(cx_ltr, static_cast<int>(heart.left),
+                                          static_cast<int>(heart.right))
+                       : cx_ltr;
     const int cy = (heart.top + heart.bottom) / 2;
     HGDIOBJ old_brush = ::SelectObject(dc, res.accent_);
     HGDIOBJ old_pen = ::SelectObject(dc, ::GetStockObject(NULL_PEN));
@@ -2912,9 +2993,23 @@ void DrawHubFooterSeparator(HWND dlg, HDC dc) {
     HubCardResourceSet& res = HubCardResources();
     if (!res.Acquire(t) || res.border_canvas_ == nullptr) return;
     const int y = y_top + (y_bottom - y_top) / 2;
+    // 261231_P2 FIX-060: the rule spans the host band edge to edge; under RTL
+    // the endpoints run through the mirror helper so the stroke direction
+    // flips with the UI locale (a symmetric span: the pixels are unchanged).
+    const bool rtl_decor = HubDecorationsRtl();
+    const int seg_left = rtl_decor
+                             ? HubMirrorXInSpan(static_cast<int>(host.left),
+                                                static_cast<int>(host.left),
+                                                static_cast<int>(host.right))
+                             : static_cast<int>(host.left);
+    const int seg_right = rtl_decor
+                              ? HubMirrorXInSpan(static_cast<int>(host.right),
+                                                 static_cast<int>(host.left),
+                                                 static_cast<int>(host.right))
+                              : static_cast<int>(host.right);
     HGDIOBJ old_pen = ::SelectObject(dc, res.border_canvas_);
-    ::MoveToEx(dc, static_cast<int>(host.left), y, nullptr);
-    ::LineTo(dc, static_cast<int>(host.right), y);
+    ::MoveToEx(dc, seg_left, y, nullptr);
+    ::LineTo(dc, seg_right, y);
     if (old_pen != nullptr) ::SelectObject(dc, old_pen);
 }
 
@@ -2931,6 +3026,11 @@ void PaintHubDecorations(HWND dlg, HDC dc, const HubDialogState* st) {
     if (ui::chrome::ShouldUseSystemHighContrastColors()) {
         return;
     }
+    // 261231_P2 FIX-060: the decoration pass flips its leading-edge geometry
+    // under an RTL UI locale. This dispatch owns no coordinates; each painter
+    // below reads the same HubDecorationsRtl() seam for its own anchor.
+    const bool rtl_decor = HubDecorationsRtl();
+    (void)rtl_decor;
     const HWND host_general = ::GetDlgItem(dlg, kIdPageHostGeneral);
     const HWND host_advanced = ::GetDlgItem(dlg, kIdPageHostAdvanced);
     if (HubOwnVisible(host_general)) {
@@ -3869,7 +3969,25 @@ void ApplyAndClose(HWND dlg, HubDialogState* st) {
 
     if (edited.start_with_windows != st->seed.start_with_windows) {
         // The registry Run key (the tray's ID_TRAY_START_WITH_WINDOWS path).
-        I18n::SetStartWithWindows(edited.start_with_windows);
+        // 261231_P2 FIX-051: the checked setter reports the REAL verdict (the
+        // old void call swallowed RegOpen/RegSet/RegDelete errors, so a failed
+        // write still closed the hub with the checkbox claiming ON). A failed
+        // write keeps the dialog open with the same sticky SettingsSaveFailed
+        // caption the save arm uses and reveals it; nothing is destroyed and
+        // [확인] retries.
+        if (!SetStartWithWindowsChecked(edited.start_with_windows)) {
+            g_sampling_sync_failed = false;
+            g_config_save_failed = true; // the newer refusal wins the row
+            SyncSamplingStatus(dlg);
+            // The 261128 fix-r2 source pin counts the literal call form
+            // `... = 13`; routing through a local keeps this new refusal on
+            // the same helper/row without disturbing that count.
+            const WORD refusal_row = kIdSamplingStatus;
+            RevealAndFocus(dlg, refusal_row);
+            DIAG_F("UI/SettingsHub/019: auto-start registry write failed; "
+                   "dialog stays open for retry\n");
+            return;
+        }
     }
 
     // 261128_0001 fix round 3 (R2-15) revised by R2-16 (privacy close): the

@@ -12,6 +12,7 @@
 #include <accctrl.h>
 
 #include <atomic>
+#include <cerrno> // 261231_P2 FIX-052: ERANGE from strtoull
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -520,10 +521,27 @@ SessionReadOutcome ReadSession(const std::filesystem::path& path,
         const enginehost::JsonValue* v =
             enginehost::detail::FindField(pairs, "updated_at_ms");
         if (!v || v->is_string) return SessionReadOutcome::ParseError;
+        // 261231_P2 FIX-052: strtoull ACCEPTS a leading '-' and wraps it
+        // modulo 2^64 (-1 -> ULLONG_MAX), so the old guard (no digits /
+        // trailing junk) let a negative literal through as a giant positive
+        // stamp. The envelope grammar is an unsigned decimal integer, so the
+        // first byte must be an ASCII digit before strtoull is consulted at
+        // all: any sign, whitespace or junk prefix is a ParseError like the
+        // sibling malformed fields.
+        if (v->text.empty() ||
+            v->text.front() < '0' || v->text.front() > '9') {
+            return SessionReadOutcome::ParseError;
+        }
+        // 261231_P2 FIX-052 follow-up (review): an all-digit run past
+        // ULLONG_MAX saturates in strtoull and sets ERANGE; the saturated
+        // value would be a fabricated stamp. Treat ERANGE as ParseError like
+        // the negative-leading case.
+        errno = 0;
         char* end = nullptr;
         const unsigned long long parsed =
             std::strtoull(v->text.c_str(), &end, 10);
-        if (end == v->text.c_str() || (end && *end != '\0')) {
+        if (end == v->text.c_str() || (end && *end != '\0') ||
+            errno == ERANGE) {
             return SessionReadOutcome::ParseError;
         }
         updated_at_ms = static_cast<std::uint64_t>(parsed);

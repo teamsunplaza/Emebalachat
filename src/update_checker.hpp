@@ -36,6 +36,18 @@
 // asset — per-file checksum lists must keep the installer line first, else
 // verification fails closed (availability, never integrity).
 //
+// 261231_P2 (FIX-032) pin map: VerifyReleaseAgainstPinnedMap (below, pure)
+// checks the digest advertised by the release notes against a compiled-in
+// tag -> digest table (kPinnedReleaseDigests). The table is EMPTY today, so
+// the check passes through and the behavior is unchanged; once a release has
+// shipped through a signed pipeline the table can pin its digest, and a
+// release body that contradicts a pin (or omits its hash line) is withheld
+// fail-closed in CheckForUpdate. A tag the table does not know (a release
+// newer than this binary) has no pin and keeps the transit-only scheme.
+// Authenticode / WinVerifyTrust on the downloaded installer remains the
+// future upgrade that removes the same-payload dependency entirely; it is
+// NOT wired here (no certificate exists yet).
+//
 // BUILD NOTE (CMake boundary): the version-stamp stream owns CMakeLists.txt
 // for this session, so this module is deliberately HEADER-ONLY (every
 // function `inline`). about_window.cpp and run_tests.exe include it directly
@@ -44,6 +56,7 @@
 // source list later without touching any call site.
 // ---------------------------------------------------------------------------
 
+#include <array>
 #include <atomic>
 #include <cctype>
 #include <cstdint>
@@ -51,9 +64,11 @@
 #include <cstring>
 #include <cwchar>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -407,6 +422,86 @@ inline std::optional<std::string> ExtractSha256FromNotes(std::string_view body) 
     return std::nullopt;
 }
 
+// ---- 261231_P2 (FIX-032): the compiled-in release digest pin map ----------
+//
+// The expected installer digest normally comes from the same releases/latest
+// response that carries the asset URL (see the integrity threat model at the
+// top of this header): a compromised release body can therefore pair a
+// hostile installer with its own digest. VerifyReleaseAgainstPinnedMap is the
+// temporary mitigation: a compiled-in tag -> digest table pins the digests of
+// releases that were already published when this binary was built.
+//
+//   * table EMPTY (shipped today: no signing pipeline yet) -> Unpinned, the
+//     caller keeps the transit-only scheme; zero behavior change.
+//   * table non-empty, tag NOT pinned -> Unpinned: the release is newer than
+//     the binary, so no pin can exist for it; the transit-only scheme holds.
+//   * tag pinned -> the advertised digest must equal the pinned one; any
+//     difference, a malformed pin, or a MISSING digest (empty string) is
+//     Mismatch and the caller withholds the update fail-closed.
+//
+// Tag compare: ASCII case-insensitive, a leading 'v' on either side is
+// ignored ("v0.10.14" == "0.10.14"). Digest compare: 64 hex chars, ASCII
+// case-insensitive; anything else equals nothing. The first entry matching the
+// tag wins (the generator emits one entry per tag). Pure + unit-pinned.
+struct PinnedReleaseDigest {
+    std::string_view tag;    // release tag_name, e.g. "v0.10.14"
+    std::string_view sha256; // 64 hex chars of the installer digest (any case)
+};
+
+// The compiled-in pin table. EMPTY on purpose: every entry must name a real
+// published release and its measured digest, so entries are added only after
+// a release ships. Passing this empty table keeps CheckForUpdate unchanged.
+inline constexpr std::array<PinnedReleaseDigest, 0> kPinnedReleaseDigests{};
+
+enum class PinnedDigestVerdict {
+    Unpinned, // no pin exists for this release (empty table or unknown tag)
+    Match,    // the tag is pinned and the advertised digest equals the pin
+    Mismatch  // the tag is pinned and the advertised digest differs / is absent
+};
+
+inline std::string NormalizePinnedTag(std::string_view tag) {
+    std::string out;
+    out.reserve(tag.size());
+    for (const char c : tag) {
+        out += (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c;
+    }
+    if (!out.empty() && out.front() == 'v') out.erase(out.begin());
+    return out;
+}
+
+inline std::string NormalizePinnedDigest(std::string_view digest) {
+    std::string out;
+    out.reserve(digest.size());
+    for (const char c : digest) {
+        out += (c >= 'A' && c <= 'F') ? static_cast<char>(c - 'A' + 'a') : c;
+    }
+    return out;
+}
+
+inline bool IsLowerHexSha256(std::string_view digest) {
+    if (digest.size() != 64) return false;
+    for (const char c : digest) {
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
+    }
+    return true;
+}
+
+inline PinnedDigestVerdict VerifyReleaseAgainstPinnedMap(
+    std::string_view tag, std::string_view digest,
+    std::span<const PinnedReleaseDigest> table) {
+    if (table.empty()) return PinnedDigestVerdict::Unpinned;
+    const std::string want_tag = NormalizePinnedTag(tag);
+    if (want_tag.empty()) return PinnedDigestVerdict::Unpinned;
+    for (const PinnedReleaseDigest& entry : table) {
+        if (NormalizePinnedTag(entry.tag) != want_tag) continue;
+        const std::string pinned = NormalizePinnedDigest(entry.sha256);
+        if (!IsLowerHexSha256(pinned)) return PinnedDigestVerdict::Mismatch; // malformed pin
+        return NormalizePinnedDigest(digest) == pinned ? PinnedDigestVerdict::Match
+                                                       : PinnedDigestVerdict::Mismatch;
+    }
+    return PinnedDigestVerdict::Unpinned; // tag newer than the table
+}
+
 // REQ-UC: the download target %TEMP%\Emebalachat_Update_<ver>.exe. The tag is
 // sanitized to [A-Za-z0-9._-] (leading 'v' kept; path separators and every
 // other character dropped), so the built path can never escape the temp dir
@@ -529,6 +624,26 @@ inline DownloadCapStatus CheckDownloadCap(std::uint64_t received,
                                           std::uint64_t advertised_size) {
     return CheckDownloadCapCapped(received, content_length, advertised_size,
                                   kMaxDownloadBytes, kDownloadAdvertisedSlack);
+}
+
+// 261231_P2 (FIX-036): single-value decimal parse of a Content-Length header
+// value with SATURATING overflow. The legacy loop multiplied the accumulator without
+// a bound, so an absurd header wrapped modulo 2^64 and the progress
+// denominator (and the pre-stream cap input) read a small wrong number. Non-
+// digit characters are still ignored (WinHTTP returns the raw header value);
+// once the accumulator would exceed UINT64_MAX it clamps there instead of
+// wrapping, and CheckDownloadCapCapped already classifies that as over-cap
+// (OverAbsoluteCap). Pure + unit-pinned.
+inline std::uint64_t ParseContentLengthSaturating(std::wstring_view value) {
+    constexpr std::uint64_t kMax = (std::numeric_limits<std::uint64_t>::max)();
+    std::uint64_t total = 0;
+    for (const wchar_t c : value) {
+        if (c < L'0' || c > L'9') continue;
+        const std::uint64_t digit = static_cast<std::uint64_t>(c - L'0');
+        if (total > (kMax - digit) / 10) return kMax; // would overflow: clamp
+        total = total * 10 + digit;
+    }
+    return total;
 }
 
 // REQ-MD (260930_0004): the parameterized twin — the on-demand model download
@@ -922,6 +1037,21 @@ inline UpdateCheckOutcome CheckForUpdate(const std::atomic<bool>& cancel) {
         return out;
     }
     if (updatelogic::CompareVersions(*remote, *local) > 0) {
+        // 261231_P2 (FIX-032): the compiled-in pin table (empty today, so this
+        // is a no-op pass-through) withholds a release whose notes advertise a
+        // digest that contradicts the pin — or advertise none at all for a
+        // pinned tag. Quiet like every other check failure (Offline), never a
+        // modal; the release is simply not offered.
+        const std::string notes_digest =
+            updatelogic::ExtractSha256FromNotes(info->body).value_or(std::string());
+        if (updatelogic::VerifyReleaseAgainstPinnedMap(
+                info->tag, notes_digest, updatelogic::kPinnedReleaseDigests) ==
+            updatelogic::PinnedDigestVerdict::Mismatch) {
+            DIAG_F("UPDATE/Check/003: release %s contradicts the compiled-in digest pin; "
+                   "update withheld (fail-closed, FIX-032)\n",
+                   update_detail::SanitizeForDiag(info->tag).c_str());
+            return out; // stays Offline: nothing offered, nothing downloaded
+        }
         out.status = UpdateCheckStatus::UpdateAvailable;
         out.release = std::move(*info);
     } else {
@@ -1257,6 +1387,8 @@ inline UpdateDownloadStatus DownloadUpdate(
         got_200 = true;
 
         // Content-Length (display + cap input; may be absent or wrong).
+        // 261231_P2 (FIX-036): saturating parse — an overflowing header clamps
+        // at UINT64_MAX (over-cap below) instead of wrapping the accumulator.
         total = 0;
         {
             wchar_t length[64] = {};
@@ -1264,11 +1396,7 @@ inline UpdateDownloadStatus DownloadUpdate(
             if (::WinHttpQueryHeaders(hRequest, WINHTTP_QUERY_CONTENT_LENGTH,
                                       WINHTTP_HEADER_NAME_BY_INDEX,
                                       length, &len_size, WINHTTP_NO_HEADER_INDEX)) {
-                for (const wchar_t c : std::wstring(length)) {
-                    if (c >= L'0' && c <= L'9') {
-                        total = total * 10 + static_cast<unsigned>(c - L'0');
-                    }
-                }
+                total = updatelogic::ParseContentLengthSaturating(length);
             }
         }
 

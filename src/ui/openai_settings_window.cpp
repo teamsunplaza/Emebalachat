@@ -1078,6 +1078,18 @@ void SetOpenAiStatus(HWND dlg, std::wstring_view text) {
     }
 }
 
+// 261231_P2 (FIX-033 follow-up): the plaintext-http consent allowlist is
+// loopback/link-local only in the client request gates (IsLoopbackOrLinkLocal),
+// so asking the OpenAiHttpWarning question for any other http origin collected
+// a YES the transport always refuses. This is the one predicate the live URL
+// row, the consent gate and the fetch-failure caption consult; the refusal
+// caption reuses the existing invalid-URL notice (an https base is the fix),
+// no new StringId.
+bool OpenAiHttpOriginOffLocalMachine(std::string_view base_url) {
+    return ClassifyOpenAiBaseUrl(base_url) == OpenAiUrlSecurity::Http &&
+           OpenAiHttpConsentRefusalReason(base_url)[0] != '\0';
+}
+
 // 261227 4G: live URL validation feeds the same card the fetch result uses.
 void UpdateOpenAiUrlStatus(HWND dlg, OpenAiDialogState* st) {
     if (st == nullptr) return;
@@ -1094,7 +1106,10 @@ void UpdateOpenAiUrlStatus(HWND dlg, OpenAiDialogState* st) {
     if (security == OpenAiUrlSecurity::Invalid) {
         SetOpenAiStatus(dlg, I18n::Get(StringId::OpenAiInvalidBaseUrl));
     } else if (security == OpenAiUrlSecurity::Http) {
-        SetOpenAiStatus(dlg, I18n::Get(StringId::OpenAiHttpWarningTitle));
+        SetOpenAiStatus(dlg,
+                        I18n::Get(OpenAiHttpOriginOffLocalMachine(ToUtf8(url))
+                                      ? StringId::OpenAiInvalidBaseUrl
+                                      : StringId::OpenAiHttpWarningTitle));
     } else {
         SetOpenAiStatus(dlg, L"");
     }
@@ -1642,6 +1657,14 @@ bool ResolveHttpConsent(HWND dlg, OpenAiDialogState* st, const std::string& base
     }
     if (sec != OpenAiUrlSecurity::Http) {
         return true; // invalid: not this gate's refusal to make
+    }
+    // 261231_P2 (FIX-033 follow-up): the request gates only honour plaintext
+    // http on loopback/link-local origins. A consent to any other http origin
+    // can never take effect, so refuse before the question and report it on
+    // the same status row the fetch/save notices use.
+    if (OpenAiHttpOriginOffLocalMachine(base_url)) {
+        SetOpenAiStatus(dlg, I18n::Get(StringId::OpenAiInvalidBaseUrl));
+        return false;
     }
     if (OpenAiHttpConsentCarries(base_url, st->cfg->http_consent_given,
                                  st->http_consent_origin)) {
@@ -2322,7 +2345,6 @@ bool OpenAiUnionControlRect(HWND dlg, const WORD* ids, int count, RECT& out) {
 // vertical extent is the member union + pad, clamped and de-overlapped.
 int OpenAiBuildSectionCards(HWND dlg, RECT* out, int cap) {
     const UINT dpi = ui::WindowDpi(dlg);
-    const int pad_h = ui::ScaleDipsToPixels(6, dpi);
     const int pad_v = ui::ScaleDipsToPixels(2, dpi);
     const int min_gap = 1;
     RECT left_dlu{0, 0, 8, 0};
@@ -3106,8 +3128,14 @@ INT_PTR CALLBACK OpenAiSettingsProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
             // status row) instead of a modal box, so the connection section and
             // the model rows stay visible while the user retries.
             if (!DoFetchModels(dlg, st)) {
-                // 261227 4G: keep retry feedback inline.
-                SetOpenAiStatus(dlg, I18n::Get(StringId::OpenAiFetchFailed));
+                // 261227 4G: keep retry feedback inline. 261231_P2: an
+                // off-local plaintext-http refusal keeps its own caption
+                // instead of the generic fetch-failure story.
+                SetOpenAiStatus(
+                    dlg, I18n::Get(OpenAiHttpOriginOffLocalMachine(
+                                       ToUtf8(GetCtrlText(dlg, IDC_BASE_URL)))
+                                       ? StringId::OpenAiInvalidBaseUrl
+                                       : StringId::OpenAiFetchFailed));
             }
             return TRUE;
         }

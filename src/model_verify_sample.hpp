@@ -112,8 +112,10 @@ inline bool ComputeSampleSha256(const std::filesystem::path& file, std::uint64_t
                                  FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                                  nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (hFile == INVALID_HANDLE_VALUE) {
-        DIAG_F("ENGINE/ComputeSampleSha256/010: CreateFileW failed (err=%lu) path=%s\n",
-               ::GetLastError(), file.string().c_str());
+        // 261231_P2 (FIX-039): error code ONLY — the file path (user profile
+        // layout, model folder names) is never logged (CWE-532, shape-only).
+        DIAG_F("ENGINE/ComputeSampleSha256/010: CreateFileW failed (err=%lu)\n",
+               ::GetLastError());
         return false;
     }
     struct HandleGuard {

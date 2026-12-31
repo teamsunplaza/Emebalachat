@@ -765,6 +765,26 @@ std::string JsonEscape(std::string_view s) {
 //     abort), polled between reads exactly like the chunk loops poll it
 //     between requests. A set token aborts the read and the request fails
 //     closed, so a long SSE body cannot outlive a shutdown.
+//
+// 261231_P2 (FIX-037): the backoff wait before an HTTP-400 parameter retry.
+// Slices of kSliceMs keep a cancel/abort responsive — a 5 s Retry-After clamp
+// must never hold the worker thread through a user cancel. Returns false when
+// a cancel/abort cut the wait short; the caller then unwinds bare through the
+// existing cancel contract (empty result, no failure detail).
+bool SleepOpenAiRetryBackoff(std::uint64_t total_ms, const std::atomic<bool>* cancel,
+                             const std::atomic<bool>* abort) {
+    constexpr std::uint64_t kSliceMs = 25;
+    std::uint64_t waited = 0;
+    while (waited < total_ms) {
+        if (ChunkLoopCancelRequested(cancel) || ChunkLoopAbortRequested(abort)) return false;
+        const std::uint64_t remaining = total_ms - waited;
+        const std::uint64_t step = remaining < kSliceMs ? remaining : kSliceMs;
+        ::Sleep(static_cast<DWORD>(step));
+        waited += step;
+    }
+    return !(ChunkLoopCancelRequested(cancel) || ChunkLoopAbortRequested(abort));
+}
+
 DWORD HttpRequest(bool https, const std::wstring& host, INTERNET_PORT port,
                   const std::wstring& method, const std::wstring& path,
                   const std::string& auth_header, const std::string& body,
@@ -774,13 +794,17 @@ DWORD HttpRequest(bool https, const std::wstring& host, INTERNET_PORT port,
                   const std::atomic<bool>* abort = nullptr,
                   OpenAiRequestSlotPurpose purpose = OpenAiRequestSlotPurpose::Chat,
                   std::size_t max_response_bytes = kMaxResponseBodyBytes,
-                  std::size_t* out_header_bytes = nullptr) {
+                  std::size_t* out_header_bytes = nullptr,
+                  std::uint64_t* out_retry_after_ms = nullptr) {
     response_body.clear();
     if (error_body) {
         error_body->clear();
     }
     if (out_header_bytes) {
         *out_header_bytes = 0;
+    }
+    if (out_retry_after_ms) {
+        *out_retry_after_ms = 0;
     }
 
     ScopedHInternet hSession(::WinHttpOpen(
@@ -955,6 +979,19 @@ DWORD HttpRequest(bool https, const std::wstring& host, INTERNET_PORT port,
                               WINHTTP_HEADER_NAME_BY_INDEX, WINHTTP_NO_OUTPUT_BUFFER,
                               &header_bytes, WINHTTP_NO_HEADER_INDEX);
         *out_header_bytes = static_cast<std::size_t>(header_bytes);
+    }
+    // 261231_P2 (FIX-037): the Retry-After header on a non-200 response, parsed
+    // from its delta-seconds form to milliseconds and clamped at
+    // kOpenAiRetryAfterMaxMs. Shape-only: the caller only ever sees a number.
+    // Absent or non-numeric values leave the out-param at 0 (fixed backoff).
+    if (out_retry_after_ms) {
+        wchar_t retry_after[64] = {};
+        DWORD ra_size = sizeof(retry_after);
+        if (::WinHttpQueryHeaders(hRequest.get(), WINHTTP_QUERY_CUSTOM, L"Retry-After",
+                                  retry_after, &ra_size, WINHTTP_NO_HEADER_INDEX)) {
+            *out_retry_after_ms =
+                ParseOpenAiRetryAfterMs(ToUtf8(retry_after), kOpenAiRetryAfterMaxMs);
+        }
     }
 
     if (status != 200) {
@@ -2248,6 +2285,17 @@ bool OpenAiCompatibleClient::FetchModelsAndCapabilities(
                "fetch (fail-closed, no request started)\n");
         return false;
     }
+    // 261231_P2 (FIX-033): the plaintext-http consent is limited to loopback
+    // and link-local origins (IsLoopbackOrLinkLocal). Even a matching consent
+    // and origin can no longer put the Bearer key on cleartext http to a
+    // LAN/WAN address; the reason token is the same one the settings row can
+    // render (OpenAiHttpConsentRefusalReason).
+    if (sec == OpenAiUrlSecurity::Http && !IsLoopbackOrLinkLocal(cfg.base_url)) {
+        DIAG_F("OPENAI/ListModels/003: plaintext http consent is limited to loopback/link-local "
+               "origins (reason=%s); refusing the fetch (fail-closed)\n",
+               OpenAiHttpConsentRefusalReason(cfg.base_url));
+        return false;
+    }
 
     std::string key;
     if (!WithUnprotectedKey(cfg, key)) return false;
@@ -2345,6 +2393,15 @@ std::wstring OpenAiCompatibleClient::ChatCompletion(const OpenAiConfig& cfg,
                "request (fail-closed, no request started)\n");
         return {};
     }
+    // 261231_P2 (FIX-033): plaintext http consent is limited to loopback and
+    // link-local origins (IsLoopbackOrLinkLocal); a consented LAN/WAN http
+    // origin is refused here before the key is unprotected or any byte leaves.
+    if (sec == OpenAiUrlSecurity::Http && !IsLoopbackOrLinkLocal(cfg.base_url)) {
+        DIAG_F("OPENAI/ChatCompletion/017: plaintext http consent is limited to loopback/link-local "
+               "origins (reason=%s); refusing the request (fail-closed, no request started)\n",
+               OpenAiHttpConsentRefusalReason(cfg.base_url));
+        return {};
+    }
     if (cfg.model.empty()) return {};
 
     std::string key;
@@ -2435,9 +2492,13 @@ std::wstring OpenAiCompatibleClient::ChatCompletion(const OpenAiConfig& cfg,
     const std::vector<TranslationChunk> chunks =
         SplitTextIntoTranslationChunks(source_utf8, kOpenAiChatChunkMaxUnits);
     if (chunks.empty()) {
-        // Whitespace-only source: nothing to translate, and no failure to
-        // report (the pipeline's smart-bypass filter never sends one).
-        return {};
+        // 261231_P2 (FIX-040): whitespace-only source. Aligned with the Google
+        // client's identity contract (google_translate.cpp Translate: an empty
+        // chunk plan returns the ORIGINAL text, so the caller reads Ok):
+        // nothing to translate, so the original text IS the result — not an
+        // empty string that reads as a failure. Runs before any network I/O
+        // and before the attempt loop.
+        return std::wstring(text);
     }
     DIAG_F("OPENAI/ChatCompletion/002: chunk plan (utf8_len=%zu, chunk_count=%zu, max_units=%zu)\n",
            source_utf8.size(), chunks.size(), kOpenAiChatChunkMaxUnits);
@@ -2638,6 +2699,9 @@ std::wstring OpenAiCompatibleClient::ChatCompletion(const OpenAiConfig& cfg,
         std::string error_body;
         std::size_t header_bytes = 0; // 261226_0001 remediation: counted in the aggregate cap
         DWORD status = 0;
+        // 261231_P2 (FIX-037): the Retry-After wait of the latest attempt (ms,
+        // 0 when absent); feeds PlanOpenAiParamRetry below.
+        std::uint64_t retry_after_ms = 0;
         // R1-07: ONE safe HTTP-400 retry without the opt-in temperature, for
         // reasoning-family servers the name guard does not know. Only reached
         // when this request actually emitted the key (an omitted key needs no
@@ -2681,11 +2745,12 @@ std::wstring OpenAiCompatibleClient::ChatCompletion(const OpenAiConfig& cfg,
             sse_frames_seen = false;
             stream_aborted = false;
             header_bytes = 0;
+            retry_after_ms = 0;
             status = HttpRequest(https, host, port, L"POST", path, key, body,
                                  kChatProfile, response, &error_body,
                                  streaming ? &sse_sink : nullptr, ctx.abort,
                                  OpenAiRequestSlotPurpose::Chat,
-                                 kMaxResponseBodyBytes, &header_bytes);
+                                 kMaxResponseBodyBytes, &header_bytes, &retry_after_ms);
             // 261226_0001 Wave 0.2 follow-up (Unit C wire, §7.1-5): one strip
             // event per stripped parameter. The pure classifier takes exactly
             // the triple the two retry arms below test, so this single site is
@@ -2697,10 +2762,26 @@ std::wstring OpenAiCompatibleClient::ChatCompletion(const OpenAiConfig& cfg,
             // (main.cpp) then surfaces the hint once per model+profile identity.
             EmitOpenAiParamStripEvent(
                 cfg.model, ClassifyOpenAiParamStripEvent(status, with_effort, send_temp));
+            // 261231_P2 (FIX-037): the pure retry plan for this attempt. Only
+            // HTTP 400 with a strip key still on the wire plans a retry (and a
+            // fixed backoff, extended by a bounded Retry-After); a transport
+            // failure (status 0) and every other status plan none, so the
+            // loop breaks below without advancing the attempt counter.
+            const OpenAiParamRetryPlan retry_plan =
+                PlanOpenAiParamRetry(status, with_effort, send_temp, retry_after_ms);
             if (status == 400 && with_effort) {
                 retry_state.effort_rejected = true;
                 DIAG_F("OPENAI/ChatCompletion/003: server rejected reasoning_effort (HTTP 400); "
                        "retrying once without it (chunk=%zu of %zu)\n", i, chunks.size());
+                DIAG_F("OPENAI/ChatCompletion/018: HTTP-400 parameter retry backoff "
+                       "(ms=%llu, retry=%d)\n",
+                       static_cast<unsigned long long>(retry_plan.backoff_ms),
+                       retry_plan.retry ? 1 : 0);
+                if (!SleepOpenAiRetryBackoff(retry_plan.backoff_ms, ctx.cancel, ctx.abort)) {
+                    DIAG_F("OPENAI/ChatCompletion/019: cancel during the HTTP-400 retry backoff; "
+                           "whole request unwinds (shape-only)\n");
+                    return {};
+                }
                 continue;
             }
             // R1-07: the 400 named the opt-in temperature (effort already
@@ -2711,6 +2792,15 @@ std::wstring OpenAiCompatibleClient::ChatCompletion(const OpenAiConfig& cfg,
                 retry_state.temperature_rejected = true;
                 DIAG_F("OPENAI/ChatCompletion/012: server rejected temperature (HTTP 400); "
                        "retrying once without it (chunk=%zu of %zu)\n", i, chunks.size());
+                DIAG_F("OPENAI/ChatCompletion/018: HTTP-400 parameter retry backoff "
+                       "(ms=%llu, retry=%d)\n",
+                       static_cast<unsigned long long>(retry_plan.backoff_ms),
+                       retry_plan.retry ? 1 : 0);
+                if (!SleepOpenAiRetryBackoff(retry_plan.backoff_ms, ctx.cancel, ctx.abort)) {
+                    DIAG_F("OPENAI/ChatCompletion/019: cancel during the HTTP-400 retry backoff; "
+                           "whole request unwinds (shape-only)\n");
+                    return {};
+                }
                 continue;
             }
             break;
@@ -3121,6 +3211,15 @@ OpenAiChatResult OpenAiCompatibleClient::ExplainCompletion(
         DIAG_F("OPENAI/ExplainCompletion/002: http consent origin mismatch; refusing (fail-closed)\n");
         return result;
     }
+    // 261231_P2 (FIX-033): plaintext http consent is limited to loopback and
+    // link-local origins (IsLoopbackOrLinkLocal); a consented LAN/WAN http
+    // origin is refused here before the key is unprotected or any byte leaves.
+    if (sec == OpenAiUrlSecurity::Http && !IsLoopbackOrLinkLocal(cfg.base_url)) {
+        DIAG_F("OPENAI/ExplainCompletion/017: plaintext http consent is limited to "
+               "loopback/link-local origins (reason=%s); refusing (fail-closed)\n",
+               OpenAiHttpConsentRefusalReason(cfg.base_url));
+        return result;
+    }
     // 261226_0001 F8: the model this leg actually sends. A non-empty override
     // wins; "" follows the translate model (the pre-F8 behavior, byte-identical
     // body). Resolved ONCE through the pure helper so the body, the
@@ -3272,6 +3371,9 @@ OpenAiChatResult OpenAiCompatibleClient::ExplainCompletion(
 
     DWORD status = 0;
     std::size_t header_bytes = 0;
+    // 261231_P2 (FIX-037): the Retry-After wait of the latest attempt (ms,
+    // 0 when absent); feeds PlanOpenAiParamRetry below.
+    std::uint64_t retry_after_ms = 0;
     const int max_attempts = OpenAiChatMaxAttempts(cfg);
     for (int attempt = 0; attempt < max_attempts; ++attempt) {
         if (ChunkLoopCancelRequested(ctx.cancel) || ChunkLoopAbortRequested(ctx.abort)) {
@@ -3317,6 +3419,7 @@ OpenAiChatResult OpenAiCompatibleClient::ExplainCompletion(
         sse_frames_seen = false;
         stream_aborted = false;
         last_delta_ms = 0;
+        retry_after_ms = 0;
         // 261226_0001 remediation (code seat 3, item 12): the zero-egress
         // counting seam - incremented only when a request truly reaches the
         // transport (never on the denied / setup / fallback paths).
@@ -3324,15 +3427,40 @@ OpenAiChatResult OpenAiCompatibleClient::ExplainCompletion(
         status = HttpRequest(https, host, port, L"POST", path, key, body, kChatProfile,
                              response, &error_body, &sse_sink, ctx.abort,
                              OpenAiRequestSlotPurpose::Explain,
-                             kMaxOpenAiExplainResponseBodyBytes, &header_bytes);
+                             kMaxOpenAiExplainResponseBodyBytes, &header_bytes,
+                             &retry_after_ms);
+        // 261231_P2 (FIX-037): the pure retry plan for this attempt (the
+        // Explain twin of the ChatCompletion plan). Only HTTP 400 with a strip
+        // key still on the wire plans a retry and a backoff; status 0 and every
+        // other status plan none, so the loop breaks without advancing.
+        const OpenAiParamRetryPlan retry_plan =
+            PlanOpenAiParamRetry(status, with_effort, send_temp, retry_after_ms);
         if (status == 400 && with_effort) {
             retry_state.effort_rejected = true;
             DIAG_F("OPENAI/ExplainCompletion/003: server rejected reasoning_effort (HTTP 400); retrying once\n");
+            DIAG_F("OPENAI/ExplainCompletion/018: HTTP-400 parameter retry backoff "
+                   "(ms=%llu, retry=%d)\n",
+                   static_cast<unsigned long long>(retry_plan.backoff_ms),
+                   retry_plan.retry ? 1 : 0);
+            if (!SleepOpenAiRetryBackoff(retry_plan.backoff_ms, ctx.cancel, ctx.abort)) {
+                DIAG_F("OPENAI/ExplainCompletion/019: cancel during the HTTP-400 retry backoff; "
+                       "unwinding (shape-only)\n");
+                return result;
+            }
             continue;
         }
         if (status == 400 && send_temp) {
             retry_state.temperature_rejected = true;
             DIAG_F("OPENAI/ExplainCompletion/012: server rejected temperature (HTTP 400); retrying once\n");
+            DIAG_F("OPENAI/ExplainCompletion/018: HTTP-400 parameter retry backoff "
+                   "(ms=%llu, retry=%d)\n",
+                   static_cast<unsigned long long>(retry_plan.backoff_ms),
+                   retry_plan.retry ? 1 : 0);
+            if (!SleepOpenAiRetryBackoff(retry_plan.backoff_ms, ctx.cancel, ctx.abort)) {
+                DIAG_F("OPENAI/ExplainCompletion/019: cancel during the HTTP-400 retry backoff; "
+                       "unwinding (shape-only)\n");
+                return result;
+            }
             continue;
         }
         break;

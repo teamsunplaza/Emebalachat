@@ -217,7 +217,8 @@ static_assert(GoogleTranslate::RequestProfileForPath(L"/translate_a/single?clien
 // response reads so a long body cannot outlive a shutdown even when no
 // cross-thread RequestAbortCurrent() lands.
 bool HttpGet(const std::wstring& host, const std::wstring& path, std::string& response_body,
-             const std::atomic<bool>* abort = nullptr) {
+             unsigned int& http_status, const std::atomic<bool>* abort = nullptr) {
+    http_status = 0;
     const GoogleHttpProfile profile = GoogleTranslate::RequestProfileForPath(path);
     const bool chrome_endpoint = GoogleTranslate::IsDictChromeExEndpoint(path);
 
@@ -368,14 +369,16 @@ bool HttpGet(const std::wstring& host, const std::wstring& path, std::string& re
 
     DWORD status_code = 0;
     DWORD status_size = sizeof(status_code);
-    ::WinHttpQueryHeaders(
-        hRequest.get(),
-        WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-        WINHTTP_HEADER_NAME_BY_INDEX,
-        &status_code,
-        &status_size,
-        WINHTTP_NO_HEADER_INDEX
-    );
+    if (!::WinHttpQueryHeaders(
+            hRequest.get(),
+            WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+            WINHTTP_HEADER_NAME_BY_INDEX,
+            &status_code,
+            &status_size,
+            WINHTTP_NO_HEADER_INDEX)) {
+        return false;
+    }
+    http_status = static_cast<unsigned int>(status_code);
     if (status_code != 200) {
         return false;
     }
@@ -454,11 +457,20 @@ std::wstring TranslateChunkUtf8(const std::string& utf8_chunk,
 
     // Primary: clients5.google.com with dict-chrome-ex
     std::string path_a = "/translate_a/t?client=dict-chrome-ex&sl=" + sl + "&tl=" + tl + "&q=" + encoded_q;
-    if (HttpGet(L"clients5.google.com", ToUtf16(path_a), response, abort)) {
+    unsigned int primary_status = 0;
+    if (HttpGet(L"clients5.google.com", ToUtf16(path_a), response, primary_status, abort)) {
         std::wstring result = GoogleTranslate::ParseResponseJson(response);
         if (!result.empty()) {
             return result;
         }
+    }
+    // 261231_P2 FIX-034: a 403/429 response is rate limiting, so replaying the
+    // same q= immediately through gtx would double the request rate. Fail this
+    // chunk now; 5xx and transport failures retain the existing fallback.
+    if (classify_google_status(primary_status) == GoogleHttpStatusClass::Throttled) {
+        DIAG_F("GOOGLE_T/Translate/010: primary status=%u throttled; fallback GET suppressed\n",
+               primary_status);
+        return {};
     }
 
     // V10F (RISK-02): a cancel/abort that landed during the primary attempt must
@@ -473,7 +485,8 @@ std::wstring TranslateChunkUtf8(const std::string& utf8_chunk,
 
     // Fallback: translate.googleapis.com with gtx endpoint
     std::string path_b = "/translate_a/single?client=gtx&sl=" + sl + "&tl=" + tl + "&dt=t&q=" + encoded_q;
-    if (HttpGet(L"translate.googleapis.com", ToUtf16(path_b), response, abort)) {
+    unsigned int fallback_status = 0;
+    if (HttpGet(L"translate.googleapis.com", ToUtf16(path_b), response, fallback_status, abort)) {
         std::wstring result = GoogleTranslate::ParseResponseJson(response);
         if (!result.empty()) {
             return result;

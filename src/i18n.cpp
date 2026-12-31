@@ -1,5 +1,6 @@
 #include "i18n.hpp"
 #include "config.hpp"
+#include "diag_logger.hpp" // 261231_P2 FIX-051: shape-only registry failure lines
 #include "unicode_utils.hpp"
 
 #include <algorithm>
@@ -32692,39 +32693,189 @@ UiLocaleChangePlan PlanUiLocaleChange(std::string_view current_persisted,
     return PlanUiLocaleChangeWithSelector(GetSupportedUiLocales(), current_persisted, requested);
 }
 
+// 261231_P2 FIX-051: the running executable's FULL path, growing the buffer
+// until GetModuleFileNameW no longer reports truncation (the return is the
+// char count copied WITHOUT the terminator; ret == buffer size means "may be
+// truncated", Vista+ also sets ERROR_INSUFFICIENT_BUFFER). The old fixed
+// MAX_PATH buffer silently cut paths >= 260 chars, so a deep install wrote a
+// dead Run value while the checkbox showed ON.
+bool GetCurrentExePathForRunKey(std::wstring& out) {
+    out.clear();
+    std::wstring buf(MAX_PATH, L'\0');
+    for (;;) {
+        const DWORD ret = ::GetModuleFileNameW(
+            nullptr, buf.data(), static_cast<DWORD>(buf.size()));
+        if (ret == 0) {
+            return false;
+        }
+        if (ret < static_cast<DWORD>(buf.size())) {
+            out.assign(buf.data(), static_cast<std::size_t>(ret));
+            return !out.empty();
+        }
+        if (buf.size() >= 32768u) {
+            return false; // beyond the NT extended-length ceiling
+        }
+        buf.resize(buf.size() * 2);
+    }
+}
+
+// 261231_P2 FIX-051 (pure): does the Run value `value` launch `exe_path`?
+// Accepts the quoted form this code writes ("C:\dir\app.exe"), the unquoted
+// form an older/manual entry may carry, and an optional space-separated
+// argument tail after the quoted path. Comparison is ASCII case-insensitive
+// (Windows paths) with '/' normalised to '\\'. A stale or foreign path (an
+// uninstalled location, another program) answers false, so the checkbox no
+// longer shows ON for a dead auto-start.
+bool StartWithWindowsValueMatchesExe(std::wstring_view value,
+                                     std::wstring_view exe_path) {
+    auto trim = [](std::wstring_view v) {
+        while (!v.empty() && (v.front() == L' ' || v.front() == L'\t' ||
+                              v.front() == L'\r' || v.front() == L'\n')) {
+            v.remove_prefix(1);
+        }
+        while (!v.empty() && (v.back() == L' ' || v.back() == L'\t' ||
+                              v.back() == L'\r' || v.back() == L'\n')) {
+            v.remove_suffix(1);
+        }
+        return v;
+    };
+    value = trim(value);
+    if (value.empty() || exe_path.empty()) {
+        return false;
+    }
+    std::wstring_view path;
+    if (value.front() == L'"') {
+        const std::size_t close = value.find(L'"', 1);
+        if (close == std::wstring_view::npos) {
+            return false; // unterminated quote: malformed value
+        }
+        path = value.substr(1, close - 1);
+        // Anything after the closing quote must be an argument tail; a value
+        // that continues with another path-ish token is not our entry.
+        const std::wstring_view rest = trim(value.substr(close + 1));
+        if (!rest.empty() && rest.front() != L'-' && rest.front() != L'/') {
+            return false;
+        }
+    } else {
+        const std::size_t sp = value.find(L' ');
+        path = sp == std::wstring_view::npos ? value : value.substr(0, sp);
+    }
+    path = trim(path);
+    auto normalize = [](std::wstring_view p) {
+        std::wstring out(p);
+        for (wchar_t& c : out) {
+            if (c == L'/') c = L'\\';
+            if (c >= L'A' && c <= L'Z') c = static_cast<wchar_t>(c - L'A' + L'a');
+        }
+        return out;
+    };
+    return normalize(path) == normalize(trim(exe_path));
+}
+
 bool I18n::IsStartWithWindowsEnabled() {
     HKEY hKey = nullptr;
-    if (::RegOpenKeyExW(HKEY_CURRENT_USER, kRunRegistryKey, 0, KEY_READ, &hKey) == ERROR_SUCCESS) {
-        wchar_t path[MAX_PATH] = {};
-        DWORD size = sizeof(path);
-        DWORD type = 0;
-        LSTATUS status = ::RegQueryValueExW(hKey, kRunValueName, nullptr, &type, reinterpret_cast<LPBYTE>(path), &size);
-        ::RegCloseKey(hKey);
-        return (status == ERROR_SUCCESS && size > 0);
+    if (::RegOpenKeyExW(HKEY_CURRENT_USER, kRunRegistryKey, 0, KEY_READ, &hKey) != ERROR_SUCCESS) {
+        return false;
     }
-    return false;
+    // 261231_P2 FIX-051: grow the query buffer (a REG_SZ can exceed MAX_PATH
+    // and the old fixed buffer made RegQueryValueExW answer
+    // ERROR_MORE_DATA, which the presence-only check read as "enabled").
+    DWORD size = 0;
+    DWORD type = 0;
+    LSTATUS status = ::RegQueryValueExW(hKey, kRunValueName, nullptr, &type, nullptr, &size);
+    if (status != ERROR_SUCCESS || type != REG_SZ || size < sizeof(wchar_t)) {
+        ::RegCloseKey(hKey);
+        return false;
+    }
+    std::wstring raw(size / sizeof(wchar_t), L'\0');
+    status = ::RegQueryValueExW(hKey, kRunValueName, nullptr, &type,
+                                reinterpret_cast<LPBYTE>(raw.data()), &size);
+    ::RegCloseKey(hKey);
+    if (status != ERROR_SUCCESS || type != REG_SZ) {
+        return false;
+    }
+    // Trim the terminator(s) the query leaves inside the sized buffer.
+    while (!raw.empty() && raw.back() == L'\0') {
+        raw.pop_back();
+    }
+    // 261231_P2 FIX-051: COMPARE the stored value with the CURRENT exe path.
+    // Presence alone reported a stale (uninstalled) or foreign entry as ON;
+    // a value that does not launch this exe is OFF.
+    std::wstring exe_path;
+    if (!GetCurrentExePathForRunKey(exe_path)) {
+        return false;
+    }
+    return StartWithWindowsValueMatchesExe(raw, exe_path);
+}
+
+// 261231_P2 FIX-051: the CHECKED setter. Every Win32 result is inspected and
+// reported (shape-only: the LSTATUS code, never the path): the old void body
+// ignored RegOpenKeyExW / RegSetValueExW / RegDeleteValueW and truncated the
+// exe path at MAX_PATH, so a failed registry write was silent and the UI's
+// optimistic checkbox state claimed success. Returns true when the registry
+// now reflects `enable` (deleting an absent value counts as success: the
+// requested end state holds). I18n::SetStartWithWindows (the frozen header
+// signature, outside this unit's write set) delegates here.
+// 261231_P2 FIX-051: test-only failure injection for the hub refusal pin (the
+// account_store.cpp SetWriteFailureForTest precedent). When armed,
+// SetStartWithWindowsChecked answers false WITHOUT touching the registry, so a
+// headless hub apply can exercise the refusal arm without writing (or
+// deleting) the user's real Run value.
+bool& StartWithWindowsWriteFailureForTestFlag() {
+    static bool flag = false;
+    return flag;
+}
+
+void SetStartWithWindowsWriteFailureForTest(bool fail) {
+    StartWithWindowsWriteFailureForTestFlag() = fail;
+}
+
+bool SetStartWithWindowsChecked(bool enable) {
+    if (StartWithWindowsWriteFailureForTestFlag()) {
+        return false;
+    }
+    HKEY hKey = nullptr;
+    const LSTATUS open = ::RegOpenKeyExW(HKEY_CURRENT_USER, kRunRegistryKey, 0,
+                                         KEY_SET_VALUE, &hKey);
+    if (open != ERROR_SUCCESS) {
+        DIAG_F("I18N/StartWithWindows/001: Run key open failed (err=%ld)\n",
+               static_cast<long>(open));
+        return false;
+    }
+    bool ok = false;
+    if (enable) {
+        std::wstring exe_path;
+        if (!GetCurrentExePathForRunKey(exe_path)) {
+            DIAG_F("I18N/StartWithWindows/002: exe path unresolved/truncated\n");
+            ::RegCloseKey(hKey);
+            return false;
+        }
+        const std::wstring quoted = L"\"" + exe_path + L"\"";
+        const LSTATUS st = ::RegSetValueExW(
+            hKey, kRunValueName, 0, REG_SZ,
+            reinterpret_cast<const BYTE*>(quoted.c_str()),
+            static_cast<DWORD>((quoted.size() + 1) * sizeof(wchar_t)));
+        ok = (st == ERROR_SUCCESS);
+        if (!ok) {
+            DIAG_F("I18N/StartWithWindows/003: Run value write failed (err=%ld)\n",
+                   static_cast<long>(st));
+        }
+    } else {
+        const LSTATUS st = ::RegDeleteValueW(hKey, kRunValueName);
+        ok = (st == ERROR_SUCCESS || st == ERROR_FILE_NOT_FOUND);
+        if (!ok) {
+            DIAG_F("I18N/StartWithWindows/004: Run value delete failed (err=%ld)\n",
+                   static_cast<long>(st));
+        }
+    }
+    ::RegCloseKey(hKey);
+    return ok;
 }
 
 void I18n::SetStartWithWindows(bool enable) {
-    HKEY hKey = nullptr;
-    if (::RegOpenKeyExW(HKEY_CURRENT_USER, kRunRegistryKey, 0, KEY_SET_VALUE, &hKey) == ERROR_SUCCESS) {
-        if (enable) {
-            wchar_t exePath[MAX_PATH] = {};
-            ::GetModuleFileNameW(nullptr, exePath, MAX_PATH);
-            std::wstring quotedPath = L"\"" + std::wstring(exePath) + L"\"";
-            ::RegSetValueExW(
-                hKey,
-                kRunValueName,
-                0,
-                REG_SZ,
-                reinterpret_cast<const BYTE*>(quotedPath.c_str()),
-                static_cast<DWORD>((quotedPath.size() + 1) * sizeof(wchar_t))
-            );
-        } else {
-            ::RegDeleteValueW(hKey, kRunValueName);
-        }
-        ::RegCloseKey(hKey);
-    }
+    // 261231_P2 FIX-051: the void signature is frozen in i18n.hpp (outside
+    // this unit's write set); the real verdict comes from the checked body.
+    (void)SetStartWithWindowsChecked(enable);
 }
 
 } // namespace emebalachat

@@ -19,11 +19,30 @@
 //   * no Access-Control-Allow-Origin header;
 //   * 204 on success, fail-silent-friendly status codes otherwise.
 //
+// 261231_P2 FIX-055 (deployment precondition, revised): the shared-token
+// gate is ENFORCED-ONLY-WHEN-BOUND. When `TELEMETRY_TOKEN` is bound in the
+// Worker environment every request must present the matching
+// `x-emebala-token` header (constant-time compare; 401 otherwise). When the
+// binding is ABSENT the Worker accepts writes (the shipped v0.10.14 client
+// does not send the header yet) but flags the response with
+// `x-emebala-auth-warning: token-binding-absent` — production deployment MUST
+// bind the token (see README.md) and pair it with the WAF rule.
+// `TELEMETRY_DEBUG === "1"` is the local-dev bypass. The token is a bot
+// deterrent shipped in the client, not a secret, so its value is never
+// logged. A per-client per-UTC-day write cap (in-isolate, best-effort: no
+// KV/D1/R2 by contract) answers 429 past the cap. Both failure codes are
+// already fail-silent on the client (the ping is an optional no-op).
+//
 // NOT DEPLOYED in the v0.10.14 code unit: activation waits for the WAF rate
 // limit confirmation (see README.md). The client treats every failure as a
 // silent no-op.
 
 const MAX_BODY_BYTES = 1024;
+// 261231_P2 FIX-055: shared token header + per-client daily write cap.
+const AUTH_TOKEN_HEADER = "x-emebala-token";
+const AUTH_WARNING_HEADER = "x-emebala-auth-warning";
+const AUTH_UNBOUND_WARNING = "TELEMETRY_TOKEN-unbound";
+const DAILY_WRITE_CAP_PER_CLIENT = 120;
 const ALLOWED_KEYS = [
   "schema",
   "app",
@@ -79,6 +98,71 @@ function plainResponse(status, extraHeaders) {
     status,
     headers: { "Cache-Control": "no-store", ...(extraHeaders || {}) },
   });
+}
+
+// 261231_P2 FIX-055: constant-time string compare (no early exit on the first
+// differing byte). Pure and exported so the Node test pins it directly; a
+// length mismatch is folded into the accumulator instead of short-circuiting.
+function constantTimeEqual(a, b) {
+  if (typeof a !== "string" || typeof b !== "string") return false;
+  const len = Math.max(a.length, b.length);
+  let diff = a.length ^ b.length;
+  for (let i = 0; i < len; ++i) {
+    const ca = i < a.length ? a.charCodeAt(i) : 0;
+    const cb = i < b.length ? b.charCodeAt(i) : 0;
+    diff |= ca ^ cb;
+  }
+  return diff === 0;
+}
+
+// 261231_P2 FIX-055 (revised): true when the environment carries a non-empty
+// TELEMETRY_TOKEN binding. The gate is enforced ONLY when this holds.
+function tokenBindingPresent(env) {
+  return !!env && typeof env.TELEMETRY_TOKEN === "string" && env.TELEMETRY_TOKEN.length > 0;
+}
+
+// 261231_P2 FIX-055 (revised): the shared-token gate.
+//   * TELEMETRY_DEBUG === "1"            -> local-dev bypass (never production);
+//   * no TELEMETRY_TOKEN binding         -> accept (unbound deployment) and the
+//                                           response carries the warning header;
+//   * binding present                    -> the presented header must equal the
+//                                           bound token in constant time (401
+//                                           otherwise: an empty/missing header
+//                                           fails).
+function authorizeRequest(request, env) {
+  if (env && env.TELEMETRY_DEBUG === "1") return true;
+  if (!tokenBindingPresent(env)) return true; // enforced-only-when-bound
+  const presented = request.headers.get(AUTH_TOKEN_HEADER);
+  if (presented === null || presented.length === 0) return false;
+  return constantTimeEqual(presented, env.TELEMETRY_TOKEN);
+}
+
+// 261231_P2 FIX-055: the extra response headers a SUCCESSFUL write carries.
+// An unbound deployment (no TELEMETRY_TOKEN) is accepted but flagged so the
+// activation smoke test can see it; a bound deployment adds nothing.
+function authWarningHeaders(env) {
+  if (tokenBindingPresent(env)) return undefined;
+  const headers = {};
+  headers[AUTH_WARNING_HEADER] = AUTH_UNBOUND_WARNING;
+  return headers;
+}
+
+// 261231_P2 FIX-055: per-client, per-UTC-day write counter (in-isolate only;
+// the Worker contract forbids KV/D1/R2 here so this is best-effort memory and
+// resets on isolate recycle). Returns the count AFTER this write, or the cap+1
+// when the client is already at/over the cap (the caller answers 429).
+const dailyWriteCounts = new Map();
+
+function bumpDailyWriteCount(clientKey, utcDate, cap) {
+  const key = String(clientKey || "unknown") + "|" + String(utcDate || "");
+  const current = dailyWriteCounts.get(key) || 0;
+  if (current >= cap) return current + 1;
+  dailyWriteCounts.set(key, current + 1);
+  return current + 1;
+}
+
+function resetDailyWriteCountsForTest() {
+  dailyWriteCounts.clear();
 }
 
 function isPlainObject(value) {
@@ -209,6 +293,15 @@ export default {
     if (request.method !== "POST") {
       return plainResponse(405, { Allow: "POST" });
     }
+    // 261231_P2 FIX-055 (revised): shared-token gate BEFORE the body is read.
+    // 401 on a missing/wrong token while TELEMETRY_TOKEN is bound; an unbound
+    // deployment accepts and flags the response (authWarningHeaders below).
+    // CF-Connecting-IP is the per-client cap key; it is never stored in a data
+    // point (the payload allowlist has no IP field).
+    if (!authorizeRequest(request, env)) {
+      return plainResponse(401);
+    }
+    const clientKey = request.headers.get("cf-connecting-ip") || "unknown";
     const contentType = (request.headers.get("content-type") || "")
       .split(";")[0]
       .trim()
@@ -240,15 +333,37 @@ export default {
     } catch {
       return plainResponse(400);
     }
-    const payload = validatePayload(parsed, Date.now());
+    const nowMs = Date.now();
+    const payload = validatePayload(parsed, nowMs);
     if (payload === null) return plainResponse(400);
+    // 261231_P2 FIX-055: per-client daily write cap (in-isolate, best-effort).
+    // Counted only after the payload passed validation so junk bodies cannot
+    // burn the client's budget; a valid ping past the cap answers 429 and does
+    // NOT write a data point.
+    const utcDate = new Date(nowMs).toISOString().slice(0, 10);
+    if (bumpDailyWriteCount(clientKey, utcDate, DAILY_WRITE_CAP_PER_CLIENT) >
+        DAILY_WRITE_CAP_PER_CLIENT) {
+      return plainResponse(429, { "Retry-After": "3600" });
+    }
     if (!recordPoint(env, payload)) {
       // Missing binding is an operator error; answer 503 so the client's
       // fail-silent path swallows it and nothing is lost locally.
       return plainResponse(503);
     }
-    return plainResponse(204);
+    return plainResponse(204, authWarningHeaders(env));
   },
 };
 
-export { validatePayload };
+export {
+  validatePayload,
+  constantTimeEqual,
+  tokenBindingPresent,
+  authorizeRequest,
+  authWarningHeaders,
+  bumpDailyWriteCount,
+  resetDailyWriteCountsForTest,
+  DAILY_WRITE_CAP_PER_CLIENT,
+  AUTH_TOKEN_HEADER,
+  AUTH_WARNING_HEADER,
+  AUTH_UNBOUND_WARNING,
+};

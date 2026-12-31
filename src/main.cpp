@@ -66,6 +66,8 @@
 #include <windows.h>
 #include <commdlg.h> // REQ-045 P4-5: GetOpenFileNameW (.gguf picker)
 #include <bcrypt.h>   // REQ-005 (M6 T6): CNG SHA-256 for the repair HashProvider
+#include <dbghelp.h>  // 261231_P2 FIX-076: MiniDumpWriteDump (resolved at startup, never in the handler)
+#include <shlobj.h>   // 261231_P2 FIX-076: FOLDERID_LocalAppData for the crash-dump directory
 #include <objbase.h>
 #include <wtsapi32.h> // WTSRegisterSessionNotification (REQ-R14)
 
@@ -3740,6 +3742,162 @@ void ShowSecondInstanceNotice(HINSTANCE hInstance) {
     }
 }
 
+// 261231_P2 FIX-076: unhandled-exception minidumps. Before this, a native
+// crash left nothing behind to diagnose. wWinMain installs the filter right
+// after the DLL search-path hardening and BEFORE any engine/hook/worker
+// allocation, so it covers every startup path after that point.
+//
+//   * Dumps land in %LOCALAPPDATA%\Emebalachat\crash-dumps\<yymmddhhmmss>_<pid>.dmp
+//     with MiniDumpNormal + MiniDumpWithThreadInfo. PRIVACY, precisely: heap
+//     memory and the clipboard are excluded, but a normal minidump DOES carry
+//     the crashing thread's stack, so text fragments held in stack buffers can
+//     appear in the file. Dumps never leave the machine (no upload) and stay
+//     under the user's own profile directory.
+//   * The directory keeps the 10 newest dumps; older files are pruned first.
+//   * FAIL-SOFT by construction: a missing dbghelp, an unresolvable or
+//     unwritable directory, or a failed create skips the dump and the filter
+//     chains to whatever was installed before it (the default WER path when
+//     nothing was). The handler never prompts, terminates, or takes a lock.
+//     diag_logger is deliberately NOT called from the handler (the crashing
+//     thread may hold its mutex); the install-time line is the only record.
+//   * The next start does NOT notify the user about a previous crash - that
+//     is a product decision and is left out on purpose.
+//
+// main.cpp is compiled into neither Emebalachat_core nor run_tests, so this
+// path has no unit seam. The two helpers stay side-effect free over their
+// inputs (time + directory contents), so they are reviewable by inspection.
+namespace crashdump {
+
+using MiniDumpWriteDumpFn = BOOL(WINAPI*)(HANDLE, DWORD, HANDLE, MINIDUMP_TYPE,
+                                          PMINIDUMP_EXCEPTION_INFORMATION,
+                                          PMINIDUMP_USER_STREAM_INFORMATION,
+                                          PMINIDUMP_CALLBACK_INFORMATION);
+
+constexpr size_t kRetention = 10;   // newest dumps kept on disk
+constexpr size_t kPathCap = 1024;
+
+wchar_t g_dir[kPathCap] = {};
+MiniDumpWriteDumpFn g_write = nullptr;
+LPTOP_LEVEL_EXCEPTION_FILTER g_prev = nullptr;
+volatile LONG g_entered = 0;
+
+// Deletes the oldest dumps until one more fits under kRetention. Every
+// per-entry failure is skipped; the dump itself always proceeds.
+void PruneToMakeRoom(const wchar_t* dir) {
+    struct Entry {
+        FILETIME written;
+        wchar_t name[MAX_PATH];
+    };
+    constexpr size_t kCap = kRetention + 1; // includes the dump about to be written
+    Entry entries[kCap] = {};
+    size_t count = 0;
+
+    wchar_t pattern[kPathCap];
+    if (swprintf_s(pattern, L"%s\\*.dmp", dir) <= 0) return;
+    WIN32_FIND_DATAW fd = {};
+    HANDLE find = ::FindFirstFileW(pattern, &fd);
+    if (find == INVALID_HANDLE_VALUE) return;
+    do {
+        if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) continue;
+        if (count < kCap) {
+            entries[count].written = fd.ftLastWriteTime;
+            wcscpy_s(entries[count].name, fd.cFileName);
+            ++count;
+        }
+    } while (::FindNextFileW(find, &fd));
+    ::FindClose(find);
+    if (count < kRetention) return; // a new dump still fits
+
+    // Oldest first; insertion sort over at most 11 entries.
+    for (size_t i = 1; i < count; ++i) {
+        const Entry cur = entries[i];
+        size_t j = i;
+        while (j > 0 && ::CompareFileTime(&cur.written, &entries[j - 1].written) < 0) {
+            entries[j] = entries[j - 1];
+            --j;
+        }
+        entries[j] = cur;
+    }
+    const size_t prune = count - (kRetention - 1);
+    for (size_t i = 0; i < prune; ++i) {
+        wchar_t victim[kPathCap];
+        if (swprintf_s(victim, L"%s\\%s", dir, entries[i].name) > 0) {
+            ::DeleteFileW(victim);
+        }
+    }
+}
+
+LONG WINAPI Filter(EXCEPTION_POINTERS* info) {
+    // One dump per process: a fault inside the writer must chain, not recurse.
+    if (::InterlockedCompareExchange(&g_entered, 1, 0) == 0 && g_write && g_dir[0]) {
+        // Local time so the file sorts next to the timestamps users report.
+        SYSTEMTIME now = {};
+        ::GetLocalTime(&now);
+        wchar_t path[kPathCap];
+        if (swprintf_s(path, L"%s\\%04u%02u%02u_%02u%02u%02u_%lu.dmp", g_dir,
+                       static_cast<unsigned>(now.wYear), static_cast<unsigned>(now.wMonth),
+                       static_cast<unsigned>(now.wDay), static_cast<unsigned>(now.wHour),
+                       static_cast<unsigned>(now.wMinute), static_cast<unsigned>(now.wSecond),
+                       static_cast<unsigned long>(::GetCurrentProcessId())) > 0) {
+            PruneToMakeRoom(g_dir);
+            HANDLE file = ::CreateFileW(path, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+                                        FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (file != INVALID_HANDLE_VALUE) {
+                MINIDUMP_EXCEPTION_INFORMATION mei = {};
+                mei.ThreadId = ::GetCurrentThreadId();
+                mei.ExceptionPointers = info;
+                mei.ClientPointers = FALSE;
+                g_write(::GetCurrentProcess(), ::GetCurrentProcessId(), file,
+                        static_cast<MINIDUMP_TYPE>(MiniDumpNormal | MiniDumpWithThreadInfo),
+                        info ? &mei : nullptr, nullptr, nullptr);
+                ::CloseHandle(file);
+            }
+        }
+    }
+    if (g_prev) return g_prev(info);
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+void Install() {
+    PWSTR local_app_data = nullptr;
+    if (FAILED(::SHGetKnownFolderPath(FOLDERID_LocalAppData, KF_FLAG_CREATE, nullptr,
+                                      &local_app_data)) ||
+        !local_app_data) {
+        if (local_app_data) ::CoTaskMemFree(local_app_data);
+        return;
+    }
+    const std::filesystem::path dir =
+        std::filesystem::path(local_app_data) / L"Emebalachat" / L"crash-dumps";
+    ::CoTaskMemFree(local_app_data);
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    const std::wstring wide_dir = dir.wstring();
+    if (ec || wide_dir.empty() || wide_dir.size() >= kPathCap) return;
+
+    // dbghelp is resolved HERE, under the normal loader: the handler must
+    // never call LoadLibrary while the crashing thread may hold the loader
+    // lock. Never freed on purpose - the crashing stack may be inside it.
+    // 261231_P3 (security review, CWE-427): LOAD_LIBRARY_SEARCH_SYSTEM32 keeps
+    // the app directory and PATH out of the search (same-user DLL planting);
+    // a failed load keeps the fail-soft contract: no writer, no filter.
+    HMODULE dbghelp = ::LoadLibraryExW(L"dbghelp.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!dbghelp) return;
+    auto write = reinterpret_cast<MiniDumpWriteDumpFn>(
+        ::GetProcAddress(dbghelp, "MiniDumpWriteDump"));
+    if (!write) return;
+
+    wcscpy_s(g_dir, wide_dir.c_str());
+    g_write = write;
+    g_prev = ::SetUnhandledExceptionFilter(&Filter);
+    // Shape-only: the directory embeds the user profile name, so only the
+    // retention contract is logged.
+    DIAG_F("MAIN/CrashDump/001: unhandled-exception minidump filter installed "
+           "(retention=%zu)\n",
+           kRetention);
+}
+
+} // namespace crashdump
+
 int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine, int nCmdShow) {
     (void)hPrevInstance;
     (void)pCmdLine;
@@ -3778,6 +3936,13 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
                "(err=%lu); CWD remains in the DLL search order\n",
                ::GetLastError());
     }
+
+    // 261231_P2 FIX-076: crash minidumps. Installed here - after the DLL
+    // search-path hardening (dbghelp must resolve from System32, never the
+    // CWD) and before the engine, hooks, or worker threads exist - so every
+    // later fault is captured. Fail-soft: a machine where the directory or
+    // dbghelp cannot be resolved keeps the default WER path untouched.
+    crashdump::Install();
 
     // REQ-203 (session 260911_0002): enforce the 200MB logs cap ONCE at
     // startup, regardless of the opt-in state (a logs folder full of files

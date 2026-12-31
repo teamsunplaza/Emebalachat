@@ -1,6 +1,7 @@
 #include "config.hpp"
 
 #include "diag_logger.hpp" // R1-13: shape-only line when a malformed config is preserved
+#include "engine_client_policy_sync.hpp" // 261231_P2 FIX-054: PathChainHasReparsePoint
 #include "i18n.hpp"
 #include "unicode_utils.hpp"
 // 261116_0003 P9a (plan §3 D5): stage 1 of the user-language code ladder is the
@@ -29,6 +30,7 @@
 #include <cstdlib> // 261205_0002 R3-06: std::abort for the closed-enum unreachable arm
 #include <deque>  // 261116_0003 P9c-1a: the append-only filtered-view cache
 #include <fstream>
+#include <mutex>
 #include <sstream>
 #include <windows.h>
 // REQ-029-B: SHGetKnownFolderPath(FOLDERID_LocalAppData) for the single-source
@@ -1885,6 +1887,34 @@ const LanguageInfo* ResolvePromptLanguage(std::string_view token, std::string& o
 }
 } // namespace
 
+// 261231_P2 FIX-038 (test seam): the single-pass placeholder scan with the
+// two replacement VALUES injected directly, so the suite can pin the
+// adversarial case (a replacement value whose text contains "{target}" or
+// "{source}") that no registry language name can express. Both tokens are
+// exactly 8 bytes; a recognised one emits its value and advances 8, any other
+// byte is copied verbatim and advances 1, so emitted bytes are never
+// re-examined.
+std::string RenderSystemPromptPlaceholdersWithValues(std::string_view text,
+                                                     std::string_view source_value,
+                                                     std::string_view target_value) {
+    std::string out;
+    out.reserve(text.size() + source_value.size() + target_value.size());
+    std::size_t i = 0;
+    while (i < text.size()) {
+        if (text.compare(i, 8, "{source}") == 0) {
+            out.append(source_value);
+            i += 8;
+        } else if (text.compare(i, 8, "{target}") == 0) {
+            out.append(target_value);
+            i += 8;
+        } else {
+            out += text[i];
+            ++i;
+        }
+    }
+    return out;
+}
+
 std::string RenderSystemPromptPlaceholders(std::string_view text,
                                            std::string_view source_lang,
                                            std::string_view target_lang) {
@@ -1900,17 +1930,18 @@ std::string RenderSystemPromptPlaceholders(std::string_view text,
         }
         return std::string(code_or_name);
     };
-    std::string out(text);
-    const auto replace_all = [&out](std::string_view needle, const std::string& value) {
-        std::size_t pos = 0;
-        while ((pos = out.find(needle, pos)) != std::string::npos) {
-            out.replace(pos, needle.size(), value);
-            pos += value.size();
-        }
-    };
-    replace_all("{source}", name_of(source_lang));
-    replace_all("{target}", name_of(target_lang));
-    return out;
+    // 261231_P2 FIX-038: SINGLE-PASS placeholder substitution. The former
+    // two sequential replace_all passes re-scanned the text each pass inserted,
+    // so a language name containing "{target}" (or "{source}") was rewritten a
+    // second time by the sibling pass and the output disagreed with the input
+    // tokens. A language name can legitimately contain braces (a user-typed
+    // name reaches name_of through the raw fallback), so the substitution must
+    // never re-examine emitted bytes. Scan left to right: on a recognised eight
+    // byte token emit its value and advance 8; on any other byte emit it
+    // verbatim and advance 1. Both tokens are exactly 8 bytes.
+    const std::string source_value = name_of(source_lang);
+    const std::string target_value = name_of(target_lang);
+    return RenderSystemPromptPlaceholdersWithValues(text, source_value, target_value);
 }
 
 // REQ-CP T4 (design §8.2 / §8.3): render the two NEW prompt templates. Reuses
@@ -4256,6 +4287,485 @@ void PreserveMalformedConfigBackup(const std::filesystem::path& target_path,
            "(copied=%d ec=%d)\n", original_bytes, copied ? 1 : 0, ec.value());
 }
 
+// 261231_P2 FIX-054: reparse-safe config READ. The writer already creates its
+// temp file with CREATE_NEW + FILE_FLAG_OPEN_REPARSE_POINT and rejects a
+// reparse point via GetFileInformationByHandle (R2-18/R5-01); the read side
+// used a plain std::ifstream, which FOLLOWS a symlink/junction planted at
+// config.json (or at any ancestor) and would load an attacker-chosen document
+// (CWE-59, same-user tier hygiene asymmetry). This helper opens the file with
+// the SAME OPEN_REPARSE_POINT discipline, rejects any reparse attribute
+// (fail closed: the caller treats it as an unreadable config, never as a
+// missing one, so the caller does not overwrite through the link), and reads
+// the bytes from the handle. Shape-only DIAG: Win32 error / attribute bitmask,
+// never the path or the document bytes.
+bool ReadConfigFileReparseSafe(const std::filesystem::path& path,
+                               std::string& out_bytes) {
+    out_bytes.clear();
+    const HANDLE h = ::CreateFileW(
+        path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        nullptr, OPEN_EXISTING,
+        FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (h == INVALID_HANDLE_VALUE) {
+        DIAG_F("CFG/Read/001: config open refused (err=%d)\n",
+               static_cast<int>(::GetLastError()));
+        return false;
+    }
+    BY_HANDLE_FILE_INFORMATION info{};
+    const BOOL info_ok = ::GetFileInformationByHandle(h, &info);
+    if (!info_ok ||
+        (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+        const DWORD err = info_ok ? DWORD{0} : ::GetLastError();
+        DIAG_F("CFG/Read/002: config reparse rejected (attrs=%lx err=%d)\n",
+               static_cast<unsigned long>(info.dwFileAttributes),
+               static_cast<int>(err));
+        ::CloseHandle(h);
+        return false;
+    }
+    std::string bytes;
+    char chunk[4096];
+    for (;;) {
+        DWORD got = 0;
+        if (!::ReadFile(h, chunk, sizeof(chunk), &got, nullptr)) {
+            DIAG_F("CFG/Read/003: config read failed (err=%d)\n",
+                   static_cast<int>(::GetLastError()));
+            ::CloseHandle(h);
+            return false;
+        }
+        if (got == 0) {
+            break;
+        }
+        bytes.append(chunk, got);
+    }
+    ::CloseHandle(h);
+    out_bytes = std::move(bytes);
+    return true;
+}
+
+// 261231_P2 FIX-050: the unknown-key forward-compat carrier. The writer emits
+// a fixed KNOWN-key list, so a key this build does not recognise (a newer
+// build's key after a downgrade, or a hand-added annotation) was silently
+// dropped on the next save - the round trip was lossy everywhere except the
+// user_languages block, which has its own carrier. This carrier captures every
+// UNKNOWN top-level key and every unknown key inside the two opaque nested
+// blocks ("openai", "engine_host") RAW (the reader's CaptureRawValue span,
+// never decoded and never re-escaped), and the writer re-emits each span
+// verbatim at the END of its own block (key order normalises; the VALUE bytes
+// are preserved byte-for-byte). config.hpp is outside this unit's write set,
+// so no new member could be declared; the carrier instead rides the existing
+// private string user_languages_forward_compat_version_raw_ (see the encode
+// notes below), which is inert while the newer-schema user_languages carrier
+// is not armed. Every successful FromJsonString rebuilds it for THIS object.
+struct UnknownKeyCarrier {
+    // Raw "key", raw JSON value span pairs, in source order.
+    std::vector<std::pair<std::string, std::string>> top_level;
+    std::vector<std::pair<std::string, std::string>> openai;
+    std::vector<std::pair<std::string, std::string>> engine_host;
+    bool empty() const {
+        return top_level.empty() && openai.empty() && engine_host.empty();
+    }
+};
+
+// 261231_P2 FIX-050: the carrier is stored INSIDE the AppConfig object, in the
+// private string member user_languages_forward_compat_version_raw_ - the one
+// private string that is INERT while the newer-schema user_languages carrier
+// (user_languages_forward_compat_json_) is empty, which is the normal case.
+// config.hpp is outside this unit's write set, so no new member may be added;
+// a translation-unit map keyed by object address was rejected because a
+// default-constructed AppConfig reusing a dead object's stack slot would
+// inherit stale keys and break the byte-identity pins. A per-instance member
+// has exactly the right lifetime. Encoding (self-delimiting, binary-safe):
+//   "EMEBALA_UNK_V1|" <count_top> "|" <count_openai> "|" <count_eh> "|"
+//   then for each bucket in order, <klen> ":" <key> <vlen> ":" <value> ";"
+// The values are raw JSON spans (CaptureRawValue bytes), so no escaping is
+// needed. When the user_languages forward-compat carrier IS armed the member
+// holds the raw version text instead and unknown keys are not carried (the
+// downgrade-pair edge case; documented contract, pinned by the tests).
+bool IsKnownTopLevelConfigKey(std::string_view k) {
+    // The 67 keys the FromJsonString reader recognises. Keep in lockstep with
+    // the reader's k == "..." ladder (a new known key MUST be added here or it
+    // would be captured as unknown AND emitted twice).
+    static const char* const kKeys[] = {
+        "account_auth_enabled", "account_news_optin", "auto_send",
+        "back_translation_enabled", "badge_visible", "badge_x", "badge_y",
+        "cloud_fallback_enabled", "custom_prompt_to_engine_enabled",
+        "diag_log_content", "diag_log_enabled", "drag_hotkey",
+        "drag_source_language", "drag_target_language", "drag_target_pinned",
+        "drag_to_translate", "engine_host", "engine_type",
+        "explain_allow_openai_fallback", "explain_cloud_consent",
+        "explain_cloud_consent_origin", "explain_on_drag",
+        "explain_openai_model", "explain_system_prompt",
+        "hotkey_explain_selection", "hotkey_lang", "hotkey_mode",
+        "hotkey_selection_translate", "hotkey_toggle", "local",
+        "local_context_enabled", "model_path", "openai",
+        "openai_declared_languages", "openai_model_history", "openai_profiles",
+        "privacy_notice_shown", "repetition_penalty", "sandbox_shown",
+        "smart_bypass_pulse", "sound_enabled", "source_language",
+        "system_prompt", "system_prompt_override", "system_prompt_presets",
+        "target_language", "telemetry_consent", "telemetry_consent_at_utc",
+        "telemetry_last_attempt_utc_date", "telemetry_last_sent_utc_date",
+        "telemetry_policy_version", "telemetry_prompt_shown",
+        "telemetry_schema_hash", "telemetry_schema_version", "temperature",
+        "tooltip_font_scale", "top_k", "top_p", "tutorial_shown",
+        "type_source_language", "type_target_language", "ui_language",
+        "ui_theme", "user_gguf", "user_languages", "user_languages_version",
+        "user_model_id"};
+    for (const char* known : kKeys) {
+        if (k == known) return true;
+    }
+    return false;
+}
+
+bool IsKnownOpenAiBlockKey(std::string_view k) {
+    // The keys ParseOpenAiBlock / ApplyOpenAiConfigPair and the sibling raw
+    // block readers (http_consent_origin, the temperature pair, the system
+    // prompt pair, vision_trusted_models, the image consent pair) consume.
+    static const char* const kKeys[] = {
+        "api_key_dpapi", "api_key_sha256", "base_url",
+        "explain_image_consent_once", "explain_image_consent_origin",
+        "explain_reasoning_effort", "explain_send_temperature",
+        "explain_temperature", "http_consent_given", "http_consent_origin",
+        "model", "reasoning_effort", "send_temperature", "system_prompt",
+        "system_prompt_override", "temperature", "vision_trusted_models"};
+    for (const char* known : kKeys) {
+        if (k == known) return true;
+    }
+    return false;
+}
+
+bool IsKnownEngineHostBlockKey(std::string_view k) {
+    // The keys ParseEngineHostBlock consumes (REQ-043 + REQ-060).
+    static const char* const kKeys[] = {"enabled", "idle_exit_ms", "spawn",
+                                        "warmup", "worker_idle_ms"};
+    for (const char* known : kKeys) {
+        if (k == known) return true;
+    }
+    return false;
+}
+
+// 261231_P2 FIX-050 (review defect 1): defense-in-depth validation of a cut
+// object/array span: it must start with '{' or '[', end at the matching closer,
+// and be balanced with string literals (escapes included) and comments skipped.
+// A span that fails here is NEVER carried (the writer would otherwise commit
+// malformed JSON that the next load rejects -> defaults + .bak).
+bool ValidateBalancedJsonValue(std::string_view text) {
+    if (text.empty()) return false;
+    if (text.front() != '{' && text.front() != '[') return false;
+    std::vector<char> openers;
+    bool in_string = false;
+    std::size_t i = 0;
+    const std::size_t n = text.size();
+    while (i < n) {
+        const char c = text[i];
+        if (in_string) {
+            if (c == '\\' && i + 1 < n) {
+                i += 2;
+                continue;
+            }
+            if (c == '"') in_string = false;
+            ++i;
+            continue;
+        }
+        if (c == '"') {
+            in_string = true;
+        } else if (c == '{' || c == '[') {
+            openers.push_back(c);
+        } else if (c == '}' || c == ']') {
+            if (openers.empty() ||
+                (openers.back() == '{' && c != '}') ||
+                (openers.back() == '[' && c != ']')) {
+                return false;
+            }
+            openers.pop_back();
+        }
+        ++i;
+    }
+    return !in_string && openers.empty();
+}
+
+// 261231_P2 FIX-050 (review defect 1): a CaptureRawValue span of an
+// object/array value is the balanced group followed by whatever trivia sat
+// between the value and the enclosing ',' / '}'. Re-emitting a span verbatim
+// with a TRAILING comment would comment out the writer's own comma, so the
+// span is trimmed to its own syntactic end. The scanner is COMMENT-AWARE:
+//   * string literals (with escapes) are skipped, so a "//" or "/*" inside a
+//     string never opens a comment and a '{' inside a string never moves the
+//     balance;
+//   * // line comments run to the newline, /* block comments to their */
+//     (an unterminated trailing comment ends at the span end);
+//   * a comment INSIDE an object/array value is replaced by a single space in
+//     the emitted slice so the re-emitted JSON stays valid without the
+//     comment (the old code stopped the scan at the comment, producing an
+//     unbalanced fragment that the writer then committed as malformed JSON).
+// The result is VALIDATED (balanced, closed at its closer) before it is
+// returned; an invalid span returns an empty string and the caller skips
+// capturing that key (defense in depth, documented contract: a key whose
+// value cannot be cut into a self-contained valid JSON value is not carried).
+std::string SpanToSyntacticEnd(std::string_view span) {
+    std::size_t i = 0;
+    const std::size_t n = span.size();
+    while (i < n && std::isspace(static_cast<unsigned char>(span[i]))) ++i;
+    if (i >= n) return {};
+    const char first = span[i];
+    if (first == '"') {
+        // String value: through the closing quote (escapes kept).
+        ++i;
+        while (i < n) {
+            const char c = span[i];
+            if (c == '\\' && i + 1 < n) {
+                i += 2;
+                continue;
+            }
+            ++i;
+            if (c == '"') {
+                return std::string(span.substr(0, i));
+            }
+        }
+        return {}; // unterminated string: do not carry it
+    }
+    if (first == '{' || first == '[') {
+        std::vector<char> openers;
+        bool in_string = false;
+        std::string out;
+        out.reserve(n - i);
+        std::size_t j = i;
+        while (j < n) {
+            const char c = span[j];
+            if (in_string) {
+                out += c;
+                if (c == '\\' && j + 1 < n) {
+                    out += span[j + 1];
+                    j += 2;
+                    continue;
+                }
+                if (c == '"') in_string = false;
+                ++j;
+                continue;
+            }
+            if (c == '"') {
+                in_string = true;
+                out += c;
+                ++j;
+                continue;
+            }
+            if (c == '/' && j + 1 < n && span[j + 1] == '/') {
+                // Line comment: skip through the newline (keep the newline).
+                j += 2;
+                while (j < n && span[j] != '\n') ++j;
+                if (!out.empty() && out.back() != ' ' && out.back() != '\n' &&
+                    out.back() != '\t' && out.back() != '\r') {
+                    out += ' ';
+                }
+                continue;
+            }
+            if (c == '/' && j + 1 < n && span[j + 1] == '*') {
+                // Block comment: skip through the closing */ (or the span end).
+                j += 2;
+                while (j + 1 < n && !(span[j] == '*' && span[j + 1] == '/')) ++j;
+                j = (j + 1 < n) ? j + 2 : n;
+                if (!out.empty() && out.back() != ' ' && out.back() != '\n' &&
+                    out.back() != '\t' && out.back() != '\r') {
+                    out += ' ';
+                }
+                continue;
+            }
+            if (c == '{' || c == '[') {
+                openers.push_back(c);
+            } else if (c == '}' || c == ']') {
+                if (openers.empty() ||
+                    (openers.back() == '{' && c != '}') ||
+                    (openers.back() == '[' && c != ']')) {
+                    return {}; // mismatched closer: do not carry it
+                }
+                openers.pop_back();
+                out += c;
+                ++j;
+                if (openers.empty()) {
+                    // Closed at its own closer: trim any trailing whitespace the
+                    // comment collapse left, then validate the result.
+                    while (!out.empty() &&
+                           std::isspace(static_cast<unsigned char>(out.back()))) {
+                        out.pop_back();
+                    }
+                    return ValidateBalancedJsonValue(out) ? out : std::string();
+                }
+                continue;
+            }
+            out += c;
+            ++j;
+        }
+        return {}; // never closed: do not carry it
+    }
+    // Primitive (number/true/false/null): runs to its delimiter; a comment
+    // ends the value (the writer re-emits the primitive without it).
+    std::size_t j = i;
+    while (j < n && span[j] != ',' && span[j] != '}' && span[j] != ']' &&
+           !std::isspace(static_cast<unsigned char>(span[j])) &&
+           !(span[j] == '/' && j + 1 < n &&
+             (span[j + 1] == '/' || span[j + 1] == '*'))) {
+        ++j;
+    }
+    if (j == i) return {};
+    const std::string prim(span.substr(i, j - i));
+    return prim;
+}
+
+// Collect the unknown keys of one raw object block (raw_values=true: each
+// value is the CaptureRawValue source span, byte-verbatim in the document).
+void CollectUnknownBlockKeys(
+    const std::string& raw_block,
+    bool (*is_known)(std::string_view),
+    std::vector<std::pair<std::string, std::string>>& out) {
+    if (raw_block.empty() || raw_block.front() != '{') return;
+    SimpleJsonReader block_reader(raw_block);
+    std::vector<std::pair<std::string, std::string>> block_pairs;
+    if (!block_reader.ParseObject(block_pairs, /*raw_values=*/true)) return;
+    for (auto& [k, v] : block_pairs) {
+        if (!is_known(k)) {
+            std::string cut = SpanToSyntacticEnd(v);
+            if (cut.empty()) continue; // uncuttable value: skip (fail closed)
+            out.emplace_back(std::move(k), std::move(cut));
+        }
+    }
+}
+
+// Capture the unknown-key carrier from the RAW document (called under mutex_).
+// The RAW reader is the same SimpleJsonReader with raw_values=true, so every
+// value span is the document's own bytes (objects/arrays balanced, strings
+// escaped, primitives delimiter-bounded) - re-emitting a span can never
+// fabricate a sibling key (the user_languages carrier's PR9-04 rule).
+UnknownKeyCarrier CaptureUnknownKeyCarrier(std::string_view json) {
+    UnknownKeyCarrier carrier;
+    SimpleJsonReader raw_reader(json);
+    std::vector<std::pair<std::string, std::string>> raw_pairs;
+    if (!raw_reader.ParseObject(raw_pairs, /*raw_values=*/true)) {
+        return carrier;
+    }
+    for (auto& [k, v] : raw_pairs) {
+        if (k == "openai") {
+            CollectUnknownBlockKeys(v, &IsKnownOpenAiBlockKey, carrier.openai);
+        } else if (k == "engine_host") {
+            CollectUnknownBlockKeys(v, &IsKnownEngineHostBlockKey, carrier.engine_host);
+        } else if (!IsKnownTopLevelConfigKey(k)) {
+            std::string cut = SpanToSyntacticEnd(v);
+            if (cut.empty()) continue; // uncuttable value: skip (fail closed)
+            carrier.top_level.emplace_back(std::move(k), std::move(cut));
+        }
+    }
+    return carrier;
+}
+
+constexpr const char kUnknownCarrierMagic[] = "EMEBALA_UNK_V1|";
+
+std::string EncodeUnknownKeyCarrier(const UnknownKeyCarrier& carrier) {
+    if (carrier.empty()) return {};
+    std::string out(kUnknownCarrierMagic);
+    out += std::to_string(carrier.top_level.size());
+    out += "|";
+    out += std::to_string(carrier.openai.size());
+    out += "|";
+    out += std::to_string(carrier.engine_host.size());
+    out += "|";
+    const auto append_bucket = [&out](const std::vector<std::pair<std::string, std::string>>& bucket) {
+        for (const auto& [k, v] : bucket) {
+            out += std::to_string(k.size());
+            out += ":";
+            out += k;
+            out += std::to_string(v.size());
+            out += ":";
+            out += v;
+            out += ";";
+        }
+    };
+    append_bucket(carrier.top_level);
+    append_bucket(carrier.openai);
+    append_bucket(carrier.engine_host);
+    return out;
+}
+
+bool DecodeUnknownKeyBucket(std::string_view text, std::size_t& pos,
+                            std::size_t count,
+                            std::vector<std::pair<std::string, std::string>>& out) {
+    const auto read_size = [&text, &pos](std::size_t& value) -> bool {
+        if (pos >= text.size() || text[pos] < '0' || text[pos] > '9') return false;
+        std::size_t v = 0;
+        while (pos < text.size() && text[pos] >= '0' && text[pos] <= '9') {
+            v = v * 10 + static_cast<std::size_t>(text[pos] - '0');
+            if (v > text.size()) return false; // cannot exceed the buffer
+            ++pos;
+        }
+        if (pos >= text.size() || text[pos] != ':') return false;
+        ++pos;
+        value = v;
+        return true;
+    };
+    out.clear();
+    for (std::size_t i = 0; i < count; ++i) {
+        std::size_t klen = 0, vlen = 0;
+        if (!read_size(klen)) return false;
+        if (pos + klen > text.size()) return false;
+        std::string key(text.substr(pos, klen));
+        pos += klen;
+        if (!read_size(vlen)) return false;
+        if (pos + vlen > text.size()) return false;
+        std::string val(text.substr(pos, vlen));
+        pos += vlen;
+        if (pos >= text.size() || text[pos] != ';') return false;
+        ++pos;
+        out.emplace_back(std::move(key), std::move(val));
+    }
+    return true;
+}
+
+UnknownKeyCarrier DecodeUnknownKeyCarrier(std::string_view encoded) {
+    UnknownKeyCarrier carrier;
+    const std::size_t magic_len = sizeof(kUnknownCarrierMagic) - 1;
+    if (encoded.size() < magic_len ||
+        encoded.substr(0, magic_len) != std::string_view(kUnknownCarrierMagic)) {
+        return carrier;
+    }
+    
+    std::size_t pos = magic_len;
+    const auto read_count = [&encoded, &pos](std::size_t& value) -> bool {
+        if (pos >= encoded.size() || encoded[pos] < '0' || encoded[pos] > '9') return false;
+        std::size_t v = 0;
+        while (pos < encoded.size() && encoded[pos] >= '0' && encoded[pos] <= '9') {
+            v = v * 10 + static_cast<std::size_t>(encoded[pos] - '0');
+            if (v > encoded.size()) return false;
+            ++pos;
+        }
+        if (pos >= encoded.size() || encoded[pos] != '|') return false;
+        ++pos;
+        value = v;
+        return true;
+    };
+    std::size_t n_top = 0, n_oa = 0, n_eh = 0;
+    if (!read_count(n_top) || !read_count(n_oa) || !read_count(n_eh)) {
+        return carrier;
+    }
+    if (n_top + n_oa + n_eh > 4096) return UnknownKeyCarrier{}; // sanity cap
+    UnknownKeyCarrier decoded;
+    if (!DecodeUnknownKeyBucket(encoded, pos, n_top, decoded.top_level) ||
+        !DecodeUnknownKeyBucket(encoded, pos, n_oa, decoded.openai) ||
+        !DecodeUnknownKeyBucket(encoded, pos, n_eh, decoded.engine_host)) {
+        return UnknownKeyCarrier{}; // malformed payload: fail closed (no keys)
+    }
+    return decoded;
+}
+
+// Emit one carrier member: a comma + newline separator in the writer's own
+// indentation, the JSON-escaped key and the RAW value span verbatim. The
+// caller's last known key already had its newline suppressed, so the
+// leading comma here always continues a valid member list.
+void EmitUnknownKeyMembers(
+    std::ostream& ss,
+    const std::vector<std::pair<std::string, std::string>>& members,
+    const char* indent) {
+    for (const auto& [k, raw] : members) {
+        ss << ",\n" << indent << "\"" << EscapeJsonString(k)
+           << "\": " << raw;
+    }
+}
+
 } // namespace
 
 std::filesystem::path AppConfig::GetDefaultConfigPath() {
@@ -4275,6 +4785,17 @@ std::filesystem::path AppConfig::GetDefaultConfigPath() {
 bool AppConfig::LoadFromFile(const std::filesystem::path& path) {
     std::filesystem::path target_path = path.empty() ? GetDefaultConfigPath() : path;
 
+    // 261231_P2 FIX-054: fail closed when ANY existing component of the config
+    // path is a reparse point (a symlink/junction planted at config.json or an
+    // ancestor). This mirrors the write side's CREATE_NEW + OPEN_REPARSE_POINT
+    // discipline (R2-18) and the account_store path-chain guard. Refusing here
+    // also keeps the fresh-install auto-create branch from writing defaults
+    // THROUGH a link. Shape-only DIAG (no path, no bytes).
+    if (engine_client_policy_sync::PathChainHasReparsePoint(target_path)) {
+        DIAG_F("CFG/Read/004: reparse point in config path chain; load refused\n");
+        return false;
+    }
+
     // REQ-029-B 마이그레이션: 신규 경로(%LOCALAPPDATA%)에 config가 없고
     // 레거시 exe-dir에만 있으면, 레거시를 읽어 신규 경로로 이관한다.
     // - 신규 경로가 이미 있으면 레거시는 무시(신규가 진실).
@@ -4293,10 +4814,13 @@ bool AppConfig::LoadFromFile(const std::filesystem::path& path) {
                                    std::filesystem::equivalent(legacy, target_path, ec_new) && !ec_new;
             if (!new_exists && legacy_exists && !same_file) {
                 // 1) 레거시를 메모리로 로드
-                std::ifstream lf(legacy, std::ios::in | std::ios::binary);
-                if (lf.is_open()) {
-                    std::stringstream buf; buf << lf.rdbuf();
-                    if (FromJsonString(buf.str())) {
+                // 261231_P2 FIX-054: the legacy read rides the SAME
+                // reparse-safe reader as the primary path (a planted
+                // junction at the exe-dir legacy file must not launder a
+                // foreign document into the new location either).
+                std::string legacy_document;
+                if (ReadConfigFileReparseSafe(legacy, legacy_document)) {
+                    if (FromJsonString(legacy_document)) {
                         // 2) 신규 경로로 저장 (디렉터리 자동 생성은 SaveToFileLocked가 담당)
                         // 3) 레거시는 삭제하지 않고 읽기 전용으로 잔존시켜 롤백 여지 보존
                         SaveToFile(target_path);
@@ -4321,15 +4845,16 @@ bool AppConfig::LoadFromFile(const std::filesystem::path& path) {
         return true;
     }
 
-    std::ifstream file(target_path, std::ios::in | std::ios::binary);
-    if (!file.is_open()) {
+    // 261231_P2 FIX-054: reparse-safe read (the write side's CREATE_NEW +
+    // OPEN_REPARSE_POINT discipline mirrored on the read path; a planted
+    // symlink/junction at config.json fails closed instead of feeding the
+    // loader an attacker-chosen document). Same failure status as the old
+    // open failure: an unreadable config reads as a failed load, never as
+    // "missing" (which would auto-create defaults and overwrite the link).
+    std::string document;
+    if (!ReadConfigFileReparseSafe(target_path, document)) {
         return false;
     }
-
-    std::stringstream buffer;
-    buffer << file.rdbuf();
-    std::string document = buffer.str();
-    file.close();
     if (FromJsonString(document)) {
         // 261226_0001 Wave 2 Unit E: an absent "explain_on_drag" key was
         // seeded from drag_to_translate during the parse; persist that seeded
@@ -5578,6 +6103,17 @@ std::string AppConfig::ToJsonString() const {
 
 std::string AppConfig::ToJsonStringLocked() const {
     // Caller MUST hold mutex_ (ToJsonString / SaveToFileLocked).
+    // 261231_P2 FIX-050: the unknown-key carrier for THIS object (see
+    // UnknownKeyCarrier above). It is re-emitted at the end of each owning
+    // block; an object that never loaded an unknown key renders no extra
+    // bytes, so every existing byte-identity pin stays green.
+    // The carrier lives in user_languages_forward_compat_version_raw_
+    // whenever the newer-schema user_languages carrier is NOT armed
+    // (see EncodeUnknownKeyCarrier above).
+    const UnknownKeyCarrier unknown_keys =
+        user_languages_forward_compat_json_.empty()
+            ? DecodeUnknownKeyCarrier(user_languages_forward_compat_version_raw_)
+            : UnknownKeyCarrier{};
     std::ostringstream ss;
     ss << "{\n";
     ss << "  \"ui_language\": \"" << EscapeJsonString(ui_language) << "\",\n";
@@ -5704,8 +6240,12 @@ std::string AppConfig::ToJsonStringLocked() const {
     // REQ-060: the two new keys are ALWAYS serialized too (same sticky-key
     // policy), so an untouched round trip writes back the defaults.
     ss << "    \"worker_idle_ms\": " << engine_host.worker_idle_ms << ",\n";
-    ss << "    \"warmup\": " << (engine_host.warmup ? "true" : "false") << "\n";
-    ss << "  },\n";
+    ss << "    \"warmup\": " << (engine_host.warmup ? "true" : "false");
+    // 261231_P2 FIX-050: unknown engine_host.* keys re-emitted verbatim
+    // (the newline the known tail above used to carry now follows the
+    // extension).
+    EmitUnknownKeyMembers(ss, unknown_keys.engine_host, "    ");
+    ss << "\n  },\n";
     // REQ-045 P4-3 (design §3b): the openai block is ALWAYS serialized so a
     // round trip preserves the values (same sticky-key policy as engine_host).
     // The key is written DPAPI-protected, never in cleartext.
@@ -5787,6 +6327,10 @@ std::string AppConfig::ToJsonStringLocked() const {
         ss << ",\n    \"explain_image_consent_origin\": \""
            << EscapeJsonString(explain_image_consent_origin) << "\"";
     }
+    // 261231_P2 FIX-050: unknown openai.* keys re-emitted verbatim at the
+    // end of the block (key order normalises; values keep their source
+    // bytes).
+    EmitUnknownKeyMembers(ss, unknown_keys.openai, "    ");
     ss << "\n  },\n";
     // 261203_0001 SP-1: the COMMON pair (two top-level keys), emitted ONLY
     // while the scope is non-inherit. A pre-SP-1 config.json has neither key,
@@ -5930,8 +6474,12 @@ std::string AppConfig::ToJsonStringLocked() const {
         ss << "  \"tooltip_font_scale\": " << tooltip_font_scale << ",\n";
     }
     ss << "  \"badge_x\": " << badge_x << ",\n";
-    ss << "  \"badge_y\": " << badge_y << "\n";
-    ss << "}\n";
+    ss << "  \"badge_y\": " << badge_y;
+    // 261231_P2 FIX-050: unknown top-level keys re-emitted verbatim at
+    // the end of the document (the badge_y line above no longer carries
+    // the final newline; the block close supplies it).
+    EmitUnknownKeyMembers(ss, unknown_keys.top_level, "  ");
+    ss << "\n}\n";
     return ss.str();
 }
 
@@ -5939,10 +6487,20 @@ bool AppConfig::FromJsonString(std::string_view json) {
     SimpleJsonReader reader(json);
     std::vector<std::pair<std::string, std::string>> pairs;
     if (!reader.ParseObject(pairs)) {
+        // 261231_P2 FIX-050: a failed load keeps defaults; clear the
+        // in-object unknown-key carrier so a previous document's keys
+        // cannot leak into the next save.
+        const std::lock_guard<std::mutex> lock(mutex_);
+        if (user_languages_forward_compat_json_.empty()) {
+            user_languages_forward_compat_version_raw_.clear();
+        }
         return false; // Retain defaults on parse failure
     }
 
     const std::lock_guard<std::mutex> lock(mutex_); // I4: writes are visible to all reader threads
+    // 261231_P2 FIX-050: the in-object unknown-key carrier is rebuilt
+    // from THIS document at the end of the parse (after the
+    // user_languages block decided which use the shared member has).
     // 261209_0001 U5: identities describe this process's target-value history,
     // not persisted config history. Every successful load starts a new epoch.
     type_target_revision_ = 0;
@@ -6570,6 +7128,13 @@ bool AppConfig::FromJsonString(std::string_view json) {
     if (!telemetry_last_attempt_utc_date.empty() &&
         !telemetry::IsValidTelemetryUtcDate(telemetry_last_attempt_utc_date)) {
         telemetry_last_attempt_utc_date.clear();
+    }
+    // 261231_P2 FIX-050: store this document's unknown top-level and nested
+    // block keys RAW in the in-object carrier (the member is free while
+    // the newer-schema user_languages carrier is not armed).
+    if (user_languages_forward_compat_json_.empty()) {
+        user_languages_forward_compat_version_raw_ =
+            EncodeUnknownKeyCarrier(CaptureUnknownKeyCarrier(json));
     }
     return true;
 }
