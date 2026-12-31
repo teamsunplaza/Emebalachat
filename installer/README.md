@@ -39,6 +39,12 @@ This directory contains the Inno Setup script and assets for building the Emebal
    If the staging dir is left empty the installer still compiles
    (`skipifsourcedoesntexist`), and the runtime staged gate makes the setup
    install nothing it does not carry.
+   **Gate (FIX-077, mandatory before an installer build):**
+   `python tools/check_listener_bundle.py` verifies the five files above exist
+   with size > 0, and — when the optional
+   `installer\bundled\engine\.staging_hashes.json` sidecar exists — that every
+   recorded SHA-256 still matches. Empty or partial staging exits non-zero;
+   releases populate this folder, so a FAIL means the staging step was skipped.
    > **Current release configuration**: a release build ships the staged
    > `installer\bundled\engine\` payload — the asr worker + manifest and the
    > three CUDA v13.3 runtime DLLs (682,184,683 bytes / ~682 MB on disk in the

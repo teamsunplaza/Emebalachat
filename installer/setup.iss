@@ -74,6 +74,27 @@ ExtraDiskSpaceRequired=2100000000
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 
+; ------------------------------------------------------------------------
+; 261231_P2 FIX-075: Authenticode code signing - STAGED, not active.
+; ------------------------------------------------------------------------
+; Certificate acquisition is a user decision (FIX-032), so no thumbprint
+; exists yet and SIGNED_BUILD stays 0: the compiler emits the same unsigned
+; setup it always did. When a certificate is bought:
+;   1. install signtool.exe (Windows SDK) and import the cert into the
+;      current user's certificate store,
+;   2. set SIGNED_BUILD 1 (the ISPP #define two lines below),
+;   3. replace CERT_THUMBPRINT below with the certificate SHA-1 thumbprint,
+;   4. compile normally - Inno runs SignTool itself and ABORTS the build when
+;      signing fails (fail-closed: an unsigned setup is never produced by
+;      accident).
+; $q is a literal quote and $f expands to the file being signed (Inno Setup
+; 6 SignTool directive contract). /fd + /td SHA256 with an RFC 3161 /tr URL
+; keep the signature verifiable after the certificate expires.
+#define SIGNED_BUILD 0
+#if SIGNED_BUILD
+SignTool=signtool sign /sha1 CERT_THUMBPRINT /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /d $qEmebala Chat$q $f
+#endif
+
 ; Mutex namespace must stay in sync with src/main.cpp CreateMutexW (audit
 ; Blocker 4, CWE-284: Local\ = per-session single instance; Global\ let any
 ; other user's session deny launches on multi-user/RDP machines).

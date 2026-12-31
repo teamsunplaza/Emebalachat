@@ -167,10 +167,11 @@ add_library(Emebalachat_core STATIC
     # suite links but never enters. Applies every change IN MEMORY; the caller
     # persists.
     src/ui/user_language_manager_dialog.cpp
-    # V10F UX-2 (261122_0002 P3-C3, v0.10.10 phased fixes): the four-tab
+    # V10F UX-2 (261122_0002 P3-C3, v0.10.10 phased fixes): the six-tab
     # settings hub (TemplateBuilder + runtime SysTabControl32 strip; General /
-    # Engines / Languages / Advanced). SECTION A (the pure draft / save-plan /
-    # display folds the suite drives) is header-inline in settings_hub_window.hpp;
+    # Languages / Engines / Features / Account / Advanced). SECTION A (the pure
+    # draft / save-plan / display folds the suite drives) is header-inline in
+    # settings_hub_window.hpp;
     # this TU holds the only window-creating code (CreateDialogIndirectParamW,
     # modeless single instance). Applies edits through the locked AppConfig
     # verbs / GUI-thread atomic toggles, then SaveToFile; the lock-free fields

@@ -1,0 +1,104 @@
+# 261231_P2 FIX-074: the missing CI pipeline.
+#
+# Windows-only by construction (raw Win32, MSVC, Direct2D, low-level hooks).
+# The job proves three things on every push/PR:
+#   1. the chat app + the shared engine repo configure, compile and link,
+#   2. run_tests.exe reports zero failures and ctest passes,
+#   3. all four installer gates stay green.
+#
+# CPU-only leg: the windows-latest runner has neither the CUDA toolkit nor the
+# Vulkan SDK, so llama.cpp builds its CPU backend and the engine exes are
+# slower but functional. That is deliberate - the goal is a correctness gate,
+# not a GPU build. ENABLE_LLAMA_FETCH=ON makes the configure fetch pinned
+# llama.cpp (tag v1.0.0), so the first run of a cache-less runner downloads
+# the sources again; the job is therefore also on a weekly schedule and manual
+# dispatch so a heavy run never has to block a small pull request.
+name: build-test
+
+on:
+  push:
+  pull_request:
+  schedule:
+    # Weekly safety net (Monday 03:17 UTC) for upstream breakage that a
+    # no-change week would otherwise hide.
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-test:
+    runs-on: windows-latest
+    # llama.cpp fetch + full CPU build + tests + gates measured at 40-90 min
+    # on a cold runner; the cap is the slow-machine guard, not the usual time.
+    timeout-minutes: 240
+
+    env:
+      # The engine repo is the sibling checkout the app's CMake consumes via
+      # add_subdirectory. Default would be ../Emebala_engine outside the
+      # workspace; the explicit absolute path below is what the configure reads.
+      EMEBALA_ENGINE_DIR: ${{ github.workspace }}/Emebala_engine
+
+    steps:
+      - name: Checkout Emebalachat
+        uses: actions/checkout@v4
+
+      # The engine repo is public, so the job token can clone it without a
+      # separate secret. path: puts it INSIDE the workspace (checkout refuses
+      # targets outside it); EMEBALA_ENGINE_DIR above points at that copy.
+      - name: Checkout shared engine repo
+        uses: actions/checkout@v4
+        with:
+          repository: teamsunplaza/Emebala_engine
+          path: Emebala_engine
+
+      # Pulls the MSVC x64 developer environment (vcvars equivalent) into the
+      # job's environment for every later step.
+      - name: Set up MSVC (x64)
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Configure
+        shell: cmd
+        run: >
+          cmake -B build -G Ninja
+          -DCMAKE_BUILD_TYPE=Release
+          -DENABLE_LLAMA_FETCH=ON
+          -DEMEBALA_ENGINE_DIR=%GITHUB_WORKSPACE%/Emebala_engine
+
+      - name: Build
+        shell: cmd
+        run: cmake --build build --config Release
+
+      # Failures: 0 is the acceptance invariant; the Total Checks count is
+      # environment-conditional (console attachment, clipboard staging).
+      - name: Unit tests
+        shell: cmd
+        run: .\build\run_tests.exe
+
+      # CoreTests + the engine pool, VRAM gate, installer and crash-isolation
+      # suites registered by the engine repo.
+      - name: CTest
+        shell: cmd
+        run: ctest --test-dir build --output-on-failure
+
+      # Mandatory pre-installer gates (AGENTS.md "Installer gates"). The
+      # display-text probe is included: it compiles a throwaway Inno wizard,
+      # which the runner can do because Inno Setup 6 ships preinstalled.
+      - name: Installer encoding gate
+        run: python tools/check_installer_encoding.py
+
+      - name: Installer display-text gate
+        run: python tools/check_installer_display_text.py
+
+      - name: Uninstall contract gate
+        run: python tools/check_uninstall_contract.py
+
+      - name: MT3 installer state gate
+        run: python tools/check_installer_mt3_state.py
