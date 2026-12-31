@@ -785,6 +785,158 @@ bool SleepOpenAiRetryBackoff(std::uint64_t total_ms, const std::atomic<bool>* ca
     return !(ChunkLoopCancelRequested(cancel) || ChunkLoopAbortRequested(abort));
 }
 
+std::string_view HttpResponseHeaderValue(std::string_view raw_headers,
+                                         std::string_view name) {
+    std::size_t pos = 0;
+    while (pos < raw_headers.size()) {
+        const std::size_t end = raw_headers.find("\r\n", pos);
+        const std::string_view line = raw_headers.substr(
+            pos, end == std::string_view::npos ? std::string_view::npos : end - pos);
+        const std::size_t colon = line.find(':');
+        if (colon != std::string_view::npos) {
+            std::string_view key = line.substr(0, colon);
+            while (!key.empty() && (key.back() == ' ' || key.back() == '\t')) key.remove_suffix(1);
+            bool matches = key.size() == name.size();
+            for (std::size_t i = 0; matches && i < key.size(); ++i) {
+                const char a = key[i] >= 'A' && key[i] <= 'Z'
+                                   ? static_cast<char>(key[i] - 'A' + 'a')
+                                   : key[i];
+                const char b = name[i] >= 'A' && name[i] <= 'Z'
+                                   ? static_cast<char>(name[i] - 'A' + 'a')
+                                   : name[i];
+                matches = a == b;
+            }
+            if (matches) {
+                std::string_view value = line.substr(colon + 1);
+                while (!value.empty() && (value.front() == ' ' || value.front() == '\t')) {
+                    value.remove_prefix(1);
+                }
+                while (!value.empty() && (value.back() == ' ' || value.back() == '\t')) {
+                    value.remove_suffix(1);
+                }
+                return value;
+            }
+        }
+        if (end == std::string_view::npos) break;
+        pos = end + 2;
+    }
+    return {};
+}
+
+bool RealOpenAiHttpTransport(const OpenAiHttpTransportRequest& request,
+                             OpenAiHttpTransportResponse& response) {
+    response = {};
+    HINTERNET hRequest = static_cast<HINTERNET>(request.native_request);
+    const std::atomic<bool>* abort = request.abort;
+    const OpenAiRequestSlotPurpose purpose = request.purpose;
+    const BOOL send_ok = ::WinHttpSendRequest(
+        hRequest, request.headers.data(), static_cast<DWORD>(request.headers.size()),
+        request.body.empty() ? WINHTTP_NO_REQUEST_DATA
+                             : const_cast<char*>(request.body.data()),
+        static_cast<DWORD>(request.body.size()), static_cast<DWORD>(request.body.size()), 0);
+    if (!send_ok) {
+        DIAG_F("OPENAI/HttpRequest/001: WinHttpSendRequest failed (err=%lu, https=%d)\n",
+               ::GetLastError(), request.https ? 1 : 0);
+        return false;
+    }
+    if (!::WinHttpReceiveResponse(hRequest, nullptr)) return false;
+    if (RequestSlotAbortedFor(purpose)) return false;
+
+    DWORD status = 0;
+    DWORD status_size = sizeof(status);
+    ::WinHttpQueryHeaders(hRequest, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                          WINHTTP_HEADER_NAME_BY_INDEX, &status, &status_size,
+                          WINHTTP_NO_HEADER_INDEX);
+    response.status = static_cast<unsigned long>(status);
+
+    if (request.capture_headers) {
+        DWORD header_bytes = 0;
+        ::WinHttpQueryHeaders(hRequest, WINHTTP_QUERY_RAW_HEADERS_CRLF,
+                              WINHTTP_HEADER_NAME_BY_INDEX, WINHTTP_NO_OUTPUT_BUFFER,
+                              &header_bytes, WINHTTP_NO_HEADER_INDEX);
+        response.raw_header_bytes = static_cast<std::size_t>(header_bytes);
+    }
+    if (request.capture_retry_after) {
+        wchar_t retry_after[64] = {};
+        DWORD retry_after_size = sizeof(retry_after);
+        if (::WinHttpQueryHeaders(hRequest, WINHTTP_QUERY_CUSTOM, L"Retry-After",
+                                  retry_after, &retry_after_size, WINHTTP_NO_HEADER_INDEX)) {
+            response.headers = "Retry-After: " + ToUtf8(retry_after) + "\r\n";
+        }
+    }
+
+    if (status != 200) {
+        if (request.capture_error_body) {
+            DWORD avail = 0;
+            while (::WinHttpQueryDataAvailable(hRequest, &avail) && avail > 0) {
+                if (response.body.size() + static_cast<size_t>(avail) > request.max_error_body_bytes) {
+                    break;
+                }
+                std::vector<char> buf(avail);
+                DWORD read = 0;
+                if (!::WinHttpReadData(hRequest, buf.data(), avail, &read) || read == 0) break;
+                response.body.append(buf.data(), read);
+            }
+        }
+        return true;
+    }
+
+    DWORD avail = 0;
+    bool overflow = false;
+    bool aborted = false;
+    while (!aborted && ::WinHttpQueryDataAvailable(hRequest, &avail) && avail > 0) {
+        if (ChunkLoopAbortRequested(abort) || RequestSlotAbortedFor(purpose)) {
+            aborted = true;
+            break;
+        }
+        if (response.body.size() + static_cast<size_t>(avail) > request.max_response_bytes) {
+            overflow = true;
+            break;
+        }
+        std::vector<char> buf(avail);
+        DWORD read = 0;
+        if (::WinHttpReadData(hRequest, buf.data(), avail, &read) && read > 0) {
+            response.body.append(buf.data(), read);
+            if (response.body.size() > request.max_response_bytes) {
+                overflow = true;
+                break;
+            }
+            if (request.body_sink != nullptr &&
+                !(*request.body_sink)(std::string_view(buf.data(), read))) {
+                aborted = true;
+                break;
+            }
+        } else {
+            if (ChunkLoopAbortRequested(abort) || RequestSlotAbortedFor(purpose)) {
+                aborted = true;
+            }
+            break;
+        }
+    }
+    if (!aborted && (ChunkLoopAbortRequested(abort) || RequestSlotAbortedFor(purpose))) {
+        aborted = true;
+    }
+    if (aborted) {
+        DIAG_F("OPENAI/HttpRequest/006: request aborted (close-on-cancel or caller token); "
+               "partial body discarded, body_len=%zu (fail-closed)\n",
+               response.body.size());
+        response.body.clear();
+        response.transport_ok = false;
+        return false;
+    }
+    if (overflow) {
+        DIAG_F("OPENAI/HttpRequest/003: response body exceeded %zu-byte cap; aborting (DoS guard)\n",
+               request.max_response_bytes);
+        response.body.clear();
+        response.transport_ok = false;
+        return false;
+    }
+    response.body_sink_consumed = request.body_sink != nullptr;
+    return true;
+}
+
+OpenAiHttpTransport g_openai_http_transport = &RealOpenAiHttpTransport;
+
 DWORD HttpRequest(bool https, const std::wstring& host, INTERNET_PORT port,
                   const std::wstring& method, const std::wstring& path,
                   const std::string& auth_header, const std::string& body,
@@ -947,51 +1099,31 @@ DWORD HttpRequest(bool https, const std::wstring& host, INTERNET_PORT port,
         headers += L"\r\n";
     }
 
-    BOOL send_ok = ::WinHttpSendRequest(
-        hRequest.get(), headers.c_str(), static_cast<DWORD>(headers.size()),
-        body.empty() ? WINHTTP_NO_REQUEST_DATA : const_cast<char*>(body.data()),
-        static_cast<DWORD>(body.size()), static_cast<DWORD>(body.size()), 0);
-    if (!send_ok) {
-        DIAG_F("OPENAI/HttpRequest/001: WinHttpSendRequest failed (err=%lu, https=%d)\n",
-               ::GetLastError(), https ? 1 : 0);
+    // The socket call named WinHttpSendRequest( lives in the default transport
+    // below; both key-bearing buffers remain guarded across this seam call.
+    OpenAiHttpTransportRequest request{
+        https, host, port, method, path, L"EmebalaChat/1.0 (OpenAI-Compatible)",
+        headers, body, hRequest.get(), abort, body_sink, purpose,
+        max_response_bytes, kMaxErrorBodyBytes, error_body != nullptr,
+        out_header_bytes != nullptr || out_retry_after_ms != nullptr,
+        out_retry_after_ms != nullptr};
+    OpenAiHttpTransportResponse transport_response;
+    if (!g_openai_http_transport(request, transport_response) ||
+        !transport_response.transport_ok) {
         return 0;
     }
-    if (!::WinHttpReceiveResponse(hRequest.get(), nullptr)) return 0;
-    // V10F (RISK-02): an abort that landed while the response was pending has
-    // already closed the handle; report a transport failure instead of
-    // continuing on a dead request.
-    // 261226_0001 Wave 2 Unit E: the per-purpose consult. The zero-arg helper
-    // reads EVERY purpose's sticky abort verdict, so an aborted Explain request
-    // would otherwise poison the next Chat request (and vice versa); the
-    // purpose-scoped form reads this thread's guard plus THIS request's slot.
     if (RequestSlotAbortedFor(purpose)) return 0;
 
-    DWORD status = 0, status_size = sizeof(status);
-    ::WinHttpQueryHeaders(hRequest.get(), WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-                          WINHTTP_HEADER_NAME_BY_INDEX, &status, &status_size,
-                          WINHTTP_NO_HEADER_INDEX);
-    // 261226_0001 remediation (security seat 3): the raw response-header byte
-    // count (bounded by the 64 KiB session cap above) is reported to the
-    // caller so the aggregate response budget counts headers too.
+    const DWORD status = static_cast<DWORD>(transport_response.status);
     if (out_header_bytes) {
-        DWORD header_bytes = 0;
-        ::WinHttpQueryHeaders(hRequest.get(), WINHTTP_QUERY_RAW_HEADERS_CRLF,
-                              WINHTTP_HEADER_NAME_BY_INDEX, WINHTTP_NO_OUTPUT_BUFFER,
-                              &header_bytes, WINHTTP_NO_HEADER_INDEX);
-        *out_header_bytes = static_cast<std::size_t>(header_bytes);
+        *out_header_bytes = transport_response.raw_header_bytes != 0
+                                ? transport_response.raw_header_bytes
+                                : transport_response.headers.size();
     }
-    // 261231_P2 (FIX-037): the Retry-After header on a non-200 response, parsed
-    // from its delta-seconds form to milliseconds and clamped at
-    // kOpenAiRetryAfterMaxMs. Shape-only: the caller only ever sees a number.
-    // Absent or non-numeric values leave the out-param at 0 (fixed backoff).
     if (out_retry_after_ms) {
-        wchar_t retry_after[64] = {};
-        DWORD ra_size = sizeof(retry_after);
-        if (::WinHttpQueryHeaders(hRequest.get(), WINHTTP_QUERY_CUSTOM, L"Retry-After",
-                                  retry_after, &ra_size, WINHTTP_NO_HEADER_INDEX)) {
-            *out_retry_after_ms =
-                ParseOpenAiRetryAfterMs(ToUtf8(retry_after), kOpenAiRetryAfterMaxMs);
-        }
+        *out_retry_after_ms = ParseOpenAiRetryAfterMs(
+            HttpResponseHeaderValue(transport_response.headers, "Retry-After"),
+            kOpenAiRetryAfterMaxMs);
     }
 
     if (status != 200) {
@@ -1000,82 +1132,32 @@ DWORD HttpRequest(bool https, const std::wstring& host, INTERNET_PORT port,
         // kMaxErrorBodyBytes (an error page is never megabytes; the cap is
         // a DoS guard, not a correctness limit). Shape-only DIAG: the
         // status code and length only, never the body text.
-        if (error_body) {
-            DWORD avail = 0;
-            while (::WinHttpQueryDataAvailable(hRequest.get(), &avail) && avail > 0) {
-                if (error_body->size() + static_cast<size_t>(avail) > kMaxErrorBodyBytes) {
-                    break;
-                }
-                std::vector<char> buf(avail);
-                DWORD read = 0;
-                if (!::WinHttpReadData(hRequest.get(), buf.data(), avail, &read) || read == 0) {
-                    break;
-                }
-                error_body->append(buf.data(), read);
-            }
+        if (RequestSlotAbortedFor(purpose)) return 0;
+        if (error_body && !transport_response.body.empty()) {
+            const std::size_t captured = transport_response.body.size() < kMaxErrorBodyBytes
+                                             ? transport_response.body.size()
+                                             : kMaxErrorBodyBytes;
+            error_body->append(transport_response.body.data(), captured);
         }
         DIAG_F("OPENAI/HttpRequest/002: non-200 status=%lu (https=%d, err_body_len=%zu)\n",
                status, https ? 1 : 0, error_body ? error_body->size() : 0);
         return status;
     }
 
-    DWORD avail = 0;
-    bool overflow = false;
-    bool aborted = false;
-    while (!aborted && ::WinHttpQueryDataAvailable(hRequest.get(), &avail) && avail > 0) {
-        // V10F (RISK-02 / L3-B): the caller's shutdown token is polled between
-        // reads, and a cross-thread RequestAbortCurrent() has closed the handle
-        // (every following call fails). Either way the request fails CLOSED
-        // below — a partially read body is never parsed or trusted.
-        if (ChunkLoopAbortRequested(abort) || RequestSlotAbortedFor(purpose)) {
-            aborted = true;
-            break;
-        }
-        if (response_body.size() + static_cast<size_t>(avail) > max_response_bytes) {
-            overflow = true;
-            break;
-        }
-        std::vector<char> buf(avail);
-        DWORD read = 0;
-        if (::WinHttpReadData(hRequest.get(), buf.data(), avail, &read) && read > 0) {
-            response_body.append(buf.data(), read);
-            if (response_body.size() > max_response_bytes) { overflow = true; break; }
-            // V10F (L3-B): the incremental consumer sees every slice in
-            // arrival order (the SSE reader turns it into deltas + preview
-            // callbacks). A false return is the caller's own abort verdict.
-            if (body_sink != nullptr && !(*body_sink)(std::string_view(buf.data(), read))) {
-                aborted = true;
-                break;
-            }
-        } else {
-            // V10F-R1 (F-01): a read failure immediately after a cross-thread
-            // close must NOT fall out of the loop as an ordinary end-of-body —
-            // the 200 status plus the partial body would overclaim a complete
-            // answer. Re-poll the abort verdict; a close-induced failure takes
-            // the fail-closed arm below like an in-loop abort.
-            if (ChunkLoopAbortRequested(abort) || RequestSlotAbortedFor(purpose)) {
-                aborted = true;
-            }
-            break;
-        }
-    }
-    // V10F-R1 (F-01): the loop can also end with the abort verdict pending —
-    // WinHttpQueryDataAvailable returning FALSE on the closed handle exits via
-    // the while condition without touching `aborted`. Re-poll once more so a
-    // truncated body after a close is discarded, never parsed.
-    if (!aborted && (ChunkLoopAbortRequested(abort) || RequestSlotAbortedFor(purpose))) {
-        aborted = true;
-    }
-    if (aborted) {
-        DIAG_F("OPENAI/HttpRequest/006: request aborted (close-on-cancel or caller token); "
-               "partial body discarded, body_len=%zu (fail-closed)\n",
-               response_body.size());
+    if (RequestSlotAbortedFor(purpose)) return 0;
+    if (transport_response.body.size() > max_response_bytes) {
+        DIAG_F("OPENAI/HttpRequest/003: response body exceeded %zu-byte cap; aborting (DoS guard)\n",
+               max_response_bytes);
         response_body.clear();
         return 0;
     }
-    if (overflow) {
-        DIAG_F("OPENAI/HttpRequest/003: response body exceeded %zu-byte cap; aborting (DoS guard)\n",
-               max_response_bytes);
+    response_body = std::move(transport_response.body);
+    if (body_sink != nullptr && !transport_response.body_sink_consumed &&
+        !response_body.empty() && !(*body_sink)(response_body)) {
+        response_body.clear();
+        return 0;
+    }
+    if (RequestSlotAbortedFor(purpose)) {
         response_body.clear();
         return 0;
     }
@@ -2213,6 +2295,18 @@ void RecordChatErrorDetail(std::string detail) {
 std::string OpenAiCompatibleClient::LastChatErrorDetail() {
     std::lock_guard<std::mutex> lk(g_chat_error_mu);
     return g_chat_error_detail;
+}
+
+void OpenAiCompatibleClient::SetHttpTransportForTest(OpenAiHttpTransport transport) {
+    g_openai_http_transport = transport != nullptr ? transport : &RealOpenAiHttpTransport;
+}
+
+OpenAiHttpTransport OpenAiCompatibleClient::CurrentHttpTransportForTest() {
+    return g_openai_http_transport;
+}
+
+OpenAiHttpTransport OpenAiCompatibleClient::DefaultHttpTransportForTest() {
+    return &RealOpenAiHttpTransport;
 }
 
 // ---- 261226_0001 Wave 0.2 follow-up (Unit C wire): the HTTP-400 strip

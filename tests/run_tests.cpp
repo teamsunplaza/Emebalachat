@@ -19933,6 +19933,7 @@ void TestR107PeerIdentityGate() {
 #include "261231_phase2_transport_tests.inc" // 261231_P2: updater pinned map, http loopback consent, retry backoff (FIX-032/033/036/037/039/040)
 #include "261231_phase2_config_tests.inc"   // 261231_P2: prompt render, unknown-key carrier, autostart, logging, RTL (FIX-038/050..055/060)
 #include "261231_phase2_ui_tests.inc"       // 261231_P2: chrome buffer hardening, overlay pixel gates, loopback transport (FIX-041/061/062/063)
+#include "261231_phase2_transport_seam_tests.inc" // 261231_P2: production transport seam, real WinHTTP loopback pins (FIX-041 deep)
 // 261230_0001 A5/A6: custom-prompt-to-local-engine close-out suite — engine
 // protocol pins (custom_prompt_v1 token, WireCustomPrompt cap, worker parse/
 // build, host relay/capture), the client emission gate + 13/14-arg forwarders
@@ -28365,6 +28366,7 @@ int main() {
     Test261231Phase2Transport();
     Test261231Phase2Config();
     Test261231Phase2Ui();
+    Test261231Phase2TransportSeam();
     // 261230 (vision trust): the three-way vision probe outcome and the
     // Unknown trust confirm (never a hard refusal on an unconfirmed catalog).
     Test261230VisionTrust();

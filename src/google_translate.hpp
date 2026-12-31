@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -69,8 +70,40 @@ inline constexpr GoogleHttpStatusClass classify_google_status(unsigned int statu
     return GoogleHttpStatusClass::FailoverAllowed;
 }
 
+// 261231_P2 FIX-041 deep: test-only socket-layer indirection. The real WinHTTP
+// session gates (redirect policy, TLS floor, header cap) run before this seam.
+// Views borrow caller-owned data for the duration of the callback; tests that
+// retain a request must copy it. Install/uninstall around single-threaded calls
+// only, never concurrently with mixed real/test transport use.
+struct GoogleHttpTransportRequest {
+    std::wstring_view host;
+    std::wstring_view path;
+    std::wstring_view method;
+    std::wstring_view user_agent;
+    std::wstring_view headers;
+    std::string_view body;
+    void* native_request = nullptr;
+    const std::atomic<bool>* abort = nullptr;
+};
+
+struct GoogleHttpTransportResponse {
+    unsigned long status = 0;
+    std::string headers;
+    std::string body;
+    bool transport_ok = true;
+};
+
+using GoogleHttpTransport =
+    bool (*)(const GoogleHttpTransportRequest&, GoogleHttpTransportResponse&);
+
 class GoogleTranslate {
 public:
+    // 261231_P2 FIX-041 deep: nullptr restores the production WinHTTP transport.
+    // The getters let tests prove the default is non-null and uninstall restored
+    // it. The setter is test-only and is not a concurrent mixed-use API.
+    static void SetGoogleHttpTransportForTest(GoogleHttpTransport transport);
+    static GoogleHttpTransport CurrentGoogleHttpTransportForTest();
+    static GoogleHttpTransport DefaultGoogleHttpTransportForTest();
     // Translates text using Google Translate free endpoint via native WinHTTP.
     // U-G (session 261121_0001, report §3.2 Google row, contract C1): inputs
     // longer than kCloudChunkUnits are translated IN FULL — split into chunks,

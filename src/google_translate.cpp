@@ -207,6 +207,82 @@ static_assert(GoogleTranslate::RequestProfileForPath(L"/translate_a/single?clien
               && GoogleTranslate::RequestProfileForPath(L"/translate_a/single?client=gtx&sl=ko&tl=en&dt=t&q=x").receive_ms == 5000,
               "REQ-R05: gtx profile keeps the previous honest-UA phase split");
 
+bool RealGoogleHttpTransport(const GoogleHttpTransportRequest& request,
+                             GoogleHttpTransportResponse& response) {
+    response = {};
+    HINTERNET hRequest = static_cast<HINTERNET>(request.native_request);
+    const BOOL send_ok = ::WinHttpSendRequest(
+        hRequest,
+        request.headers.empty() ? WINHTTP_NO_ADDITIONAL_HEADERS
+                                : const_cast<LPWSTR>(request.headers.data()),
+        static_cast<DWORD>(request.headers.size()),
+        WINHTTP_NO_REQUEST_DATA, 0, 0, 0);
+    if (!send_ok) {
+        fwprintf(stderr,
+                 L"GOOGLE_T/HttpGet/001: WinHttpSendRequest failed (err=%lu, chrome_profile=%s, host=%ls)\n",
+                 ::GetLastError(),
+                 GoogleTranslate::IsDictChromeExEndpoint(request.path) ? L"true" : L"false",
+                 request.host.data());
+        return false;
+    }
+    if (!::WinHttpReceiveResponse(hRequest, nullptr)) return false;
+
+    DWORD status_code = 0;
+    DWORD status_size = sizeof(status_code);
+    if (!::WinHttpQueryHeaders(
+            hRequest, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+            WINHTTP_HEADER_NAME_BY_INDEX, &status_code, &status_size,
+            WINHTTP_NO_HEADER_INDEX)) {
+        return false;
+    }
+    response.status = static_cast<unsigned long>(status_code);
+    if (status_code != 200) return true;
+
+    DWORD bytes_avail = 0;
+    bool body_overflowed = false;
+    bool body_aborted = false;
+    while (!body_aborted && ::WinHttpQueryDataAvailable(hRequest, &bytes_avail) &&
+           bytes_avail > 0) {
+        if (ChunkLoopAbortRequested(request.abort) || RequestSlotAborted()) {
+            body_aborted = true;
+            break;
+        }
+        if (response.body.size() + static_cast<size_t>(bytes_avail) > kMaxResponseBodyBytes) {
+            body_overflowed = true;
+            break;
+        }
+        std::vector<char> buffer(bytes_avail);
+        DWORD bytes_read = 0;
+        if (::WinHttpReadData(hRequest, buffer.data(), bytes_avail, &bytes_read) && bytes_read > 0) {
+            response.body.append(buffer.data(), bytes_read);
+            if (response.body.size() > kMaxResponseBodyBytes) {
+                body_overflowed = true;
+                break;
+            }
+        } else {
+            break;
+        }
+    }
+    if (body_aborted) {
+        DIAG_F("GOOGLE_T/HttpGet/005: request aborted (close-on-cancel or caller token); "
+               "partial body discarded, body_len=%zu (fail-closed)\n",
+               response.body.size());
+        response.body.clear();
+        response.transport_ok = false;
+        return false;
+    }
+    if (body_overflowed) {
+        DIAG_F("GOOGLE_T/HttpGet/002: response body exceeded %zu-byte cap; aborting read (DoS guard)\n",
+               kMaxResponseBodyBytes);
+        response.body.clear();
+        response.transport_ok = false;
+        return false;
+    }
+    return true;
+}
+
+GoogleHttpTransport g_google_http_transport = &RealGoogleHttpTransport;
+
 // Executes an HTTPS GET request using WinHTTP and returns response string.
 // REQ-R05: request profile (UA + timeouts) is selected by RequestProfileForPath.
 // The dict-chrome-ex path (clients5.google.com) is Chrome-extension-only and
@@ -348,93 +424,30 @@ bool HttpGet(const std::wstring& host, const std::wstring& path, std::string& re
         extra_headers = std::wstring(GoogleTranslate::ChromeAdditionalHeaders());
     }
 
-    BOOL send_ok = ::WinHttpSendRequest(
-        hRequest.get(),
-        extra_headers.empty() ? WINHTTP_NO_ADDITIONAL_HEADERS : extra_headers.c_str(),
-        static_cast<DWORD>(extra_headers.size()),
-        WINHTTP_NO_REQUEST_DATA,
-        0,
-        0,
-        0
-    );
-    if (!send_ok) {
-        fwprintf(stderr,
-                 L"GOOGLE_T/HttpGet/001: WinHttpSendRequest failed (err=%lu, chrome_profile=%s, host=%ls)\n",
-                 ::GetLastError(), chrome_endpoint ? L"true" : L"false", host.c_str());
+    GoogleHttpTransportRequest request;
+    request.host = host;
+    request.path = path;
+    request.method = L"GET";
+    request.user_agent = profile.user_agent;
+    request.headers = extra_headers;
+    request.native_request = hRequest.get();
+    request.abort = abort;
+    GoogleHttpTransportResponse response;
+    if (!g_google_http_transport(request, response) || !response.transport_ok) {
+        if (response.status == 200) response_body.clear();
         return false;
     }
-
-    BOOL recv_ok = ::WinHttpReceiveResponse(hRequest.get(), nullptr);
-    if (!recv_ok) return false;
-
-    DWORD status_code = 0;
-    DWORD status_size = sizeof(status_code);
-    if (!::WinHttpQueryHeaders(
-            hRequest.get(),
-            WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-            WINHTTP_HEADER_NAME_BY_INDEX,
-            &status_code,
-            &status_size,
-            WINHTTP_NO_HEADER_INDEX)) {
+    http_status = static_cast<unsigned int>(response.status);
+    if (response.status != 200) {
         return false;
     }
-    http_status = static_cast<unsigned int>(status_code);
-    if (status_code != 200) {
-        return false;
-    }
-
     response_body.clear();
-    DWORD bytes_avail = 0;
-    bool body_overflowed = false;
-    bool body_aborted = false;
-    while (!body_aborted && ::WinHttpQueryDataAvailable(hRequest.get(), &bytes_avail) &&
-           bytes_avail > 0) {
-        // V10F (RISK-02): the caller's shutdown token and a cross-thread slot
-        // abort both end the read here, so the body can neither outlive a
-        // shutdown nor be parsed half-read (fail-closed below).
-        if (ChunkLoopAbortRequested(abort) || RequestSlotAborted()) {
-            body_aborted = true;
-            break;
-        }
-        // F5: bound the buffer BEFORE allocating the next chunk, so a hostile
-        // server cannot inflate the pending allocation past the cap; the
-        // post-append check covers slow-drip chunking where each individual
-        // bytes_avail is small but the cumulative body is not.
-        if (response_body.size() + static_cast<size_t>(bytes_avail) > kMaxResponseBodyBytes) {
-            body_overflowed = true;
-            break;
-        }
-        std::vector<char> buffer(bytes_avail);
-        DWORD bytes_read = 0;
-        if (::WinHttpReadData(hRequest.get(), buffer.data(), bytes_avail, &bytes_read) && bytes_read > 0) {
-            response_body.append(buffer.data(), bytes_read);
-            if (response_body.size() > kMaxResponseBodyBytes) {
-                body_overflowed = true;
-                break;
-            }
-        } else {
-            break;
-        }
-    }
-    if (body_aborted) {
-        // Fail-closed: the partial body is dropped, the caller then skips the
-        // fallback endpoint (TranslateChunkUtf8) and the chunk fails as usual.
-        DIAG_F("GOOGLE_T/HttpGet/005: request aborted (close-on-cancel or caller token); "
-               "partial body discarded, body_len=%zu (fail-closed)\n",
-               response_body.size());
-        response_body.clear();
-        return false;
-    }
-    if (body_overflowed) {
-        // Fail-closed: discard the partial body and report failure. The
-        // caller (Translate) then tries the fallback endpoint, and if that
-        // also fails returns the original text (historical no-network
-        // behavior) - a partial/corrupt oversized body is never parsed.
+    if (response.body.size() > kMaxResponseBodyBytes) {
         DIAG_F("GOOGLE_T/HttpGet/002: response body exceeded %zu-byte cap; aborting read (DoS guard)\n",
                kMaxResponseBodyBytes);
         return false;
     }
-
+    response_body = std::move(response.body);
     return !response_body.empty();
 }
 
@@ -694,6 +707,18 @@ std::vector<TranslationChunk> GoogleTranslate::BuildCloudChunks(std::wstring_vie
     // ToUtf8(text) byte-for-byte. max_units == 0 would mean unlimited and is
     // never passed here.
     return SplitTextIntoTranslationChunks(ToUtf8(text), kCloudChunkUnits);
+}
+
+void GoogleTranslate::SetGoogleHttpTransportForTest(GoogleHttpTransport transport) {
+    g_google_http_transport = transport != nullptr ? transport : &RealGoogleHttpTransport;
+}
+
+GoogleHttpTransport GoogleTranslate::CurrentGoogleHttpTransportForTest() {
+    return g_google_http_transport;
+}
+
+GoogleHttpTransport GoogleTranslate::DefaultGoogleHttpTransportForTest() {
+    return &RealGoogleHttpTransport;
 }
 
 void GoogleTranslate::SetCloudBlockedForTesting(bool blocked) {

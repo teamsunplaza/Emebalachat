@@ -30,6 +30,7 @@
 // fix-C, R1-04).
 // ---------------------------------------------------------------------------
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <functional> // 261226_0001 follow-up (Unit C wire): OpenAiParamStripObserver
@@ -1438,8 +1439,51 @@ std::string BuildExplainImageBody(std::string_view model,
 
 // ---- WinHTTP client (synchronous; worker thread) ----
 
+// 261231_P2 FIX-041 deep: test-only socket-layer indirection. URL/consent gates,
+// redirect policy, TLS floor and the response-header cap run before this seam.
+// Views borrow caller-owned data for the callback only; tests that retain a
+// request must copy it. Install/uninstall around single-threaded calls only,
+// never concurrently with mixed real/test transport use.
+struct OpenAiHttpTransportRequest {
+    bool https = false;
+    std::wstring_view host;
+    unsigned short port = 0;
+    std::wstring_view method;
+    std::wstring_view path;
+    std::wstring_view user_agent;
+    std::wstring_view headers;
+    std::string_view body;
+    void* native_request = nullptr;
+    const std::atomic<bool>* abort = nullptr;
+    const std::function<bool(std::string_view)>* body_sink = nullptr;
+    OpenAiRequestSlotPurpose purpose = OpenAiRequestSlotPurpose::Chat;
+    std::size_t max_response_bytes = 0;
+    std::size_t max_error_body_bytes = 0;
+    bool capture_error_body = false;
+    bool capture_headers = false;
+    bool capture_retry_after = false;
+};
+
+struct OpenAiHttpTransportResponse {
+    unsigned long status = 0;
+    std::string headers;
+    std::size_t raw_header_bytes = 0;
+    std::string body;
+    bool transport_ok = true;
+    bool body_sink_consumed = false;
+};
+
+using OpenAiHttpTransport =
+    bool (*)(const OpenAiHttpTransportRequest&, OpenAiHttpTransportResponse&);
+
 class OpenAiCompatibleClient {
 public:
+    // 261231_P2 FIX-041 deep: nullptr restores the production WinHTTP transport.
+    // The getters let tests prove the default is non-null and uninstall restored
+    // it. The setter is test-only and is not a concurrent mixed-use API.
+    static void SetHttpTransportForTest(OpenAiHttpTransport transport);
+    static OpenAiHttpTransport CurrentHttpTransportForTest();
+    static OpenAiHttpTransport DefaultHttpTransportForTest();
     // REQ-045 (design §3b): GET {base}/v1/models with Bearer auth. On success
     // returns the parsed model id list (may be empty). On HTTP/transport/
     // parse failure returns an empty vector — the caller (settings dialog)
