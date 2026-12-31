@@ -1049,7 +1049,7 @@ UserLanguageRemovalPlan PlanUserLanguageRemoval(
 
 // The SIX page backdrop hosts, in page order (General, Languages, Engines,
 // Features, Account, Advanced). A SEPARATE table on purpose:
-// kHubPageControlIds stays at exactly 94 entries (the p3_c3 pin), and the
+// kHubPageControlIds stays at exactly 96 entries (the p3_c3 pin), and the
 // ShowPage loop walks both tables so a host can never be orphaned. 261226_0001
 // T1-IA appended the two reserved W3/W4 surfaces (4890 features, 4891 account)
 // at their STRIP positions, so index == page still holds.
