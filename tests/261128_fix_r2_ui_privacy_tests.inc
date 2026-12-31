@@ -112,8 +112,15 @@ int R2TabSel(HWND dlg) {
 // it — the same staging tests/261128_fix_r1_hub_tests.inc uses).
 std::wstring R2PrevLocalAppData() {
     std::wstring prev;
-    if (const wchar_t* p = ::_wgetenv(L"LOCALAPPDATA"); p != nullptr && *p) {
-        prev = p;
+    // C4996: _wdupenv_s replaces _wgetenv (same safe-call convention).
+    {
+        wchar_t* raw = nullptr;
+        std::size_t len = 0;
+        if (::_wdupenv_s(&raw, &len, L"LOCALAPPDATA") == 0 &&
+            raw != nullptr && *raw) {
+            prev = raw;
+        }
+        if (raw != nullptr) std::free(raw);
     }
     return prev;
 }

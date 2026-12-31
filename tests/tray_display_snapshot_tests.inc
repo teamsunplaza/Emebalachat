@@ -68,7 +68,10 @@ void TestSnapshotDefaultsAndWakeId() {
     // manager, 0x502 engine load settings, 0x503 language palette,
     // 0x504 user-language add, 0x505 user-language manager — 0x506 verified
     // unused before this unit claimed it.
-    TEST_CHECK(SystemTray::WM_TRAY_APPLY_STATUS == WM_APP + 0x506,
+    // FIX-073 (C4127): volatile witness keeps the id-band pin runtime-
+    // evaluated inside TEST_CHECK's `if`.
+    const volatile auto apply_status_id = SystemTray::WM_TRAY_APPLY_STATUS;
+    TEST_CHECK(apply_status_id == WM_APP + 0x506,
                "U8: WM_TRAY_APPLY_STATUS sits at the verified-unused WM_APP+0x506");
 
     if (g_failed_count == failures_before) {
@@ -360,9 +363,12 @@ void TestSourcePins() {
                    apply_copy != std::string::npos && apply_modify != std::string::npos &&
                    apply_compose < apply_copy && apply_copy < apply_modify,
                "fix2 F2-01: GUI apply composes the committed snapshot, copies nid_.szTip, then modifies");
+    // FIX-073 (C4127): volatile witness keeps the szTip budget pin runtime-
+    // evaluated inside TEST_CHECK's `if`.
+    const volatile auto tray_tip_max = emebalachat::kTrayTipMaxChars;
     TEST_CHECK(sizeof(NOTIFYICONDATAW{}.szTip) / sizeof(wchar_t) ==
-                   emebalachat::kTrayTipMaxChars + 1 &&
-               emebalachat::kTrayTipMaxChars == 127,
+                   tray_tip_max + 1 &&
+               tray_tip_max == 127,
                "fix2 F2-01: the applied szTip buffer derives the 127-char payload plus terminator");
     TEST_CHECK(apply_body.find("kTrayTipMaxChars") != std::string::npos,
                "fix2 F2-01: GUI apply documents and stays inside the composition budget");

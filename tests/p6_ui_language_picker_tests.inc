@@ -209,7 +209,6 @@ void TestP6UiLanguagePicker() {
     {
         PickerState state(ui_init("ko"));
         const std::vector<const LanguageInfo*>& ui_pool = GetSupportedUiLocalePickerPool();
-        const auto& pool_source = state.pool();
         TEST_CHECK(ui_pool.size() == static_cast<std::size_t>(90) &&
                    state.pool() == ui_pool,
                    "P6-ui (1): the UI-language mode contains the same authored locale rows, "

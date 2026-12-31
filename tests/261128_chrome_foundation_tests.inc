@@ -267,28 +267,42 @@ void TestChromeFoundation() {
     }
 
     // ---- C. Pure decision helpers (constexpr gates + constants) ----------
+    // FIX-073 (C4127): volatile witnesses keep these constant pins runtime-
+    // evaluated inside TEST_CHECK's `if` (the suite's established discipline).
+    const volatile auto attr_dark = chrome::kAttrImmersiveDarkMode;
+    const volatile auto attr_corner = chrome::kAttrWindowCornerPreference;
+    const volatile auto attr_border = chrome::kAttrBorderColor;
+    const volatile auto attr_caption = chrome::kAttrCaptionColor;
+    const volatile auto attr_backdrop = chrome::kAttrSystemBackdropType;
+    const volatile auto corner_round = chrome::kCornerPreferenceRound;
+    const volatile auto ord_app_mode = chrome::kOrdinalSetPreferredAppMode;
+    const volatile auto ord_flush_themes = chrome::kOrdinalFlushMenuThemes;
+    const volatile auto force_dark = chrome::kPreferredAppModeForceDark;
+    const volatile auto build_101903 = chrome::kBuildWin101903;
+    const volatile auto build_11 = chrome::kBuildWin11;
+    const volatile auto build_11_22h2 = chrome::kBuildWin11_22H2;
 
-    TEST_CHECK(chrome::kAttrImmersiveDarkMode == 20,
+    TEST_CHECK(attr_dark == 20,
                "261128 chrome: immersive dark attr id is 20");
-    TEST_CHECK(chrome::kAttrWindowCornerPreference == 33,
+    TEST_CHECK(attr_corner == 33,
                "261128 chrome: corner preference attr id is 33");
-    TEST_CHECK(chrome::kAttrBorderColor == 34,
+    TEST_CHECK(attr_border == 34,
                "261128 chrome: border color attr id is 34");
-    TEST_CHECK(chrome::kAttrCaptionColor == 35,
+    TEST_CHECK(attr_caption == 35,
                "261128 chrome: caption color attr id is 35");
-    TEST_CHECK(chrome::kAttrSystemBackdropType == 38,
+    TEST_CHECK(attr_backdrop == 38,
                "261128 chrome: system backdrop attr id is 38");
-    TEST_CHECK(chrome::kCornerPreferenceRound == 2,
+    TEST_CHECK(corner_round == 2,
                "261128 chrome: corner preference value is DWMWCP_ROUND (2)");
-    TEST_CHECK(chrome::kOrdinalSetPreferredAppMode == 135,
+    TEST_CHECK(ord_app_mode == 135,
                "261128 chrome: uxtheme ordinal for the app-mode entry is 135");
-    TEST_CHECK(chrome::kOrdinalFlushMenuThemes == 136,
+    TEST_CHECK(ord_flush_themes == 136,
                "261128 chrome: uxtheme ordinal for FlushMenuThemes is 136");
-    TEST_CHECK(chrome::kPreferredAppModeForceDark == 2,
+    TEST_CHECK(force_dark == 2,
                "261128 chrome: PreferredAppMode value pinned to ForceDark (2)");
-    TEST_CHECK(chrome::kBuildWin101903 == 18362 &&
-                   chrome::kBuildWin11 == 22000 &&
-                   chrome::kBuildWin11_22H2 == 22523,
+    TEST_CHECK(build_101903 == 18362 &&
+                   build_11 == 22000 &&
+                   build_11_22h2 == 22523,
                "261128 chrome: build thresholds are 18362 / 22000 / 22523");
 
     // Immersive dark caption gate (attr 20): both sides of 18362; unknown

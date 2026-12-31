@@ -249,22 +249,22 @@ void TestP5LanguagePicker() {
             multi.role = PickerRole::Target;
             multi.engine = LanguageEngine::HyMt2;
             multi.target_code = "English";
-            PickerState state(multi);
+            PickerState multi_state(multi);
             // 261116_0003 PR5-11: EARLY GUARD, not a continuing pin. TEST_CHECK
             // increments the counters and CONTINUES (run_tests.cpp ~83-90), so
             // guarding the precondition with it left the hits()[1] index below
             // reachable when the setup drifts — an OOB read instead of a clean
             // red check. The pin body now runs ONLY when the precondition holds;
             // the check itself still records the failure.
-            const bool multi_hit_ready = state.SetQuery("chinese") && state.hits().size() >= 2;
+            const bool multi_hit_ready = multi_state.SetQuery("chinese") && multi_state.hits().size() >= 2;
             TEST_CHECK(multi_hit_ready,
                        "P5 (4): the multi-hit commit pin is non-vacuous (chinese has >=2 hits)");
             if (multi_hit_ready) {
-                const LanguageInfo* first = state.hits()[0].language;
-                const LanguageInfo* second = state.hits()[1].language;
+                const LanguageInfo* first = multi_state.hits()[0].language;
+                const LanguageInfo* second = multi_state.hits()[1].language;
                 TEST_CHECK(first != second,
                            "P5 (4): the multi-hit pin's rows 0 and 1 differ (mutation-visible)");
-                const PickerResolution multi_commit = state.Apply(PickerCommand::Commit);
+                const PickerResolution multi_commit = multi_state.Apply(PickerCommand::Commit);
                 TEST_CHECK(multi_commit.committed && multi_commit.row == first,
                            "P5 (4): Enter on a multi-hit list commits the PRESELECTED row, not the "
                            "runner-up (mutation probe 261116_0003 P5)");

@@ -39,7 +39,9 @@ void TestHubFunctional() {
     namespace sh = emebalachat::settings_hub;
 
     // ---- 1. Rep-penalty floor --------------------------------------------
-    TEST_CHECK(sh::kHubRepPenaltyMin == 1.0f,
+    // FIX-073 (C4127): volatile witness keeps the pin runtime-evaluated.
+    const volatile auto rep_penalty_min = sh::kHubRepPenaltyMin;
+    TEST_CHECK(rep_penalty_min == 1.0f,
                "261128 hub: kHubRepPenaltyMin is 1.0 (SetSamplingParams parity)");
     {
         float rep = 0.0f;
@@ -88,7 +90,10 @@ void TestHubFunctional() {
         TEST_CHECK(sh::HubDetectSamplingPreset(0.5f, 0.9f, 50, 1.2f) ==
                        sh::kHubPresetCustom,
                    "261128 hub: a hand-edited quad detects as custom");
-        TEST_CHECK(sh::kHubPresetAccurate == 0 && sh::kHubPresetNatural == 1 &&
+        // FIX-073 (C4127): volatile witness keeps the preset-numbering pin
+        // runtime-evaluated inside TEST_CHECK's `if`.
+        const volatile auto preset_accurate = sh::kHubPresetAccurate;
+        TEST_CHECK(preset_accurate == 0 && sh::kHubPresetNatural == 1 &&
                        sh::kHubPresetBalanced == 2 && sh::kHubPresetCustom == 3 &&
                        sh::kHubPresetCount == 4,
                    "261128 hub: the preset slot numbering is 0/1/2/3 (count 4)");
@@ -332,7 +337,10 @@ void TestHubFunctional() {
         }
         TEST_CHECK(unique,
                    "261128 hub: kHubPageControlIds carries no duplicate id");
-        TEST_CHECK(sh::kHubItemCount ==
+        // FIX-073 (C4127): volatile witness keeps the count pin runtime-
+        // evaluated (the suite's established discipline).
+        const volatile auto hub_item_count = sh::kHubItemCount;
+        TEST_CHECK(hub_item_count ==
                        sh::kHubPageControlCount + 3,
                    "261128 hub: item count == page controls + OK + Cancel");
     }

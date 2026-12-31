@@ -398,8 +398,11 @@ void TestHubInteraction() {
                        sh::HubControlTab(sh::kIdResetScopeLabel) == 5,
                    "261128 hub-i: the message rows are General, the reset scope "
                    "label is Advanced");
-        TEST_CHECK(sh::kHubItemCount == sh::kHubPageControlCount + 3 &&
-                       sh::kHubItemCount == 99,
+        // FIX-073 (C4127): volatile witness keeps the 99-item budget pin
+        // runtime-evaluated inside TEST_CHECK's `if`.
+        const volatile auto hub_item_count = sh::kHubItemCount;
+        TEST_CHECK(hub_item_count == sh::kHubPageControlCount + 3 &&
+                       hub_item_count == 99,
                    "261128 hub-i + SP-3a + 261205_0002 heart-links + Wave 3 Unit F + Wave 2.5: 99 items = 96 page controls + OK + Cancel + heart");
     }
 

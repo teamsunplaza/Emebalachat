@@ -208,7 +208,9 @@ void Test261231ImageFlowFixes() {
                        src.find("cbs.on_confirm_vision_trust") != std::string::npos,
                    "261231 FIX 2: the per-(origin, model) vision-trust card is unchanged");
         // No new UI text: the flag is a config-only record.
-        TEST_CHECK(static_cast<int>(StringId::EnumCount) == 493,
+        // FIX-073 (C4127): volatile witness keeps the runtime pin genuine.
+        const volatile int observed_enum_count = static_cast<int>(StringId::EnumCount);
+        TEST_CHECK(observed_enum_count == 493,
                    "261231 FIX 2: StringId::EnumCount stays 493 (no new UI string)");
         const std::string cfg_cpp = f31::ReadSrc261231(L"src\\config.cpp");
         const std::string cfg_hpp = f31::ReadSrc261231(L"src\\config.hpp");

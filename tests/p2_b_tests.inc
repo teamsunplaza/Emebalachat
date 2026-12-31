@@ -521,7 +521,10 @@ void P2BR2V10FR1Fixes() {
     const int failures_before = g_failed_count;
 
     // F-11: the new status value exists and is distinct from Ok.
-    TEST_CHECK(emebalachat::TranslationStatus::Partial != emebalachat::TranslationStatus::Ok,
+    // FIX-073 (C4127): volatile witness keeps the enum distinctness pin
+    // runtime-evaluated inside TEST_CHECK's `if`.
+    const volatile auto f11_partial = emebalachat::TranslationStatus::Partial;
+    TEST_CHECK(f11_partial != emebalachat::TranslationStatus::Ok,
                "V10F-R1 F-11: Partial is a distinct status, never the plain-Ok attribution");
 
     std::string eng_hpp;

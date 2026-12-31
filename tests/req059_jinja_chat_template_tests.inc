@@ -228,7 +228,10 @@ void TestReq059JinjaChatTemplate() {
 
     // ---- (d) SEC-01/SEC-02 facade checks ------------------------------------
 #ifdef EMEBALA_HAVE_LLAMA_JINJA
-    TEST_CHECK(kJinjaTemplateSourceCapBytes == 64 * 1024 &&
+    // FIX-073 (C4127): volatile witness keeps the SEC-01 constants runtime-
+    // evaluated inside TEST_CHECK's `if`.
+    const volatile auto jinja_source_cap = kJinjaTemplateSourceCapBytes;
+    TEST_CHECK(jinja_source_cap == 64 * 1024 &&
                    kJinjaRenderWatchdogMs == 30000,
                "261124_0002 (d): the named SEC-01 constants are 64 KiB and 30 s");
     {

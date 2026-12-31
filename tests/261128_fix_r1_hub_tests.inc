@@ -250,9 +250,16 @@ void TestFixR1Hub() {
         // config.json write can happen either). Restored at the end.
         const std::string dir = UniqueTempDir("fix_r1_pump");
         std::wstring prev_env;
-        if (const wchar_t* prev = ::_wgetenv(L"LOCALAPPDATA");
-            prev != nullptr && *prev) {
-            prev_env = prev;
+        // C4996: _wdupenv_s replaces _wgetenv (the safe-call convention the
+        // 261231 phase-2 config suite uses); value/semantics are unchanged.
+        {
+            wchar_t* prev = nullptr;
+            std::size_t prev_len = 0;
+            if (::_wdupenv_s(&prev, &prev_len, L"LOCALAPPDATA") == 0 &&
+                prev != nullptr && *prev) {
+                prev_env = prev;
+            }
+            if (prev != nullptr) std::free(prev);
         }
         {
             std::wstring env = L"LOCALAPPDATA=";
@@ -439,9 +446,15 @@ void TestFixR1Hub() {
                    "fix-r1 hub: a unique temp dir for the policy store was staged");
         if (!dir.empty()) {
             std::wstring prev_env;
-            if (const wchar_t* prev = ::_wgetenv(L"LOCALAPPDATA");
-                prev != nullptr && *prev) {
-                prev_env = prev;
+            // C4996: _wdupenv_s replaces _wgetenv (same safe-call convention).
+            {
+                wchar_t* prev = nullptr;
+                std::size_t prev_len = 0;
+                if (::_wdupenv_s(&prev, &prev_len, L"LOCALAPPDATA") == 0 &&
+                    prev != nullptr && *prev) {
+                    prev_env = prev;
+                }
+                if (prev != nullptr) std::free(prev);
             }
             std::wstring env = L"LOCALAPPDATA=";
             env += std::wstring(dir.begin(), dir.end());

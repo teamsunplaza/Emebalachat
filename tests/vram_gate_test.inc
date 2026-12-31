@@ -30,11 +30,16 @@ void TestVramGate() {
     // even though the gate TU itself must not. This proves the restated
     // constant stays byte-equal to the RT-C floor it extends. Fully qualified
     // so the pin holds even if the runner's `using namespace emebalachat` moves.
-    TEST_CHECK(emebalachat::kMtGpuFreeVramThresholdBytes == 1536ull * 1024 * 1024,
+    // FIX-073 (C4127): volatile witnesses keep the three pins runtime-
+    // evaluated inside TEST_CHECK's `if` (const locals still fold to C4127).
+    const volatile unsigned long long vram_floor =
+        emebalachat::kMtGpuFreeVramThresholdBytes;
+    const volatile unsigned long long vram_spawn = kThreshold;
+    TEST_CHECK(vram_floor == 1536ull * 1024 * 1024,
                "vram-gate: engine_core floor is 1.5 GiB (sanity)");
-    TEST_CHECK(kThreshold == emebalachat::kMtGpuFreeVramThresholdBytes,
+    TEST_CHECK(vram_spawn == vram_floor,
                "vram-gate: kSpawnVramThresholdBytes == kMtGpuFreeVramThresholdBytes");
-    TEST_CHECK(kThreshold == 1610612736ull, "vram-gate: 1.5 GiB == 1610612736 bytes");
+    TEST_CHECK(vram_spawn == 1610612736ull, "vram-gate: 1.5 GiB == 1610612736 bytes");
 
     // ---- Pin 1: free=8GiB, reserved=0, model=2GiB -> gpu+cpu, reason ok -----
     {

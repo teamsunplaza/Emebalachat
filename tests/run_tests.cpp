@@ -7570,7 +7570,10 @@ void TestP2EngineViews() {
     // five rows without an exact published Google NMT code are BO, NN, WAR,
     // KK-ARAB and MN-MONG (107 - 5 = 102 — matches the target-view assertion
     // below; the source view is 102 + AUTO).
-    TEST_CHECK(kLangHyMt2 == (1u << 0) && kLangHyMt3 == kLangHyMt2,
+    // FIX-073 (C4127): volatile witness keeps the capability-bit pin runtime-
+    // evaluated inside TEST_CHECK's `if`.
+    const volatile auto local_mt2_bit = kLangHyMt2;
+    TEST_CHECK(local_mt2_bit == (1u << 0) && kLangHyMt3 == kLangHyMt2,
                "MT3: the local capability bit value stays frozen; HyMt3 aliases it");
     TEST_CHECK(GetLanguagesForEngine(LanguageEngine::HyMt2, false).size() == 102,
                "MT3: local target view has exactly 102 official targets");
@@ -19113,7 +19116,6 @@ void TestUiRemediationSourcePins() {
 
 void TestBuiltinLanguageSnapshotConcurrency() {
     std::cout << "[RUN] Testing built-in language snapshot concurrency..." << std::endl;
-    const int failures_before = g_failed_count;
     std::atomic<bool> start{false};
     std::atomic<bool> invalid{false};
     // 261205_0002 fix (debug-mt2-concurrency-k31promax): the racy loop asserts
@@ -19926,6 +19928,11 @@ void TestR107PeerIdentityGate() {
 #include "261231_image_flow_fixes_tests.inc" // 261231: footer CTA overlap, one-time image consent, Group element gate
 #include "261231_phase1_pipeline_tests.inc" // 261231_P1: pipeline/clipboard Phase-1 fixes (FIX-001..FIX-005)
 #include "261231_phase1_capture_tests.inc"  // 261231_P1: explain-capture privacy + hotkey restore (FIX-010/011)
+#include "261231_phase2_engine_tests.inc"   // 261231_P2: engine pipe cancel-window races, spawn convoy, manifest charset (FIX-020..027)
+#include "261231_phase2_routing_tests.inc"  // 261231_P2: Google capability gate, probe verdicts, rate-limit, consent cache (FIX-030/031/034/035)
+#include "261231_phase2_transport_tests.inc" // 261231_P2: updater pinned map, http loopback consent, retry backoff (FIX-032/033/036/037/039/040)
+#include "261231_phase2_config_tests.inc"   // 261231_P2: prompt render, unknown-key carrier, autostart, logging, RTL (FIX-038/050..055/060)
+#include "261231_phase2_ui_tests.inc"       // 261231_P2: chrome buffer hardening, overlay pixel gates, loopback transport (FIX-041/061/062/063)
 // 261230_0001 A5/A6: custom-prompt-to-local-engine close-out suite — engine
 // protocol pins (custom_prompt_v1 token, WireCustomPrompt cap, worker parse/
 // build, host relay/capture), the client emission gate + 13/14-arg forwarders
@@ -28353,6 +28360,11 @@ int main() {
     Test261230ScreenRegionCapture();
     Test261231Phase1Pipeline();
     Test261231Phase1Capture();
+    Test261231Phase2Engine();
+    Test261231Phase2Routing();
+    Test261231Phase2Transport();
+    Test261231Phase2Config();
+    Test261231Phase2Ui();
     // 261230 (vision trust): the three-way vision probe outcome and the
     // Unknown trust confirm (never a hard refusal on an unconfirmed catalog).
     Test261230VisionTrust();

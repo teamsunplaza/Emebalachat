@@ -294,7 +294,10 @@ void TestReq048OpenAiTemplateSerialization() {
         // byte-walk proves the TEMPLATE emits it (the walk compares item i
         // against kExpected[i], so this guards the table against an
         // accidental reorder).
-        TEST_CHECK(std::size(kExpected) == std::size(kB1Order),
+        // FIX-073 (C4127): volatile witness keeps the table-size pin runtime-
+        // evaluated inside TEST_CHECK's `if`.
+        const volatile std::size_t expected_rows = std::size(kExpected);
+        TEST_CHECK(expected_rows == std::size(kB1Order),
                    "B-U3 (B1): the expectation table and the B1 order have the "
                    "same item count");
         {
@@ -2014,8 +2017,11 @@ void TestOpenAiLabelFits() {
     }
     // The action row is the widest cluster: [설정 삭제] (x=8 w=142) must not
     // touch OK (x=346), and OK/Cancel right-align to the content edge (484).
+    // FIX-073 (C4127): volatile witness keeps the layout-arithmetic pins
+    // runtime-evaluated inside TEST_CHECK's `if`.
+    const volatile auto openai_right = req048_detail::kOpenAiRight;
     TEST_CHECK(8 + 142 <= 346 && 346 + 64 <= 414 &&
-                   414 + 70 == req048_detail::kOpenAiRight,
+                   414 + 70 == openai_right,
                "B-U3: the action-row buttons keep their gaps and right-align to "
                "the content edge");
     // 261122_0001 B-U6fix: the profile row fills the same content edge — the
@@ -2024,7 +2030,7 @@ void TestOpenAiLabelFits() {
     TEST_CHECK(req048_detail::kOpenAiEditX + req048_detail::kOpenAiProfileComboW + 4 +
                        req048_detail::kOpenAiProfileSaveW + 4 +
                        req048_detail::kOpenAiProfileDelW ==
-                   req048_detail::kOpenAiRight,
+                   openai_right,
                "B-U6fix: the profile row (combo + [저장] + [삭제] + gutters) exactly "
                "fills the content width");
 

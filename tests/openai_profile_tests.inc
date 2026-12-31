@@ -1774,7 +1774,10 @@ void TestOpenAiProfileDialogBehavior() {
                            480 + 8,
                        "B-U6fix plan (iv): the 96-byte name gets a 488-px opened list "
                        "(the audited closed-truncation contract)");
-            TEST_CHECK(488 > kClosedPx,
+            // FIX-073 (C4127): volatile witness keeps the width comparison
+            // runtime-evaluated inside TEST_CHECK's `if`.
+            const volatile int closed_px = kClosedPx;
+            TEST_CHECK(488 > closed_px,
                        "B-U6fix plan (iv): the opened list is WIDER than the closed box "
                        "(the truncation is never information loss)");
         }
@@ -4282,7 +4285,10 @@ static void TestOpenAiProfilePromptSp5() {
     std::cout << "[TEST] 261205_0002 S5: profile prompt editor parity..." << std::endl;
     const int failures_before = g_failed_count;
     namespace eb = emebalachat;
-    TEST_CHECK(eb::kSpEditorWidthDlu == 432 && eb::kSpEditorHeightDlu == 340 &&
+    // FIX-073 (C4127): volatile witness keeps the DLU budget pin runtime-
+    // evaluated inside TEST_CHECK's `if`.
+    const volatile auto sp_editor_width = eb::kSpEditorWidthDlu;
+    TEST_CHECK(sp_editor_width == 432 && eb::kSpEditorHeightDlu == 340 &&
                    eb::kSpEditorHeightDlu <= 385 && eb::kIdSpEditorItemCount == 19,
                "SP S5/261229 W3: single-surface profile editor DLU budget (432x340, was 432x375) "
                "and item count (19, was 27)");

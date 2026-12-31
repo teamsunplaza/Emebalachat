@@ -91,7 +91,10 @@ void TestP3C3TabStripAndPageMapping() {
                "261226 t1-d2: tabs 3/4 use the new caption StringIds");
     TEST_CHECK(settings_hub::HubTabCaptionId(5) == StringId::SettingsTabAdvanced,
                "261226 t1-ia: tab 5 caption is SettingsTabAdvanced");
-    TEST_CHECK(settings_hub::kHubTabCount == 6,
+    // FIX-073 (C4127): volatile witness keeps the tab-count pin runtime-
+    // evaluated inside TEST_CHECK's `if` (the suite's established discipline).
+    const volatile auto hub_tab_count = settings_hub::kHubTabCount;
+    TEST_CHECK(hub_tab_count == 6,
                "261226 t1-ia: the strip carries six tabs");
     // Out-of-range reads the FIRST tab's caption (no blank tab can render).
     TEST_CHECK(settings_hub::HubTabCaptionId(-1) == StringId::SettingsTabGeneral &&
@@ -137,7 +140,10 @@ void TestP3C3TabStripAndPageMapping() {
     // 261128_0001 hub-interaction: 65 -> 70 (General +4 hotkey inline-message
     // rows + the cheat-sheet button moved up from Advanced, Advanced +1 reset
     // scope label).
-    TEST_CHECK(settings_hub::kHubPageControlCount == 96,
+    // FIX-073 (C4127): volatile witness keeps the page-control count pin
+    // runtime-evaluated inside TEST_CHECK's `if`.
+    const volatile auto hub_page_controls = settings_hub::kHubPageControlCount;
+    TEST_CHECK(hub_page_controls == 96,
                "P3-C3 + SP-3a + Wave 3 Unit F + Wave 2.5 + 261230: kHubPageControlIds carries exactly 96 page controls");
     bool all_mapped = true;
     for (std::size_t i = 0; i < settings_hub::kHubPageControlCount; ++i) {
@@ -567,7 +573,10 @@ void TestP3C3TemplateShapes() {
 
     // The 4800 control band sits past every other dialog's band and past the
     // manager's WM_TIMER id, so no control and no timer can alias.
-    TEST_CHECK(settings_hub::kIdTab == 4800 &&
+    // FIX-073 (C4127): volatile witness keeps the id-band pin runtime-
+    // evaluated inside TEST_CHECK's `if`.
+    const volatile auto hub_id_tab = settings_hub::kIdTab;
+    TEST_CHECK(hub_id_tab == 4800 &&
                    settings_hub::kIdCheatSheet < 4870 &&
                    user_language_manager_dialog::kInFlightTimerId == 4710,
                "P3-C3: the hub 4800 band and the manager timer id leave no alias");

@@ -1135,13 +1135,13 @@ void TestSettingsHubThemeSafety() {
         emebalachat::HubActions seam = HcsNoOpSeam();
         emebalachat::SetHubActions(seam);
 
-        HWND dlg = HcsCreateHub();
-        TEST_CHECK(dlg != nullptr && ::IsWindow(dlg),
+        HWND preset_dlg = HcsCreateHub();
+        TEST_CHECK(preset_dlg != nullptr && ::IsWindow(preset_dlg),
                    "261129 u4 T3: the real hidden hub is created for the "
                    "preset-lock walk (never shown)");
-        if (dlg != nullptr) {
+        if (preset_dlg != nullptr) {
             auto edit_read_only = [&](int id) {
-                HWND edit = ::GetDlgItem(dlg, id);
+                HWND edit = ::GetDlgItem(preset_dlg, id);
                 if (edit == nullptr) return -1;
                 const LONG_PTR style = ::GetWindowLongPtrW(edit, GWL_STYLE);
                 return (style & ES_READONLY) != 0 ? 1 : 0;
@@ -1156,7 +1156,7 @@ void TestSettingsHubThemeSafety() {
             };
 
             // 1) A named preset click -> all four READ-ONLY.
-            ::SendMessageW(::GetDlgItem(dlg, sh::kIdPresetAccurate), BM_CLICK,
+            ::SendMessageW(::GetDlgItem(preset_dlg, sh::kIdPresetAccurate), BM_CLICK,
                            0, 0);
             TEST_CHECK(all_quad_locked(1),
                        "261129 u4 T3/S9: selecting a named preset locks the "
@@ -1182,10 +1182,10 @@ void TestSettingsHubThemeSafety() {
                                                      ((v >> 16) & 0xFFu));
                     };
                     auto ask = [&](int id, COLORREF& fg, COLORREF& bg) -> bool {
-                        HWND edit = ::GetDlgItem(dlg, id);
+                        HWND edit = ::GetDlgItem(preset_dlg, id);
                         if (edit == nullptr) return false;
                         const INT_PTR r = ::SendMessageW(
-                            dlg, WM_CTLCOLOREDIT,
+                            preset_dlg, WM_CTLCOLOREDIT,
                             reinterpret_cast<WPARAM>(probe_dc),
                             reinterpret_cast<LPARAM>(edit));
                         if (r == 0) return false;  // FALSE: spec answer absent
@@ -1217,14 +1217,14 @@ void TestSettingsHubThemeSafety() {
             static const int kNamed[2] = {sh::kIdPresetNatural,
                                           sh::kIdPresetBalanced};
             for (int id : kNamed) {
-                ::SendMessageW(::GetDlgItem(dlg, id), BM_CLICK, 0, 0);
+                ::SendMessageW(::GetDlgItem(preset_dlg, id), BM_CLICK, 0, 0);
                 TEST_CHECK(all_quad_locked(1),
                            "261129 u4 T3/S9: every named preset locks the quad");
             }
-            ::SendMessageW(::GetDlgItem(dlg, sh::kIdPresetCustom), BM_CLICK, 0,
+            ::SendMessageW(::GetDlgItem(preset_dlg, sh::kIdPresetCustom), BM_CLICK, 0,
                            0);
             std::cout << "[NOTE] 261129 u4 T3 preset=custom checked="
-                      << (::IsDlgButtonChecked(dlg, sh::kIdPresetCustom) ==
+                      << (::IsDlgButtonChecked(preset_dlg, sh::kIdPresetCustom) ==
                                   BST_CHECKED
                               ? 1
                               : 0)
@@ -1235,7 +1235,7 @@ void TestSettingsHubThemeSafety() {
             TEST_CHECK(all_quad_locked(0),
                        "261129 u4 T3/S9: the Custom radio releases the lock "
                        "(hand editing is the explicit custom slot)");
-            ::SendMessageW(::GetDlgItem(dlg, sh::kIdPresetBalanced), BM_CLICK,
+            ::SendMessageW(::GetDlgItem(preset_dlg, sh::kIdPresetBalanced), BM_CLICK,
                            0, 0);
             TEST_CHECK(all_quad_locked(1),
                        "261129 u4 T3/S9: re-selecting a named preset re-locks");
@@ -1248,17 +1248,17 @@ void TestSettingsHubThemeSafety() {
             //    so that ONE call is the whole user action. Posting a second
             //    EN_CHANGE by hand would deliver the notification twice and
             //    measure a re-entrant state instead of the real one.
-            HWND temp = ::GetDlgItem(dlg, sh::kIdTemperature);
+            HWND temp = ::GetDlgItem(preset_dlg, sh::kIdTemperature);
             ::SendMessageW(temp, WM_SETTEXT, 0,
                            reinterpret_cast<LPARAM>(L"0.55"));
             const bool custom_lit =
-                ::IsDlgButtonChecked(dlg, sh::kIdPresetCustom) == BST_CHECKED;
+                ::IsDlgButtonChecked(preset_dlg, sh::kIdPresetCustom) == BST_CHECKED;
             TEST_CHECK(custom_lit && all_quad_locked(0),
                        "261129 u4 T3/S9: a manual quad edit flips the radio to "
                        "Custom and releases the lock");
 
-            ::DestroyWindow(dlg);
-            dlg = nullptr;
+            ::DestroyWindow(preset_dlg);
+            preset_dlg = nullptr;
         }
         emebalachat::SetHubActions(saved_preset_actions);
     }
@@ -1286,11 +1286,11 @@ void TestSettingsHubThemeSafety() {
         emebalachat::SetHubActions(HcsNoOpSeam());
 
         const ::ui::ThemeId saved_one_surface_theme = ::ui::GetActiveThemeId();
-        HWND dlg = HcsCreateHub();
-        TEST_CHECK(dlg != nullptr && ::IsWindow(dlg),
+        HWND surface_dlg = HcsCreateHub();
+        TEST_CHECK(surface_dlg != nullptr && ::IsWindow(surface_dlg),
                    "261229 One Surface: the real hidden hub is created for the "
                    "label-brush walk (never shown)");
-        if (dlg != nullptr) {
+        if (surface_dlg != nullptr) {
             static const WORD kRadios[3] = {sh::kIdThemeFluent,
                                             sh::kIdThemeEditorial,
                                             sh::kIdThemeMonolith};
@@ -1306,7 +1306,7 @@ void TestSettingsHubThemeSafety() {
                                              ((v >> 16) & 0xFFu));
             };
             for (int ti = 0; ti < 3; ++ti) {
-                ::SendMessageW(::GetDlgItem(dlg, kRadios[ti]), BM_CLICK, 0, 0);
+                ::SendMessageW(::GetDlgItem(surface_dlg, kRadios[ti]), BM_CLICK, 0, 0);
                 const ::ui::ThemeTokens& t = ::ui::GetActiveTheme();
                 HDC probe = ::CreateCompatibleDC(nullptr);
                 TEST_CHECK(probe != nullptr,
@@ -1323,7 +1323,7 @@ void TestSettingsHubThemeSafety() {
                 // brush) must be the page canvas token.
                 COLORREF shared_color = 0;
                 const HBRUSH shared = reinterpret_cast<HBRUSH>(::SendMessageW(
-                    dlg, WM_CTLCOLORSTATIC, reinterpret_cast<WPARAM>(probe), 0));
+                    surface_dlg, WM_CTLCOLORSTATIC, reinterpret_cast<WPARAM>(probe), 0));
                 TEST_CHECK(brush_color(shared, shared_color) &&
                                shared_color == rgb_of(t.surface_canvas) &&
                                ::GetBkColor(probe) == rgb_of(t.surface_canvas),
@@ -1337,7 +1337,7 @@ void TestSettingsHubThemeSafety() {
                 std::string first_bad;
                 std::vector<HWND> children;
                 ::EnumChildWindows(
-                    dlg,
+                    surface_dlg,
                     [](HWND hwnd, LPARAM lparam) -> BOOL {
                         auto* out = reinterpret_cast<std::vector<HWND>*>(lparam);
                         if (out != nullptr) out->push_back(hwnd);
@@ -1356,7 +1356,7 @@ void TestSettingsHubThemeSafety() {
                     ::SetTextColor(probe, 0);
                     ::SetBkColor(probe, 0);
                     const HBRUSH b = reinterpret_cast<HBRUSH>(::SendMessageW(
-                        dlg, WM_CTLCOLORSTATIC, reinterpret_cast<WPARAM>(probe),
+                        surface_dlg, WM_CTLCOLORSTATIC, reinterpret_cast<WPARAM>(probe),
                         reinterpret_cast<LPARAM>(child)));
                     COLORREF bc = 0;
                     const COLORREF want = (id == sh::kIdResetScopeLabel)
@@ -1394,7 +1394,7 @@ void TestSettingsHubThemeSafety() {
                            "text_primary ink (promoted above the body labels)");
                 ::DeleteDC(probe);
             }
-            ::DestroyWindow(dlg);
+            ::DestroyWindow(surface_dlg);
         }
         ::ui::SetActiveTheme(saved_one_surface_theme);
         emebalachat::SetHubActions(saved_one_surface);

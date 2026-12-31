@@ -174,7 +174,10 @@ void TestHeartLinksI18nAndWording() {
     // and the +1 S6 model-identity id following the support id, and 333 -> 361
     // after the +20 261206_0001 Wave 1C ids.
     // 261229_0003 R1 (fix 3): PromptEmptyNotice at the enum tail: 481 -> 482.
-    TEST_CHECK(static_cast<int>(StringId::EnumCount) == 493,
+    // FIX-073 (C4127): volatile witness keeps the runtime pin a genuine
+    // comparison (the same discipline261123_followup_tests.inc uses).
+    const volatile int observed_enum_count = static_cast<int>(StringId::EnumCount);
+    TEST_CHECK(observed_enum_count == 493,
                "heart-links: StringId::EnumCount is 364 after the +1 support id, the +27 prompt-editor-v2 ids, the +1 S6 model-identity id, and the +20 261206_0001 Wave 1C ids");
 
     // Source pins: the exact URL reaches ShellExecuteW in BOTH surfaces, and

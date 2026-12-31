@@ -379,9 +379,13 @@ int RunTranslationChunkerTests(int& failures) {
     // The header additionally proves client >= worker at COMPILE time via
     // static_assert (0 / 1200 / 100000 and the protocol cap); these checks
     // pin the same formulas at runtime.
-    TEST_CHECK(kV107ChunkedDeadlineBaseMs == 30000 && kV107ChunkedPerUnitMs == 12,
+    // FIX-073 (C4127): volatile witnesses keep the contract constants runtime-
+    // evaluated inside TEST_CHECK's `if`.
+    const volatile auto chunk_deadline_base = kV107ChunkedDeadlineBaseMs;
+    const volatile auto chunk_deadline_max = kV107ChunkedDeadlineMaxMs;
+    TEST_CHECK(chunk_deadline_base == 30000 && kV107ChunkedPerUnitMs == 12,
                "C3: the deadline formula constants are the contract values");
-    TEST_CHECK(kV107ChunkedDeadlineMaxMs == 570000 && kV107ClientTimeoutMaxMs == 600000,
+    TEST_CHECK(chunk_deadline_max == 570000 && kV107ClientTimeoutMaxMs == 600000,
                "C3: the clamp ceilings are 570 s (worker) and 600 s (client)");
     TEST_CHECK(V107ChunkedDeadlineMs(0) == 30000, "C3: the deadline floor is 30 s");
     TEST_CHECK(V107ChunkedDeadlineMs(1200) == 44400,

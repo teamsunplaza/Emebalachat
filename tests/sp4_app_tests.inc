@@ -421,9 +421,9 @@ void TestSp4App() {
             std::size_t e = 0;
             const bool have_bridge = Sp4cFunctionSpan(
                 main_cpp, "void ApplyLocalSystemPromptBridge(AppConfig& config,", b, e);
-            const std::string bridge = have_bridge ? main_cpp.substr(b, e - b) : "";
+            const std::string bridge_body = have_bridge ? main_cpp.substr(b, e - b) : "";
             TEST_CHECK(have_bridge &&
-                           bridge.find("MaybeWarnLocalSystemPromptUnsupported(config);") !=
+                           bridge_body.find("MaybeWarnLocalSystemPromptUnsupported(config);") !=
                                std::string::npos,
                        "SP1-09: every bridge publish (startup load, hub apply/save, reset) "
                        "runs the disclosure — no silent success");
