@@ -1,9 +1,9 @@
 #include "openai_settings_window.hpp"
 
 #include "../config.hpp"      // REQ-051 D: AppConfig read-modify-write for the [삭제] persist
-#include "../diag_logger.hpp" // REQ-047 D3 §C.4: control-creation verification logging
+#include "diag_logger.hpp"  // 270102 E4-A: canonical Emebala_common header // REQ-047 D3 §C.4: control-creation verification logging
 #include "../i18n.hpp"
-#include "../unicode_utils.hpp"
+#include "unicode_utils.hpp"  // 270102 E4-A: canonical Emebala_common header
 #include "settings_hub_window.hpp" // 261203_0001 SP-3b: the SP-3a pure system-prompt
                                    // helpers + (261226_0001 D3) the unified
                                    // SystemPromptDialogProc profile-surface entry
@@ -250,6 +250,17 @@ bool IsMaskedPlaceholder(std::string_view keyUtf8, std::string_view rendered_mas
     return !rendered_mask.empty() && keyUtf8 == rendered_mask;
 }
 
+// 270101 W1R-SEC13: a secret scrub must wipe the whole ALLOCATION, not the
+// bytes [0, size()). A std::string that was grown and then shrunk keeps dead
+// key fragments between size() and capacity() - untouched by the old
+// SecureZeroMemory(data(), size()) call sites and readable by a same-user
+// process sweeping this heap. sizeof(CharT) keeps the wide-buffer callers
+// (a wchar_t copy) exact; an empty buffer holds nothing to wipe.
+template <typename CharT>
+void ScrubString(std::basic_string<CharT>& s) {
+    if (!s.empty()) ::SecureZeroMemory(s.data(), s.capacity() * sizeof(CharT));
+}
+
 // The exact placeholder text the dialog rendered into the key edit for `pair`
 // (what WM_INITDIALOG / the profile-pick seeding wrote): MaskOpenAiApiKey of
 // the unprotected saved key. Empty when there is no usable pair — then the
@@ -262,7 +273,7 @@ std::string RenderedOpenAiKeyPlaceholder(const OpenAiConfig& pair) {
     if (!pair.api_key_dpapi.empty() && UnprotectOpenAiApiKey(pair.api_key_dpapi, key)) {
         mask = MaskOpenAiApiKey(key);
     }
-    SecureZeroMemory(key.data(), key.size());
+    ScrubString(key);
     return mask;
 }
 
@@ -695,7 +706,7 @@ bool ResolveOpenAiProfileKeyPair(std::string& key_edit, const OpenAiConfig& exis
     }
     OpenAiSha256Hex(key_edit, out.api_key_sha256);
     const bool protected_ok = ProtectOpenAiApiKey(key_edit, out.api_key_dpapi);
-    SecureZeroMemory(key_edit.data(), key_edit.size());
+    ScrubString(key_edit);
     if (!protected_ok) {
         out.api_key_dpapi.clear();
         out.api_key_sha256.clear();
@@ -1611,7 +1622,7 @@ void ApplyOpenAiProfileSelection(HWND dlg, OpenAiDialogState* st) {
     if (pair_adopted) {
         SetCtrlText(dlg, IDC_API_KEY, ToUtf16(MaskOpenAiApiKey(key)));
     }
-    SecureZeroMemory(key.data(), key.size());
+    ScrubString(key);
     st->cfg->http_consent_given = profile.cfg.http_consent_given;
     // V10F BUG-05: the adopted consent is scoped to the profile's OWN http
     // origin (https profiles adopt no scope), so a later edit to a different
@@ -2805,7 +2816,7 @@ INT_PTR CALLBACK OpenAiSettingsProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
             std::string key;
             if (UnprotectOpenAiApiKey(st->cfg->api_key_dpapi, key)) {
                 SetCtrlText(dlg, IDC_API_KEY, ToUtf16(MaskOpenAiApiKey(key)));
-                SecureZeroMemory(key.data(), key.size());
+                ScrubString(key);
             }
         }
         ::SetDlgItemTextW(dlg, IDC_MASKED_LABEL,
@@ -3284,6 +3295,36 @@ INT_PTR CALLBACK OpenAiSettingsProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
                 live->SetExplainTemperature(explain_form.value);
             }
             MergeOpenAiModelHistory(dlg, st, {out.model, st->explain_model});
+            // 270101 W1R-P0 (IDOK data loss): [맞춤 지시문…] stages its accepted
+            // state in st->prompt_form, and before this arm the ONLY commit was
+            // [프로필 저장] - so editing a prompt and then clicking [확인]
+            // silently discarded the edit while the strip already showed the new
+            // mode. Commit the staged form into the SAME library entry an
+            // untouched [프로필 저장] would upsert: the identity match of `out`
+            // (IDOK never appends a library entry, so a renamed endpoint has no
+            // entry to carry the form and nothing is written). The write is
+            // skipped when the form is byte-identical to the entry's own state,
+            // so an untouched dialog stays absent-key byte-identical, and
+            // profiles_edited makes the caller adopt the fold through its own
+            // single save. [프로필 저장] keeps its exact behavior (same helper,
+            // plus the append/temperature/history steps IDOK does not own).
+            {
+                const std::size_t prompt_index =
+                    PlanOpenAiProfileUpsert(st->profiles, out);
+                if (prompt_index < st->profiles.size()) {
+                    const SystemPromptScopeState stored =
+                        SystemPromptFormFromProfile(st->profiles[prompt_index]);
+                    if (stored.mode != st->prompt_form.mode ||
+                        stored.text != st->prompt_form.text) {
+                        ApplySystemPromptFormToProfile(
+                            st->profiles[prompt_index], st->prompt_form);
+                        st->profiles_edited = true;
+                        DIAG_F("UI/OpenAiSettings/015: profile prompt committed on OK "
+                               "(index %lu)\n",
+                               static_cast<unsigned long>(prompt_index));
+                    }
+                }
+            }
             *st->cfg = std::move(out);
             // V10F-R1 F-17: hand the consent origin out with the saved block.
             // The shared gate already re-scoped it for out.base_url (a grant
@@ -3785,7 +3826,7 @@ bool OpenAiKeyPairIntegrityOk(const OpenAiConfig& cfg) {
     const bool ok = UnprotectOpenAiApiKey(cfg.api_key_dpapi, key) &&
                     OpenAiSha256Hex(key, digest) &&
                     digest == cfg.api_key_sha256;
-    SecureZeroMemory(key.data(), key.size());
+    ScrubString(key);
     return ok;
 }
 
@@ -3805,8 +3846,13 @@ void TemplateBuilder::Begin(std::wstring_view title, short w, short h, WORD item
     // shell — the reported "최소화된 창" symptom); DS_CENTER centers it on the
     // owner screen; DS_SETFOREGROUND forces foreground so it does not open
     // behind other windows.
+    // 270101 W1R-FLICKER: WS_CLIPCHILDREN keeps the dialog's own erase/paint
+    // passes out of every child's rectangle. Without it each parent
+    // WM_ERASEBKGND repaint runs underneath the owner-draw tab strip and the
+    // page controls, which is half of the tab-hover flicker (the other half is
+    // the strip's own unbuffered repaint, fixed in settings_hub_chrome.hpp).
     EmitDword(WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_SETFONT | DS_MODALFRAME |
-              WS_VISIBLE | DS_CENTER | DS_SETFOREGROUND);
+              WS_VISIBLE | DS_CENTER | DS_SETFOREGROUND | WS_CLIPCHILDREN);
     EmitDword(0);                       // dwExtendedStyle
     // REQ-048 P2: cdit must follow dwExtendedStyle — the Win32 DLGTEMPLATE
     // contract orders the header style, dwExtendedStyle, cdit, x, y, cx, cy.

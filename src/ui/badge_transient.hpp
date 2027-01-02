@@ -3,10 +3,10 @@
 
 #include "badge.hpp"
 #include "../config.hpp"
-#include "../diag_logger.hpp"
+#include "diag_logger.hpp"  // 270102 E4-A: canonical Emebala_common header
 #include "../i18n.hpp"
 #include "../smart_bypass.hpp"
-#include "../unicode_utils.hpp"
+#include "unicode_utils.hpp"  // 270102 E4-A: canonical Emebala_common header
 
 #include <cwctype>
 #include <string>

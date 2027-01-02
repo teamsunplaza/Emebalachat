@@ -4,7 +4,8 @@
 #include <filesystem>
 #include <vector>
 
-#include "../diag_logger.hpp"
+#include "diag_logger.hpp"  // 270102 E4-A: canonical Emebala_common header
+#include "unicode_utils.hpp"  // 270102 E4-A: canonical Emebala_common header // 270101 W1R-F13: GrowWin32PathBuffer
 
 namespace emebalachat {
 
@@ -64,8 +65,25 @@ std::wstring FindAssetPath(const std::vector<std::string>& filenames) {
     std::vector<std::filesystem::path> baseDirs;
 
     // 1. Check relative to current executable module
-    wchar_t exePath[MAX_PATH] = {0};
-    if (::GetModuleFileNameW(nullptr, exePath, MAX_PATH) > 0) {
+    // 270101 W1R-F13: growable module-path query. The old fixed MAX_PATH
+    // buffer only checked `> 0`, so a truncated deep-install path (return
+    // value == buffer size) was probed as if it were complete and the assets
+    // were never found. Grow until the query reports the full length.
+    const std::wstring exePath = GrowWin32PathBuffer(
+        MAX_PATH, kGrowableWin32PathMaxChars,
+        [](wchar_t* buffer, std::size_t capacity, std::size_t& produced) {
+            const DWORD copied = ::GetModuleFileNameW(
+                nullptr, buffer, static_cast<DWORD>(capacity));
+            if (copied == 0) {
+                return GrowablePathStep::Failed;
+            }
+            if (copied >= capacity) {
+                return GrowablePathStep::NeedMore; // truncated: grow and retry
+            }
+            produced = static_cast<std::size_t>(copied);
+            return GrowablePathStep::Done;
+        });
+    if (!exePath.empty()) {
         std::filesystem::path p(exePath);
         std::filesystem::path dir = p.parent_path();
         baseDirs.push_back(dir / "assets");

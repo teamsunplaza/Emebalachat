@@ -328,8 +328,7 @@ void Test261229BU7ImageConsentSuite() {
         I18n::SetLocale(UiLocale::Korean);
         const ::ui::ThemeId saved_theme = ::ui::GetActiveThemeId();
         ::ui::SetActiveTheme(::ui::ThemeId::Fluent);
-        ::CreateDirectoryW(L"docs", nullptr);
-        ::CreateDirectoryW(L"docs/261229_0003_session_settings-ux-b", nullptr);
+        EnsureTestCaptureDir(L"docs/261229_0003_session_settings-ux-b/openai-after-B.png");
 
         HWND parent = ::CreateWindowExW(0, L"Message", nullptr, 0, 0, 0, 0, 0, nullptr,
                                         nullptr, ::GetModuleHandleW(nullptr), nullptr);
@@ -429,7 +428,7 @@ void Test261229BU7ImageConsentSuite() {
                            "reasoning combos and value edits (near-white <= 3% glyph ink; "
                            "the default theme paints dark fields)");
                 const bool saved = fix4_popover_tests::SavePng(
-                    L"docs/261229_0003_session_settings-ux-b/openai-after-B.png",
+                    TestCapturePath(L"docs/261229_0003_session_settings-ux-b/openai-after-B.png").c_str(),
                     bgra.data(), w, h);
                 TEST_CHECK(saved,
                            "U5 capture: saved docs/261229_0003_session_settings-ux-b/"

@@ -37,7 +37,7 @@
 // never paints on the desktop.
 #include "../src/openai_compatible_client.hpp"
 #include "../src/google_translate.hpp"
-#include "../src/unicode_utils.hpp"
+#include "unicode_utils.hpp"  // 270102 E4-A: canonical Emebala_common header
 #include "../src/ui/badge.hpp"
 #include "../src/ui/dialog_chrome_kit.hpp"
 #include "../src/ui/dpi.hpp"

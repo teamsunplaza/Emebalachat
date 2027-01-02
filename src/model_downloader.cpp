@@ -710,7 +710,12 @@ FetchOutcome FetchAndInstallModel(
             constexpr unsigned long kPollMs = 20;
             while (!watch_done.load(std::memory_order_relaxed)) {
                 if (cancel.load(std::memory_order_relaxed)) {
-                    abort_slot.AbortCurrent(); // no-op when nothing is in flight
+                    // 270101 W1R-F10: AbortCurrent() latches the abort even when
+                    // nothing is published (between 302 redirect hops), so the
+                    // next Publish() is refused and the hop fails closed as
+                    // Cancelled instead of running un-abortable for the 30 s
+                    // receive timeout.
+                    abort_slot.AbortCurrent();
                     return;
                 }
                 ::Sleep(kPollMs);
@@ -755,9 +760,33 @@ FetchOutcome FetchAndInstallModel(
         // Atomic place in the shared store (rename; REPLACE_EXISTING for a
         // same-name leftover). MoveFileExW preserves mtime+size, keeping the
         // marker stamp consistent with the moved file.
-        if (::MoveFileExW(temp_path.c_str(), final_path.c_str(),
-                          MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) == FALSE) {
-            DIAG_F("MODELDL/003: atomic move failed (GLE %lu)\n", ::GetLastError());
+        // 270101 W1R-F09: bounded sharing/lock retry (the config.cpp atomic
+        // save idiom). The leaf has just been closed after a full SHA-256
+        // read, which is exactly when Windows Defender / AV on-close scanning
+        // or OneDrive sync briefly holds it; a single bare MoveFileExW turned
+        // that transient ERROR_SHARING_VIOLATION into MoveFailed and TempGuard
+        // then deleted the verified 1.9 GB payload. Only transient sharing/
+        // lock/access errors retry (6 attempts, 150 ms * attempt); anything
+        // else fails immediately and TempGuard cleans up as before.
+        bool move_ok = false;
+        DWORD move_err = 0;
+        for (int move_attempt = 0; move_attempt < 6; ++move_attempt) {
+            if (::MoveFileExW(temp_path.c_str(), final_path.c_str(),
+                              MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != FALSE) {
+                move_ok = true;
+                break;
+            }
+            move_err = ::GetLastError();
+            if (move_err != ERROR_SHARING_VIOLATION && move_err != ERROR_LOCK_VIOLATION &&
+                move_err != ERROR_ACCESS_DENIED) {
+                break; // non-transient: no point retrying
+            }
+            if (move_attempt + 1 < 6) {
+                ::Sleep(static_cast<DWORD>(150 * (move_attempt + 1))); // 150..750 ms
+            }
+        }
+        if (!move_ok) {
+            DIAG_F("MODELDL/003: atomic move failed (GLE %lu)\n", move_err);
             return FetchOutcome::MoveFailed;
         }
         guard.armed = false; // the temp IS the final file now

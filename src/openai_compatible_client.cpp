@@ -1,5 +1,13 @@
 #include "openai_compatible_client.hpp"
 
+// 270101 W1R-R-03: Winsock BEFORE any project header can pull in
+// <windows.h> (the google_loopback_oauth.cpp include order). WinSock2.h
+// defines _WINSOCKAPI_ itself, so the later <windows.h> below never loads
+// the incompatible winsock.h v1 — required for GetAddrInfoW/FreeAddrInfoW in
+// the plaintext-http NAME resolution gate.
+#include <winsock2.h>
+#include <ws2tcpip.h>
+
 #include "config.hpp"        // BuildPrompt-free language names via FindLanguageByCode
 #include "diag_logger.hpp"   // shape-only DIAG (never key/body)
 #include "engine_host_protocol.hpp" // 261204 SP1-07: enginehost::IsWellFormedUtf8 (the wire's
@@ -11,6 +19,7 @@
 #include <cctype>
 #include <cmath>   // 261128_0001 T16: std::isfinite in ClampOpenAiClientTemperature
 #include <cstdio>
+#include <cstring> // 270101 W1R-R-03: std::memcpy in AllAddressesLoopbackFromPairs
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -1078,6 +1087,16 @@ DWORD HttpRequest(bool https, const std::wstring& host, INTERNET_PORT port,
     std::wstring wide_key;
     ScopedSecretScrub wide_key_scrub{wide_key};
     if (!auth_header.empty()) {
+        // 270101 W1R-SEC-06: the Authorization value must be printable ASCII
+        // (0x21..0x7E, IsSafeHttpHeaderValue) — a CR/LF or control byte in a
+        // pasted/tampered key would ride into WinHttpSendRequest as injected
+        // header bytes. Fail closed through the ordinary status-0 path
+        // (shape-only DIAG, never the key).
+        if (!IsSafeHttpHeaderValue(auth_header)) {
+            DIAG_F("OPENAI/HttpRequest/009: unsafe header value (control/CRLF/non-ASCII); "
+                   "refusing to send (fail-closed)\n");
+            return 0;
+        }
         wide_key = ToUtf16(auth_header);
         // 261122_0001 fix-E (round-2 residual N1, security r2): reserve the
         // FINAL size BEFORE the first key-bearing append (+2 = L"\r\n").
@@ -1299,6 +1318,20 @@ bool DecomposeBaseUrl(std::string_view base, std::wstring& host, unsigned short&
         port = static_cast<INTERNET_PORT>(p);
     }
 
+    // 270101 W1R-SEC-06: control bytes (incl. CR/LF — CRLF injection) and DEL
+    // in the host or path would ride into WinHttpConnect/OpenRequest as
+    // header-visible bytes. Fail closed before the UTF-16 conversion. This
+    // rule is URL grammar (c <= 0x20 || c == 0x7F), deliberately looser than
+    // IsSafeHttpHeaderValue: non-ASCII path bytes stay allowed here.
+    for (const char raw : h) {
+        const unsigned char c = static_cast<unsigned char>(raw);
+        if (c <= 0x20u || c == 0x7Fu) return false;
+    }
+    for (const char raw : path) {
+        const unsigned char c = static_cast<unsigned char>(raw);
+        if (c <= 0x20u || c == 0x7Fu) return false;
+    }
+
     host = ToUtf16(h);
     if (path.empty() || path == "/") prefix = L"";
     else {
@@ -1306,6 +1339,122 @@ bool DecomposeBaseUrl(std::string_view base, std::wstring& host, unsigned short&
         while (!prefix.empty() && prefix.back() == L'/') prefix.pop_back();
     }
     return !host.empty();
+}
+
+// ---- 270101 W1R-R-03: plaintext-http NAME resolution gate -----------------
+//
+// Decision flow documented in the header (OpenAiPlaintextConsentVerdict):
+// pure class check -> numeric literals pass as-is -> NAME origins must
+// resolve to loopback-only at decision time (fail closed on any error or any
+// non-loopback address). See the header block for the full contract.
+
+bool AllAddressesLoopback(const ::addrinfoW* list) {
+    // Fail closed: nothing resolved, or a truncated chain head.
+    if (list == nullptr) return false;
+    bool any = false;
+    for (const ::addrinfoW* ai = list; ai != nullptr; ai = ai->ai_next) {
+        if (ai->ai_addr == nullptr) return false;
+        if (ai->ai_family == AF_INET) {
+            if (ai->ai_addrlen < sizeof(sockaddr_in)) return false;
+            const auto* sin = reinterpret_cast<const sockaddr_in*>(ai->ai_addr);
+            const auto* bytes = reinterpret_cast<const unsigned char*>(&sin->sin_addr);
+            // sin_addr is network-order: byte 0 is the first octet (127/8).
+            if (bytes[0] != 127) return false;
+            any = true;
+        } else if (ai->ai_family == AF_INET6) {
+            if (ai->ai_addrlen < sizeof(sockaddr_in6)) return false;
+            const auto* sin6 = reinterpret_cast<const sockaddr_in6*>(ai->ai_addr);
+            const auto* bytes = reinterpret_cast<const unsigned char*>(&sin6->sin6_addr);
+            bool is_loop = true;
+            for (int i = 0; i < 15; ++i) {
+                if (bytes[i] != 0) { is_loop = false; break; }
+            }
+            if (is_loop && bytes[15] == 1) { // ::1
+                any = true;
+                continue;
+            }
+            // ::ffff:127.0.0.0/104 — an embedded 127/8 never leaves the host
+            // either; ::ffff:169.254.x.x (IMDS) and everything else refuse.
+            const bool v4_mapped = bytes[10] == 0xFF && bytes[11] == 0xFF;
+            bool prefix_zero = true;
+            for (int i = 0; i < 10; ++i) {
+                if (bytes[i] != 0) { prefix_zero = false; break; }
+            }
+            if (prefix_zero && v4_mapped && bytes[12] == 127) {
+                any = true;
+                continue;
+            }
+            return false; // any non-loopback address fails the WHOLE list
+        } else {
+            return false; // unexpected family: fail closed
+        }
+    }
+    return any;
+}
+
+bool AllAddressesLoopbackFromPairs(const int* families,
+                                   const unsigned char* addr_bytes16,
+                                   std::size_t count) {
+    // Test seam (see the header): stack-build a genuine addrinfoW chain from
+    // (family, address-bytes) pairs, then run the production classifier on
+    // it. Winsock types never leave this TU.
+    if (families == nullptr || addr_bytes16 == nullptr) return false;
+    if (count == 0 || count > 8) return false;
+    constexpr std::size_t kMaxEntries = 8;
+    ::addrinfoW entries[kMaxEntries] = {};
+    sockaddr_storage storage[kMaxEntries] = {};
+    for (std::size_t i = 0; i < count; ++i) {
+        entries[i].ai_family = families[i];
+        entries[i].ai_addr = reinterpret_cast<sockaddr*>(&storage[i]);
+        if (families[i] == AF_INET) {
+            auto* sin = reinterpret_cast<sockaddr_in*>(&storage[i]);
+            sin->sin_family = AF_INET;
+            std::memcpy(&sin->sin_addr, addr_bytes16 + i * 16, 4);
+            entries[i].ai_addrlen = sizeof(sockaddr_in);
+        } else if (families[i] == AF_INET6) {
+            auto* sin6 = reinterpret_cast<sockaddr_in6*>(&storage[i]);
+            sin6->sin6_family = AF_INET6;
+            std::memcpy(&sin6->sin6_addr, addr_bytes16 + i * 16, 16);
+            entries[i].ai_addrlen = sizeof(sockaddr_in6);
+        } else {
+            entries[i].ai_addrlen = 0; // unknown family: classifier refuses
+        }
+        entries[i].ai_next = (i + 1 < count) ? &entries[i + 1] : nullptr;
+    }
+    return AllAddressesLoopback(&entries[0]);
+}
+
+const char* OpenAiPlaintextConsentVerdict(std::string_view origin) {
+    // Layer 1: the pure class check (numeric loopback / localhost by name).
+    if (!IsLoopbackOrLinkLocal(origin)) return "not-loopback-or-link-local";
+    std::string host;
+    if (!openai_origin_detail::ExtractOriginHost(origin, host)) {
+        // IsLoopbackOrLinkLocal already parsed this origin; a failure here
+        // can only mean a malformed authority — fail closed.
+        return "not-loopback-or-link-local";
+    }
+    // Layer 2, numeric literal: the pure check classified the bytes, so no
+    // lookup is needed (GetAddrInfoW would only re-derive the same address).
+    if (host.find(':') != std::string::npos) return ""; // bracket-stripped IPv6
+    unsigned octets[4] = {};
+    if (openai_origin_detail::ParseIpv4Dotted(host, octets)) return "";
+    // Layer 2, NAME (only "localhost"/"LOCALHOST" survives layer 1 today):
+    // resolve AT DECISION TIME and require every address to be loopback.
+    ADDRINFOW hints{};
+    hints.ai_family = AF_UNSPEC;   // both stacks, so ::1 and 127.0.0.1 both pass
+    hints.ai_socktype = SOCK_STREAM;
+    // No service to resolve; the address-config hint stays OFF so an offline
+    // hosts file still resolves localhost (flags stay exactly AI_NUMERICSERV).
+    hints.ai_flags = AI_NUMERICSERV;
+    ADDRINFOW* result = nullptr;
+    const std::wstring whost = ToUtf16(host);
+    if (::GetAddrInfoW(whost.c_str(), nullptr, &hints, &result) != 0 ||
+        result == nullptr) {
+        return "name-not-resolving-loopback"; // resolution failed: fail closed
+    }
+    const bool loop_only = AllAddressesLoopback(result);
+    ::FreeAddrInfoW(result);
+    return loop_only ? "" : "name-not-resolving-loopback";
 }
 
 OpenAiUrlSecurity ClassifyOpenAiBaseUrl(std::string_view base_url) {
@@ -1911,6 +2060,18 @@ ExplainVisionVerdict ClassifyExplainModelVision(
     return ExplainVisionVerdict::Unknown;
 }
 
+// 270101 W1R-SEC-13: fixed 32-byte domain-separation entropy for the OpenAI
+// API-key DPAPI blobs (mirrors account_store's ActiveEntropy pattern; a
+// compile-time constant, never user-derived). Internal linkage via constexpr,
+// so only this TU sees it. Protect ALWAYS uses it; Unprotect tries it first
+// and falls back to nullptr entropy for legacy v0.10.x blobs.
+constexpr unsigned char kOpenAiKeyDpapiEntropy[32] = {
+    0x45, 0x6D, 0x65, 0x62, 0x61, 0x6C, 0x61, 0x43, // "EmebalaC"
+    0x68, 0x61, 0x74, 0x2E, 0x4F, 0x70, 0x65, 0x6E, // "hat.Open"
+    0x41, 0x49, 0x2E, 0x4B, 0x65, 0x79, 0x2E, 0x64, // "AI.Key.d"
+    0x70, 0x61, 0x69, 0x32, 0x2E, 0x31, 0x00, 0xA5, // "pai2.1.."
+};
+
 bool ProtectOpenAiApiKey(const std::string& cleartext, std::string& out_dpapi_base64) {
     out_dpapi_base64.clear();
     if (cleartext.empty()) return false;
@@ -1924,12 +2085,17 @@ bool ProtectOpenAiApiKey(const std::string& cleartext, std::string& out_dpapi_ba
     DATA_BLOB in{};
     in.pbData = reinterpret_cast<BYTE*>(mutable_cleartext);
     in.cbData = static_cast<DWORD>(cleartext.size());
+    DATA_BLOB ent{};
+    ent.pbData = const_cast<BYTE*>(&kOpenAiKeyDpapiEntropy[0]);
+    ent.cbData = static_cast<DWORD>(sizeof(kOpenAiKeyDpapiEntropy));
     DATA_BLOB out{};
     // REQ-045 (design §3b): CryptProtectData with per-user scope (no
     // CRYPTPROTECT_LOCAL_MACHINE) so the blob binds to the current Windows
-    // user, not the machine.
-    if (!::CryptProtectData(&in, L"EmebalaChat OpenAI API Key", nullptr, nullptr, nullptr,
-                            0, &out)) {
+    // user, not the machine. 270101 W1R-SEC-13: entropy + UI forbidden
+    // (domain separation from other same-user DPAPI consumers; a background
+    // thread must never stall on a DPAPI prompt).
+    if (!::CryptProtectData(&in, L"EmebalaChat OpenAI API Key", &ent, nullptr, nullptr,
+                            CRYPTPROTECT_UI_FORBIDDEN, &out)) {
         SecureZeroMemory(in.pbData, in.cbData);
         return false;
     }
@@ -1960,12 +2126,25 @@ bool UnprotectOpenAiApiKey(std::string_view dpapi_base64, std::string& out_clear
     DATA_BLOB in{};
     in.pbData = blob.data();
     in.cbData = static_cast<DWORD>(blob.size());
+    DATA_BLOB ent{};
+    ent.pbData = const_cast<BYTE*>(&kOpenAiKeyDpapiEntropy[0]);
+    ent.cbData = static_cast<DWORD>(sizeof(kOpenAiKeyDpapiEntropy));
     DATA_BLOB out{};
-    if (!::CryptUnprotectData(&in, nullptr, nullptr, nullptr, nullptr, 0, &out)) {
-        // Nothing to scrub here: CryptUnprotectData does not hand back an
-        // allocation on failure (out.pbData stays NULL, LocalAlloc-owned only
-        // on success), so this is the one exit path with no cleartext blob.
-        return false;
+    // 270101 W1R-SEC-13: entropy first (the current Protect contract); a
+    // legacy v0.10.x blob was protected with NULL entropy, so retry ONCE with
+    // nullptr entropy so existing user configs keep decrypting. UI stays
+    // forbidden on both attempts (a decrypt must never prompt). On a legacy
+    // fallback success the blob stays legacy until the settings dialog's next
+    // key save, which re-protects with entropy through ProtectOpenAiApiKey.
+    if (!::CryptUnprotectData(&in, nullptr, &ent, nullptr, nullptr,
+                              CRYPTPROTECT_UI_FORBIDDEN, &out)) {
+        if (!::CryptUnprotectData(&in, nullptr, nullptr, nullptr, nullptr,
+                                  CRYPTPROTECT_UI_FORBIDDEN, &out)) {
+            // Nothing to scrub here: CryptUnprotectData does not hand back an
+            // allocation on failure (out.pbData stays NULL, LocalAlloc-owned only
+            // on success), so this is the one exit path with no cleartext blob.
+            return false;
+        }
     }
     out_cleartext.assign(reinterpret_cast<const char*>(out.pbData), out.cbData);
     // 261122_0001 A4 (F11.1): `out.pbData` is a LocalAlloc block holding the
@@ -2379,16 +2558,19 @@ bool OpenAiCompatibleClient::FetchModelsAndCapabilities(
                "fetch (fail-closed, no request started)\n");
         return false;
     }
-    // 261231_P2 (FIX-033): the plaintext-http consent is limited to loopback
-    // and link-local origins (IsLoopbackOrLinkLocal). Even a matching consent
-    // and origin can no longer put the Bearer key on cleartext http to a
-    // LAN/WAN address; the reason token is the same one the settings row can
-    // render (OpenAiHttpConsentRefusalReason).
-    if (sec == OpenAiUrlSecurity::Http && !IsLoopbackOrLinkLocal(cfg.base_url)) {
-        DIAG_F("OPENAI/ListModels/003: plaintext http consent is limited to loopback/link-local "
-               "origins (reason=%s); refusing the fetch (fail-closed)\n",
-               OpenAiHttpConsentRefusalReason(cfg.base_url));
-        return false;
+    // 261231_P2 (FIX-033) + 270101 W1R-SEC-07/R-03: the plaintext-http
+    // consent is limited to loopback origins — the pure class check for
+    // numeric literals, PLUS a decision-time GetAddrInfoW proof for NAME
+    // origins (a hostile hosts/DNS mapping of "localhost" can no longer put
+    // the Bearer key on cleartext http). One verdict for every gate.
+    if (sec == OpenAiUrlSecurity::Http) {
+        const char* const refuse = OpenAiPlaintextConsentVerdict(cfg.base_url);
+        if (refuse[0] != '\0') {
+            DIAG_F("OPENAI/ListModels/003: plaintext http consent is limited to loopback "
+                   "origins (reason=%s); refusing the fetch (fail-closed)\n",
+                   refuse);
+            return false;
+        }
     }
 
     std::string key;
@@ -2487,14 +2669,18 @@ std::wstring OpenAiCompatibleClient::ChatCompletion(const OpenAiConfig& cfg,
                "request (fail-closed, no request started)\n");
         return {};
     }
-    // 261231_P2 (FIX-033): plaintext http consent is limited to loopback and
-    // link-local origins (IsLoopbackOrLinkLocal); a consented LAN/WAN http
-    // origin is refused here before the key is unprotected or any byte leaves.
-    if (sec == OpenAiUrlSecurity::Http && !IsLoopbackOrLinkLocal(cfg.base_url)) {
-        DIAG_F("OPENAI/ChatCompletion/017: plaintext http consent is limited to loopback/link-local "
-               "origins (reason=%s); refusing the request (fail-closed, no request started)\n",
-               OpenAiHttpConsentRefusalReason(cfg.base_url));
-        return {};
+    // 261231_P2 (FIX-033) + 270101 W1R-SEC-07/R-03: the plaintext-http
+    // consent is limited to loopback origins — pure class check for numeric
+    // literals, decision-time GetAddrInfoW proof for NAME origins (refused
+    // here before the key is unprotected or any byte leaves).
+    if (sec == OpenAiUrlSecurity::Http) {
+        const char* const refuse = OpenAiPlaintextConsentVerdict(cfg.base_url);
+        if (refuse[0] != '\0') {
+            DIAG_F("OPENAI/ChatCompletion/017: plaintext http consent is limited to loopback "
+                   "origins (reason=%s); refusing the request (fail-closed, no request started)\n",
+                   refuse);
+            return {};
+        }
     }
     if (cfg.model.empty()) return {};
 
@@ -3305,14 +3491,18 @@ OpenAiChatResult OpenAiCompatibleClient::ExplainCompletion(
         DIAG_F("OPENAI/ExplainCompletion/002: http consent origin mismatch; refusing (fail-closed)\n");
         return result;
     }
-    // 261231_P2 (FIX-033): plaintext http consent is limited to loopback and
-    // link-local origins (IsLoopbackOrLinkLocal); a consented LAN/WAN http
-    // origin is refused here before the key is unprotected or any byte leaves.
-    if (sec == OpenAiUrlSecurity::Http && !IsLoopbackOrLinkLocal(cfg.base_url)) {
-        DIAG_F("OPENAI/ExplainCompletion/017: plaintext http consent is limited to "
-               "loopback/link-local origins (reason=%s); refusing (fail-closed)\n",
-               OpenAiHttpConsentRefusalReason(cfg.base_url));
-        return result;
+    // 261231_P2 (FIX-033) + 270101 W1R-SEC-07/R-03: the plaintext-http
+    // consent is limited to loopback origins — pure class check for numeric
+    // literals, decision-time GetAddrInfoW proof for NAME origins (refused
+    // here before the key is unprotected or any byte leaves).
+    if (sec == OpenAiUrlSecurity::Http) {
+        const char* const refuse = OpenAiPlaintextConsentVerdict(cfg.base_url);
+        if (refuse[0] != '\0') {
+            DIAG_F("OPENAI/ExplainCompletion/017: plaintext http consent is limited to "
+                   "loopback origins (reason=%s); refusing (fail-closed)\n",
+                   refuse);
+            return result;
+        }
     }
     // 261226_0001 F8: the model this leg actually sends. A non-empty override
     // wins; "" follows the translate model (the pre-F8 behavior, byte-identical

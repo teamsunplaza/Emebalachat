@@ -4,8 +4,10 @@
 // Zero-network suite for the Emebala Family ID / Gmail login port:
 //   (1) constants contract + no-secret pin;
 //   (2) loopback Section A pure parser / PKCE / deadline / static responses;
-//   (3) AuthHttpTransport seam: register/login/refresh/logout/preferences
-//       (D1 path) through a fake transport, one call per mutation;
+//   (3) AuthHttpTransport seam: register/login/refresh/logout
+//       through a fake transport, one call per mutation
+//       (270101 W1R-3C: the preferences GET/PUT seam tests removed with the
+//       dead account_news_optin slice);
 //   (4) account_store DPAPI round-trip (test entropy) + DACL/mutex/reparse/
 //       atomic-write source pins + 64 KiB cap + origin gate;
 //   (5) manager race-protocol decision tables + JWT skew parser;
@@ -15,6 +17,7 @@
 //   (9) auth-dialog template byte-walk (cdit == 22, IDOK/IDCANCEL present).
 // ---------------------------------------------------------------------------
 
+#include "test_harness.hpp"
 #include "account_constants.hpp"
 #include "account_manager.hpp"
 #include "account_store.hpp"
@@ -36,11 +39,7 @@ namespace account_auth_test_detail {
 
 using namespace emebalachat::account;
 
-std::string LoadSource(const wchar_t* rel) {
-    std::string out;
-    if (!ReadRepoSrc(rel, out)) return std::string{};
-    return out;
-}
+// LoadSource moved to tests/test_harness.hpp (Wave-C; shared with the prompt-UI suite).
 
 // Local little-endian template readers (the other suites keep theirs in
 // private namespaces, so this suite carries its own copy).
@@ -104,7 +103,7 @@ const char* kSessionBody =
 } // namespace account_auth_test_detail
 
 // The suite functions live at global scope; pull the shared helpers up.
-using account_auth_test_detail::LoadSource;
+// account_auth_test_detail::LoadSource is declared in tests/test_harness.hpp (Wave-C).
 using account_auth_test_detail::ReadStringLocal;
 using account_auth_test_detail::ReadWordLocal;
 
@@ -500,33 +499,6 @@ void TestAccountAuthTransportSeam() {
                    "auth seam: logout posts exactly once");
     }
 
-    // Preferences: D1 path, GET read + PUT write, strict bool body.
-    fake.calls.clear();
-    fake.scripted = Http(200, R"({"news":true})");
-    {
-        bool news = false;
-        const AuthResult r = client.GetPreferences("jwt-new", news);
-        TEST_CHECK(r.ok() && news == true &&
-                       fake.calls.size() == 1 &&
-                       fake.calls.back().path == "/api/users/me/preferences" &&
-                       fake.calls.back().method == "GET" &&
-                       fake.calls.back().bearer == "jwt-new",
-                   "auth seam D1: GET /api/users/me/preferences with the bearer");
-    }
-    fake.calls.clear();
-    fake.scripted = Http(200, R"({"news":false})");
-    {
-        bool news = true;
-        const AuthResult r = client.PutPreferences("jwt-new", true, news);
-        TEST_CHECK(r.ok() && news == false &&
-                       fake.calls.size() == 1 &&
-                       fake.calls.back().path == "/api/users/me/preferences" &&
-                       fake.calls.back().method == "PUT" &&
-                       fake.calls.back().body == R"({"news":true})",
-                   "auth seam D1: PUT /api/users/me/preferences with "
-                   "{\"news\":true} and the strict-bool answer parsed");
-    }
-
     // Resend verification + password reset paths (30-min TTL server-side, D2).
     fake.calls.clear();
     fake.scripted = Http(200, R"({"success":true})");
@@ -700,9 +672,11 @@ void TestAccountStoreRoundTrip() {
                "store pin: the DPAPI entropy + mutex prefix are the pinned constants");
     TEST_CHECK(const_hpp.find("account_session.json") != std::string::npos,
                "store pin: the store path is the shared Common envelope");
+    const std::string config_storage_src = LoadSource(L"src\\config_storage.cpp");
     TEST_CHECK(LoadSource(L"src\\config.cpp").find("account_session") ==
-                       std::string::npos,
-               "store pin: config.cpp never touches the session file "
+                       std::string::npos &&
+                   config_storage_src.find("account_session") == std::string::npos,
+               "store pin: config.cpp and config_storage.cpp never touch the session file "
                "(tokens never land in config.json)");
 
     std::error_code ec2;
@@ -863,6 +837,9 @@ void TestAccountFlagOffZeroSurface() {
     const int failures_before = g_failed_count;
 
     const std::string main_src = LoadSource(L"src\\main.cpp");
+    // 270101 WAVE-D Phase 3: the kMsgOpenAccountDialog arm is ControllerWndProc's
+    // now (src/app_controller.cpp).
+    const std::string ctrl_src = LoadSource(L"src\\app_controller.cpp");
     const std::string hub_src = LoadSource(L"src\\ui\\settings_hub_window.cpp");
     const std::string mgr_src = LoadSource(L"src\\account_manager.cpp");
     const std::string dlg_src = LoadSource(L"src\\ui\\account_auth_dialog.cpp");
@@ -870,12 +847,12 @@ void TestAccountFlagOffZeroSurface() {
     // The ONE dialog open is behind the flag gate in ControllerWndProc.
     {
         const std::size_t handler =
-            main_src.find("kMsgOpenAccountDialog");
+            ctrl_src.find("kMsgOpenAccountDialog");
         TEST_CHECK(handler != std::string::npos,
                    "flag: the kMsgOpenAccountDialog handler exists in main.cpp");
         const std::size_t gate =
-            main_src.find("g_account_auth_flag && g_account_auth_flag()");
-        const std::size_t open = main_src.find("ShowAccountAuthDialog(");
+            ctrl_src.find("g_account_auth_flag && g_account_auth_flag()");
+        const std::size_t open = ctrl_src.find("ShowAccountAuthDialog(");
         TEST_CHECK(gate != std::string::npos && open != std::string::npos &&
                        gate < open,
                    "flag: the readiness gate is evaluated BEFORE "
@@ -945,20 +922,20 @@ void TestAccountI18nPins() {
     volatile int last = static_cast<int>(StringId::AuthResetSentExpiry);
     volatile int no_match = static_cast<int>(StringId::LanguageSearchNoMatch);
     volatile int explain_last = static_cast<int>(StringId::ExplainModeContext);
-    // 261230: EnumCount is 493 after the five 261230 tail ids + the two
+    // 261230: EnumCount is 450 after the five 261230 tail ids + the two
     // prompt-reference ids.
-    TEST_CHECK(enum_count == 493,
-               "account i18n: StringId::EnumCount is 493 (435 + the 2 FIX-1 F1 "
+    TEST_CHECK(enum_count == 450,
+               "account i18n: StringId::EnumCount is 450 (435 + the 2 FIX-1 F1 "
                "supporter-notice ids + the later 261230 tail ids)");
     TEST_CHECK(first == explain_last + 1 && last - first == 29 &&
                    last + 1 == static_cast<int>(StringId::TelemetryConsentTitle) &&
                    static_cast<int>(StringId::TelemetryPreviewTitle) == static_cast<int>(StringId::TelemetryConsentTitle) + 16 &&
                    static_cast<int>(StringId::TelemetryPreviewTitle) + 1 == static_cast<int>(StringId::SupporterNoticeTitle) &&
-                   static_cast<int>(StringId::SupporterNoticeBody) + 1 == static_cast<int>(StringId::OpenAiSectionConnection) && static_cast<int>(StringId::OpenAiSectionConnection) + 1 == static_cast<int>(StringId::OpenAiSectionTranslateModel) && static_cast<int>(StringId::OpenAiSectionTranslateModel) + 1 == static_cast<int>(StringId::OpenAiSectionExplainModel) && static_cast<int>(StringId::OpenAiSectionExplainModel) + 1 == static_cast<int>(StringId::OpenAiExplainModelLabel) && static_cast<int>(StringId::OpenAiExplainModelLabel) + 1 == static_cast<int>(StringId::OpenAiExplainModelSameAsTranslate) && static_cast<int>(StringId::OpenAiExplainModelSameAsTranslate) + 1 == static_cast<int>(StringId::OpenAiExplainModelHint) && static_cast<int>(StringId::OpenAiExplainModelHint) + 1 == static_cast<int>(StringId::OpenAiSectionParameters) && static_cast<int>(StringId::OpenAiSectionParameters) + 49 == enum_count,
+                   static_cast<int>(StringId::SupporterNoticeBody) + 1 == static_cast<int>(StringId::OpenAiSectionConnection) && static_cast<int>(StringId::OpenAiSectionConnection) + 1 == static_cast<int>(StringId::OpenAiSectionTranslateModel) && static_cast<int>(StringId::OpenAiSectionTranslateModel) + 1 == static_cast<int>(StringId::OpenAiSectionExplainModel) && static_cast<int>(StringId::OpenAiSectionExplainModel) + 1 == static_cast<int>(StringId::OpenAiExplainModelLabel) && static_cast<int>(StringId::OpenAiExplainModelLabel) + 1 == static_cast<int>(StringId::OpenAiExplainModelSameAsTranslate) && static_cast<int>(StringId::OpenAiExplainModelSameAsTranslate) + 1 == static_cast<int>(StringId::OpenAiExplainModelHint) && static_cast<int>(StringId::OpenAiExplainModelHint) + 37 == enum_count,
                "account i18n: the 30 ids are contiguous at the enum tail "
                "(AccountAuthDisabled .. AuthResetSentExpiry) and the 2 FIX-1 F1 "
                "ids close the tail");
-    TEST_CHECK(enum_count - 281 == no_match,
+    TEST_CHECK(enum_count - 249 == no_match,
                "account i18n: the P5 sentinel re-derives to EnumCount - 281");
 
     // Every new id resolves non-empty in KO and EN (authored, not defaulted).
@@ -1070,9 +1047,9 @@ void TestAccountConfigRoundTrip() {
     std::filesystem::create_directories(base, ec);
     const std::filesystem::path cfg = base / "config.json";
 
-    // (a) absent key -> the compile-time defaults (FIX-1 F1: the readiness
-    // flag now seeds ON with the account surface live; the news opt-in
-    // still seeds OFF).
+    // (a) absent key -> the compile-time default (FIX-1 F1: the readiness
+    // flag now seeds ON with the account surface live; 270101 W1R-3C dropped
+    // the dead news opt-in checks).
     {
         std::ofstream out(cfg, std::ios::binary);
         out << "{}\n";
@@ -1080,44 +1057,41 @@ void TestAccountConfigRoundTrip() {
         AppConfig c;
         TEST_CHECK(c.LoadFromFile(cfg), "cfg: an empty config loads");
         const auto snap = c.GetSnapshot();
-        TEST_CHECK(snap.account_auth_enabled && !snap.account_news_optin,
-                   "cfg: absent account keys read auth=TRUE (default since "
-                   "v0.10.14 FIX-1 F1) and news=FALSE (absent-safe)");
+        TEST_CHECK(snap.account_auth_enabled,
+                   "cfg: absent account_auth_enabled reads the TRUE default "
+                   "(v0.10.14 FIX-1 F1)");
     }
 
-    // (b) both values true persist + snapshot parity.
+    // (b) the true value persists + snapshot parity.
     {
         AppConfig c;
         TEST_CHECK(c.LoadFromFile(cfg), "cfg: reload for the true write");
         c.SetAccountAuthEnabled(true);
-        c.SetAccountNewsOptin(true);
-        TEST_CHECK(c.SaveToFile(cfg), "cfg: SaveToFile persists both keys");
+        TEST_CHECK(c.SaveToFile(cfg), "cfg: SaveToFile persists the key");
         AppConfig re;
         TEST_CHECK(re.LoadFromFile(cfg), "cfg: reload after the true write");
         const auto snap = re.GetSnapshot();
-        TEST_CHECK(snap.account_auth_enabled && snap.account_news_optin,
-                   "cfg: both keys survive serialize -> deserialize as true");
-        TEST_CHECK(re.GetSnapshot().account_auth_enabled &&
-                       re.GetSnapshot().account_news_optin,
-                   "cfg: GetSnapshot parity with the loaded members");
+        TEST_CHECK(snap.account_auth_enabled,
+                   "cfg: the key survives serialize -> deserialize as true");
+        TEST_CHECK(re.GetSnapshot().account_auth_enabled,
+                   "cfg: GetSnapshot parity with the loaded member");
     }
 
-    // (c) both values false persist (sticky keys, not absent-keys).
+    // (c) the false value persists (sticky key, not an absent key).
     {
         AppConfig c;
         TEST_CHECK(c.LoadFromFile(cfg), "cfg: reload for the false write");
         c.SetAccountAuthEnabled(false);
-        c.SetAccountNewsOptin(false);
-        TEST_CHECK(c.SaveToFile(cfg), "cfg: SaveToFile persists the false pair");
+        TEST_CHECK(c.SaveToFile(cfg), "cfg: SaveToFile persists false");
         AppConfig re;
         TEST_CHECK(re.LoadFromFile(cfg), "cfg: reload after the false write");
         const auto snap = re.GetSnapshot();
-        TEST_CHECK(!snap.account_auth_enabled && !snap.account_news_optin,
-                   "cfg: both keys persist as false (no resurrection)");
+        TEST_CHECK(!snap.account_auth_enabled,
+                   "cfg: the key persists as false (no resurrection)");
     }
 
-    // (d) a legacy file that predates the keys -> the compile-time defaults
-    // (downgrade-safe; FIX-1 F1: auth reads TRUE, news reads FALSE).
+    // (d) a legacy file that predates the key -> the compile-time default
+    // (downgrade-safe; FIX-1 F1: auth reads TRUE).
     {
         std::ofstream out(cfg, std::ios::binary);
         out << "{\n  \"engine_type\": \"local\"\n}\n";
@@ -1125,9 +1099,8 @@ void TestAccountConfigRoundTrip() {
         AppConfig c;
         TEST_CHECK(c.LoadFromFile(cfg), "cfg: a legacy config loads");
         const auto snap = c.GetSnapshot();
-        TEST_CHECK(snap.account_auth_enabled && !snap.account_news_optin,
-                   "cfg: a pre-account config reads auth=TRUE (F1 default) and "
-                   "news=FALSE");
+        TEST_CHECK(snap.account_auth_enabled,
+                   "cfg: a pre-account config reads auth=TRUE (F1 default)");
     }
 
     std::filesystem::remove_all(base, ec);
@@ -1275,14 +1248,14 @@ void TestAccountHubTab4Visibility() {
     namespace sh = emebalachat::settings_hub;
 
     // Pure ownership: every account control belongs to Tab 4.
+    // 270101 W1R-DEADCTL: the Reader notice is gone; six rows remain.
     TEST_CHECK(sh::HubControlTab(sh::kIdAccountSection) == 4 &&
                    sh::HubControlTab(sh::kIdAccountStatus) == 4 &&
                    sh::HubControlTab(sh::kIdAccountSignIn) == 4 &&
                    sh::HubControlTab(sh::kIdAccountSignOut) == 4 &&
-                   sh::HubControlTab(sh::kIdAccountReaderNotice) == 4 &&
                    sh::HubControlTab(sh::kIdAccountPortalBtn) == 4 &&
                    sh::HubControlTab(sh::kIdAccountGuestHint) == 4,
-               "hub tab4: all seven account controls map to Tab 4");
+               "hub tab4: all six account controls map to Tab 4");
 
     // Runtime: real hidden hub, TCN_SELCHANGE walk (the production path).
     emebalachat::AppConfig cfg;
@@ -1315,17 +1288,17 @@ void TestAccountHubTab4Visibility() {
                        !visible_bit(hub, sh::kIdAccountGuestHint),
                    "hub tab4: account rows are hidden while Tab 0 shows");
         select_tab(hub, 4);
-        // 261230 (account differentiation): the Reader notice is PERMANENTLY
-        // hidden (the portal button took its place), the portal button needs
-        // signed-in (this suite runs Guest), and the signed-out hint shows
-        // for a flag-ON guest (config default true).
+        // 270101 W1R-DEADCTL: the Reader notice row is removed (the portal
+        // button took its place), the portal button needs signed-in (this
+        // suite runs Guest), and the signed-out hint shows for a flag-ON guest
+        // (config default true).
         TEST_CHECK(visible_bit(hub, sh::kIdAccountStatus) &&
                        visible_bit(hub, sh::kIdAccountSignIn) &&
-                       !visible_bit(hub, sh::kIdAccountReaderNotice) &&
+                       ::GetDlgItem(hub, 4904) == nullptr &&
                        !visible_bit(hub, sh::kIdAccountPortalBtn) &&
                        visible_bit(hub, sh::kIdAccountGuestHint),
                    "hub tab4: account rows appear on Tab 4 (TCN_SELCHANGE), "
-                   "the Reader notice stays hidden and the guest hint shows");
+                   "the Reader notice no longer exists and the guest hint shows");
         select_tab(hub, 0);
         TEST_CHECK(!visible_bit(hub, sh::kIdAccountStatus),
                    "hub tab4: the account rows hide again when Tab 0 returns");

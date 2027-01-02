@@ -51,6 +51,13 @@
 // context reproduces the pre-feature behavior exactly.
 #include "translation_progress.hpp"
 
+// 270101 W1R-R-03: forward declaration of the Winsock ADDRINFOW struct tag
+// (ws2def.h: `typedef struct addrinfoW {...} ADDRINFOW;`) so this header can
+// declare the plaintext-http resolution gate while staying Win32-free. The
+// full type arrives only in TUs that include <winsock2.h> (the defining .cpp);
+// every other consumer only ever sees this incomplete pointer type.
+struct addrinfoW;
+
 namespace emebalachat {
 
 // 261203_0001 SP-2 (Option 2 system prompt): the four-state scope enum is
@@ -146,6 +153,20 @@ struct OpenAiConfig {
 
 // ---- Pure policy / security helpers (unit-testable headlessly) ----
 
+// 270101 W1R-SEC-06: strict HTTP header-VALUE validator. RFC 7230 field
+// values are printable ASCII 0x21..0x7E only, so this rejects CR/LF (header
+// injection / request splitting), NUL and every other control byte, SP, and
+// every non-ASCII byte. Shared fail-closed by the OpenAI client's
+// Authorization build (openai_compatible_client.cpp), the account transport's
+// Bearer header (auth_client.cpp) and the unit suite.
+inline bool IsSafeHttpHeaderValue(std::string_view value) noexcept {
+    for (const char raw : value) {
+        const unsigned char c = static_cast<unsigned char>(raw);
+        if (c < 0x21u || c > 0x7Eu) return false;
+    }
+    return true;
+}
+
 // REQ-045 (design §3b): classifies a base URL's transport security.
 //   * empty/invalid scheme         -> Invalid (reject)
 //   * "https"                      -> Https (allowed unconditionally)
@@ -172,6 +193,10 @@ bool DecomposeBaseUrl(std::string_view base, std::wstring& host, unsigned short&
 // REQ-045 (design §3b, User Decision 12:38): DPAPI-protect a UTF-8 API key and
 // return the base64 of the CryptProtectData blob. Returns false on any crypto
 // failure (out_dpapi_base64 is left empty).
+// 270101 W1R-SEC-13: the protect runs with CRYPTPROTECT_UI_FORBIDDEN and the
+// fixed app-specific entropy blob (kOpenAiKeyDpapiEntropy), so a background
+// thread can never stall on a DPAPI prompt and same-user third-party
+// processes cannot decrypt the blob without the domain-separation constant.
 //
 // SCRUB CONTRACT (261121_0002, OF-01 deferred item from 261121_0001): this
 // function WRITES the caller's buffer — `cleartext` is SecureZeroMemory'd IN
@@ -187,6 +212,10 @@ bool ProtectOpenAiApiKey(const std::string& cleartext, std::string& out_dpapi_ba
 // Inverse of ProtectOpenAiApiKey. On success `out_cleartext` holds the key and
 // the caller MUST SecureZeroMemory it after use. Returns false on unprotect
 // failure (wrong user, corrupted blob).
+// 270101 W1R-SEC-13: decrypts with the entropy blob first and falls back to
+// nullptr-entropy once, so legacy v0.10.x blobs (protected before entropy was
+// introduced) keep working; the settings dialog's next key save re-protects
+// them with entropy through ProtectOpenAiApiKey.
 //
 // SCRUB CONTRACT (261122_0001 A4, F11.1): the LocalAlloc block DPAPI hands back
 // is zeroed (SecureZeroMemory) before LocalFree, so the cleartext key is not
@@ -972,26 +1001,33 @@ inline std::string CanonicalOpenAiOrigin(std::string_view base_url) {
 // the local machine is a different risk tier: one YES would put the API key
 // and every translated text on the wire in cleartext to a LAN/WAN address,
 // permanently (no expiry, no re-confirmation when the address class changes).
-// The consent is therefore limited to LOOPBACK and LINK-LOCAL origins — the
-// local-server design (REQ-045 §3b) is the only plaintext use this binary
-// honours:
+// The consent is therefore limited to LOOPBACK origins — the local-server
+// design (REQ-045 §3b) is the only plaintext use this binary honours:
 //   * IPv4 loopback 127.0.0.0/8 and the IPv6 loopback ::1;
-//   * IPv4 link-local 169.254.0.0/16 and IPv6 link-local fe80::/10;
 //   * the literal name "localhost" (RFC 6761 reserves it for loopback);
 //   * an IPv4-mapped IPv6 literal ("[::ffff:127.0.0.1]") whose embedded
-//     IPv4 address is itself in one of those ranges.
-// Everything else is FALSE (fail closed): 0.0.0.0, "::", any routable
-// LAN/WAN literal, any other DNS name, any unparsable form. Numeric forms
-// with leading zeros or shorthand ("127.1") are refused as well: they resolve
-// differently across parsers, so they are never classified as loopback.
+//     IPv4 address is itself 127.0.0.0/8.
+// 270101 W1R-SEC-07: the earlier link-local carve-out (169.254.0.0/16,
+// fe80::/10, ::ffff:169.254.0.0/112) is GONE. Link-local traffic leaves the
+// NIC in cleartext on the broadcast domain (L2-spoofable, not host-local)
+// and 169.254.169.254 is the canonical cloud Instance Metadata Service — an
+// SSRF target. Everything else is FALSE (fail closed): 0.0.0.0, "::",
+// link-local literals, any routable LAN/WAN literal, any other DNS name,
+// any unparsable form. Numeric forms with leading zeros or shorthand
+// ("127.1") are refused as well: they resolve differently across parsers,
+// so they are never classified as loopback.
 //
 // IsLoopbackOrLinkLocal accepts a stored origin ("host:port", the
 // OpenAiHttpConsentScope form), a canonical origin ("scheme://host:port") or a
 // full base URL. The three request gates (ListModels, ChatCompletion,
 // ExplainCompletion) refuse an http request whose base URL fails this
-// predicate even when the boolean and the origin match are both present. The
-// settings row renders OpenAiHttpConsentRefusalReason(...) as its reason text,
-// so gate and row share one predicate and can never disagree.
+// predicate even when the boolean and the origin match are both present.
+// 270101 W1R-R-03: the gates add a second layer for NAME origins — see
+// OpenAiPlaintextConsentVerdict below (a "localhost" that resolves to a
+// non-loopback address is refused at decision time). The settings row renders
+// OpenAiHttpConsentRefusalReason(...) as its PURE class text, so the row and
+// the gate's first layer can never disagree; the resolution layer only ever
+// tightens the gate, never loosens it.
 namespace openai_origin_detail {
 
 // Extracts the lowercased host from a stored origin ("host:port"), a canonical
@@ -1074,8 +1110,9 @@ inline bool ParseIpv4Dotted(std::string_view host, unsigned octets[4]) {
 }
 
 inline bool IsLoopbackOrLinkLocalIpv4(const unsigned octets[4]) {
-    if (octets[0] == 127) return true;                     // 127.0.0.0/8
-    if (octets[0] == 169 && octets[1] == 254) return true; // 169.254.0.0/16
+    if (octets[0] == 127) return true; // 127.0.0.0/8
+    // 270101 W1R-SEC-07: 169.254.0.0/16 (incl. cloud IMDS 169.254.169.254)
+    // is REFUSED — link-local is on-the-wire L2 traffic, not host-local.
     return false;
 }
 
@@ -1156,9 +1193,10 @@ inline bool IsLoopbackOrLinkLocalIpv6(const std::uint16_t groups[8]) {
         groups[4] == 0 && groups[5] == 0 && groups[6] == 0 && groups[7] == 1) {
         return true;
     }
-    // fe80::/10
-    if ((groups[0] & 0xFFC0u) == 0xFE80u) return true;
-    // IPv4-mapped ::ffff:a.b.c.d: classify the embedded IPv4 address.
+    // 270101 W1R-SEC-07: fe80::/10 is REFUSED (on-the-wire L2 link-local).
+    // IPv4-mapped ::ffff:a.b.c.d: classify the embedded IPv4 address, so a
+    // mapped 169.254.x.x is refused too (the v4 rule above no longer allows
+    // link-local) while ::ffff:127.0.0.1 stays loopback.
     if (groups[0] == 0 && groups[1] == 0 && groups[2] == 0 && groups[3] == 0 &&
         groups[4] == 0 && groups[5] == 0xFFFFu) {
         const unsigned octets[4] = {
@@ -1186,12 +1224,52 @@ inline bool IsLoopbackOrLinkLocal(std::string_view origin) {
 }
 
 // 261231_P2 (FIX-033): the settings-row reason token for the plaintext-http
-// consent allowlist. "" when the origin may be consented (loopback/link-local),
-// "not-loopback-or-link-local" otherwise. The request gates refuse the same
-// origins, so the row text and the gate can never disagree.
+// consent allowlist. "" when the origin may be consented (loopback only since
+// 270101 W1R-SEC-07), "not-loopback-or-link-local" otherwise. PURE class
+// check (no DNS): the request gates pair this with the R-03 resolution layer
+// below, so the row can only ever be more permissive than the gate, never the
+// other way round.
 inline const char* OpenAiHttpConsentRefusalReason(std::string_view origin) {
     return IsLoopbackOrLinkLocal(origin) ? "" : "not-loopback-or-link-local";
 }
+
+// ---- 270101 W1R-R-03: plaintext-http NAME resolution gate -----------------
+//
+// Decision flow used by ALL THREE request gates (one consistent decision,
+// openai_compatible_client.cpp OpenAiPlaintextConsentVerdict):
+//   1. IsLoopbackOrLinkLocal(origin) — pure class check. FAIL ->
+//      "not-loopback-or-link-local" (numeric non-loopback, bad origin, ...).
+//   2. Numeric literal origin (IPv4 dotted-quad or bracket-stripped IPv6):
+//      the pure check already classified the bytes -> ALLOWED, no lookup.
+//   3. NAME origin (today only "localhost"/"LOCALHOST" survives step 1):
+//      resolve AT DECISION TIME with GetAddrInfoW (AF_UNSPEC, SOCK_STREAM,
+//      AI_NUMERICSERV, address-config hint left OFF so an offline hosts file
+//      still resolves) and require EVERY resolved address to be loopback
+//      (127.0.0.0/8, ::1, or ::ffff:127.0.0.0/104). Resolution failure OR
+//      any non-loopback address -> "name-not-resolving-loopback" (fail
+//      closed: a hostile hosts/DNS mapping of "localhost" to 169.254.169.254
+//      can no longer put the key on cleartext http).
+// Returns "" when the origin may send plaintext http.
+const char* OpenAiPlaintextConsentVerdict(std::string_view origin);
+
+// Pure classifier over a resolved ADDRINFOW chain: TRUE only when the list
+// is non-empty AND every entry is loopback (127.0.0.0/8, ::1, or the
+// v4-mapped ::ffff:127.0.0.0/104). NULL/empty list, a NULL ai_addr, an
+// unexpected family or ANY non-loopback address -> FALSE (fail closed).
+// Defined in the .cpp (needs the full Winsock struct); tests drive it
+// through AllAddressesLoopbackFromPairs below.
+bool AllAddressesLoopback(const ::addrinfoW* list);
+
+// 270101 W1R-R-03 test seam: builds a real addrinfoW chain from (family,
+// address-bytes) pairs — 16-byte stride per address, AF_INET (2) consumes
+// bytes 0..3, AF_INET6 (23) bytes 0..15 — and runs the production
+// AllAddressesLoopback on it. The unit suite cannot include <winsock2.h>
+// (run_tests.cpp already loaded winsock.h v1 through <windows.h>), so the
+// Winsock types stay confined to this TU while the classifier still sees a
+// genuine injected list. count==0 or count>8 -> FALSE (fail closed).
+bool AllAddressesLoopbackFromPairs(const int* families,
+                                   const unsigned char* addr_bytes16,
+                                   std::size_t count);
 
 // ---- 261121_0001 U-F: C4 — per-model reasoning-effort discovery ----
 //

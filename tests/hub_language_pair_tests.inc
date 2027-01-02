@@ -87,9 +87,9 @@ void TestControlsAndRoles() {
                   sh::kIdTypingTargetChange == 4886 &&
                   sh::kIdDragTargetValue == 4887 &&
                   sh::kIdDragTargetChange == 4888);
-    const bool expected_control_counts = sh::kHubPageControlCount == 96 && sh::kHubItemCount == 99;
+    const bool expected_control_counts = sh::kHubPageControlCount == 95 && sh::kHubItemCount == 98;
     TEST_CHECK(expected_control_counts,
-               "261209_0001 + 261226_0001 Wave 3 Unit F + Wave 2.5: 96 page controls and 99 template items");
+               "261209_0001 + 261226_0001 Wave 3 Unit F + 270101 W1R: 95 page controls and 98 template items");
     const WORD target_ids[4] = {sh::kIdTypingTargetValue,
                                 sh::kIdTypingTargetChange,
                                 sh::kIdDragTargetValue,

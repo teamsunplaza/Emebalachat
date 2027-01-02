@@ -58,7 +58,8 @@ enum class AccountOp {
     Refresh,
     PasswordReset,
     ResendVerification,
-    SetPreferences,
+    // 270101 W1R-3C: SetPreferences removed with the dead preferences slice
+    // (RequestSetPreferences had zero production callers).
     PortalLink, // 261230: POST /api/auth/portal-link (account differentiation)
 };
 
@@ -110,7 +111,7 @@ public:
     void Start(bool enabled);
     void Shutdown();
 
-    bool enabled() const { return enabled_; }
+    bool enabled() const { return enabled_.load(std::memory_order_acquire); }
     AccountSnapshot GetSnapshot() const;
 
     // 261230 (account differentiation): THE feature gate. Fail-open on
@@ -138,7 +139,7 @@ public:
     void RequestPasswordReset(std::string email);
     void RequestResendVerification(std::string email);
     void RequestRefresh(); // proactive startup refresh when the JWT is stale
-    void RequestSetPreferences(bool news);
+    // 270101 W1R-3C: RequestSetPreferences removed — zero production callers.
     // 261230 (account differentiation): mint + open the account portal page.
     // Refuses (no-op) while the manager is disabled or not signed in; the
     // POST runs on the worker with ONE 401 -> refresh -> retry, and the
@@ -186,8 +187,10 @@ public:
     static std::uint64_t JwtExpirySeconds(const std::string& jwt);
 
     // 261230: pure open-redirect guard for the portal URL — true only for an
-    // exact "https://api.emebala.org/" prefix (kPortalUrlPrefix), so a
-    // look-alike host or a non-HTTPS scheme never reaches ShellExecuteW.
+    // exact "https://api.emebala.org/" prefix (kPortalUrlPrefix), a non-empty
+    // path, at most 2048 bytes, and printable ASCII without shell delimiters,
+    // so a look-alike host, a downgraded scheme, or command-line injection
+    // never reaches ShellExecuteW.
     static bool PortalUrlAllowed(std::string_view url);
 
 private:
@@ -212,7 +215,7 @@ private:
     void DoRefresh(std::uint64_t gen);
     void DoPasswordReset(std::uint64_t gen, std::string email);
     void DoResendVerification(std::uint64_t gen, std::string email);
-    void DoSetPreferences(std::uint64_t gen, bool news);
+    // 270101 W1R-3C: DoSetPreferences removed with RequestSetPreferences.
     // 261230: portal-link worker op (401 -> ONE DoRefresh -> retry, then the
     // prefix-guarded ShellExecuteW; see RequestAccountPortal).
     void DoAccountPortal(std::uint64_t gen, std::string bearer);
@@ -227,7 +230,9 @@ private:
 
     std::mutex mu_; // op-generation + worker lifecycle (NOT stopping_)
     std::uint64_t op_gen_ = 0;
-    bool enabled_ = false;
+    // 270101 W1R-F-05: hook/worker readers use the atomic flag; Start keeps
+    // the write under mu_ with the rest of the lifecycle transition.
+    std::atomic<bool> enabled_{false};
     // 6-seat remediation #1: stopping_ is read inside the queue_cv_ predicate
     // (under queue_mu_) while Shutdown used to write it under a DIFFERENT
     // mutex and notify outside the CV's lock — a lost wakeup could hang join()

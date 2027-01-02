@@ -25,8 +25,8 @@
 // `x-emebala-token` header (constant-time compare; 401 otherwise). When the
 // binding is ABSENT the Worker accepts writes (the shipped v0.10.14 client
 // does not send the header yet) but flags the response with
-// `x-emebala-auth-warning: token-binding-absent` — production deployment MUST
-// bind the token (see README.md) and pair it with the WAF rule.
+// `x-emebala-auth-warning: TELEMETRY_TOKEN-unbound` — production deployment
+// MUST bind the token (see README.md) and pair it with the WAF rule.
 // `TELEMETRY_DEBUG === "1"` is the local-dev bypass. The token is a bot
 // deterrent shipped in the client, not a secret, so its value is never
 // logged. A per-client per-UTC-day write cap (in-isolate, best-effort: no
@@ -151,12 +151,37 @@ function authWarningHeaders(env) {
 // the Worker contract forbids KV/D1/R2 here so this is best-effort memory and
 // resets on isolate recycle). Returns the count AFTER this write, or the cap+1
 // when the client is already at/over the cap (the caller answers 429).
+//
+// 270101 W1R-Map-bound (readiness Map-bound finding): the Map is BOUNDED —
+// every write first evicts entries recorded for a different UTC date (a stale
+// date can only grow the map), and a full map at the hard cap evicts its
+// OLDEST entry (Map insertion order) before the insert — never a full clear,
+// so one attacker cannot reset every client's same-day counter (270101
+// security review R-04).
 const dailyWriteCounts = new Map();
+const DAILY_WRITE_COUNT_MAX_KEYS = 10000;
 
 function bumpDailyWriteCount(clientKey, utcDate, cap) {
-  const key = String(clientKey || "unknown") + "|" + String(utcDate || "");
+  const date = String(utcDate || "");
+  const key = String(clientKey || "unknown") + "|" + date;
+  // Evict every entry whose date differs from THIS write's date (O(n), n is
+  // hard-capped below, so the walk stays bounded too).
+  if (dailyWriteCounts.size > 0) {
+    for (const existing of dailyWriteCounts.keys()) {
+      const sep = existing.indexOf("|");
+      if (sep === -1 || existing.slice(sep + 1) !== date) {
+        dailyWriteCounts.delete(existing);
+      }
+    }
+  }
   const current = dailyWriteCounts.get(key) || 0;
   if (current >= cap) return current + 1;
+  if (!dailyWriteCounts.has(key) && dailyWriteCounts.size >= DAILY_WRITE_COUNT_MAX_KEYS) {
+    // Hard cap: evict the oldest entry (insertion order) — memory-safe
+    // WITHOUT wiping other clients' same-day counters.
+    const oldest = dailyWriteCounts.keys().next();
+    if (!oldest.done) dailyWriteCounts.delete(oldest.value);
+  }
   dailyWriteCounts.set(key, current + 1);
   return current + 1;
 }

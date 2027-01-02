@@ -1,4 +1,6 @@
 #include "config.hpp"
+#include "app_context.hpp" // 270101 WAVE-D: the named owner of this TU's global state
+#include "app_controller.hpp" // 270101 WAVE-D Phase 3: ControllerWndProc + its ids/guards
 #include "diag_logger.hpp"
 #include "engine.hpp"
 #include "gguf_validator.hpp" // 261111_0001 U6: registration-time GGUF header gate
@@ -78,8 +80,8 @@
 #include <cstdio>
 #include <cwctype>  // 261229 W6: iswspace (the vision-explain path trim)
 #include <deque>    // SEC-B5: language-sync request queue (no pointer in LPARAM)
+#include <exception> // 270101 W1R-F-18: std::exception in the thread-spawn catch arms
 #include <filesystem> // REQ-005 (M6 T6): CngSha256Hex path
-#include <fstream>    // 261229 W6: the vision-explain image file read
 #include <functional> // R6 Phase 1 (B3): language-sync coordinator std::function
 #include <map>        // 261229 W6: per-endpoint vision-probe verdict cache
 #include <mutex>      // R6 Phase 3 (audit item 7): drag job slot guard; SEC-B5: queue guard
@@ -118,6 +120,22 @@ bool ExplainPopoverWaitForHidden(const ExplainPopoverWindow& popover,
 namespace emebalachat {
 
 namespace {
+
+// 270101 WAVE-D (readiness audit 261231, Dimension 1): ONE process-lifetime
+// AppContext owns every global this TU used to declare at file scope. The
+// internal-linkage references below bind the historical g_* names to its
+// members, so call sites, threading contracts and the shutdown order are
+// unchanged; the registry declaration in app_context.hpp is the single place
+// that says what global state exists and who owns it.
+AppContext g_ctx;
+
+using appcontext::EngineUnavailableModalRequest;
+using appcontext::GgufCopyJob;
+using appcontext::GgufCopyPhase;
+using appcontext::GgufCopyResult;
+using appcontext::LanguageSyncRequest;
+using appcontext::PendingOpenAiParamStripEvent;
+
 // ---------------------------------------------------------------------------
 // REQ-050 Q2 (real-device findings): shared user-model stem helpers. The GUI
 // entry TU is deliberately NOT linked into run_tests.exe, so both helpers are
@@ -192,25 +210,24 @@ std::string ResolveUserModelStem(const std::string& user_model_id) {
 // (operator T()) / store (operator=) with seq_cst — the GUI-thread callers are
 // not hot paths, and the >120 literal source pins on this identifier stay
 // byte-identical. New cross-thread code uses explicit load()/store().
-// Defined HERE (before the P1-03 copy machinery below, which is its first
-// cross-thread consumer).
-std::atomic<HWND> g_hControllerWnd{nullptr};
+// 270101 WAVE-D: owned by AppContext (app_context.hpp); the reference keeps
+// the historical name and the declaration site stays first among the copy
+// machinery below, which is its first cross-thread consumer.
+auto& g_hControllerWnd = g_ctx.controller_wnd;
 // 261227 P1-04: shutdown latch read by the detached bootstrap threads BEFORE
 // any diag:: touch or controller post (they are not joinable producers; the
 // bounded store above only removes the UB on the HWND itself). Set at the
 // very top of Section 12; never cleared.
-std::atomic<bool> g_shutting_down{false};
+auto& g_shutting_down = g_ctx.shutting_down;
 
 // 261227 P1-03 (audit §2.2): the async user-.gguf registration copy worker
 // reports back on the GUI thread. VALUE-ONLY transport (SEC-ADJ): progress
 // carries the whole percent in the low WORD of wParam; the completion is a
 // pure (0,0) wake-up with the payload in the mutex-guarded slot below —
 // NEVER a heap pointer in WPARAM/LPARAM. Distinct WM_APP band: 0x506/0x50A
-// verified unused (0x500 OpenAI settings, 0x501 GgufManager, 0x502
-// EngineLoadSettings, 0x504/0x505 user-lang, 0x507/0x508 account, 0x509
-// telemetry).
-constexpr UINT kMsgGgufCopyProgress = WM_APP + 0x506;
-constexpr UINT kMsgGgufCopyDone = WM_APP + 0x50A;
+// verified unused (0x500 OpenAI settings, 0x501 GgufManager,
+// 0x504/0x505 user-lang, 0x507/0x508 account, 0x509
+// telemetry; 0x502 freed by 270101 W1R-3C).
 
 // ---------------------------------------------------------------------------
 // 261227 P1-03 (audit §2.2): async user-.gguf registration copy. The old
@@ -227,29 +244,22 @@ constexpr UINT kMsgGgufCopyDone = WM_APP + 0x50A;
 // constants and the controller/shutdown atomics it uses are just above.
 // ---------------------------------------------------------------------------
 
-// Worker outcome, transported by value under the copy slot mutex.
-enum class GgufCopyPhase : int {
-    None = 0,         // slot not finished (defensive default)
-    Completed = 1,    // dest file fully copied
-    CopyFailed = 2,   // CopyFileExW returned FALSE (win32_error set)
-    InvalidModel = 3, // the registration-time GGUF header gate rejected the source
-    Cancelled = 4,    // shutdown aborted the copy; the partial file was removed
-};
-// GUI-thread inputs: written under the slot mutex BEFORE the worker starts,
-// immutable while it runs.
-struct GgufCopyJob {
-    std::wstring src_path;
-    std::wstring dest_path;
-    std::string stem;
-    std::string dest_bare;
-    std::string model_id;
-};
-// Worker-thread output: written under the slot mutex right before the
-// kMsgGgufCopyDone wake-up posts.
-struct GgufCopyResult {
-    GgufCopyPhase phase = GgufCopyPhase::None;
-    unsigned long win32_error = 0;
-};
+// Worker outcome / job / result: transported by value under the copy slot
+// mutex (270101 WAVE-D: the three plain-data types moved to app_context.hpp
+// with the slot's owning AppContext; the using-declarations at the top of this
+// namespace keep every name here).
+// The completion seam wWinMain publishes (captures config/engine/refresh_tray;
+// retired at shutdown with the other g_* seams). Invoked by the
+// kMsgGgufCopyDone drain on the GUI thread with the drained by-value result.
+auto& g_gguf_copy_thread = g_ctx.gguf_copy_thread;
+auto& g_gguf_copy_cancel = g_ctx.gguf_copy_cancel;
+// Single-flight latch: a second [파일에서 추가…] click while a copy runs is a
+// silent no-op (the manager's VISUAL button-disable is its own unit's
+// Wave-1 follow-up; the latch is the correctness gate either way).
+auto& g_gguf_copy_busy = g_ctx.gguf_copy_busy;
+// Whole-percent progress throttle (at most 101 posts per copy).
+auto& g_gguf_copy_last_percent = g_ctx.gguf_copy_last_percent;
+auto& g_gguf_copy_complete = g_ctx.gguf_copy_complete;
 // 261227 FR-1 (R1 P3): the mutex + slots live in ONE heap allocation that is
 // NEVER freed. Section 12 cancels the copy, waits 5000 ms and then detaches a
 // worker that outlived the wait; that worker still locks this mutex and reads
@@ -257,30 +267,6 @@ struct GgufCopyResult {
 // destructors while the process unwinds statics (the old "harmless" note on
 // the detach only ever covered its PostMessageW half). Deliberate,
 // process-lifetime leak - the worker can never touch a destroyed object.
-struct GgufCopySlotState {
-    std::mutex mu;
-    GgufCopyJob job;
-    GgufCopyResult result;
-    // 261228 FINAL-SEC-01: published under the same mutex right after result;
-    // the kMsgGgufCopyDone drain early-returns unless this is set (spoof/replay).
-    bool result_ready = false;
-};
-GgufCopySlotState& GgufCopySlot() {
-    static GgufCopySlotState* const state = new GgufCopySlotState();
-    return *state;
-}
-std::thread g_gguf_copy_thread;
-std::atomic<bool> g_gguf_copy_cancel{false};
-// Single-flight latch: a second [파일에서 추가…] click while a copy runs is a
-// silent no-op (the manager's VISUAL button-disable is its own unit's
-// Wave-1 follow-up; the latch is the correctness gate either way).
-std::atomic<bool> g_gguf_copy_busy{false};
-// Whole-percent progress throttle (at most 101 posts per copy).
-std::atomic<int> g_gguf_copy_last_percent{-1};
-// The completion seam wWinMain publishes (captures config/engine/refresh_tray;
-// retired at shutdown with the other g_* seams). Invoked by the
-// kMsgGgufCopyDone drain on the GUI thread with the drained by-value result.
-std::function<void(const GgufCopyJob&, const GgufCopyResult&)> g_gguf_copy_complete;
 
 // CopyFileExW progress/cancel routine (worker thread). Value-only reporting:
 // the percent rides WPARAM of kMsgGgufCopyProgress, posted to the GGUF
@@ -644,6 +630,13 @@ void RegisterUserGgufModel(AppConfig& config, TranslationManager& engine) {
     }
 
     // (2) File picker.
+    // 270101 W1R-F-01: I18n::Get returns std::wstring BY VALUE, so binding
+    // .c_str() of the temporary straight into ofn.lpstrTitle left a dangling
+    // heap pointer by the time GetOpenFileNameW read it (use-after-free). The
+    // localized title now lives in a local that outlives the picker call.
+    // 270101 W1R-F-13 (part): OFN_NOCHANGEDIR keeps the picker from mutating
+    // the process CWD to the picked folder (removable/OneDrive folders stay
+    // unlocked; CWD-relative fallbacks keep their startup value).
     wchar_t file_buf[MAX_PATH] = {};
     OPENFILENAMEW ofn = {};
     ofn.lStructSize = sizeof(ofn);
@@ -652,8 +645,10 @@ void RegisterUserGgufModel(AppConfig& config, TranslationManager& engine) {
     ofn.nMaxFile = MAX_PATH;
     ofn.lpstrFilter = L"GGUF Model (*.gguf)\0*.gguf\0All Files (*.*)\0*.*\0";
     ofn.nFilterIndex = 1;
-    ofn.lpstrTitle = I18n::Get(StringId::MenuBrowseGgufFile).c_str();
-    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY;
+    const std::wstring picker_title = I18n::Get(StringId::MenuBrowseGgufFile);
+    ofn.lpstrTitle = picker_title.c_str();
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY |
+                OFN_NOCHANGEDIR;
     if (!::GetOpenFileNameW(&ofn)) {
         // Cancel (or a commdlg error we do not distinguish — cancel is the
         // overwhelmingly common path; no loud failure on a plain dismiss).
@@ -858,38 +853,30 @@ void RegisterUserGgufModel(AppConfig& config, TranslationManager& engine) {
 // docs/260911_0002_session_release-public-readiness-review/
 // 234100_verify-sec-blocker5-lparam-pointer.md for the threat model and the
 // remediation spec this implementation follows.
-constexpr UINT kMsgApplyLanguageSync = WM_APP + 0x300;
 // 261226_0001 Wave 4a remediation P1-3: telemetry completion broadcast. The
 // background sender posts it after an attempt completes (on success
 // telemetry_last_sent_utc_date was already updated + persisted), so the live
 // Hub Tab 4 last-sent row refreshes on the GUI thread. Pure (0,0) wake-up
 // (WM_APP + 0x509; 0x507/0x508 are the account messages).
-constexpr UINT kMsgTelemetryStateChanged = WM_APP + 0x509;
-struct LanguageSyncRequest {
-    LanguageContext context = LanguageContext::Type; // Phase 3: which pair to mutate
-    std::string source;      // empty = keep current
-    std::string target;      // empty = keep current
-    bool cycle = false;      // Ctrl+F9 target cycle (old wParam bit0; SEC-B5
-                             // moved the payload into the value struct)
-    bool play_chime = false;
-};
+// 270101 WAVE-D: the payload type moved to app_context.hpp (using-declaration
+// at the top of this namespace); the seam below keeps its name and contract.
 // Set once at startup to the wWinMain ApplyLanguageChange coordinator; invoked
 // on the GUI thread from ControllerWndProc. Cleared after hook/mouse stop at
 // shutdown so a late posted message can never call into destroyed state.
-std::function<bool(LanguageContext, std::string_view, std::string_view, bool, bool)> g_apply_language_change;
+auto& g_apply_language_change = g_ctx.apply_language_change;
 // 261119_0001 P6-U5: the UI-language apply seam, published by wWinMain from the
 // SAME body as trayCallbacks.on_select_ui_language (one planner, one persist,
 // one refresh) and invoked on the GUI thread from ControllerWndProc when the
 // shared picker commits on language_palette::PickerSurface::TrayUiLanguage.
 // Cleared at shutdown with g_apply_language_change so a late picker commit can
 // never call into destroyed state.
-std::function<void(std::string_view)> g_apply_ui_language;
+auto& g_apply_ui_language = g_ctx.apply_ui_language;
 // 261116_0003 P9b-3 U3: the probe-completion drain, published by wWinMain to the
 // ControllerWndProc kMsgUserLanguageProbeDone handler (the same pattern as
 // g_apply_language_change: the WndProc cannot name wWinMain's locals). Cleared
 // at shutdown with the other coordinators so a late wake-up can never call into
 // destroyed state.
-std::function<void()> g_drain_user_language_probes;
+auto& g_drain_user_language_probes = g_ctx.drain_user_language_probes;
 
 // REQ-047 D3 (design §C.2 안 C-1): the deferred OpenAI settings dialog resolves
 // on the GUI thread in ControllerWndProc, which cannot name wWinMain's locals
@@ -913,10 +900,7 @@ std::function<void()> g_drain_user_language_probes;
 // kDeleted — the [설정 삭제] path preserves the stored library.
 // Cleared at shutdown with g_apply_language_change so a late posted
 // kMsgOpenOpenAiSettings can never call into destroyed state.
-std::function<bool(const OpenAiConfig&, bool saved,
-                   const std::vector<std::string>* declared,
-                   OpenAiProfilesFold* profiles)>
-    g_apply_openai_settings;
+auto& g_apply_openai_settings = g_ctx.apply_openai_settings;
 // V10F-R1 F-17: the http-consent ORIGIN seam — invoked on the GUI thread with
 // the exact "host:port" scope the dialog's consent record was granted for,
 // non-null ONLY on the kSaved path. The body applies it on the LIVE config
@@ -930,7 +914,7 @@ std::function<bool(const OpenAiConfig&, bool saved,
 // g_apply_openai_settings sibling pattern). Cleared at shutdown with
 // g_apply_openai_settings so a late posted kMsgOpenOpenAiSettings can never
 // call into destroyed state.
-std::function<void(const std::string&)> g_apply_openai_consent_origin;
+auto& g_apply_openai_consent_origin = g_ctx.apply_openai_consent_origin;
 // 261205_0002 fix round 1 (R1-01): the live prompt-bank context seam — invoked
 // on the GUI thread by the deferred kMsgOpenOpenAiSettings handler, which
 // cannot name wWinMain's AppConfig. The returned OpenAiProfilePromptContext
@@ -942,7 +926,7 @@ std::function<void(const std::string&)> g_apply_openai_consent_origin;
 // g_apply_openai_settings sibling pattern). Cleared at shutdown with
 // g_apply_openai_settings so a late posted kMsgOpenOpenAiSettings can never
 // call into destroyed state.
-std::function<emebalachat::OpenAiProfilePromptContext()> g_openai_prompt_context;
+auto& g_openai_prompt_context = g_ctx.openai_prompt_context;
 // REQ-051 (Symptom D): the [삭제] kDeleted seam — invoked on the GUI thread
 // with the dialog-cleared openai block when the user deleted the settings
 // (ShowOpenAiSettingsDialogEx -> OpenAiSettingsOutcome::kDeleted). The body
@@ -954,7 +938,7 @@ std::function<emebalachat::OpenAiProfilePromptContext()> g_openai_prompt_context
 // ControllerWndProc cannot name wWinMain's locals). Cleared at shutdown with
 // g_apply_openai_settings so a late posted kMsgOpenOpenAiSettings can never
 // call into destroyed state.
-std::function<void(const OpenAiConfig&)> g_apply_openai_deleted;
+auto& g_apply_openai_deleted = g_ctx.apply_openai_deleted;
 // REQ-048 R2-D: the deferred gguf-model-manager dialog resolves on the GUI
 // thread in ControllerWndProc, which cannot name wWinMain's locals (config /
 // engine / refresh_tray). Set once at startup to a wWinMain lambda that opens
@@ -963,18 +947,11 @@ std::function<void(const OpenAiConfig&)> g_apply_openai_deleted;
 // apply_openai_settings cancel-refresh precedent). Cleared at shutdown with
 // g_apply_openai_settings so a late posted kMsgOpenGgufManager can never call
 // into destroyed state.
-std::function<void()> g_open_gguf_model_manager;
-// REQ-060 (session 261009_0001): the deferred load-settings dialog resolves on
-// the GUI thread in ControllerWndProc, which cannot name wWinMain's locals
-// (config / engine / refresh_tray). Set once at startup to a wWinMain lambda
-// that opens ShowEngineHostSettingsDialog on g_hControllerWnd and, on OK,
-// mirrors the edited engine_host block into the in-memory config, persists,
-// re-pushes the block into the runtime engine (SetEngineHostConfig ->
-// RefreshActiveEngine -> engine_host::WarmupSetState, so the warmup manager
-// re-evaluates immediately), and refreshes the tray. Cleared at shutdown with
-// g_open_gguf_model_manager so a late posted kMsgOpenEngineLoadSettings can
-// never call into destroyed state.
-std::function<void()> g_open_engine_host_settings;
+auto& g_open_gguf_model_manager = g_ctx.open_gguf_model_manager;
+// 270101 W1R-3C: the REQ-060 (261009_0001) load-settings seam is removed —
+// g_open_engine_host_settings and kMsgOpenEngineLoadSettings were unreachable
+// (the tray never issued ID_TRAY_ENGINE_LOAD_SETTINGS), and the hub's
+// kIdWarmupCombo is the live surface for engine_host.warmup.
 // 261116_0003 P9b-3 U4a: the deferred user-language dialogs resolve on the GUI
 // thread in ControllerWndProc, which cannot name wWinMain's locals (config /
 // probe_service / refresh_tray). Set once at startup to wWinMain lambdas: the
@@ -982,16 +959,16 @@ std::function<void()> g_open_engine_host_settings;
 // refreshes the tray; the manager dialog (U4b) returns kChanged when an
 // override verb applied, so the lambda persists on kChanged (a retest verdict
 // is NOT a change — U3's recorded callback owns that persist) and refreshes.
-// Cleared at shutdown with g_open_engine_host_settings so a late posted
+// Cleared at shutdown with the other g_open_* seams so a late posted
 // kMsgOpenUserLangAdd / kMsgOpenUserLangManager can never call into destroyed
 // state.
-std::function<void()> g_open_user_lang_add;
-std::function<void()> g_open_user_lang_manager;
+auto& g_open_user_lang_add = g_ctx.open_user_lang_add;
+auto& g_open_user_lang_manager = g_ctx.open_user_lang_manager;
 // 261206_0001 Wave 2A: refreshes engine routing/language view, tray/badge, and
 // any open Settings Hub after an on-demand built-in model download/migration.
 // Set once at startup to a wWinMain lambda (ShowLocalEngineUnavailableModal
 // cannot name wWinMain's locals); cleared at shutdown with g_open_*.
-std::function<void()> g_refresh_builtin_model_state;
+auto& g_refresh_builtin_model_state = g_ctx.refresh_builtin_model_state;
 // REQ-047 D3 (design §C.2 안 C-1 권장 저장소 (a), Tech Gate §D3 #2): the
 // deferred OpenAI dialog's GUI-thread state. Lives in namespace emebalachat
 // (NOT the anon namespace) so both ControllerWndProc and the wWinMain tray
@@ -1001,8 +978,10 @@ std::function<void()> g_refresh_builtin_model_state;
 // latches ONE deferred open (a second tray pick while one is already posted
 // is coalesced); s_pending_openai_cfg carries the config snapshot the dialog
 // edits in/out.
-bool s_openai_dialog_pending = false;
-std::optional<OpenAiConfig> s_pending_openai_cfg;
+// 270101 WAVE-D: both stores are AppContext members now (app_context.hpp);
+// the references keep the historical names and their GUI-thread-only contract.
+auto& s_openai_dialog_pending = g_ctx.openai_dialog_pending;
+auto& s_pending_openai_cfg = g_ctx.pending_openai_cfg;
 // 261122_0001 B-U5 (design-pick item 4): the profile LIBRARY snapshot rides
 // the same deferred-open store as the openai block snapshot above. The tray
 // dispatch (engine_idx == 2, the only producer) seeds it from
@@ -1010,7 +989,7 @@ std::optional<OpenAiConfig> s_pending_openai_cfg;
 // into the dialog's fold input. Same GUI-thread-only, latch-guarded contract
 // as s_pending_openai_cfg — set ONLY while s_openai_dialog_pending is latched,
 // consumed when the latch releases.
-std::optional<std::vector<OpenAiProfile>> s_pending_openai_profiles;
+auto& s_pending_openai_profiles = g_ctx.pending_openai_profiles;
 // ---- SEC-B5: value-queue transport (replaces the LPARAM pointer contract) ----
 // Producers (hook thread, REQ-R06 double-Ctrl+C worker, drag worker) emplace
 // under the mutex, then PostMessageW the wake trigger. The sole consumer is
@@ -1029,8 +1008,9 @@ std::optional<std::vector<OpenAiProfile>> s_pending_openai_profiles;
 // 234100 §7 leaves it optional). The security property (LPARAM never cast)
 // is enforced structurally: no reinterpret_cast of this message's LPARAM
 // remains anywhere in the repo.
-std::mutex g_lang_sync_mu;
-std::deque<LanguageSyncRequest> g_lang_sync_queue;
+// 270101 WAVE-D: queue + guard are AppContext members; names unchanged.
+auto& g_lang_sync_mu = g_ctx.lang_sync_mu;
+auto& g_lang_sync_queue = g_ctx.lang_sync_queue;
 // Moves out ALL pending requests in FIFO order (consumer-side helper).
 std::deque<LanguageSyncRequest> DrainLanguageSyncQueue() {
     std::deque<LanguageSyncRequest> out;
@@ -1090,13 +1070,7 @@ void RequestLanguageSync(HWND hController, LanguageContext ctx,
 // TutorialWindow::IsVisibleOnAnyThread and defers while the depth is > 0.
 // RAII at every modal call site in this file, so an early return cannot
 // leave the latch stuck.
-std::atomic<int> g_screen_modal_depth{0};
-struct ScreenModalGuard {
-    ScreenModalGuard() { g_screen_modal_depth.fetch_add(1, std::memory_order_acq_rel); }
-    ~ScreenModalGuard() { g_screen_modal_depth.fetch_sub(1, std::memory_order_acq_rel); }
-    ScreenModalGuard(const ScreenModalGuard&) = delete;
-    ScreenModalGuard& operator=(const ScreenModalGuard&) = delete;
-};
+auto& g_screen_modal_depth = g_ctx.screen_modal_depth;
 
 // ---- REQ-045 P4-8 (item 1, design §B + Tech Gate Item 6): modal helper ----
 // "Local engine unavailable" guidance as a MODAL (MessageBoxW MB_OK|MB_ICONINFORMATION|
@@ -1134,43 +1108,10 @@ struct ScreenModalGuard {
 // attempt still surfaces the normal failure notice per the strict-failure
 // rules. Only a non-offer request (or an offer whose model raced into place)
 // falls through to the historical notice.
-void ShowLocalEngineUnavailableModal(std::wstring_view title, std::wstring_view body,
-                                     bool offer_model_download) {
-    // 261226_0001 fix5b: both legs (the model-download consent dialog and the
-    // dead-end notice) are screen-owning modals — hold the latch for the
-    // whole call so the About rewatch row defers while either is up.
-    const ScreenModalGuard modal_guard;
-    // R1-24 (docs mining N3): an unresolvable store directory (DefaultModelsDir()
-    // empty, i.e. LOCALAPPDATA absent) makes every transfer fail on
-    // FetchAndInstallModel's first gate, and the dialog's own disk-space probe
-    // is skipped when the directory is empty, so its consent page would offer a
-    // [Download] button that cannot possibly succeed. Keep the historical
-    // notice in that state instead of a dead-end offer.
-    const bool store_dir_resolvable =
-        !emebalachat::engine_host_registry::DefaultModelsDir().empty();
-    if (offer_model_download && !emebalachat::modeldownloader::ModelFilePresent() &&
-        store_dir_resolvable) {
-        if (emebalachat::OfferModelDownload(nullptr)) {
-            if (emebalachat::g_refresh_builtin_model_state) {
-                emebalachat::g_refresh_builtin_model_state();
-            }
-            return; // installed (or already present) — no notice warranted
-        }
-        // Declined (or the dialog's own failure state was dismissed): no
-        // dead-end notice for this beat.
-        return;
-    }
-    UINT type = MB_OK | MB_ICONINFORMATION | MB_TOPMOST;
-    if (DirectionForLocale(I18n::GetCurrentLocale()) == TextDirection::RTL) {
-        type |= MB_RTLREADING; // mirror the REQ-208 privacy-notice RTL policy
-    }
-    ::MessageBoxW(nullptr, std::wstring(body).c_str(), std::wstring(title).c_str(), type);
-}
 
 // ---- REQ-045 P4-8: SEC-ADJ modal-request marshal (mirrors SEC-B5) ----
 // Distinct WM_APP band: tooltip owns 0x2xx, drag_icon 0x1xx, about 0x3xx,
 // language-sync owns 0x300. 0x400 is free (verified against src/ui/*.hpp).
-constexpr UINT kMsgEngineUnavailableModal = WM_APP + 0x400;
 
 // ---- REQ-047 D3 (design §C.2 안 C-1, Tech Gate §D3 #1): deferred OpenAI
 // settings-dialog open. The tray cmd dispatch runs while the TrackPopupMenuEx
@@ -1183,7 +1124,6 @@ constexpr UINT kMsgEngineUnavailableModal = WM_APP + 0x400;
 // pointer crosses PostMessageW). Distinct WM_APP band: 0x500 verified unused
 // against drag_icon 0x1xx, tooltip 0x2xx, language_sync 0x300, about 0x3xx,
 // engine_modal 0x400.
-constexpr UINT kMsgOpenOpenAiSettings = WM_APP + 0x500;
 
 // ---- REQ-048 R2-D: deferred gguf-model-manager open ------------------------
 // The tray engine submenu's "모델 관리…" row (tray.cpp, plain item) posts this
@@ -1193,20 +1133,9 @@ constexpr UINT kMsgOpenOpenAiSettings = WM_APP + 0x500;
 // Distinct WM_APP band: 0x501 verified unused (0x500 OpenAI settings, 0x400
 // engine_modal, 0x300 language_sync, 0x3xx about, 0x2xx tooltip, 0x1xx
 // drag_icon).
-constexpr UINT kMsgOpenGgufManager = WM_APP + 0x501;
 
-// ---- REQ-060 (session 261009_0001): deferred load-settings dialog open ------
-// The tray engine submenu's "번역 모델 로드 설정…" row (tray.cpp, plain item)
-// posts this pure (0,0) wake-up after its TrackPopupMenuEx dispatch — the
-// identical modality-avoidance contract as kMsgOpenGgufManager above
-// (REQ-047 D3): the modal dialog opens only after the menu modality has fully
-// torn down. No coalescing latch is needed for the same reason as the manager
-// row: the only producer is the tray dispatch on this GUI thread, and a modal
-// dialog blocks that thread's message handling.
-// Distinct WM_APP band: 0x502 verified unused (0x500 OpenAI settings, 0x501
-// gguf manager, 0x400 engine_modal, 0x300 language_sync, 0x3xx about, 0x2xx
-// tooltip, 0x1xx drag_icon).
-constexpr UINT kMsgOpenEngineLoadSettings = WM_APP + 0x502;
+// 270101 W1R-3C: kMsgOpenEngineLoadSettings (WM_APP + 0x502) removed with the
+// unreachable load-settings shim chain; 0x502 is free again.
 
 // ---- 261116_0003 P9b-3 U4a: deferred user-language dialogs ------------------
 // The tray main menu's "내 언어 추가…" / "내 언어…" rows (UserLangAddTitle /
@@ -1218,20 +1147,11 @@ constexpr UINT kMsgOpenEngineLoadSettings = WM_APP + 0x502;
 // needed for the same reason as the manager handler: the only producer is the
 // tray dispatch on this GUI thread, and a modal dialog blocks that thread's
 // message handling. Distinct WM_APP band: 0x504/0x505 verified unused (0x500
-// OpenAI settings, 0x501 gguf manager, 0x502 load settings, 0x503 language
+// OpenAI settings, 0x501 gguf manager, 0x503 language
 // palette — language_search_palette.hpp, 0x600 probe done — user_language_probe.hpp).
-constexpr UINT kMsgOpenUserLangAdd = WM_APP + 0x504;
-constexpr UINT kMsgOpenUserLangManager = WM_APP + 0x505;
 
-struct EngineUnavailableModalRequest {
-    std::wstring title;
-    std::wstring body;
-    // REQ-MD (260930_0004 D9): offer the on-demand model download from this
-    // notice (set only when the missing-component set is models/-only).
-    bool offer_model_download = false;
-};
-std::mutex g_engine_modal_mu;
-std::deque<EngineUnavailableModalRequest> g_engine_modal_queue;
+auto& g_engine_modal_mu = g_ctx.engine_modal_mu;
+auto& g_engine_modal_queue = g_ctx.engine_modal_queue;
 
 // ---- REQ-047 D1 (design §A.4, Tech Gate §D1 #2): streak latch --------------
 // GUI-THREAD-ONLY state — REQ-047 P5-F1 (technical review 175600 finding #1,
@@ -1247,7 +1167,7 @@ std::deque<EngineUnavailableModalRequest> g_engine_modal_queue;
 // workers, detached repair thread) only ever ENQUEUE through
 // RequestEngineUnavailableModal — the latch judgment itself lives exclusively
 // in the drain handler, so no cross-thread synchronization is needed.
-bool g_engine_modal_latched = false;
+auto& g_engine_modal_latched = g_ctx.engine_modal_latched;
 // Consumer-side drain helper: swaps out ALL pending requests in FIFO order.
 std::deque<EngineUnavailableModalRequest> DrainEngineModalQueue() {
     std::deque<EngineUnavailableModalRequest> out;
@@ -1310,32 +1230,37 @@ const wchar_t kPowerSinkClassName[] = L"Emebalachat_PowerSinkWindowClass";
 // before startup and after the shutdown retire, both of which read as OFF).
 // Derives from config.account_auth_enabled (default TRUE since v0.10.14
 // FIX-1 F1, absent-key-safe; explicit false restores the zero-surface gate).
-std::function<bool()> g_account_auth_flag;
+auto& g_account_auth_flag = g_ctx.account_auth_flag;
 // 261226_0001 Wave 2 Unit E: the selection-explain global hotkey (config
 // hotkey_explain_selection, default "" = unregistered). Registered with
 // RegisterHotKey on the controller window because KeyboardHook's compile-time
 // combo table belongs to hook.cpp; the combo is parsed through the shared
 // KeyboardHook::ParseHotkey seam. The WndProc calls the seam below (set in
 // wWinMain, cleared at shutdown).
-constexpr int kExplainHotkeyId = 0xE101;
-std::function<void()> g_request_explain_hotkey;
+auto& g_request_explain_hotkey = g_ctx.request_explain_hotkey;
 // 261227 P2-05 (audit §2.3): published by wWinMain right after the
 // apply_theme_change coordinator exists — it re-applies the PERSISTED theme
 // with persist=false (no second config.json write). Invoked by
 // ControllerWndProc's central theme/display broadcast router (the power sink).
 // Cleared at shutdown with the other g_* seams before the captured wWinMain
 // locals die.
-std::function<void()> g_apply_system_theme_refresh;
-HWND g_hPowerWnd = nullptr; // REQ-R14 top-level sink for WM_POWERBROADCAST
-SystemTray* g_pTray = nullptr;
-KeyboardHook* g_pHook = nullptr;
-FloatingBadge* g_pBadge = nullptr;
-MouseHook* g_pMouseHook = nullptr; // REQ-R14 resume/unlock re-registration
+auto& g_apply_system_theme_refresh = g_ctx.apply_system_theme_refresh;
+// 270101 W1R-F-15: OS logoff/shutdown clean-shutdown seam — published by
+// wWinMain once the tray + config exist (the WndProc cannot name wWinMain's
+// locals) and cleared at shutdown with the other g_* seams. Runs the Section
+// 12 essentials: tray icon removed, config persisted through the same
+// SaveToFile path, diag_logger session-end record drained + closed.
+auto& g_on_session_end = g_ctx.on_session_end;
+auto& g_hPowerWnd = g_ctx.power_wnd; // REQ-R14 top-level sink for WM_POWERBROADCAST
+auto& g_pTray = g_ctx.p_tray;
+auto& g_pHook = g_ctx.p_hook;
+auto& g_pBadge = g_ctx.p_badge;
+auto& g_pMouseHook = g_ctx.p_mouse_hook; // REQ-R14 resume/unlock re-registration
 // REQ-005 (M6 T6): stable address of the startup-tooltip for the detached
 // repair thread (main() is a fixed frame; the pointer is set right after
 // tooltip.Create and cleared at shutdown, mirroring g_pBadge).
-TooltipWindow* g_pTooltip = nullptr;
-DragIconWindow* g_pDragIcon = nullptr; // 261230: live account-gated bar
+auto& g_pTooltip = g_ctx.p_tooltip;
+auto& g_pDragIcon = g_ctx.p_drag_icon; // 261230: live account-gated bar
 
 // 261227 FR-W2-B (RW2-3 F-1): model-registry mutation points (user-GGUF
 // registration completion, built-in model download/migration) drop the tray's
@@ -1385,7 +1310,7 @@ void InvalidateTrayIconCacheOnRegistryChange() {
 // g_gguf_manager_load_failure_shown: that second latch is the session-scoped
 // load-failure one-shot and must survive manager closes (it resets only with
 // the process).
-std::atomic<bool> g_gguf_manager_offer_posted{false};
+auto& g_gguf_manager_offer_posted = g_ctx.gguf_manager_offer_posted;
 // 261123_0001 (handoff §1.2, Bug A): the sticky per-session latch for the
 // LOAD-FAILURE class of the user_gguf model_missing (the pinned file EXISTS
 // on disk but the host could not serve it: the HF-incompatible-model class;
@@ -1395,7 +1320,7 @@ std::atomic<bool> g_gguf_manager_offer_posted{false};
 // SESSION-SCOPED: the flag dies with the process, which resets the one-shot on
 // the next app start (the handoff's "한 세션에 한 번만, 이후 동일 상태면 툴팁
 // 안내로 전환". Never cleared by the kMsgOpenGgufManager drain handler.
-std::atomic<bool> g_gguf_manager_load_failure_shown{false};
+auto& g_gguf_manager_load_failure_shown = g_ctx.gguf_manager_load_failure_shown;
 
 // 261123_0001 (handoff §1.2, Bug A): is the pinned user-model FILE actually on
 // disk? The probe re-derives the file-missing-vs-load-failure split the frozen
@@ -1644,45 +1569,34 @@ void SubstituteCheatSheetHotkeys(std::wstring& body,
 // decision logic itself is the pure TrayToggleDebounceStateMachine() in
 // tray_toggle_debounce.hpp (unit-testable: main.cpp is not linked into
 // run_tests.exe); this flag only carries the armed state between WndProc hits.
-bool g_tray_toggle_pending = false;
+auto& g_tray_toggle_pending = g_ctx.tray_toggle_pending;
 // 261226_0001 T1-IA remediation (F-01): when the capped arm committed the single
 // toggle inside the OS double-click window, the following WM_LBUTTONDBLCLK is the
 // same gesture and must not add the badge action. 0 = no toggle landed.
-ULONGLONG g_tray_toggle_landed_tick = 0;
+auto& g_tray_toggle_landed_tick = g_ctx.tray_toggle_landed_tick;
 // 261226_0001 review remediation (F-02b): a DBLCLK was processed in the current
 // click sequence, so its trailing WM_LBUTTONUP must not arm a new single click.
-bool g_tray_toggle_sequence_dblclk = false;
+auto& g_tray_toggle_sequence_dblclk = g_ctx.tray_toggle_sequence_dblclk;
 
 // ---- REQ-R14 (audit §5 latent item 2): hook lifecycle timers ----
 // kTimerHookReinstall: debounced (coalesced) reinstall triggered by
 // resume/unlock messages. kTimerHookHealth: periodic watchdog that catches
 // the transitions with no message of their own (UAC secure-desktop trips).
-constexpr UINT_PTR kTimerHookReinstall = 5001;
-constexpr UINT_PTR kTimerHookHealth = 5002;
 // 260922_0001 A1: tray single-click debounce timer. Isolated from 5001/5002 so
 // the hook-lifecycle watchdog and the tray debounce can never collide.
-constexpr UINT_PTR kTimerTrayToggle = 5003;
 // 261227 FR-W1-2 (W1R4-03): coalescing timer for the central theme/display
 // broadcast router. One logical system theme toggle delivers WM_THEMECHANGED +
 // WM_SETTINGCHANGE("ImmersiveColorSet") [+ WM_SYSCOLORCHANGE] back to back;
 // SetTimer on an existing hwnd/id restarts it, so the burst collapses into ONE
 // deferred surface pass (the WM_TIMER arm in ControllerWndProc). Isolated from
 // 5001..5003.
-constexpr UINT_PTR kTimerSystemThemeRefresh = 5004;
-constexpr UINT kSystemThemeRefreshDebounceMs = 80;
 // 261227 FR-W1-2: re-entrancy guard shared by the broadcast arm and the
 // deferred WM_TIMER pass (P2-05's block-scope static, hoisted to file scope).
 // True only while a pass runs: its own synchronous WM_THEMECHANGED broadcasts
 // neither re-arm the timer nor re-enter the refresh.
-bool g_system_theme_refresh_in_progress = false;
+auto& g_system_theme_refresh_in_progress = g_ctx.system_theme_refresh_in_progress;
 // 261228 P2 #3: RAII setter for the re-entrancy latch above — an exception
 // inside the refresh pass can never leave the flag stuck true.
-struct SystemThemeRefreshGuard {
-    SystemThemeRefreshGuard() { g_system_theme_refresh_in_progress = true; }
-    ~SystemThemeRefreshGuard() { g_system_theme_refresh_in_progress = false; }
-    SystemThemeRefreshGuard(const SystemThemeRefreshGuard&) = delete;
-    SystemThemeRefreshGuard& operator=(const SystemThemeRefreshGuard&) = delete;
-};
 
 // R1-15b (env research F2): watchdog ticks elapsed since the last periodic
 // self-heal reinstall. WndProc-owned (GUI thread only), advanced by the
@@ -1690,7 +1604,7 @@ struct SystemThemeRefreshGuard {
 // hook.hpp (which pins the cadence headlessly: 5 min / 30 s = 10 ticks).
 // main.cpp is not linked into run_tests.exe, so the counter lives here and the
 // decision logic stays in the header.
-unsigned g_hook_health_ticks = 0;
+auto& g_hook_health_ticks = g_ctx.hook_health_ticks;
 
 // ---- V10F P3-C1 wave B: the OpenAI instant-switch gate ----------------------
 // The engine submenu's radio row (ID_TRAY_ENGINE_OPENAI -> on_select_engine(2))
@@ -1871,928 +1785,12 @@ private:
 // resume/unlock debounce timer and the R1-15b periodic self-heal both call
 // here, on this thread, so a periodic tick can never race an event-driven
 // reinstall into a double install.
-void ReinstallHooksAfterLifecycleEvent(const char* reason, HWND debounce_wnd) {
-    // KeyboardHook::Stop() joins the REQ-R06 async worker; if a double-Ctrl+C
-    // translation is mid-flight (seconds), re-installing right now would
-    // stall the GUI thread for its remainder. Defer: re-arm the debounce
-    // timer once and retry after the body completes (bounded by the
-    // inference itself - the worker is never stuck indefinitely).
-    if (g_pHook && KeyboardHook::IsDoubleCtrlCBusy()) {
-        ::SetTimer(debounce_wnd, kTimerHookReinstall, kHookReinstallDebounceMs, nullptr);
-        return;
-    }
-    if (g_pHook) {
-        if (!g_pHook->Reinstall()) {
-            DIAG_F("MAIN/HookLifecycle/001: keyboard hook re-install failed after %s\n", reason);
-        }
-    }
-    if (g_pMouseHook) {
-        if (!g_pMouseHook->Reinstall()) {
-            DIAG_F("MAIN/HookLifecycle/002: mouse hook re-install failed after %s\n", reason);
-        }
-    }
-}
 
 // 261226_0001 Wave 0.2 Unit C review remediation (P2-6/P2-9): the
 // controller-band message ids and their GUI-thread handlers are defined with
 // the first-run sandbox / OpenAI strip-state block further down; forward
 // declare them here so ControllerWndProc can dispatch.
-constexpr UINT kMsgOpenAiParamStrip = WM_APP + 0x309;
-constexpr UINT kMsgFirstRunSandboxClose = WM_APP + 0x30A;
-constexpr UINT kMsgFirstRunSandboxSuccess = WM_APP + 0x30B;
-void DrainOpenAiParamStripOnGuiThread();
-void HandleFirstRunSandboxCloseOnGuiThread();
-void HandleFirstRunSandboxSuccessOnGuiThread();
 
-LRESULT CALLBACK ControllerWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
-    // ---- REQ-R14: Sleep/Resume + Win+L session lifecycle ----
-    if (ShouldReinstallHooksOnEvent(msg, wParam)) {
-        // Coalesce bursts (RESUMEAUTOMATIC+RESUMESUSPEND, power+manual unlock):
-        // one pending timer per window, refreshed by each event, fires ONE
-        // reinstall. The debounce window is registered against the window that
-        // saw the event so the reinstall (which also re-arms via that window on
-        // a busy-worker deferral) uses the same timer owner.
-        ::SetTimer(hwnd, kTimerHookReinstall, kHookReinstallDebounceMs, nullptr);
-        return ::DefWindowProcW(hwnd, msg, wParam, lParam);
-    }
-
-    // ---- 261227 P2-05: central live theme/display broadcast router ----------
-    // WM_SETTINGCHANGE (incl. the "ImmersiveColorSet" dark-mode toggle),
-    // WM_THEMECHANGED, WM_SYSCOLORCHANGE and WM_DISPLAYCHANGE are delivered to
-    // every TOP-LEVEL window: the message-only controller never sees them, the
-    // hidden power sink (this SAME WndProc) does — so the sink is the one
-    // central place to react (gated on hwnd == g_hPowerWnd; the message-only
-    // controller cannot reach this arm).
-    //   * badge: handles WM_DISPLAYCHANGE natively in its own WndProc.
-    //   * settings hub / dialogs: native WM_THEMECHANGED + WM_SETTINGCHANGE
-    //     arms in their own procs (settings_hub_window.cpp).
-    //   * explain_popover: refreshed beside badge/about by the coordinator;
-    //     WM_DPICHANGED is handled natively in its own WndProc.
-    // Central action: re-apply the PERSISTED theme WITHOUT a second
-    // config.json save (the hub's own OK path uses the same persist=false
-    // route), so a system dark/light toggle or palette change lands on the
-    // badge/tray/tooltip/about/drag-icon/explain-popover right after the
-    // coalescing window below (261227 FR-W1-2).
-    if ((msg == WM_SETTINGCHANGE || msg == WM_THEMECHANGED ||
-         msg == WM_SYSCOLORCHANGE || msg == WM_DISPLAYCHANGE) &&
-        hwnd == static_cast<HWND>(emebalachat::g_hPowerWnd)) {
-        // 261227 FR-1 (R1 P3): EVERY WM_SETTINGCHANGE counts, and its lParam
-        // is never dereferenced. lParam is untrusted broadcast payload - any
-        // local process can post this message with an arbitrary pointer, and
-        // the old lstrcmpW(lParam, L"ImmersiveColorSet") would fault on it
-        // (the same SEC-ADJ contract every other band handler in this file
-        // documents: external WPARAM/LPARAM are ignored entirely). The extra
-        // refreshes for non-theme setting changes (locale/timezone) cost one
-        // persisted-state re-apply and are harmless.
-        // 261227 FR-W1-2 (W1R4-03): the old `theme_broadcast` flag was a
-        // tautology (every message reaching this arm is one of the four) and
-        // every message ran a full surface pass, so one logical toggle
-        // (WM_THEMECHANGED + WM_SETTINGCHANGE + WM_SYSCOLORCHANGE) ran three.
-        // Coalesce instead: SetTimer on the existing hwnd/id restarts the
-        // pending timer, and the WM_TIMER arm fires ONE deferred pass
-        // (persist=false seam, unchanged).
-        // Re-entrancy guard: a running pass can synchronously deliver
-        // WM_THEMECHANGED to re-styled windows; this arm must neither re-arm
-        // the timer nor chase its own broadcasts while that pass is live.
-        if (!g_system_theme_refresh_in_progress &&
-            emebalachat::g_apply_system_theme_refresh) {
-            ::SetTimer(hwnd, kTimerSystemThemeRefresh, kSystemThemeRefreshDebounceMs,
-                       nullptr);
-        }
-        return ::DefWindowProcW(hwnd, msg, wParam, lParam);
-    }
-
-    if (msg == kMsgApplyLanguageSync) {
-        // R6 Phase 1 (B3, plan §2.3): hook/worker-thread language mutations
-        // marshal here so they run on the GUI thread through the same
-        // ApplyLanguageChange coordinator as every other surface.
-        // SEC-B5 (CWE-822 shatter fix): wParam/LPARAM are IGNORED entirely -
-        // the message carries no payload anymore (always 0/0; any value an
-        // external process posts is untrusted by design). Requests travel by
-        // value through g_lang_sync_queue; this handler pops every pending
-        // entry (per-item lock, so entries enqueued while an earlier one is
-        // being applied are still consumed by this same wake-up) and applies
-        // it on the GUI thread. With the coordinator retired (late message
-        // after shutdown reset), entries are discarded — matching the old
-        // free-without-apply semantics.
-        for (;;) {
-            LanguageSyncRequest req;
-            {
-                std::lock_guard<std::mutex> lk(g_lang_sync_mu);
-                if (g_lang_sync_queue.empty()) {
-                    break;
-                }
-                req = std::move(g_lang_sync_queue.front());
-                g_lang_sync_queue.pop_front();
-            }
-            if (g_apply_language_change) {
-                g_apply_language_change(
-                    req.context, std::string_view{ req.source },
-                    std::string_view{ req.target }, req.cycle, req.play_chime);
-            }
-        }
-        return 0;
-    }
-
-    if (msg == emebalachat::kMsgUserLanguageProbeDone) {
-        // 261116_0003 P9b-3 U3: a probe worker finished; drain the by-value
-        // completion queue on the GUI thread (pure fold + the locked record
-        // verb). SEC-B5 shape: wParam/LPARAM are IGNORED entirely (the payloads
-        // travel through the service's own mutex-guarded deque); with the drain
-        // retired (late message after shutdown), the handler is a no-op.
-        if (emebalachat::g_drain_user_language_probes) {
-            emebalachat::g_drain_user_language_probes();
-        }
-        return 0;
-    }
-
-    if (msg == kMsgEngineUnavailableModal) {
-        // REQ-045 P4-8 (item 1, design §B + Tech Gate Item 6): the detached
-        // bootstrap repair thread (and any other non-GUI producer) marshals the
-        // "local engine unavailable" modal here so MessageBoxW runs on the GUI
-        // thread. SEC-ADJ: wParam/LPARAM are IGNORED entirely (the wake-up
-        // carries no payload — always 0/0; any value an external process posts
-        // is untrusted by design). Requests travel by value through
-        // g_engine_modal_queue; this handler pops every pending entry (per-item
-        // lock, so entries enqueued while an earlier one is being applied are
-        // still consumed by this same wake-up).
-        //
-        // REQ-047 D1 (design §A.4, Tech Gate §D1 #2) + P5-F1 (technical review
-        // 175600 finding #1): the streak latch judgment lives HERE — the only
-        // GUI-thread drain site — so producer threads (worker, drag icon,
-        // tooltip re-translation, double Ctrl+C) never touch it. Producers
-        // enqueue unconditionally; the drain applies the policy:
-        //   * success sentinel (empty title+body)  -> clear the latch
-        //     (a later recurrence re-arms the modal)
-        //   * strict-failure request + latch clear -> show + latch
-        //   * strict-failure request + latch set   -> drop (suppressed re-arm)
-        // every-trigger WITH streak-latch, per design §A.4.
-        for (;;) {
-            EngineUnavailableModalRequest req;
-            {
-                std::lock_guard<std::mutex> lk(g_engine_modal_mu);
-                if (g_engine_modal_queue.empty()) {
-                    break;
-                }
-                req = std::move(g_engine_modal_queue.front());
-                g_engine_modal_queue.pop_front();
-            }
-            if (req.title.empty() && req.body.empty()) {
-                // Success sentinel: the translation path recovered (a non-empty
-                // result arrived after a streak of strict local failures).
-                // Clear the latch so a LATER recurrence re-arms the modal.
-                emebalachat::g_engine_modal_latched = false;
-                DIAG_F("MAIN/EngineModal/010: translation recovered; streak latch cleared\n");
-                continue;
-            }
-            if (emebalachat::g_engine_modal_latched) {
-                if (!req.offer_model_download) {
-                    // REQ-047 P5-F1: the failure this modal describes is still
-                    // unresolved — suppress the re-arm (design §A.4 every-trigger
-                    // + streak-latch). Judged HERE, on the GUI thread; producers
-                    // enqueue unconditionally.
-                    DIAG_F("MAIN/EngineModal/030: strict failure while latched; modal suppressed\n");
-                    continue;
-                }
-                // 260930_0004 D9 (fix): a model-download OFFER bypasses the
-                // streak latch. The latch predates the offer (REQ-047 D1) and
-                // cannot clear while the pinned model is absent — the success
-                // sentinel needs a successful translation, which is impossible
-                // in exactly the state the offer targets — so without this
-                // exemption the user's explicit Built-in-LocalLLM pick (and the
-                // post-grace boot offer) would be dropped silently forever.
-                // The latch is STILL set below: it keeps streak-suppressing
-                // interleaved STRICT failures only — it does NOT coalesce
-                // offers (live-verified: two queued offers each delivered a
-                // consent). Every explicit pick re-shows the consent dialog.
-            }
-            emebalachat::g_engine_modal_latched = true; // modal about to show
-            ShowLocalEngineUnavailableModal(req.title, req.body,
-                                            req.offer_model_download);
-        }
-        return 0;
-    }
-
-    if (msg == kMsgOpenOpenAiSettings) {
-        // REQ-047 D3 (design §C.2 안 C-1, Tech Gate §D3 #4): open the OpenAI
-        // settings dialog AFTER the TrackPopupMenuEx modality has fully torn
-        // down. wParam/LPARAM are IGNORED entirely (pure (0,0) wake-up, same
-        // SEC-ADJ contract as kMsgEngineUnavailableModal — any value an
-        // external process posts is untrusted by design); the pending config
-        // snapshot travels in the GUI-thread store s_pending_openai_cfg.
-        // return 0 is MANDATORY (Tech Gate 반영사항 #4) — falling through to
-        // DefWindowProc would break the modal-open contract.
-        emebalachat::s_openai_dialog_pending = false;   // release the latch FIRST so a
-                                                        // re-post during the dialog is legal
-        OpenAiConfig edited = emebalachat::s_pending_openai_cfg.value_or(OpenAiConfig{});
-        emebalachat::s_pending_openai_cfg.reset();
-        // 261122_0001 B-U5 (design-pick item 4): consume the profile library
-        // snapshot the tray dispatch seeded next to the openai block. The move
-        // gives the fold its own deep copy: the pending slot is single-use and
-        // the tray site already copied the vector out of the AppConfig, so no
-        // alias to the live library survives. The dialog then takes its own
-        // working copy from this fold input.
-        emebalachat::OpenAiProfilesFold profiles_fold;
-        if (emebalachat::s_pending_openai_profiles.has_value()) {
-            profiles_fold.profiles = std::move(*emebalachat::s_pending_openai_profiles);
-        }
-        emebalachat::s_pending_openai_profiles.reset();
-        // REQ-051 (Symptom D): the tri-state dialog — kCancelled/kSaved keep
-        // the pre-REQ-051 wrapper's byte-identical behavior (the bool wrapper
-        // still maps kDeleted -> false for any remaining caller); kDeleted is
-        // dispatched to its own reconcile seam below.
-        // 261116_0003 P9c-1c: the declaration-aware entry also hands the
-        // checklist fold out (declaration); it is adopted on the owning config
-        // by g_apply_openai_settings, never persisted here — this handler
-        // cannot name the app's AppConfig.
-        // 261122_0001 B-U5: the library-aware entry also hands the profile
-        // fold out (profiles_fold); the identical single-writer contract — the
-        // staged library is adopted on the owning config by
-        // g_apply_openai_settings BEFORE its save, never persisted here.
-        emebalachat::OpenAiDeclaredLanguagesFold declaration;
-        // V10F-R1 F-17: the http-consent origin channel (in/out). IN: the
-        // persisted scope seeds the dialog's consent record at
-        // WM_INITDIALOG (the handler cannot name wWinMain's AppConfig, so the
-        // seed value travels in this buffer; empty = the dialog falls back to
-        // reading the persisted file itself). OUT: on kSaved it holds the
-        // scope the dialog recorded, which g_apply_openai_settings persists
-        // through the locked verb; on kDeleted it is ignored (that seam
-        // clears the origin itself).
-        std::string consent_origin_scope;
-        // 261205_0002 fix round 1 (R1-01): thread the LIVE AppConfig and its
-        // single save callback into the dialog's prompt context (the seam
-        // supplies both — this handler cannot name wWinMain's config), so the
-        // shared preset bank's Save-current/Clear use the caller's writer
-        // instead of a shadow file I/O pair inside the dialog.
-        emebalachat::OpenAiProfilePromptContext prompt_context;
-        if (g_openai_prompt_context) {
-            prompt_context = g_openai_prompt_context();
-        }
-        const emebalachat::OpenAiSettingsOutcome openai_outcome =
-            emebalachat::ShowOpenAiSettingsDialogEx(
-                /*parent=*/emebalachat::g_hControllerWnd, edited, declaration, profiles_fold,
-                &consent_origin_scope, prompt_context);
-        if (openai_outcome == emebalachat::OpenAiSettingsOutcome::kCancelled) {
-            // Cancel: engine untouched, refresh the tray check mark back.
-            // No declaration is adopted (declaration.edited is false): the
-            // user's live declaration must survive a cancelled dialog.
-            // 261122_0001 B-U5: no profile library is adopted either — the
-            // seam receives nullptr for the fold (double-guard: the dialog
-            // also reported it unedited), so the stored library survives a
-            // cancelled dialog untouched. V10F-R1 F-17: the consent origin is
-            // adopted on the saved path only, so a cancelled grant attempt
-            // leaves the stored scope untouched too.
-            DIAG_F("MAIN/on_select_engine/003: openai settings cancelled; engine unchanged\n");
-            if (g_apply_openai_settings) {
-                g_apply_openai_settings(edited, /*saved=*/false, nullptr, nullptr);
-            }
-            return 0;
-        }
-        if (openai_outcome == emebalachat::OpenAiSettingsOutcome::kSaved) {
-            // V10F-R1 F-17: persist the consent origin FIRST (the locked verb,
-            // no save of its own) so the g_apply_openai_settings save below is
-            // the single persist that carries it.
-            if (g_apply_openai_consent_origin) {
-                g_apply_openai_consent_origin(consent_origin_scope);
-            }
-            if (g_apply_openai_settings) {
-                // P9c-1c: pass the folded declaration (possibly EMPTY = the
-                // user cleared the declaration, which must remove the key
-                // from the file) so the owning config applies it before it
-                // saves. `edited` guards the "nothing was folded" contract.
-                // 261122_0001 B-U5: pass the profile fold the same way — the
-                // owning config adopts the staged library (only when the
-                // dialog actually staged one) before the SAME single save.
-                g_apply_openai_settings(
-                    edited, /*saved=*/true,
-                    declaration.edited ? &declaration.declared_languages : nullptr,
-                    &profiles_fold);
-            }
-            return 0;
-        }
-        // kDeleted: the dialog already cleared + persisted the five openai
-        // fields through its own read-modify-write (engine_type untouched by
-        // construction). Reconcile the SAME cleared block into the in-memory
-        // config + runtime engine so the unconditional exit save cannot
-        // resurrect the deleted settings; NO engine switch (the frozen
-        // user scope: settings only, engine selection unchanged).
-        // 261122_0001 B-U5 (design-pick item 4): the staged profile fold is
-        // deliberately NOT applied on this branch — REQ-051 [설정 삭제]
-        // preserves the stored profile library (the dialog reports the fold
-        // unedited here, and this branch never names it). 261122_0001 fix-A2
-        // (R1-01) carve-out, applied inside the seam: entries that MIRROR the
-        // deleted block (same key pair, or the synthesizer's base_url/model
-        // identity when the block is keyless) are retired with it, so the
-        // credential cannot be re-adopted from the library.
-        DIAG_F("MAIN/on_select_engine/004: openai settings deleted; engine selection unchanged\n");
-        if (g_apply_openai_deleted) {
-            g_apply_openai_deleted(edited);
-        }
-        return 0;
-    }
-
-    if (msg == kMsgOpenGgufManager) {
-        // REQ-048 R2-D: open the user-.gguf model manager AFTER the
-        // TrackPopupMenuEx modality has fully torn down. wParam/LPARAM are
-        // IGNORED entirely (pure (0,0) wake-up, same SEC-ADJ contract as
-        // kMsgOpenOpenAiSettings). No coalescing latch is needed for the tray
-        // producer: the only producer is the tray dispatch on this GUI
-        // thread, and a modal dialog blocks that thread's message handling,
-        // so a second open cannot be posted while one is up. The open + tray
-        // refresh travels through g_open_gguf_model_manager (the wWinMain
-        // lambda), so this handler never names config/engine/refresh_tray.
-        // V10F E2 (261122_0002 P3-C4 wave B): a SECOND producer now exists:
-        // the worker-thread LocalModelMissing offer helper
-        // (RequestModelMissingOfferOrModal) posts through the same wake-up,
-        // coalesced by its own producer-side atomic. That latch is released
-        // HERE, AFTER the modal lambda returns: while the dialog runs the
-        // worker can only coalesce. 261123_0001 (Bug A): the SESSION-scoped
-        // load-failure latch (g_gguf_manager_load_failure_shown) is NEVER
-        // released here — a later file-missing failure re-opens the manager,
-        // while a later load-failure failure degrades to the tooltip hint.
-        // The during-modal coalescing contract is unchanged.
-        // return 0 is MANDATORY by the same contract as the OpenAI handler —
-        // falling through to DefWindowProc would break the modal-open flow.
-        if (g_open_gguf_model_manager) {
-            g_open_gguf_model_manager();
-        }
-        g_gguf_manager_offer_posted.store(false, std::memory_order_release);
-        return 0;
-    }
-
-    if (msg == kMsgOpenEngineLoadSettings) {
-        // REQ-060: open the translation-model load-mode dialog AFTER the
-        // TrackPopupMenuEx modality has fully torn down. wParam/LPARAM are
-        // IGNORED entirely (pure (0,0) wake-up, same SEC-ADJ contract as
-        // kMsgOpenGgufManager). No coalescing latch is needed (same reasoning
-        // as the manager handler): the only producer is the tray dispatch on
-        // this GUI thread. The open + persist + engine re-push travels through
-        // g_open_engine_host_settings (the wWinMain lambda), so this handler
-        // never names config/engine/refresh_tray.
-        // return 0 is MANDATORY by the same contract as the manager handler —
-        // falling through to DefWindowProc would break the modal-open flow.
-        if (g_open_engine_host_settings) {
-            g_open_engine_host_settings();
-        }
-        return 0;
-    }
-
-    if (msg == kMsgOpenUserLangAdd) {
-        // 261116_0003 P9b-3 U4a: open the add-language dialog (U2) AFTER the
-        // TrackPopupMenuEx modality has fully torn down. wParam/LPARAM are
-        // IGNORED entirely (pure (0,0) wake-up, same SEC-ADJ contract as
-        // kMsgOpenGgufManager — any value an external process posts is
-        // untrusted by design). No coalescing latch is needed (the identical
-        // reasoning as the manager handler): the only producer is the tray
-        // dispatch on this GUI thread, and the modal dialog blocks that
-        // thread's message handling, so a second open cannot be posted while
-        // one is up. The dialog open + the persist-on-kAdded + the tray
-        // refresh travel through g_open_user_lang_add (the wWinMain lambda),
-        // so this handler never names config/probe_service/refresh_tray.
-        // return 0 is MANDATORY by the same contract as the manager handler —
-        // falling through to DefWindowProc would break the modal-open flow.
-        if (g_open_user_lang_add) {
-            g_open_user_lang_add();
-        }
-        return 0;
-    }
-
-    if (msg == account::kMsgOpenAccountDialog) {
-        // 261226_0001 Wave 3 Unit F (T3-Auth, blueprint §3.4.7): THE single
-        // flag-gated open for the auth dialog. Produced by the Hub Tab 4
-        // sign-in entry (and only there in v0.10.14); wParam/LPARAM are
-        // IGNORED (pure (0,0) wake-up, same SEC-ADJ contract as the dialog
-        // arms above — any value an external process posts is untrusted).
-        // With config.account_auth_enabled false this handler does NOTHING:
-        // no dialog, no loopback listener, no network (zero surface).
-        // return 0 is MANDATORY (never fall through to DefWindowProc).
-        if (g_account_auth_flag && g_account_auth_flag()) {
-            // 261226_0001 fix5b: the auth dialog runs a nested modal pump on
-            // this thread; hold the screen-modal latch while it owns the
-            // screen (the About rewatch row defers).
-            const ScreenModalGuard modal_guard;
-            emebalachat::ShowAccountAuthDialog(emebalachat::g_hControllerWnd);
-        } else {
-            DIAG_F("MAIN/Account/001: auth dialog request dropped (flag OFF)\n");
-        }
-        return 0;
-    }
-
-    if (msg == account::kMsgAccountStateChanged) {
-        // 261226_0001 Wave 3 Unit F: the manager's completion broadcast.
-        // Re-seed the Hub Tab 4 account section (if the hub is live) and
-        // forward to the auth dialog (if it is up). Both are no-ops when the
-        // surface is absent. Pure (0,0) wake-up contract as above.
-        emebalachat::RefreshLiveAccountSection();
-        emebalachat::NotifyAccountAuthDialogOfStateChange();
-        // 261230: sign-in/out also updates every non-hub gated surface on
-        // the GUI thread; the configured Explain mode remains stored.
-        if (emebalachat::g_pDragIcon) {
-            emebalachat::g_pDragIcon->SetExplainAllowed(
-                account::AccountManager::Instance().FeaturesGateOpen());
-        }
-        if (emebalachat::g_pTooltip) {
-            emebalachat::g_pTooltip->SetExplainEnabled(
-                account::AccountManager::Instance().FeaturesGateOpen());
-        }
-        if (emebalachat::g_pTray) {
-            emebalachat::g_pTray->SetBackTranslationAllowed(
-                account::AccountManager::Instance().FeaturesGateOpen());
-        }
-        return 0;
-    }
-
-    if (msg == kMsgTelemetryStateChanged) {
-        // 261226_0001 Wave 4a remediation P1-3: the telemetry sender finished
-        // an attempt (posted from the background thread; a confirmed 2xx has
-        // already updated + persisted the last-sent date). Refresh the live
-        // Hub Tab 4 last-sent row on the GUI thread. Pure (0,0) wake-up; a
-        // no-op when the hub is not open.
-        emebalachat::RefreshLiveTelemetrySection();
-        return 0;
-    }
-
-    if (msg == kMsgOpenUserLangManager) {
-        // 261116_0003 P9b-3 U4a: open the user-language manager dialog (U4b)
-        // AFTER the TrackPopupMenuEx modality has fully torn down — the
-        // identical contract as the add handler above (pure (0,0) wake-up, no
-        // latch, the wWinMain lambda owns the open + the persist-on-kChanged +
-        // the tray refresh). return 0 is MANDATORY on every path.
-        if (g_open_user_lang_manager) {
-            g_open_user_lang_manager();
-        }
-        return 0;
-    }
-
-    if (msg == kMsgOpenLanguagePalette) {
-        // 261116_0003 P6c: the CONSUMER for the tray's two picker surfaces
-        // (PR6-32). The tray's four "검색…" rows post this deferred open after
-        // the TrackPopupMenuEx dispatch (tray.cpp ID_TRAY_SEARCH_* arms); until
-        // this arm landed, the wake-up had no handler, the latch stranded on
-        // the first click of a process, and every later click coalesced — the
-        // picker never opened on ANY surface. wParam/LPARAM are IGNORED
-        // entirely (pure (0,0) wake-up, same SEC-ADJ contract as the three
-        // dialog arms above — any value an external process posts is untrusted
-        // by design); the pending request travels in the picker module's
-        // per-surface GUI-thread latch. return 0 is MANDATORY on every path.
-        //
-        // PR5-04(a): the arm is fail-closed on the GUI-thread guard — it
-        // compares the controller window's owning thread id against the
-        // current thread and drops with one diagnostic line on a mismatch.
-        // The guard is defence-in-depth: dispatch into this WndProc is
-        // expected to run on the controller's own thread (the producers post,
-        // never send), so the compare is expected to HOLD — the P6c-3 pin
-        // kills the guard's REMOVAL, not an attainable foreign-thread
-        // delivery. No re-post on this path either: bouncing the message back
-        // to ourselves could loop on a poisoned queue.
-        const DWORD gui_tid = ::GetWindowThreadProcessId(hwnd, nullptr);
-        if (gui_tid != ::GetCurrentThreadId()) {
-            DIAG_LOG("UI", "lang_palette_controller_wake result=foreign_thread tid=%lu",
-                     static_cast<unsigned long>(::GetCurrentThreadId()));
-            return 0;
-        }
-        // 261116_0003 P6c fix round (PR6-42, adjudicated fix (a)): a wake-up
-        // delivered while a picker is ALREADY open arrives NESTED — the open
-        // picker's own hand-rolled modal loop pumps every message on this
-        // thread (GetMessageW(nullptr)), so a second "검색…" post that lands
-        // during the loop is dispatched HERE. Taking the latch before showing
-        // would consume a request the picker module's single-instance guard
-        // then refuses to show (lang_palette_open result=already_open): the
-        // PR6-42 silent drop. The nested delivery therefore LEAVES ITS
-        // REQUEST LATCHED (nothing taken, nothing lost) and exits; the arm
-        // whose show() owns the running loop drains the latch after its popup
-        // closes and serves the deferred request then (the loop below).
-        // The ACTUAL guarantee, stated without overstatement: a request
-        // posted while a picker is open is served by the draining arm right
-        // after that picker closes — not while the first picker is still up
-        // (a modal picker is never nested), and not by waiting for a future
-        // unrelated delivery (a same-surface post while one is latched
-        // coalesces WITHOUT a new wake-up, so only the drain makes the
-        // deferred request deterministic). The latched request survives a
-        // cancel of the first picker: it was never shown, so it is still
-        // owed. Residual (accepted): if the OPEN picker belongs to the other
-        // consumer (the tooltip's pill arm), this arm's drain still runs but
-        // the other arm owns the loop — the request stays latched until the
-        // next controller delivery; reaching that state requires posting a
-        // tray request while the tooltip's picker is up, which the
-        // click-outside dismissal ordering makes unreachable in practice.
-        if (LanguagePickerShowing()) {
-            DIAG_LOG("UI", "lang_palette_controller_wake result=deferred_while_open");
-            return 0;
-        }
-        // PR6-32: the latch is per-surface and the wake-up carries no payload,
-        // so all three tray-owned slots are polled (TrayTyping first,
-        // TrayTooltip second, TrayUiLanguage third; a take on an empty slot
-        // consumes nothing). The loop IS the
-        // PR6-42 drain: pass 1 serves this delivery's own request, and each
-        // later pass re-takes whatever a nested delivery left latched while
-        // the previous pass's picker was open.
-        bool first_pass = true;
-        for (;;) {
-            std::optional<language_palette::PickerInit> init =
-                TakeDeferredLanguagePaletteOpen(language_palette::PickerSurface::TrayTyping);
-            if (!init.has_value()) {
-                init = TakeDeferredLanguagePaletteOpen(
-                    language_palette::PickerSurface::TrayTooltip);
-            }
-            // 261119_0001 P6-U5: the third tray-owned slot — the UI-language
-            // picker's latched request (tray.cpp ID_TRAY_UILANG_SEARCH arm).
-            if (!init.has_value()) {
-                init = TakeDeferredLanguagePaletteOpen(
-                    language_palette::PickerSurface::TrayUiLanguage);
-            }
-            if (!init.has_value()) {
-                if (first_pass) {
-                    // Empty latch on a real delivery: an orphan wake-up (a
-                    // previous consumer already took the request, or a
-                    // foreign process posted the id). Exactly one diagnostic
-                    // line; no picker, no dispatch. A LATER pass exits
-                    // silently — an empty latch after a served request is the
-                    // normal drain end, not an orphan.
-                    DIAG_LOG("UI", "lang_palette_controller_wake result=orphan_wakeup");
-                }
-                break;
-            }
-            first_pass = false;
-            // PR6-32 defence-in-depth: the per-surface slots already make a
-            // foreign request impossible by construction (a TooltipPill post
-            // lands in the pill slot, which this handler never takes — the
-            // tooltip's own arm consumes it). The ownership check below stays
-            // anyway as the belt-and-braces twin of the tooltip arm's PR6-29
-            // check: if either consumer's take is ever regressed to a
-            // cross-surface take, the wrong-pair dispatch is still refused
-            // here. One diagnostic line, drop.
-            // 261119_0001 P6-U5: the ownership guard widens to the third
-            // tray-owned surface — a latched TrayUiLanguage request is owned by
-            // this arm exactly like the two translation surfaces.
-            if (init->surface != language_palette::PickerSurface::TrayTyping &&
-                init->surface != language_palette::PickerSurface::TrayTooltip &&
-                init->surface != language_palette::PickerSurface::TrayUiLanguage) {
-                DIAG_LOG("UI", "lang_palette_controller_wake result=surface_mismatch surface=%d",
-                         static_cast<int>(init->surface));
-                return 0;
-            }
-            // PR5-03: the focus choreography the tooltip's picker arm runs —
-            // back up the foreground owner BEFORE the modal picker, restore
-            // it after, guarded by the same liveness check (the hidden
-            // controller window is never a foreground candidate, so nothing
-            // is set foreground here). Re-captured per drain pass: each
-            // served request opens its own modal picker.
-            HWND hwndPrev = ::GetForegroundWindow();
-            // No anchor is latched on the tray path: the tray's TrackPopupMenuEx
-            // lives at the cursor and leaves no persistent rect behind, so the
-            // picker anchors at the current cursor position — the nullptr-anchor
-            // contract, the same screen geometry the just-dismissed menu used.
-            const LanguagePickerResult picked =
-                ShowLanguageSearchPalette(emebalachat::g_hControllerWnd, *init, nullptr);
-            if (hwndPrev && hwndPrev != hwnd && ::IsWindow(hwndPrev)) {
-                ::SetForegroundWindow(hwndPrev);
-            }
-            // 261119_0001 P6-U5: the UI-language surface (PickerSurface::
-            // TrayUiLanguage) commits a REGISTRY code, not a name_en. The code
-            // is dispatched VERBATIM (261119_0001 FIX-R1 R1-07): the planner
-            // owns validation AND canonicalization, matching authored codes
-            // case-insensitively ("KO" -> "ko", "ZH-CN" -> "zh-CN") and
-            // "AUTO" through its own auto branch, while an unknown code is
-            // refused fail-closed. Coercing here through StringToLocale would
-            // re-introduce its English fallback and hand the planner "en" for
-            // any unknown code, bypassing that refusal.
-            // g_apply_ui_language is published from wWinMain's
-            // on_select_ui_language body (one planner, one persist, one
-            // refresh). A cancel / click-outside dismissal (committed == false)
-            // dispatches NOTHING here.
-            if (picked.committed &&
-                picked.surface == language_palette::PickerSurface::TrayUiLanguage) {
-                if (g_apply_ui_language) {
-                    g_apply_ui_language(picked.code);
-                }
-            }
-            // The translation dispatch below owns every OTHER committed
-            // surface; the UI-language surface is excluded above so a single
-            // commit can never double-dispatch through both paths.
-            if (picked.committed &&
-                picked.surface != language_palette::PickerSurface::TrayUiLanguage) {
-                // (surface, role) -> the existing tray callback routing, verbatim:
-                //   TrayTyping  -> LanguageContext::Type  (the typing pair)
-                //   TrayTooltip -> LanguageContext::Drag   (the drag pair)
-                //   Source role -> ApplyLanguageChange(ctx, name_en, {})
-                //   Target role -> ApplyLanguageChange(ctx, {}, name_en)
-                // The surface/role are the picker's COMMIT-TIME echoes (a Tab flip
-                // before committing moves the pick to the flipped role), and the
-                // payload is the registry row's name_en — byte-identical to the
-                // same pick made in the flat menu (PickerState::PayloadOf's
-                // contract), so no second dispatch path exists. A cancel /
-                // click-outside dismissal (committed == false) dispatches NOTHING.
-                const bool typing =
-                    (picked.surface == language_palette::PickerSurface::TrayTyping);
-                const LanguageContext ctx =
-                    typing ? LanguageContext::Type : LanguageContext::Drag;
-                if (picked.role == language_palette::PickerRole::Source) {
-                    if (g_apply_language_change) {
-                        g_apply_language_change(ctx, picked.name_en, std::string_view{},
-                                                false, false);
-                    }
-                } else {
-                    if (g_apply_language_change) {
-                        g_apply_language_change(ctx, std::string_view{}, picked.name_en,
-                                                false, false);
-                    }
-                }
-            }
-        }
-        return 0;
-    }
-
-    if (msg == WM_TIMER) {
-        if (wParam == kTimerTrayToggle) {
-            // 260922_0001 A1: the debounce window elapsed with no double-click
-            // following -> this was a genuine single click, toggle the engine.
-            const TrayToggleDecision decision = TrayToggleDebounceStateMachine(
-                TrayToggleEvent::kTimerExpired, g_tray_toggle_pending,
-                g_tray_toggle_sequence_dblclk);
-            g_tray_toggle_pending = decision.timer_pending;
-            g_tray_toggle_sequence_dblclk = decision.sequence_dblclk;
-            ::KillTimer(hwnd, kTimerTrayToggle);
-            if (decision.action == TrayToggleAction::kToggleNow && g_pHook) {
-                g_pHook->ToggleActive();
-                g_tray_toggle_landed_tick = ::GetTickCount64();
-            }
-            return 0;
-        }
-        if (wParam == kTimerSystemThemeRefresh) {
-            // 261227 FR-W1-2 (W1R4-03): the coalesced theme/display broadcast
-            // burst went quiet — ONE surface pass per user action. persist=false
-            // is preserved (the published seam re-applies the persisted theme
-            // without saving). The re-entrancy guard (shared with the arming
-            // arm) keeps a pass's own broadcasts from re-entering.
-            ::KillTimer(hwnd, kTimerSystemThemeRefresh);
-            if (!g_system_theme_refresh_in_progress &&
-                emebalachat::g_apply_system_theme_refresh) {
-                SystemThemeRefreshGuard theme_refresh_guard;
-                emebalachat::g_apply_system_theme_refresh();
-            }
-            return 0;
-        }
-        if (wParam == kTimerHookReinstall) {
-            ::KillTimer(hwnd, kTimerHookReinstall);
-            ReinstallHooksAfterLifecycleEvent("resume/unlock", hwnd);
-            return 0;
-        }
-        if (wParam == kTimerHookHealth) {
-            // Watchdog: thread-death detection (a dead hook thread leaves
-            // IsHealthy false; a live-but-silently-removed hook cannot be
-            // detected from user mode, hence the event-driven full reinstall).
-            const bool periodic_due = PeriodicHookReinstallTick(g_hook_health_ticks);
-            const bool callback_spike = g_pHook && g_pHook->IsDesiredRunning() &&
-                                        g_pHook->ConsumeCallbackSpike();
-            const bool keyboard_reinstall = g_pHook && ShouldHookWatchdogReinstall(
-                g_pHook->IsDesiredRunning(),
-                g_pHook->IsRunning(),
-                g_pHook->IsHealthy(),
-                periodic_due,
-                callback_spike);
-            const bool mouse_reinstall = g_pMouseHook && ShouldHookWatchdogReinstall(
-                g_pMouseHook->IsDesiredRunning(),
-                g_pMouseHook->IsRunning(),
-                g_pMouseHook->IsHealthy(),
-                periodic_due,
-                false);
-            if (callback_spike) {
-                DIAG_F("MAIN/HookLifecycle/005: keyboard callback spike >200ms; reinstalling\n");
-                ReinstallHooksAfterLifecycleEvent("callback spike", hwnd);
-            } else if (keyboard_reinstall || mouse_reinstall) {
-                const bool unhealthy =
-                    (g_pHook && g_pHook->IsDesiredRunning() &&
-                     (!g_pHook->IsRunning() || !g_pHook->IsHealthy())) ||
-                    (g_pMouseHook && g_pMouseHook->IsDesiredRunning() &&
-                     (!g_pMouseHook->IsRunning() || !g_pMouseHook->IsHealthy()));
-                if (unhealthy) {
-                    DIAG_F("MAIN/HookLifecycle/003: health watchdog detected dead hook thread; reinstalling\n");
-                    ReinstallHooksAfterLifecycleEvent("health check", hwnd);
-                } else {
-                    // 261227 P2-04 (audit §2.3): the ROUTINE periodic refresh
-                    // (healthy hooks, 5-min cadence) now reinstalls IN PLACE via
-                    // ReinstallHookOnly() — unit W0-A posts WM_APP+1 to the
-                    // existing hook pump thread so only the HHOOK handle cycles,
-                    // without tearing down the 4 hook threads or joining
-                    // hotkey_fx_worker_ (the stall was 20ms..2000ms+ on the GUI
-                    // thread). The full stop/start
-                    // ReinstallHooksAfterLifecycleEvent("periodic self-heal", hwnd)
-                    // path is RETIRED for the healthy case and kept ONLY for the
-                    // !IsHealthy() branch above. (The retired literal stays in
-                    // this comment: tests/run_tests.cpp pins it, R1-15b.)
-                    DIAG_F("MAIN/HookLifecycle/004: periodic hook self-heal reinstall "
-                           "(every %lu min)\n",
-                           static_cast<unsigned long>(kHookPeriodicReinstallMs / 60000u));
-                    // The healthy periodic refresh cycles BOTH hooks. The
-                    // keyboard half posts its in-place message to the existing
-                    // keyboard pump; the mouse half uses the mirrored
-                    // MouseHook::ReinstallHookOnly (261227 FR-1, R1 P2) - the
-                    // pre-FR-1 code computed mouse_reinstall and dropped it, so
-                    // a silently removed WH_MOUSE_LL had lost its only
-                    // recovery path (R1-15b applies to both hook ids). Either
-                    // call alone covers its own hook, so a mouse-only due tick
-                    // still heals the mouse hook. Both are guarded because one
-                    // hook may be legitimately absent in this configuration.
-                    if (g_pHook) {
-                        g_pHook->ReinstallHookOnly();
-                    }
-                    if (g_pMouseHook) {
-                        g_pMouseHook->ReinstallHookOnly();
-                    }
-                }
-            }
-            return 0;
-        }
-    }
-
-    if (msg == WM_HOTKEY) {
-        // 261226_0001 Wave 2 Unit E: the selection-explain hotkey. Unset =>
-        // the hotkey was never registered, so this arm is unreachable.
-        if (static_cast<int>(wParam) == kExplainHotkeyId && g_request_explain_hotkey) {
-            // 261230 (account differentiation): a closed feature gate ignores
-            // the hotkey message entirely — no explain request is submitted
-            // (the key is a registered hotkey, so there is nothing to pass
-            // through; silent drop is the correct gated behavior).
-            if (!account::AccountManager::Instance().FeaturesGateOpen()) {
-                return 0;
-            }
-            g_request_explain_hotkey();
-            return 0;
-        }
-    }
-
-    if (msg == SystemTray::WM_TRAY_APPLY_STATUS) {
-        // 261209_0001 U8: the hook/fx-thread UpdateStatus stores an immutable
-        // TrayDisplaySnapshot in the tray's own mutex-guarded pending slot and
-        // posts this pure (0,0) wake-up; the shell icon, hover tip and HICON
-        // are touched ONLY here, on the GUI thread (SystemTray::ApplyPending-
-        // Status is the single nid_/HICON/Shell_NotifyIcon owner). wParam/
-        // LPARAM are IGNORED entirely (SEC-ADJ contract: any value an external
-        // process posts is untrusted by design; the payload travels by value
-        // through the tray). A late wake-up after shutdown is a harmless no-op
-        // (Destroy dropped the pending slot; g_pTray is cleared at teardown).
-        // return 0 is MANDATORY on every path.
-        if (g_pTray) {
-            g_pTray->ApplyPendingStatus();
-        }
-        return 0;
-    }
-
-    if (msg == SystemTray::WM_TRAYICON) {
-        if (lParam == WM_RBUTTONUP) {
-            if (g_pTray) {
-                g_pTray->ShowContextMenu();
-            }
-            return 0;
-        } else if (lParam == WM_LBUTTONUP) {
-            // V10F BUG-02: route the single click through the debounce state
-            // machine (the 260922_0001 A1 contract) instead of toggling
-            // immediately — the immediate toggle made EVERY double-click also
-            // flip the engine before the badge-visibility arm could cancel it.
-            // The arm is kTimerTrayToggle for GetDoubleClickTime(); the
-            // WM_TIMER handler above performs ToggleActive() only when the
-            // dblclk arm has not cancelled the pending arm first.
-            const TrayToggleDecision decision = TrayToggleDebounceStateMachine(
-                TrayToggleEvent::kLeftButtonUp, g_tray_toggle_pending,
-                g_tray_toggle_sequence_dblclk);
-            g_tray_toggle_pending = decision.timer_pending;
-            g_tray_toggle_sequence_dblclk = decision.sequence_dblclk;
-            if (decision.action == TrayToggleAction::kArmTimer) {
-                // 261226_0001 T1-IA (locked D6): the arm is capped at 300ms.
-                ::SetTimer(hwnd, kTimerTrayToggle,
-                           TrayToggleArmMs(::GetDoubleClickTime()), nullptr);
-            }
-            return 0;
-        } else if (lParam == WM_LBUTTONDBLCLK) {
-            // 260922_0001 A1: cancel the pending engine toggle, then keep the
-            // original badge-visibility behavior.
-            const TrayToggleDecision decision = TrayToggleDebounceStateMachine(
-                TrayToggleEvent::kLeftButtonDblClk, g_tray_toggle_pending,
-                g_tray_toggle_sequence_dblclk);
-            g_tray_toggle_pending = decision.timer_pending;
-            g_tray_toggle_sequence_dblclk = decision.sequence_dblclk;
-            ::KillTimer(hwnd, kTimerTrayToggle);
-            // F-01: the pair commits exactly ONE action. If the capped arm
-            // already toggled inside the OS window, this second click adds
-            // nothing (the old code ran the badge flip on top of it).
-            const ULONGLONG now = ::GetTickCount64();
-            const bool adds = TrayDoubleClickAddsAction(
-                g_tray_toggle_landed_tick != 0,
-                g_tray_toggle_landed_tick == 0
-                    ? 0
-                    : static_cast<unsigned long long>(now -
-                                                      g_tray_toggle_landed_tick),
-                static_cast<unsigned long long>(::GetDoubleClickTime()));
-            g_tray_toggle_landed_tick = 0;
-            if (adds && g_pTray) {
-                g_pTray->ToggleBadgeVisibility();
-            }
-            return 0;
-        }
-    }
-
-    // ---- 261226_0001 Wave 0.2 Unit C review remediation (P2-6/P2-9) --------
-    // GUI-thread drains for the foreign-thread requests of the v0.10.14 P0
-    // polish surfaces. SEC-ADJ shape: wParam/LPARAM are IGNORED entirely (the
-    // wake-ups carry no payload; any value an external process posts is
-    // untrusted by design) — the actual data travels by value through
-    // mutex-guarded queues / atomics and is validated HERE, on the GUI thread,
-    // where the authoritative HWND/state live.
-    if (msg == kMsgOpenAiParamStrip) {
-        // P2-9: the OpenAI client's observer (worker thread) queued a
-        // parameter-strip event; ObserveStrip + the hint surface run here.
-        DrainOpenAiParamStripOnGuiThread();
-        return 0;
-    }
-    if (msg == kMsgFirstRunSandboxClose) {
-        // P2-6: hook Esc / mouse outside-click asked to close the first-run
-        // sandbox card; validate the live HWND on the GUI thread.
-        HandleFirstRunSandboxCloseOnGuiThread();
-        return 0;
-    }
-    if (msg == kMsgFirstRunSandboxSuccess) {
-        // P2-6: the worker Ok callback stored its BusyTargetHwnd() and posted
-        // this wake-up; HandleFirstRunSandboxSuccessOnGuiThread validates it
-        // against the sandbox window and posts the sandbox-private message.
-        HandleFirstRunSandboxSuccessOnGuiThread();
-        return 0;
-    }
-    if (msg == kMsgGgufCopyProgress) {
-        // 261227 P1-03: value-only progress scalar from the registration
-        // copy worker (SEC-ADJ — the whole percent rides the low WORD of
-        // wParam; no pointer crosses PostMessageW). The GGUF manager
-        // window's progress-bar / status consumption is its own unit's
-        // Wave-1 work; until then this stays a shape-only diagnostic line.
-        DIAG_F("MAIN/GgufCopy/020: registration copy progress %u%%\n",
-               static_cast<unsigned>(LOWORD(wParam)));
-        return 0;
-    }
-    if (msg == kMsgGgufCopyDone) {
-        // 261227 P1-03: the registration copy worker finished — drain the
-        // by-value result (SEC-ADJ: pure (0,0) wake-up; the payload lives in
-        // the mutex-guarded slot), release the single-flight latch, join the
-        // FINISHED worker (it already posted, so the join cannot block),
-        // then run the registry transaction + completion notice on the GUI
-        // thread through the wWinMain-published seam. With the seam retired
-        // (late message after shutdown) the drain is a no-op.
-        // 261228 FINAL-SEC-01 (P1, spoof/replay/modal re-entrancy):
-        // (1) ready gate FIRST — a spoofed or replayed wake-up with no
-        //     published result is inert: no latch release, no join, no modal.
-        {
-            std::lock_guard<std::mutex> lk(GgufCopySlot().mu);
-            if (!GgufCopySlot().result_ready) {
-                return 0;
-            }
-        }
-        // (2) consumed path only: keep g_gguf_copy_busy latched via RAII until
-        //     AFTER g_gguf_copy_complete returns, so a nested spoofed wake-up
-        //     or re-click during the completion's modal cannot start a copy.
-        struct GgufCopyBusyGuard {
-            ~GgufCopyBusyGuard() {
-                g_gguf_copy_busy.store(false, std::memory_order_release);
-            }
-        } copy_busy_guard;
-        // (3) atomically move + clear the slot under the lock: no stale
-        //     payload survives for a replay.
-        GgufCopyJob job;
-        GgufCopyResult result;
-        {
-            std::lock_guard<std::mutex> lk(GgufCopySlot().mu);
-            job = std::move(GgufCopySlot().job);
-            result = std::move(GgufCopySlot().result);
-            GgufCopySlot().result_ready = false;
-            GgufCopySlot().job = GgufCopyJob{};
-            GgufCopySlot().result = GgufCopyResult{};
-        }
-        if (g_gguf_copy_thread.joinable()) {
-            g_gguf_copy_thread.join();
-        }
-        if (emebalachat::g_gguf_copy_complete) {
-            emebalachat::g_gguf_copy_complete(job, result);
-        }
-        return 0;
-    }
-
-    if (msg == WM_DESTROY) {
-        ::KillTimer(hwnd, kTimerHookReinstall);
-        ::KillTimer(hwnd, kTimerHookHealth);
-        ::KillTimer(hwnd, kTimerTrayToggle); // 260922_0001 A1: no dangling timer at teardown
-        ::KillTimer(hwnd, kTimerSystemThemeRefresh); // 261227 FR-W1-2: no pending theme pass after teardown
-        // 261227 P3-04 (audit §2.4): ControllerWndProc is SHARED by the
-        // message-only controller AND the top-level power sink (kPowerSinkClassName
-        // registers the same lpfnWndProc), so WM_DESTROY arrives here for BOTH
-        // HWNDs during shutdown (the power sink is destroyed right after the
-        // controller). Posting WM_QUIT from the power-sink destroy would
-        // terminate the app early — gate the quit on the controller identity.
-        if (hwnd == static_cast<HWND>(emebalachat::g_hControllerWnd)) {
-            ::PostQuitMessage(0);
-        }
-        return 0;
-    }
-
-    return ::DefWindowProcW(hwnd, msg, wParam, lParam);
-}
 
 // ---------------------------------------------------------------------------
 // 261203_0001 SP-2 (Option 2 system prompt): the load/apply bridge for the
@@ -2879,13 +1877,85 @@ struct HostPromptCapabilityProbe {
     bool supports = false;
 };
 
+// 270101 W1R-DRIFT-03: the deployed orchestrator record's OWN capability
+// advertisement — the token engine_host_protocol.hpp kCapabilityCustomPromptV1
+// ("custom_prompt_v1") names, exactly as the runtime welcome advertises it.
+// Parsed from the component entry's raw JSON through the shared JSON parser:
+// an absent, wrong-typed, or malformed `capabilities` array answers false
+// (the "not confirmed" arm — missing data never proves capability), and the
+// match is exact-token, never a substring scan of the raw text.
+bool OrchestratorRecordAdvertisesCustomPromptV1(
+    const engine_host_components::ComponentEntry& entry) {
+    enginehost::JsonPairs pairs;
+    if (!enginehost::JsonParseObject(entry.raw_json, pairs)) return false;
+    const enginehost::JsonValue* caps =
+        enginehost::detail::FindField(pairs, "capabilities");
+    if (caps == nullptr || caps->is_string || caps->text.empty() ||
+        caps->text.front() != '[') {
+        return false; // absent or not a JSON array
+    }
+    std::vector<std::string> tokens;
+    if (!enginehost::JsonParseStringArray(caps->text, tokens)) return false;
+    for (const std::string& token : tokens) {
+        if (std::string_view(token) == enginehost::kCapabilityCustomPromptV1) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// 270101 W1R-DRIFT-03 integration: the capability is proven when the record
+// advertises the token OR when the stamped revision is .r23+ (the first
+// engine build shipping custom_prompt_v1), or when the base version is
+// strictly newer than 0.10.14. A bare 0.10.14.r22 (or older, or unparseable)
+// stays in the "not confirmed" arm.
+bool RecordedEngineHasCustomPromptV1(const std::string& recorded,
+                                     const engine_host_components::ComponentEntry& entry) {
+    int parts[3] = {0, 0, 0};
+    int count = 0;
+    std::size_t i = 0;
+    while (i < recorded.size() && count < 3) {
+        if (recorded[i] < '0' || recorded[i] > '9') break;
+        long value = 0;
+        while (i < recorded.size() && recorded[i] >= '0' && recorded[i] <= '9') {
+            value = value * 10 + (recorded[i] - '0');
+            if (value > 1000000) value = 1000000;
+            ++i;
+        }
+        parts[count++] = static_cast<int>(value);
+        if (i < recorded.size() && recorded[i] == '.') {
+            ++i;
+        } else {
+            break;
+        }
+    }
+    // 270101 W1R-P3: the "strictly newer than 0.10.14" arm uses the shared
+    // numeric-segment compare (the old per-segment tests misclassified e.g.
+    // 0.9.15 as newer). "0.10.14.r23" stops at the non-numeric ".r" segment
+    // and fails it; "0.10.15" and "0.11.0" pass.
+    const bool newer = EngineVersionAtLeast(recorded, 0, 10, 15);
+    int revision = 0;
+    const auto rp = recorded.rfind(".r");
+    if (rp != std::string::npos) {
+        std::size_t j = rp + 2;
+        while (j < recorded.size() && recorded[j] >= '0' && recorded[j] <= '9') {
+            revision = revision * 10 + (recorded[j] - '0');
+            if (revision > 1000000) revision = 1000000;
+            ++j;
+        }
+    }
+    return newer ||
+           ((count == 3 && parts[0] == 0 && parts[1] == 10 && parts[2] == 14) &&
+            (revision >= 23 || OrchestratorRecordAdvertisesCustomPromptV1(entry)));
+}
+
 HostPromptCapabilityProbe ProbeHostSystemPromptCapability() {
     HostPromptCapabilityProbe out;
     const auto loaded = engine_host_components::LoadDefaultComponents();
     const auto* entry = loaded.file.Find("orchestrator");
     if (entry != nullptr && entry->has_version) {
         out.recorded = entry->version;
-        out.supports = EngineVersionAtLeast(out.recorded, 0, 10, 14);
+        out.supports = RecordedEngineHasCustomPromptV1(out.recorded, *entry);
     }
     return out;
 }
@@ -2964,6 +2034,10 @@ std::string ResolveUserGgufModelDisplayStem(const AppConfig& config) {
 }
 
 } // namespace (anon)
+
+// 270101 WAVE-D Phase 3: the controller TU (app_controller.cpp) reads the same
+// process-lifetime registry this TU owns.
+AppContext& GAppContext() { return g_ctx; }
 } // namespace emebalachat
 // 261227 4I: the sandbox is the Wave-4 top-level popup consumer of the shared kit.
 #pragma push_macro("IDC_ARROW")
@@ -3017,7 +2091,6 @@ constexpr int kFirstRunSandboxIdClose = 6103;
 // Sandbox-private window message: posted (GUI thread only) by
 // HandleFirstRunSandboxSuccessOnGuiThread to the sandbox hwnd; SandboxWndProc
 // is its sole consumer.
-constexpr UINT kFirstRunSandboxSuccessMsg = WM_APP + 0x308;
 // GUI-thread controller messages kMsgOpenAiParamStrip / kMsgFirstRunSandboxClose
 // / kMsgFirstRunSandboxSuccess (WM_APP + 0x309..0x30B: the 0x300 band's
 // 0x300..0x308 are taken, about_window 0x300..0x307 plus this 0x308, so
@@ -3033,20 +2106,20 @@ constexpr int kFirstRunSandboxWidthDip = 420;
 constexpr int kFirstRunSandboxHeightDip = 150;
 // 261227 4I: theme-driven GDI objects replace the former fixed RGB triplet.
 // The brush names stay stable because the Wave-0 sandbox source pin checks them.
-HBRUSH g_first_run_sandbox_bg_brush = nullptr;
-HBRUSH g_first_run_sandbox_edit_brush = nullptr;
-HFONT g_first_run_sandbox_font = nullptr;
-bool g_first_run_sandbox_refresh_active = false;
+auto& g_first_run_sandbox_bg_brush = g_ctx.first_run_sandbox_bg_brush;
+auto& g_first_run_sandbox_edit_brush = g_ctx.first_run_sandbox_edit_brush;
+auto& g_first_run_sandbox_font = g_ctx.first_run_sandbox_font;
+auto& g_first_run_sandbox_refresh_active = g_ctx.first_run_sandbox_refresh_active;
 
 // GUI-thread authoritative state (never read from another thread directly).
-FirstRunSandboxState g_first_run_sandbox;
-HWND g_first_run_sandbox_hwnd = nullptr;
+auto& g_first_run_sandbox = g_ctx.first_run_sandbox;
+auto& g_first_run_sandbox_hwnd = g_ctx.first_run_sandbox_hwnd;
 // Cross-thread publication (P2-6). Hook/mouse/worker threads read ONLY these.
-std::atomic<HWND> g_first_run_sandbox_hwnd_atomic{nullptr};
-std::atomic<bool> g_first_run_sandbox_visible{false};
+auto& g_first_run_sandbox_hwnd_atomic = g_ctx.first_run_sandbox_hwnd_atomic;
+auto& g_first_run_sandbox_visible = g_ctx.first_run_sandbox_visible;
 // Worker-thread Ok handoff: the worker stores its BusyTargetHwnd() here and
 // posts kMsgFirstRunSandboxSuccess; the GUI thread validates and clears it.
-std::atomic<HWND> g_first_run_sandbox_success_target{nullptr};
+auto& g_first_run_sandbox_success_target = g_ctx.first_run_sandbox_success_target;
 
 // GUI thread only: republishes the cross-thread atomics from the
 // authoritative state. Called after every state transition (show / first
@@ -3487,25 +2560,11 @@ bool RequestFirstRunSandboxClose() {
 
 // GUI thread only (ControllerWndProc kMsgFirstRunSandboxClose): the validated
 // close path (posts WM_CLOSE to the sandbox window itself).
-void HandleFirstRunSandboxCloseOnGuiThread() {
-    if (g_first_run_sandbox.visible && g_first_run_sandbox_hwnd &&
-        ::IsWindow(g_first_run_sandbox_hwnd)) {
-        ::PostMessageW(g_first_run_sandbox_hwnd, WM_CLOSE, 0, 0);
-    }
-}
 
 // GUI thread only (ControllerWndProc kMsgFirstRunSandboxSuccess): the worker's
 // Ok callback stored its BusyTargetHwnd() and posted the wake-up; validate it
 // against the live sandbox window here (never on the worker thread) and post
 // the sandbox-private success message.
-void HandleFirstRunSandboxSuccessOnGuiThread() {
-    const HWND target =
-        g_first_run_sandbox_success_target.exchange(nullptr, std::memory_order_acq_rel);
-    if (target && g_first_run_sandbox.visible && g_first_run_sandbox_hwnd &&
-        ::IsWindow(g_first_run_sandbox_hwnd) && target == g_first_run_sandbox_hwnd) {
-        ::PostMessageW(g_first_run_sandbox_hwnd, kFirstRunSandboxSuccessMsg, 0, 0);
-    }
-}
 
 void DestroyFirstRunSandboxWindow() {
     if (g_first_run_sandbox_hwnd && ::IsWindow(g_first_run_sandbox_hwnd)) {
@@ -3528,16 +2587,12 @@ void DestroyFirstRunSandboxWindow() {
 // GetSnapshot() (P2-8: no unlocked config reads), queues the event by value
 // under a mutex and posts the controller wake-up; the drain then runs
 // ObserveStrip on the GUI thread and surfaces the hint on true.
-OpenAiParamStripState g_openai_param_strip;
+auto& g_openai_param_strip = g_ctx.openai_param_strip;
 
-struct PendingOpenAiParamStripEvent {
-    std::string model;
-    std::string profile;
-    bool effort = false;
-    bool temperature = false;
-};
-std::mutex g_pending_openai_param_strip_mu;
-std::deque<PendingOpenAiParamStripEvent> g_pending_openai_param_strip_events;
+// 270101 WAVE-D: the event type moved to app_context.hpp (using-declaration
+// at the top of this namespace); queue + guard are AppContext members.
+auto& g_pending_openai_param_strip_mu = g_ctx.pending_openai_param_strip_mu;
+auto& g_pending_openai_param_strip_events = g_ctx.pending_openai_param_strip_events;
 
 // Any thread — the observer wrapper main.cpp registers with
 // SetOpenAiParamStripObserver (runs on the pipeline worker thread inside
@@ -3561,31 +2616,6 @@ void EnqueueOpenAiParamStripEventForGui(const AppConfig& config,
 // GUI thread only (ControllerWndProc kMsgOpenAiParamStrip): drain every queued
 // strip event, run ObserveStrip (one hint per model+profile identity) and
 // surface the non-blocking hint when it returns true.
-void DrainOpenAiParamStripOnGuiThread() {
-    for (;;) {
-        PendingOpenAiParamStripEvent ev;
-        {
-            std::lock_guard<std::mutex> lk(g_pending_openai_param_strip_mu);
-            if (g_pending_openai_param_strip_events.empty()) {
-                break;
-            }
-            ev = std::move(g_pending_openai_param_strip_events.front());
-            g_pending_openai_param_strip_events.pop_front();
-        }
-        const bool surface =
-            g_openai_param_strip.ObserveStrip(ev.model, ev.profile, ev.effort, ev.temperature);
-        DIAG_LOG("UI", "openai_param_strip event effort=%d temperature=%d surface=%d",
-                 ev.effort ? 1 : 0, ev.temperature ? 1 : 0, surface ? 1 : 0);
-        if (surface && g_pTooltip != nullptr) {
-            POINT pt{};
-            if (!::GetCursorPos(&pt)) {
-                pt = { 0, 0 };
-            }
-            g_pTooltip->NotifyOpenAiParamStrippedThreadSafe(pt.x, pt.y,
-                                                            TooltipWindow::kGenNone);
-        }
-    }
-}
 
 // GUI thread only (every SetOpenAiConfig publish site): keys the suppression
 // latch to the active (model, profile) identity read from the locked snapshot.
@@ -3776,10 +2806,12 @@ using MiniDumpWriteDumpFn = BOOL(WINAPI*)(HANDLE, DWORD, HANDLE, MINIDUMP_TYPE,
 constexpr size_t kRetention = 10;   // newest dumps kept on disk
 constexpr size_t kPathCap = 1024;
 
-wchar_t g_dir[kPathCap] = {};
-MiniDumpWriteDumpFn g_write = nullptr;
-LPTOP_LEVEL_EXCEPTION_FILTER g_prev = nullptr;
-volatile LONG g_entered = 0;
+// 270101 WAVE-D: the handler's state is the AppContext.crashdump block; the
+// references keep the historical names and the handler's single-shot contract.
+auto& g_dir = emebalachat::g_ctx.crashdump.dir;
+auto& g_write = emebalachat::g_ctx.crashdump.write;
+auto& g_prev = emebalachat::g_ctx.crashdump.prev;
+volatile LONG& g_entered = emebalachat::g_ctx.crashdump.entered;
 
 // Deletes the oldest dumps until one more fits under kRetention. Every
 // per-entry failure is skipped; the dump itself always proceeds.
@@ -3898,11 +2930,35 @@ void Install() {
 
 } // namespace crashdump
 
-int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine, int nCmdShow) {
-    (void)hPrevInstance;
-    (void)pCmdLine;
-    (void)nCmdShow;
+namespace {
 
+// 270101 W1R-SEC-02: the Explain file-image leg accepts ONLY a local drive
+// path (X:\... or X:/...) on a FIXED or REMOVABLE drive. Checked BEFORE any
+// filesystem API touches the candidate: Win32 normalizes '/' to '\', so a
+// remote text string such as //host/share/image.png would otherwise trigger
+// an outbound SMB/WebDAV probe (Windows NetNTLMv2 hash leak) with zero
+// consent. UNC paths (leading \\ or //), device paths (\\?\, \\.\), relative
+// paths, and every other drive class (DRIVE_REMOTE / DRIVE_CDROM /
+// DRIVE_NO_ROOT_DIR ...) refuse. Only the drive ROOT is passed to
+// GetDriveTypeW; the candidate path itself is never touched here.
+bool IsLocalFixedOrRemovableImagePath(const std::wstring& path) {
+    if (path.size() < 3) return false;
+    const wchar_t c0 = path[0];
+    const bool alpha = (c0 >= L'A' && c0 <= L'Z') || (c0 >= L'a' && c0 <= L'z');
+    if (!alpha || path[1] != L':' || (path[2] != L'\\' && path[2] != L'/')) {
+        return false;
+    }
+    const wchar_t root[4] = { c0, L':', L'\\', L'\0' };
+    const UINT drive_type = ::GetDriveTypeW(root);
+    return drive_type == DRIVE_FIXED || drive_type == DRIVE_REMOVABLE;
+}
+
+} // namespace
+
+// 270101 WAVE-D: wWinMain's numbered startup sections, one named function per
+// banner. Bodies are the original statements verbatim; only the section-local
+// early return became a bool. No logic, order or value changed.
+static void RunStartupPreamble() {
     // -1. REQ-R15 (audit §5 latent item 3): declare Per-Monitor-V2 DPI
     // awareness BEFORE any window or DC is created. Until this call the
     // process ran DPI-UNAWARE (no manifest, no API call anywhere): on mixed
@@ -3928,9 +2984,15 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
     // toolkit/driver directories is unaffected. A failure is logged, never
     // swallowed, so this control can never regress silently again.
     // SetDefaultDllDirectories(...) is deliberately NOT called here: it would
-    // drop PATH, and the installer ships no CUDA DLLs, so GPU acceleration on
-    // toolkit machines resolves through PATH - restricting it breaks the CUDA
-    // load chain (deferred; documented in CMakeLists.txt).
+    // drop PATH, and the app's delay-loaded CUDA runtime (cublas64_13 /
+    // cublasLt64_13 / cudart64_13) resolves through installed toolkit/driver
+    // directories on PATH, so restricting it breaks the CUDA load chain
+    // (deferred; documented in CMakeLists.txt). 270101 W1R-DRIFT-14: the
+    // installer DOES ship those three DLLs, but into the shared engine store
+    // ({localappdata}\Emebala\Common\engine, first-install only, staged from
+    // installer\bundled\engine per installer/README.md) for the shared host's
+    // worker - never into the exe directory, so the Chat exe's own delay-load
+    // still resolves through PATH on toolkit machines.
     if (!::SetDllDirectoryW(L"")) {
         DIAG_F("MAIN/SetDllDirectory/001: SetDllDirectoryW(L\"\") failed "
                "(err=%lu); CWD remains in the DLL search order\n",
@@ -3994,7 +3056,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
     // so the probe sees the exact same search order the delay-load will use,
     // and before any thread that could load a model exists.
     (void)emebalachat::EnsureVulkanGuard();
+}
 
+static bool AcquireSingleInstance(HINSTANCE hInstance, HANDLE& hMutex) {
     // 1. Single Instance Mutex
     // NOTE (R6 Phase 5 sweep): the startup notice texts below are now
     // routed through i18n (StringId::AppAlreadyRunning / AppComFailed; the
@@ -4006,7 +3070,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
     // TooltipWindow card (ShowSecondInstanceNotice) instead of a foreground
     // MessageBoxW; only the rare D2D-less degrade and the AppComFailed warn
     // still use a MessageBox.
-    HANDLE hMutex = ::CreateMutexW(nullptr, TRUE, L"Local\\Emebalachat_SingleInstance");
+    hMutex = ::CreateMutexW(nullptr, TRUE, L"Local\\Emebalachat_SingleInstance");
     if (!hMutex || ::GetLastError() == ERROR_ALREADY_EXISTS) {
         // 261122_0001 A3 (F12): the twice-launching user still gets the
         // localized notice, but on the WS_EX_NOACTIVATE tooltip surface -
@@ -4030,9 +3094,12 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
         }
         DIAG_LOG("SESSION", "second instance detected; exiting");
         diag::Shutdown(); // bounded drain so the record survives the early exit
-        return 0;
+        return false;
     }
+    return true;
+}
 
+static HRESULT InitializeComAndGraphics() {
     // 2. Initialize COM for Direct2D & DirectWrite (I1 fix: check the result).
     // RPC_E_CHANGED_MODE means another component already initialized a different
     // apartment model on this thread; COM is still usable, so it is tolerated.
@@ -4075,9 +3142,11 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
     if (ID2D1Factory* shared_d2d = emebalachat::ui::GraphicsContext::Get().D2D()) {
         emebalachat::ui::dialogchrome::SetSharedD2DFactory(shared_d2d);
     }
+    return hrCom;
+}
 
+static void LoadStartupConfig(emebalachat::AppConfig& config) {
     // 3. Load or create AppConfig
-    emebalachat::AppConfig config;
     const bool config_ok = config.LoadFromFile();
     // 261229 (W5 follow-up): bind the runtime config instance so the shared
     // text-zoom accessor (ui::TextZoomScale/SetTextZoomScale) reads the real
@@ -4176,7 +3245,10 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
                      config.temperature, config.top_p, config.top_k, config.repetition_penalty);
         }
     }
+}
 
+static void InitializeUiLanguage(emebalachat::AppConfig& config,
+                                 bool& privacy_notice_fired_this_run) {
     // 4. Initialize Universal i18n
     emebalachat::I18n::Initialize(config.ui_language);
     // Phase 3 Batch 2 (plan §5 item 3, Batch 1 handoff): the old startup
@@ -4214,7 +3286,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
     // 261226_0001 Wave 0.2 Unit C (§7.1-4): remembers whether THIS run fired
     // the blocking first-run privacy notice; the first-run sandbox card is
     // eligible only on such a run (FirstRunSandboxState::ShouldShow).
-    bool privacy_notice_fired_this_run = false;
+
     if (emebalachat::PrivacyNoticeOutstanding(config.privacy_notice_shown)) {
         privacy_notice_fired_this_run = true;
         config.privacy_notice_shown = true;
@@ -4334,59 +3406,10 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
         }
     }
 #endif
+}
 
-    // 5. Initialize Sound State
-    emebalachat::SetSoundEnabled(config.sound_enabled);
-
-    // 5. Initialize Translation Manager
-    emebalachat::EngineType engine_type = emebalachat::EngineType::Auto;
-    if (config.engine_type == "google") {
-        engine_type = emebalachat::EngineType::GoogleTranslate;
-    } else if (config.engine_type == "local") {
-        engine_type = emebalachat::EngineType::LocalLlama;
-    } else if (config.engine_type == "openai") {
-        // REQ-045 P4-3 (design §3b): OpenAI Compatible explicit pick.
-        engine_type = emebalachat::EngineType::OpenAi;
-    } else if (config.engine_type == "user_gguf") {
-        // REQ-046 P4-2 (Rev2 §B-4): the user-.gguf state rides the SAME
-        // host-mediated LocalLlama routing — the host's C1-gated boot cache
-        // supplies the user's model id to the worker. Enum stays frozen
-        // (동결 계약: no EngineType extension); the state lives in the
-        // config's engine_type string + user_model_id.
-        engine_type = emebalachat::EngineType::LocalLlama;
-    }
-    // REQ-R11 (audit §4 M3): normalize a relative model_path against the
-    // EXECUTABLE directory, not the CWD. Run-registry autostart launches with
-    // CWD=C:\Windows\System32, where the CWD-relative "models/...gguf" never
-    // resolves and model loading failed. Resolving HERE - at the single
-    // config->engine handoff - makes the path absolute BEFORE it reaches both
-    // validation time (IsValidModelPath, src/engine.cpp) and load time
-    // (llama_model_load_from_file), so the two can never disagree. The
-    // persisted config.json value stays untouched (relative = portable across
-    // install locations). An explicitly emptied config.model_path is restored
-    // to the AppConfig default before resolution so the engine's internal
-    // CWD-relative fallback (engine.cpp ctor) is never reached in the app flow.
-    std::string model_path_raw = config.model_path;
-    if (model_path_raw.empty()) {
-        model_path_raw = emebalachat::AppConfig{}.model_path;
-    }
-    const std::string resolved_model_path =
-        emebalachat::ResolveModelPath(model_path_raw);
-    emebalachat::TranslationManager engine(engine_type, resolved_model_path);
-#ifdef EMEBALA_DISABLE_TELEMETRY
-    // 261227 notel fix: run_back_translate (:4510) captures this lambda
-    // unconditionally, so OFF builds need an always-defined no-op. The
-    // telemetry body below is compiled only when telemetry is enabled.
-    auto note_telemetry_provider_used = []() {};
-#else
-    // 261226_0001 Wave 4a Unit G (T4a telemetry): note the provider path that
-    // served a successful translation (session-local bitmask only, never
-    // persisted, never a count). Called after each successful Translate below.
-    auto note_telemetry_provider_used = [&config]() {
-        emebalachat::telemetry::NoteTelemetryProviderUsedForEngine(
-            config.GetSnapshot().engine_type);
-    };
-#endif
+static void ConfigureEngineFromConfig(emebalachat::AppConfig& config,
+                                      emebalachat::TranslationManager& engine) {
     // I3: this is the single source of truth - main.cpp loaded config.json once
     // and pushes every value into the engine explicitly (the engine constructor
     // no longer performs its own disk load).
@@ -4463,7 +3486,10 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
     if (config.engine_type == "user_gguf") {
         engine.SetUserModelDisplayStem(emebalachat::ResolveUserModelStem(config.user_model_id));
     }
+}
 
+static void CreateControllerWindow(HINSTANCE hInstance,
+                                  emebalachat::AppConfig& config, HWND& hController) {
     // 6. Create Hidden Controller Window for Tray & Message Pump
     WNDCLASSEXW wc = {};
     wc.cbSize = sizeof(WNDCLASSEXW);
@@ -4472,7 +3498,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
     wc.lpszClassName = emebalachat::kControllerClassName;
     ::RegisterClassExW(&wc);
 
-    HWND hController = ::CreateWindowExW(
+    hController = ::CreateWindowExW(
         0,
         emebalachat::kControllerClassName,
         L"Emebala Chat Controller",
@@ -4552,7 +3578,637 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
                     ::GetLastError());
         }
     }
+}
 
+static void RunMessageLoop() {
+    // 11. Main Message Loop
+    //
+    // 261128_0001 fix-r1 (R1-01): the modeless settings hub is prefiltered
+    // through IsDialogMessage BEFORE Translate/Dispatch (the standard
+    // modeless-dialog pump idiom), so Enter/Esc/Tab reach it with dialog
+    // semantics (Enter commits a captured hotkey chord via WM_COMMAND IDOK,
+    // Esc cancels the capture via IDCANCEL, Tab/Shift-Tab navigate natively)
+    // instead of dying in the plain dispatch. Every other message (and every
+    // message when no hub is live) keeps the native path unchanged.
+    MSG msg = {};
+    while (::GetMessageW(&msg, nullptr, 0, 0) > 0) {
+        if (emebalachat::TrySettingsHubIsDialogMessage(msg)) {
+            continue;
+        }
+        // 261227 P1-16 (audit §2.2): the modeless translation editor gets the
+        // same dialog-semantics prefilter (Tab/Esc navigation inside its
+        // panes) — unit W0-D1 owns the body (translation_editor_window.*).
+        // Like the hub feeder, a live editor consumes the message and every
+        // other case keeps the native path unchanged.
+        if (emebalachat::translation_editor_window::TryTranslationEditorIsDialogMessage(
+                msg)) {
+            continue;
+        }
+        ::TranslateMessage(&msg);
+        ::DispatchMessageW(&msg);
+    }
+}
+
+template <class TBackTranslateWorker, class TDragTranslateWorker,
+          class TRetranslateWorker, class TExplainWorker>
+static void RunShutdown(
+    emebalachat::TranslationManager& engine, emebalachat::PipelineWorker& worker,
+    emebalachat::UserLanguageProbeService& probe_service,
+    emebalachat::MouseHook& mouse_hook, emebalachat::KeyboardHook& hook,
+    emebalachat::AppConfig& config, emebalachat::SystemTray& tray,
+    emebalachat::FloatingBadge& badge, emebalachat::TooltipWindow& tooltip,
+    emebalachat::DragIconWindow& drag_icon, emebalachat::AboutWindow& about_window,
+    emebalachat::ExplainCoordinator& explain_coordinator,
+    emebalachat::ReadingJobRegistry& reading_jobs,
+    TBackTranslateWorker& back_translate_worker,
+    TDragTranslateWorker& drag_translate_worker,
+    TRetranslateWorker& retranslate_worker, TExplainWorker& explain_worker,
+    HWND hController, HRESULT hrCom, HANDLE hMutex) {
+    // 12. Clean Shutdown
+    //
+    // 261227 P1-04: latch FIRST — the detached bootstrap threads (repair
+    // download, setup-gate grace waits) check this before any diag:: touch or
+    // controller post, so teardown below and their late wake-ups can no longer
+    // race (the g_hControllerWnd store is atomic now, but the latch removes
+    // the work, not just the UB).
+    emebalachat::g_shutting_down.store(true, std::memory_order_release);
+    //
+    // REQ-R16 (audit §5 latent item 4): deterministic, cancellation-first
+    // teardown. Order matters:
+    //  a) engine.RequestCancel() latches the shutdown flag. REQ-043 (M6 T5):
+    //     with the embedded engine gone there is no llama decode/warmup to
+    //     unwind — the latch now short-circuits the surviving engines: an
+    //     in-flight or queued cloud WinHTTP request and an in-flight
+    //     engine-host pipe request report Canceled instead of starting work
+    //     that could transmit user text after an exit intent, and every
+    //     subsequent Translate() short-circuits.
+    //  b) WaitInferenceIdle gives the bounded (2 s) confirmation that no
+    //     Translate() is still in flight (the engine mutex is held across the
+    //     whole cloud/host request) before the manager is destroyed.
+    engine.RequestCancel();
+    // V10F BUG-09/RISK-01: the pipeline worker can hold a queued or in-flight
+    // Enter translation that the engine latch alone does not unwind promptly -
+    // RequestCancelTranslation flips its per-task cancel (GUI-thread safe,
+    // RELEASE store) so the task ends Canceled instead of starting engine
+    // work that could transmit user text after the exit intent.
+    worker.RequestCancelTranslation();
+    // fix-list-round15 R18 (unit F-4): latch the probe service's shutdown
+    // intent HERE - at the start of the sequence, before the language-sync
+    // drain below, whose accepted-plan path calls
+    // probe_service.MaybeTriggerForPick (:2513). Without this latch a pick
+    // drained there STARTS a probe after the cancel latch above; its Translate
+    // short-circuits to Canceled+empty, the transport maps that to {}, the fold
+    // reads Unsupported(reason=empty) and the locked verb PERSISTS the false
+    // verdict - suppressing that language's first-use trigger until a manual
+    // retest. Both spawn seams decline while the intent is set, so the drain
+    // can produce no new work at all; the bounded join below still covers every
+    // probe started BEFORE this point, so its exhaustive claim holds a fortiori.
+    probe_service.BeginShutdown();
+    mouse_hook.Stop();
+    hook.Stop();
+    worker.Stop();
+    // 261227 P1-03: cancel + bounded join of the user-.gguf registration copy
+    // worker (the only joinable registration producer). CopyFileExW aborts at
+    // the next progress callback once the latch is set; the wait is bounded
+    // so a stuck filesystem cannot stall teardown. 261227 FR-1 (R1 P3): a
+    // worker that outlives the bounded wait touches only the process-lifetime
+    // heap slot (GgufCopySlot - never destroyed, see its declaration) and
+    // posts to an already-destroyed HWND (an inert PostMessageW) - the same
+    // accepted trade-off as the REQ-045 repair thread, now with the static
+    // destruction hazard removed rather than merely tolerated.
+    emebalachat::g_gguf_copy_cancel.store(true, std::memory_order_release);
+    if (emebalachat::g_gguf_copy_thread.joinable()) {
+        if (::WaitForSingleObject(emebalachat::g_gguf_copy_thread.native_handle(),
+                                 5000) == WAIT_TIMEOUT) {
+            emebalachat::g_gguf_copy_thread.detach();
+        } else {
+            emebalachat::g_gguf_copy_thread.join();
+        }
+    }
+    // V10F BUG-09/RISK-01: the tray icon and the on-disk config are retired
+    // BEFORE the bounded worker joins below. Rationale: (a) a tray click/menu
+    // pick in the join window could dispatch new work or a config write while
+    // the teardown is bounded-waiting - Destroy() removes the notify icon so
+    // the interaction surface is gone (the later language-sync drain's
+    // refresh_tray() call is benign: 261209_0001 U8, UpdateStatus never
+    // touches the shell directly, it only stores a pending display snapshot,
+    // and Destroy() gates that store off, so no NIM_MODIFY can follow the
+    // icon delete); (b) if a bounded join escalates to
+    // the TerminateProcess backstop (probe_service.ShutdownJoinWorkers, the
+    // last bounded join below), everything after this point would never run -
+    // persisting config HERE guarantees the session's writes survive that
+    // escalation. Every later mutation path still self-persists (the drain's
+    // ApplyLanguageChange and the probe recorded callback both call
+    // SaveToFile themselves), so nothing is lost by the early write.
+    tray.Destroy();
+    config.SaveToFile();
+    // R6 Phase 3 (audit item 7): join the drag-translate worker here, BEFORE
+    // the language-sync queue drain below (no producer can post a
+    // kMsgApplyLanguageSync payload after this point) and before any surface
+    // Destroy(). Bounded: engine.RequestCancel() makes an in-flight decode
+    // unwind at the next token boundary (REQ-R16), and a clipboard settle is
+    // <= ~200 ms. Warmup-thread join precedent ~30 lines below.
+    drag_translate_worker.Stop(); // request_stop() + cv.notify_all()
+    drag_translate_worker.Join(); // if (joinable()) join()
+    // F9 (ADR-A1-5): same shutdown discipline for the re-translate worker -
+    // stop + notify + join right here, so it is down before the surfaces it
+    // marshals to are Destroy()ed. Bounded the same way: engine.RequestCancel()
+    // (latched above) makes an in-flight decode unwind at the next token
+    // boundary, and a superseded/empty result renders nothing anyway.
+    retranslate_worker.Stop(); // request_stop() + cv.notify_all()
+    retranslate_worker.Join(); // if (joinable()) join()
+    // 261226_0001 Wave 2 Unit E: same discipline for the Explain worker - it
+    // marshals into the popover, so it is down before the surfaces are
+    // Destroy()ed; an in-flight ExplainCompletion unwinds through the cancelled
+    // reading-job token / the Explain abort slot.
+    reading_jobs.explain_cancel.store(true, std::memory_order_release);
+    emebalachat::OpenAiCompatibleClient::RequestAbortCurrent(
+        emebalachat::OpenAiRequestSlotPurpose::Explain);
+    explain_worker.Stop();
+    explain_worker.Join();
+    // 261108_0002 (WS3): the back-translation worker owns the SAME engine
+    // manager and marshals into the SAME tooltip, so it is torn down at this
+    // identical position - after every producer is down (worker.Stop() above
+    // means the pipeline can no longer fire the callback) and before any
+    // surface Destroy(). Bounded like the two joins above: engine.RequestCancel()
+    // (latched at the top of this block) short-circuits an in-flight or queued
+    // round trip, and an empty/canceled result renders nothing.
+    back_translate_worker.Stop(); // request_stop() + cv.notify_all()
+    back_translate_worker.Join(); // if (joinable()) join()
+    // R6 Phase 1 (B3): drain any language-sync requests still queued before
+    // the coordinator is retired, so a cycle posted a moment before shutdown
+    // still persists instead of being silently dropped. SEC-B5: the payloads
+    // now live in g_lang_sync_queue (the message is a parameter-less wake-up,
+    // so no PeekMessageW sweep exists anymore); the same-thread GUI deque
+    // drain at the IDENTICAL old position (every language-sync producer joined
+    // above, coordinator retired below) preserves the shutdown ordering:
+    // producers joined -> drain -> retire. The probe service produces nothing
+    // for THIS queue, but this loop is itself a probe PRODUCER: the
+    // coordinator it calls reaches probe_service.MaybeTriggerForPick (:2513),
+    // so the probe-worker join has to come AFTER this loop (R15-20, below).
+    // Any kMsgApplyLanguageSync notification still sitting in the message
+    // queue is harmless (carries no payload).
+    for (const emebalachat::LanguageSyncRequest& req : emebalachat::DrainLanguageSyncQueue()) {
+        if (emebalachat::g_apply_language_change) {
+            emebalachat::g_apply_language_change(
+                req.context, std::string_view{ req.source },
+                std::string_view{ req.target }, req.cycle, req.play_chime);
+        }
+    }
+    // fix-list-round15 R15-11 + R15-20: the probe workers own JOINABLE threads
+    // (never detached), so they join here - at the tail of the shutdown drain,
+    // which is what makes the join exhaustive. The language-sync drain just
+    // above re-runs the coordinator, whose accepted-plan path calls
+    // probe_service.MaybeTriggerForPick (:2513), and the service's own retired
+    // latch flips only after the completion drain below - so that loop can
+    // START a probe. The R15-20 finding: the join used to sit BEFORE the loop,
+    // leaving a drain-spawned worker unjoined while the comments claimed
+    // otherwise. After the move it covers that probe too, while still running
+    // after engine.RequestCancel() (latched above) unwinds any in-flight probe
+    // Translate and before the completion drain, the coordinator retires,
+    // WaitInferenceIdle and every engine-teardown step. Bounded like the
+    // WaitInferenceIdle confirmation below: a cancel-ignoring request that
+    // outlives the bound escalates to the safe terminal state inside
+    // ShutdownJoinWorkers (TerminateProcess - the engine is never destroyed
+    // under the live worker). No deadlock in the new position: the bounded wait
+    // blocks on the workers' own completion signal only, and the drain's spawn
+    // path returns right after StartProbe (it never waits on a probe). Past
+    // this point every started probe - including one the drain just spawned -
+    // has queued its outcome, so the in-flight set drains exact below.
+    probe_service.ShutdownJoinWorkers(
+        std::chrono::milliseconds(emebalachat::kUserLanguageProbeShutdownJoinBoundMs));
+    // 261116_0003 P9b-3 U3 + fix-list-round15 R15-11/R15-20: drain probe
+    // completions at the identical position. The worker join immediately above
+    // makes this drain EXHAUSTIVE (no probe thread can still be inside
+    // Translate): it runs AFTER the language-sync drain, so a probe that drain
+    // just spawned through MaybeTriggerForPick (:2513) is joined too. Each
+    // queued completion folds + records through the locked verb and frees its
+    // in-flight slot, so the in-flight bookkeeping ends exact. A completion
+    // that somehow still lands after this drain stays queued and is dropped by
+    // Retire(), never applied after teardown.
+    probe_service.DrainOutcomes();
+    // Retire the probe drain with the coordinators below so a late
+    // kMsgUserLanguageProbeDone can never call into destroyed state.
+    emebalachat::g_drain_user_language_probes = nullptr;
+    probe_service.Retire();
+    // Retire the coordinator BEFORE the surfaces it writes to are destroyed.
+    // The double-Ctrl+C worker (joined by hook.Stop() above) and the drag
+    // worker (joined immediately before this block, R6 Phase 3) can no longer
+    // post sync requests; the hook thread itself is down. Once unset,
+    // ControllerWndProc discards any still-queued requests (pop without
+    // apply) without touching config/engine/badge/tray/tooltip.
+    emebalachat::g_apply_language_change = nullptr;
+    // 261119_0001 P6-U5: retire the UI-language seam with it, so a late picker
+    // commit (kMsgOpenLanguagePalette) can never call into destroyed
+    // config/tray state.
+    emebalachat::g_apply_ui_language = nullptr;
+    // REQ-047 D3: retire the OpenAI coordinator with it, so a late posted
+    // kMsgOpenOpenAiSettings can never call into destroyed config/engine/tray.
+    emebalachat::g_apply_openai_settings = nullptr;
+    // V10F-R1 F-17: the consent-origin seam retires with the same contract.
+    emebalachat::g_apply_openai_consent_origin = nullptr;
+    // 261205_0002 fix round 1 (R1-01): the live prompt-bank context seam
+    // retires with the same contract.
+    emebalachat::g_openai_prompt_context = nullptr;
+    // REQ-051 (Symptom D): the kDeleted seam retires with the same contract.
+    emebalachat::g_apply_openai_deleted = nullptr;
+    // REQ-048 R2-D: retire the gguf-model-manager coordinator with it, so a
+    // late posted kMsgOpenGgufManager can never call into destroyed state.
+    emebalachat::g_open_gguf_model_manager = nullptr;
+    // 270101 W1R-3C: g_open_engine_host_settings + its kMsgOpenEngineLoadSettings
+    // handler removed with the unreachable load-settings shim chain.
+    // 261227 P2-05: retire the system-broadcast theme refresh with the same
+    // contract (it captures wWinMain's config + apply_theme_change_impl), so a
+    // late WM_THEMECHANGE-family broadcast can never call into destroyed state.
+    emebalachat::g_apply_system_theme_refresh = nullptr;
+    // 270101 W1R-F-15: retire the OS session-end seam with the same contract
+    // (it captures wWinMain's config + tray).
+    emebalachat::g_on_session_end = nullptr;
+    // 261227 P1-03: retire the registration-copy completion seam with the
+    // same contract (it captures wWinMain's config/engine/refresh_tray), so a
+    // late kMsgGgufCopyDone wake-up can never call into destroyed state. The
+    // copy worker itself is cancelled + joined above.
+    emebalachat::g_gguf_copy_complete = nullptr;
+    // 261116_0003 P9b-3 U4a: retire the user-language dialog coordinators with
+    // the same contract, so a late posted kMsgOpenUserLangAdd /
+    // kMsgOpenUserLangManager can never call into destroyed state.
+    emebalachat::g_open_user_lang_add = nullptr;
+    emebalachat::g_open_user_lang_manager = nullptr;
+    emebalachat::g_refresh_builtin_model_state = nullptr;
+    // 261226_0001 Wave 3 Unit F (T3-Auth): retire the account-readiness gate
+    // with the same contract (a late posted kMsgOpenAccountDialog reads the
+    // null std::function as OFF and drops), then run the account sweep —
+    // sets the loopback cancel flag, drains/joins the worker (bounded: a
+    // pending WinHTTP call ends at its timeout) and zeroes the in-memory
+    // credential copies.
+    emebalachat::g_account_auth_flag = nullptr;
+    emebalachat::account::AccountManager::Instance().Shutdown();
+#ifndef EMEBALA_DISABLE_TELEMETRY
+    // 261226_0001 Wave 4a Unit G (T4a telemetry): shutdown sweep - cancel any
+    // in-flight ping (abort latch + WinHTTP handle close) and join the
+    // low-priority sender thread (bounded by the 5 s transport budget).
+    emebalachat::telemetry::TelemetryService::Instance().Shutdown();
+    emebalachat::telemetry::TelemetryService::Instance().SetCompletionCallback(nullptr);
+#endif
+    // Post-retire verify-empty (SEC-B5, spec 234100 §7.4): with all producers
+    // joined and the drain above already run, the deque is expected to be
+    // empty; the swap-out releases any residue's std::string memory before
+    // teardown continues.
+    emebalachat::DrainLanguageSyncQueue(); // discard any residue
+    // REQ-045 P4-8 (item 1): drain any still-queued "engine unavailable" modal
+    // requests at the identical shutdown position (all producers joined above).
+    // REQ-048 P1 note: the detached bootstrap grace thread (up to 120 s) is NOT
+    // a joined producer — it may still PostMessageW after this drain; a post to
+    // an already-destroyed controller HWND fails harmlessly (FALSE return, no
+    // payload — pure (0,0) wake-up), same accepted trade-off as the REQ-045
+    // repair thread. The queue itself holds std::wstring payloads whose memory
+    // is released by the swap-out; the drain prevents an apply-after-destroy
+    // path on the surfaces the modal parents to. Any kMsgEngineUnavailableModal
+    // notification still sitting in the OS queue is harmless.
+    emebalachat::DrainEngineModalQueue();
+    // REQ-043 (M6 T5): the warmup_thread / engine_switch_preload_thread joins
+    // are removed with the preload machinery — no preload thread exists
+    // anymore, so no join is needed and no thread can touch `engine` before
+    // destruction (all producers joined above via Stop()/Join() calls).
+    if (!engine.WaitInferenceIdle(2000)) {
+        DIAG_F("MAIN/Shutdown/004: engine did not report idle within 2 s; forcing teardown (a host/cloud request may still be winding down)\n");
+    }
+    if (emebalachat::g_hPowerWnd) {
+        ::WTSUnRegisterSessionNotification(emebalachat::g_hPowerWnd);
+    }
+    // V10F BUG-09/RISK-01: tray.Destroy() moved ABOVE the bounded worker joins
+    // (right after worker.Stop()); the notify icon is already gone here.
+    badge.Destroy();
+    // 261226_0001 Wave 0.2 Unit C (§7.1-4): tear down the first-run sandbox
+    // card (a top-level popup, not owned by any other surface) on the GUI
+    // thread before the remaining HWND teardown.
+    emebalachat::DestroyFirstRunSandboxWindow();
+    // 261226_0001 Wave 0.2 Unit C review remediation (P1-1): clear the OpenAI
+    // parameter-strip observer BEFORE the tooltip/config it captures go away
+    // (the client copies the observer under its own mutex, so a late emit
+    // thread sees the cleared slot — the std::function's captures stay valid
+    // only after this point if no observer can run).
+    emebalachat::SetOpenAiParamStripObserver(nullptr);
+    tooltip.Destroy();
+    drag_icon.Destroy();
+    about_window.Destroy();
+    // 261227 P1-02 (audit §2.2): tear down the modeless settings hub (hub +
+    // both prompt editors) BEFORE the wWinMain locals its g_actions/state
+    // capture die, and before COM teardown — unit W0-B owns the body
+    // (settings_hub_window.*). A no-op when the hub was never opened.
+    emebalachat::ShutdownSettingsHub();
+    // 261227 P1-01 (audit §2.2): explicit first-run tutorial teardown beside
+    // about_window.Destroy() — unit W0-F2 owns the body (tutorial_window.*);
+    // without it ~TutorialWindow() released D2D factory/target/geometries
+    // AFTER CoUninitialize(). A no-op when the tutorial was never shown.
+    emebalachat::TutorialShutdown();
+    // V10F-R1 F-09: the modeless translation editor has no parent/owner, so it
+    // never appeared in any teardown list; destroy it here (GUI thread) before
+    // the HWND teardown continues, then zeroize the translation-history ring
+    // (full user content) before the process teardown frees its buffers.
+    emebalachat::translation_editor_window::ShutdownDestroy();
+    // 261226_0001 Wave 2 Unit E: tear down the Explain popover and zeroize the
+    // in-memory explanation cache (user content; never persisted).
+    emebalachat::ExplainPopoverWindow::ShutdownDestroy();
+    explain_coordinator.ClearAtShutdown();
+    emebalachat::translation_history::Clear();
+    // 260922_0001 A8: join the resident sound worker last — the hook thread
+    // (stopped above via hook.Stop()) and the tray menu callbacks (retired by
+    // tray.Destroy()) were the only PlaySoundAsync producers, so no enqueue
+    // can race the shutdown latch. Bounded by at most one in-flight Beep.
+    emebalachat::ShutdownSound();
+
+    // 261226_0001 Wave 2 Unit E: retire the explain hotkey + its GUI seam.
+    if (hController) {
+        ::UnregisterHotKey(hController, emebalachat::kExplainHotkeyId);
+    }
+    emebalachat::g_request_explain_hotkey = nullptr;
+    if (hController) {
+        ::DestroyWindow(hController);
+    }
+    if (emebalachat::g_hPowerWnd) {
+        ::DestroyWindow(emebalachat::g_hPowerWnd);
+        emebalachat::g_hPowerWnd = nullptr;
+    }
+    emebalachat::g_pDragIcon = nullptr;
+    emebalachat::g_pMouseHook = nullptr;
+    emebalachat::g_pHook = nullptr;
+    emebalachat::g_pBadge = nullptr;
+    emebalachat::g_pTray = nullptr;
+    emebalachat::g_pTooltip = nullptr; // REQ-005 (M6 T6): release the repair-thread view
+    emebalachat::g_hControllerWnd = nullptr;
+
+    // 261227 FR-W1-2 (W1R4-01 P1): release the shared D2D/DWrite/WIC factories
+    // AFTER every surface that could have used them is destroyed and BEFORE
+    // CoUninitialize() (GraphicsContext lifetime contract; idempotent, safe
+    // even when Init() failed).
+    emebalachat::ui::GraphicsContext::Get().Shutdown();
+    // 261229 (W5 follow-up): unbind the runtime config instance before the
+    // AppConfig storage leaves scope (the 261229 text-zoom accessor uses it).
+    emebalachat::SetAppConfigInstance(nullptr);
+
+    // V10F BUG-09/RISK-01: the unconditional exit save moved ABOVE the bounded
+    // worker joins (right after worker.Stop()); nothing below mutates config.
+    // 261227 P2-06 (audit §2.3): guard the teardown — CoInitializeEx
+    // (:3178-3179) can return RPC_E_CHANGED_MODE (a foreign apartment already
+    // initialized this thread); an unconditional CoUninitialize() would tear
+    // THAT apartment down. Match the init's SUCCEEDED(hrCom) predicate.
+    if (SUCCEEDED(hrCom)) {
+        ::CoUninitialize();
+    }
+
+    if (hMutex) {
+        ::ReleaseMutex(hMutex);
+        ::CloseHandle(hMutex);
+    }
+
+    // 260905 diagnostics: session end bookkeeping + deterministic drain of the
+    // queue (Shutdown joins the flush thread after writing everything still
+    // enqueued — the last lines of every run are "session end" + drop count).
+    DIAG_LOG("SESSION", "session end (dropped=%llu)",
+             static_cast<unsigned long long>(diag::DroppedCount()));
+    diag::Shutdown();
+
+    return;
+}
+
+// 270101 WAVE-D: section 5 — the persisted engine pick mapped onto the frozen
+// EngineType enum (the model id still rides config.user_model_id).
+static emebalachat::EngineType ResolveStartupEngineType(
+    const emebalachat::AppConfig& config) {
+    // 5. Initialize Translation Manager
+    emebalachat::EngineType engine_type = emebalachat::EngineType::Auto;
+    if (config.engine_type == "google") {
+        engine_type = emebalachat::EngineType::GoogleTranslate;
+    } else if (config.engine_type == "local") {
+        engine_type = emebalachat::EngineType::LocalLlama;
+    } else if (config.engine_type == "openai") {
+        // REQ-045 P4-3 (design §3b): OpenAI Compatible explicit pick.
+        engine_type = emebalachat::EngineType::OpenAi;
+    } else if (config.engine_type == "user_gguf") {
+        // REQ-046 P4-2 (Rev2 §B-4): the user-.gguf state rides the SAME
+        // host-mediated LocalLlama routing — the host's C1-gated boot cache
+        // supplies the user's model id to the worker. Enum stays frozen
+        // (동결 계약: no EngineType extension); the state lives in the
+        // config's engine_type string + user_model_id.
+        engine_type = emebalachat::EngineType::LocalLlama;
+    }
+    // REQ-R11 (audit §4 M3): normalize a relative model_path against the
+    // EXECUTABLE directory, not the CWD. Run-registry autostart launches with
+    // CWD=C:\Windows\System32, where the CWD-relative "models/...gguf" never
+    // resolves and model loading failed. Resolving HERE - at the single
+    // config->engine handoff - makes the path absolute BEFORE it reaches both
+    // validation time (IsValidModelPath, src/engine.cpp) and load time
+    // (llama_model_load_from_file), so the two can never disagree. The
+    // persisted config.json value stays untouched (relative = portable across
+    // install locations). An explicitly emptied config.model_path is restored
+    // to the AppConfig default before resolution so the engine's internal
+    // CWD-relative fallback (engine.cpp ctor) is never reached in the app flow.
+    return engine_type;
+}
+
+// 270101 WAVE-D: section 5 — the config model path normalized against the
+// EXECUTABLE directory before it reaches the engine.
+static std::string ResolveStartupModelPath(const emebalachat::AppConfig& config) {
+    std::string model_path_raw = config.model_path;
+    if (model_path_raw.empty()) {
+        model_path_raw = emebalachat::AppConfig{}.model_path;
+    }
+    const std::string resolved_model_path =
+        emebalachat::ResolveModelPath(model_path_raw);
+    return resolved_model_path;
+}
+
+
+// 270101 WAVE-D: section 9 — the translation subsystems start in this order
+// (worker, keyboard hook, mouse hook) and the diagnostics line stays beside
+// the starts. Returns the keyboard hook's own verdict.
+static bool StartTranslationSubsystems(emebalachat::PipelineWorker& worker,
+                                      emebalachat::KeyboardHook& hook,
+                                      emebalachat::MouseHook& mouse_hook) {
+    worker.Start();
+    const bool hook_started = hook.Start();
+    const bool mouse_started = mouse_hook.Start();
+    // 260905 diagnostics: subsystem startup state recorded right after the
+    // hooks are (or are not) installed — a dead hook is the first thing to
+    // rule out for "nothing translates" reports.
+    DIAG_LOG("SESSION", "subsystems started worker=1 hook=%s mouse=%s active=%d toggle_vk=0x%02X",
+             hook_started ? "ok" : "FAILED",
+             mouse_started ? "ok" : "FAILED",
+             hook.EffectiveActive() ? 1 : 0,
+             hook.ToggleHotkey().vk);
+    return hook_started;
+}
+
+// 270101 WAVE-D: the first-run tutorial block (F6). The window object lives in
+// the caller because the About rewatch callback captures a reference to it.
+static void PresentFirstRunTutorial(emebalachat::AppConfig& config,
+                                    HINSTANCE hInstance,
+                                    emebalachat::AboutWindow& about_window,
+                                    emebalachat::TutorialWindow& first_run_tutorial,
+                                    bool& first_run_tutorial_presented) {
+    // 261226_0001 F6 (v0.10.14): FIRST-RUN INTERACTIVE TUTORIAL (language-free,
+    // zero on-screen text; 860x540 DIP stage, 36 s timeline). Trigger contract:
+    //   * AFTER the blocking first-run privacy notice was dismissed — the
+    //     privacy_notice_shown flag is true in memory here on every path
+    //     (already-persisted, or set before the MessageBoxW above returned);
+    //   * only while config.tutorial_shown is still false;
+    //   * no modal is open: every startup modal above (privacy notice,
+    //     telemetry consent) is a synchronous call that has already returned,
+    //     so none is live at this point (any_modal_open=false);
+    //   * tutorial_shown is persisted ONLY at completion or skip, inside the
+    //     outcome callback below (record-then-show is forbidden: a restart
+    //     mid-tutorial replays the tutorial);
+    //   * completion ALSO records sandbox_shown=true — the tutorial SUPERSEDES
+    //     the W0.2 "Try it here" sandbox card, which is therefore suppressed on
+    //     any run where the tutorial was actually presented
+    //     (first_run_tutorial_presented keeps the card block below off).
+    // The eligibility consult runs FIRST (F6 wiring pin: the trigger
+    // predicate precedes the outcome-callback's tutorial_shown write, so no
+    // record-then-show can happen before the trigger is evaluated).
+    const emebalachat::AppConfig::Snapshot tutorial_snap = config.GetSnapshot();
+    const bool tutorial_eligible = emebalachat::tutorial::ShouldShowFirstRunTutorial(
+        config.privacy_notice_shown, tutorial_snap.tutorial_shown,
+        /*any_modal_open=*/false);
+    // 261226_0001 fix5b: the ONE outcome callback, shared by the first-run
+    // Create below and the About-row rewatch Create. REWATCH-verified
+    // idempotence: SetTutorialShown(true) re-writes the already-true flag,
+    // Completed re-sets sandbox_shown (retiring the sandbox card — allowed by
+    // the fix5b contract), and neither arm re-enters any first-run side
+    // effect (the sandbox card block and first_run_tutorial_presented below
+    // are startup-only reads). No first-run gating is needed on the callback.
+    const auto tutorial_outcome_cb =
+        [&config](emebalachat::TutorialOutcome outcome) {
+            config.SetTutorialShown(true);
+            if (outcome == emebalachat::TutorialOutcome::Completed) {
+                config.SetSandboxShown(true);
+            }
+            const bool persisted = config.SaveToFile();
+            DIAG_LOG("SESSION",
+                     "261226 first-run tutorial outcome=%s persisted=%d",
+                     outcome == emebalachat::TutorialOutcome::Completed ? "completed"
+                                                                       : "skipped",
+                     persisted ? 1 : 0);
+        };
+    if (tutorial_eligible) {
+        if (first_run_tutorial.Create(hInstance, tutorial_outcome_cb)) {
+            first_run_tutorial.Show();
+            first_run_tutorial_presented = true;
+            DIAG_LOG("SESSION", "261226 first-run tutorial presented");
+        } else {
+            DIAG_LOG("SESSION",
+                     "261226 first-run tutorial creation failed; shown-flag NOT persisted");
+        }
+    }
+
+    // 261226_0001 fix5b (v0.10.14): ABOUT > tutorial-rewatch row. The About
+    // card's click seam (SetTutorialRewatchCallback, registered after the
+    // first-run block so it can name the wWinMain locals) lands here.
+    // DispatchTutorialRewatch enforces both guardrails before anything
+    // touches the window: zero Show()s while the tutorial is already visible
+    // (IsVisibleOnAnyThread, the atomic publication — no double-show) and
+    // zero while a modal owns the screen (g_screen_modal_depth + the picker's
+    // own modal loop). The first-run eligibility flow above is untouched:
+    // this path only ever runs from the row click, long after startup.
+    // Show() itself re-guards on impl_->shown, so a raced second click is
+    // still a no-op. On a rewatch the window was destroyed by Finish(), so
+    // Create() runs again (re-supplying the outcome callback + the window's
+    // UIA name, I18n::Get(StringId::AppName)) before Show().
+    about_window.SetTutorialRewatchCallback(
+        [&first_run_tutorial, hInstance, tutorial_outcome_cb]() {
+            const bool tutorial_visible =
+                emebalachat::TutorialWindow::IsVisibleOnAnyThread();
+            const bool modal_owns_screen =
+                emebalachat::LanguagePickerShowing() ||
+                emebalachat::g_screen_modal_depth.load(std::memory_order_acquire) > 0;
+            const bool dispatched = emebalachat::DispatchTutorialRewatch(
+                tutorial_visible, modal_owns_screen,
+                [&first_run_tutorial, hInstance, tutorial_outcome_cb]() {
+                    if (first_run_tutorial.Hwnd() == nullptr &&
+                        !first_run_tutorial.Create(hInstance, tutorial_outcome_cb)) {
+                        DIAG_LOG("UI",
+                                 "261226 tutorial rewatch: Create failed; nothing shown");
+                        return;
+                    }
+                    first_run_tutorial.Show();
+                });
+            DIAG_LOG("UI",
+                     "261226 tutorial rewatch request dispatched=%d visible=%d modal=%d",
+                     dispatched ? 1 : 0, tutorial_visible ? 1 : 0,
+                     modal_owns_screen ? 1 : 0);
+        });
+}
+
+// 270101 WAVE-D: the one-shot "Try it here" sandbox card (W0.2 Unit C §7.1-4).
+static void ShowFirstRunSandboxCard(emebalachat::AppConfig& config,
+                                    HINSTANCE hInstance, bool hook_started,
+                                    bool privacy_notice_fired_this_run,
+                                    bool first_run_tutorial_presented) {
+    // 261226_0001 Wave 0.2 Unit C (§7.1-4): first-run "Try it here" sandbox
+    // card. Shown once, only on the run whose blocking privacy notice just
+    // fired, and only when the hook actually started (the card is a real
+    // translation TARGET; without the Enter hook it would do nothing).
+    // Review remediation (P1-2): `sandbox_shown=true` is persisted through the
+    // locked verb SetSandboxShown ONLY AFTER CreateFirstRunSandboxWindow
+    // succeeded (record-then-show is forbidden: a failed creation must not
+    // consume the one-shot record); a failed creation rolls the in-memory show
+    // latch back via FirstRunSandboxState::AbortShow().
+    // 261226_0001 F6: the tutorial supersedes this card — the block is skipped
+    // on any run where the tutorial was presented (completion then records
+    // sandbox_shown=true as well, so the card is retired for good).
+    {
+        const bool sandbox_shown_before = config.GetSnapshot().sandbox_shown;
+        if (!first_run_tutorial_presented && hook_started &&
+            emebalachat::FirstRunSandboxState::ShouldShow(privacy_notice_fired_this_run,
+                                                          sandbox_shown_before)) {
+            if (emebalachat::g_first_run_sandbox.BeginShow(privacy_notice_fired_this_run,
+                                                           sandbox_shown_before)) {
+                HWND sandbox_hwnd = emebalachat::CreateFirstRunSandboxWindow(
+                    hInstance,
+                    emebalachat::I18n::Get(emebalachat::StringId::SandboxTitle),
+                    emebalachat::I18n::Get(emebalachat::StringId::SandboxPlaceholder));
+                if (sandbox_hwnd != nullptr) {
+                    config.SetSandboxShown(true);
+                    const bool sandbox_persisted = config.SaveToFile();
+                    DIAG_LOG("SESSION",
+                             "261226 first-run sandbox card created; shown-flag persisted=%d",
+                             sandbox_persisted ? 1 : 0);
+                } else {
+                    emebalachat::g_first_run_sandbox.AbortShow();
+                    emebalachat::PublishFirstRunSandboxState();
+                    DIAG_LOG("SESSION",
+                             "261226 first-run sandbox card creation failed; shown-flag NOT persisted");
+                }
+            }
+        }
+    }
+}
+
+
+// 270101 WAVE-D: the runtime coordinator. Sections 7 through 12 (surface
+// construction, every tray/hook/badge/explain callback, the message loop and
+// the ordered teardown) now live in ONE named unit with an explicit interface:
+// the startup-owned config/engine plus the windows and COM/mutex handles the
+// caller acquired. Bodies, declaration order and statements are the original
+// ones verbatim.
+static void RunUiRuntime(emebalachat::AppConfig& config,
+                         emebalachat::TranslationManager& engine,
+                         HINSTANCE hInstance, HWND hController, HRESULT hrCom,
+                         HANDLE hMutex, bool& privacy_notice_fired_this_run) {
+#ifdef EMEBALA_DISABLE_TELEMETRY
+    // 261227 notel fix: run_back_translate (:4510) captures this lambda
+    // unconditionally, so OFF builds need an always-defined no-op. The
+    // telemetry body below is compiled only when telemetry is enabled.
+    auto note_telemetry_provider_used = []() {};
+#else
+    // 261226_0001 Wave 4a Unit G (T4a telemetry): note the provider path that
+    // served a successful translation (session-local bitmask only, never
+    // persisted, never a count). Called after each successful Translate below.
+    auto note_telemetry_provider_used = [&config]() {
+        emebalachat::telemetry::NoteTelemetryProviderUsedForEngine(
+            config.GetSnapshot().engine_type);
+    };
+#endif
     // 7. Initialize Direct2D Floating Badge (restoring saved position if present)
     emebalachat::FloatingBadge badge;
     emebalachat::g_pBadge = &badge;
@@ -4691,39 +4347,51 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
                              "bootstrap/019: repair set empty after served-builtin filter (count_before=%zu); no silent model fetch",
                              check.missing.size());
                 } else {
-                    std::thread([missing = repair_missing, url]() {
-                        // 261227 P1-04: shutdown latch — a detached thread must
-                        // not touch diag:: or post to the controller after
-                        // Section 12 began tearing the logger/pump down.
-                        if (emebalachat::g_shutting_down.load(std::memory_order_acquire)) {
-                            return;
-                        }
-                        const bs::RepairOutcome outcome =
-                            bs::RepairMissingComponents(missing, url, CngSha256Hex);
-                        if (emebalachat::g_shutting_down.load(std::memory_order_acquire)) {
-                            return; // outcome moot: teardown already began
-                        }
-                        if (outcome == bs::RepairOutcome::Repaired) {
-                            DIAG_LOG("ENGINEHOST", "bootstrap/016: repair finished; local source serveable");
-                            return; // no notice — the host spawns on the next request
-                        }
-                        // REQ-045 P4-8 (item 1, design §B): repair failed (offline /
-                        // bad pin / disabled) — surface the "local engine
-                        // unavailable" guidance as a MODAL that stays up until the
-                        // user clicks OK or X. This thread is detached (not the
-                        // GUI thread), so the modal is marshaled through the SEC-ADJ
-                        // value-queue + pure (0,0) wake-up seam (Tech Gate Item 6
-                        // correction — no heap pointer crosses PostMessageW).
-                        // 261227 P1-04: re-check the latch immediately before the
-                        // post (the repair download can outlive the exit intent).
-                        if (emebalachat::g_shutting_down.load(std::memory_order_acquire)) {
-                            return;
-                        }
+                    try {
+                        std::thread([missing = repair_missing, url]() {
+                            // 261227 P1-04: shutdown latch — a detached thread must
+                            // not touch diag:: or post to the controller after
+                            // Section 12 began tearing the logger/pump down.
+                            if (emebalachat::g_shutting_down.load(std::memory_order_acquire)) {
+                                return;
+                            }
+                            const bs::RepairOutcome outcome =
+                                bs::RepairMissingComponents(missing, url, CngSha256Hex);
+                            if (emebalachat::g_shutting_down.load(std::memory_order_acquire)) {
+                                return; // outcome moot: teardown already began
+                            }
+                            if (outcome == bs::RepairOutcome::Repaired) {
+                                DIAG_LOG("ENGINEHOST", "bootstrap/016: repair finished; local source serveable");
+                                return; // no notice — the host spawns on the next request
+                            }
+                            // REQ-045 P4-8 (item 1, design §B): repair failed (offline /
+                            // bad pin / disabled) — surface the "local engine
+                            // unavailable" guidance as a MODAL that stays up until the
+                            // user clicks OK or X. This thread is detached (not the
+                            // GUI thread), so the modal is marshaled through the SEC-ADJ
+                            // value-queue + pure (0,0) wake-up seam (Tech Gate Item 6
+                            // correction — no heap pointer crosses PostMessageW).
+                            // 261227 P1-04: re-check the latch immediately before the
+                            // post (the repair download can outlive the exit intent).
+                            if (emebalachat::g_shutting_down.load(std::memory_order_acquire)) {
+                                return;
+                            }
+                            emebalachat::RequestEngineUnavailableModal(
+                                emebalachat::g_hControllerWnd,
+                                emebalachat::I18n::Get(emebalachat::StringId::RepairFailedTitle),
+                                emebalachat::I18n::Get(emebalachat::StringId::RepairFailedBody));
+                        }).detach();
+                    } catch (const std::exception& e) {
+                        // 270101 W1R-F-18: fail soft - the repair thread was
+                        // never created; surface the same local-engine
+                        // unavailable notice the repair-failure arm posts.
+                        DIAG_F("MAIN/WinMain/008: bootstrap repair thread spawn failed (%s); showing the local-engine unavailable notice inline\n",
+                               e.what());
                         emebalachat::RequestEngineUnavailableModal(
                             emebalachat::g_hControllerWnd,
                             emebalachat::I18n::Get(emebalachat::StringId::RepairFailedTitle),
                             emebalachat::I18n::Get(emebalachat::StringId::RepairFailedBody));
-                    }).detach();
+                    }
                 }
             } else {
                 // No repair URL compiled in (design §9 R-3b: the shipped
@@ -4782,31 +4450,69 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
                     const bool gate_held = (setup_gate != nullptr);
                     const bool gate_unknown =
                         !gate_held && ::GetLastError() != ERROR_FILE_NOT_FOUND;
-                    std::thread([setup_gate, gate_held, gate_unknown]() {
-                        // 261227 P1-04: shutdown latch — checked before any
-                        // diag:: touch, after the potentially INFINITE setup-gate
-                        // wait, and immediately before every controller post.
-                        if (emebalachat::g_shutting_down.load(std::memory_order_acquire)) {
-                            if (setup_gate) ::CloseHandle(setup_gate);
-                            return;
-                        }
-                        if (gate_held) {
-                            // Setup/uninstall is writing the store: block until
-                            // the installer process exits (Inno never closes
-                            // the handle; the OS signals it on exit), then
-                            // exactly ONE fresh check decides.
-                            ::WaitForSingleObject(setup_gate, INFINITE);
-                            ::CloseHandle(setup_gate);
+                    try {
+                        std::thread([setup_gate, gate_held, gate_unknown]() {
+                            // 261227 P1-04: shutdown latch — checked before any
+                            // diag:: touch, after the potentially INFINITE setup-gate
+                            // wait, and immediately before every controller post.
                             if (emebalachat::g_shutting_down.load(std::memory_order_acquire)) {
-                                return; // teardown won the race after the wait
+                                if (setup_gate) ::CloseHandle(setup_gate);
+                                return;
                             }
-                            const bs::ComponentCheckResult fresh = bs::CheckComponents();
-                            if (fresh.missing.empty()) {
-                                DIAG_LOG("ENGINEHOST", "bootstrap/017: components arrived within grace window; suppressing repair-unavailable modal");
-                                return; // setup finished the store; no notice warranted
+                            if (gate_held) {
+                                // Setup/uninstall is writing the store: block until
+                                // the installer process exits (Inno never closes
+                                // the handle; the OS signals it on exit), then
+                                // exactly ONE fresh check decides.
+                                ::WaitForSingleObject(setup_gate, INFINITE);
+                                ::CloseHandle(setup_gate);
+                                if (emebalachat::g_shutting_down.load(std::memory_order_acquire)) {
+                                    return; // teardown won the race after the wait
+                                }
+                                const bs::ComponentCheckResult fresh = bs::CheckComponents();
+                                if (fresh.missing.empty()) {
+                                    DIAG_LOG("ENGINEHOST", "bootstrap/017: components arrived within grace window; suppressing repair-unavailable modal");
+                                    return; // setup finished the store; no notice warranted
+                                }
+                                // 261228 P2 #3: re-check the shutdown latch after
+                                // the fresh check (mirrors the gate_unknown branch).
+                                if (emebalachat::g_shutting_down.load(std::memory_order_acquire)) {
+                                    return;
+                                }
+                                emebalachat::RequestEngineUnavailableModal(
+                                    emebalachat::g_hControllerWnd,
+                                    emebalachat::I18n::Get(emebalachat::StringId::RepairFailedTitle),
+                                    emebalachat::I18n::Get(emebalachat::StringId::RepairFailedBody));
+                                return;
                             }
-                            // 261228 P2 #3: re-check the shutdown latch after
-                            // the fresh check (mirrors the gate_unknown branch).
+                            if (gate_unknown) {
+                                // OpenMutex failed for a reason other than
+                                // ERROR_FILE_NOT_FOUND: no gate knowledge — fail
+                                // OPEN to informing the user (one immediate fresh
+                                // check; suppress only if it says healed); never
+                                // invent a wait.
+                                // 261227 P1-04: re-check the shutdown latch before
+                                // the fresh check / diag line / controller post.
+                                if (emebalachat::g_shutting_down.load(std::memory_order_acquire)) {
+                                    return;
+                                }
+                                const bs::ComponentCheckResult fresh = bs::CheckComponents();
+                                if (fresh.missing.empty()) {
+                                    DIAG_LOG("ENGINEHOST", "bootstrap/017: components arrived within grace window; suppressing repair-unavailable modal");
+                                    return;
+                                }
+                                if (emebalachat::g_shutting_down.load(std::memory_order_acquire)) {
+                                    return;
+                                }
+                                emebalachat::RequestEngineUnavailableModal(
+                                    emebalachat::g_hControllerWnd,
+                                    emebalachat::I18n::Get(emebalachat::StringId::RepairFailedTitle),
+                                    emebalachat::I18n::Get(emebalachat::StringId::RepairFailedBody));
+                                return;
+                            }
+                            // Gate absent (ERROR_FILE_NOT_FOUND): no setup or
+                            // uninstall can heal the state — inform immediately.
+                            // 261227 P1-04: shutdown latch before the controller post.
                             if (emebalachat::g_shutting_down.load(std::memory_order_acquire)) {
                                 return;
                             }
@@ -4814,44 +4520,19 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
                                 emebalachat::g_hControllerWnd,
                                 emebalachat::I18n::Get(emebalachat::StringId::RepairFailedTitle),
                                 emebalachat::I18n::Get(emebalachat::StringId::RepairFailedBody));
-                            return;
-                        }
-                        if (gate_unknown) {
-                            // OpenMutex failed for a reason other than
-                            // ERROR_FILE_NOT_FOUND: no gate knowledge — fail
-                            // OPEN to informing the user (one immediate fresh
-                            // check; suppress only if it says healed); never
-                            // invent a wait.
-                            // 261227 P1-04: re-check the shutdown latch before
-                            // the fresh check / diag line / controller post.
-                            if (emebalachat::g_shutting_down.load(std::memory_order_acquire)) {
-                                return;
-                            }
-                            const bs::ComponentCheckResult fresh = bs::CheckComponents();
-                            if (fresh.missing.empty()) {
-                                DIAG_LOG("ENGINEHOST", "bootstrap/017: components arrived within grace window; suppressing repair-unavailable modal");
-                                return;
-                            }
-                            if (emebalachat::g_shutting_down.load(std::memory_order_acquire)) {
-                                return;
-                            }
-                            emebalachat::RequestEngineUnavailableModal(
-                                emebalachat::g_hControllerWnd,
-                                emebalachat::I18n::Get(emebalachat::StringId::RepairFailedTitle),
-                                emebalachat::I18n::Get(emebalachat::StringId::RepairFailedBody));
-                            return;
-                        }
-                        // Gate absent (ERROR_FILE_NOT_FOUND): no setup or
-                        // uninstall can heal the state — inform immediately.
-                        // 261227 P1-04: shutdown latch before the controller post.
-                        if (emebalachat::g_shutting_down.load(std::memory_order_acquire)) {
-                            return;
-                        }
+                        }).detach();
+                    } catch (const std::exception& e) {
+                        // 270101 W1R-F-18: fail soft - the thread was never
+                        // created; close the gate handle and surface the same
+                        // local-engine unavailable notice the arms above use.
+                        if (setup_gate) ::CloseHandle(setup_gate);
+                        DIAG_F("MAIN/WinMain/009: bootstrap grace thread spawn failed (%s); showing the local-engine unavailable notice inline\n",
+                               e.what());
                         emebalachat::RequestEngineUnavailableModal(
                             emebalachat::g_hControllerWnd,
                             emebalachat::I18n::Get(emebalachat::StringId::RepairFailedTitle),
                             emebalachat::I18n::Get(emebalachat::StringId::RepairFailedBody));
-                    }).detach();
+                    }
                 }
             }
         }
@@ -5975,15 +5656,15 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
 
     // 261226_0001 T1-IA (blueprint §6.1 defect 1): the REQ-060 load-mode dialog
     // is RETIRED. Its one control (engine_host.warmup) is the hub's
-    // kIdWarmupCombo, so the positional seam now summons the hub - the deferred
-    // kMsgOpenEngineLoadSettings handler and any stale poster keep working and
-    // land on the ONE surface that owns the setting.
+    // kIdWarmupCombo — the ONE surface that owns the setting.
+    // 270101 W1R-3C: the kMsgOpenEngineLoadSettings handler/poster shim that
+    // used to summon the hub here is removed (unreachable; no tray row issued
+    // ID_TRAY_ENGINE_LOAD_SETTINGS).
     // 261227 P1-19 (audit §2.2): the ONE runtime-state assembler is defined
-    // HERE now (moved up from the tray-hub-opener block below) so the retired
-    // engine_host_settings shim — the third and last hub opener — assembles
-    // the SAME complete truth instead of hand-building an INCOMPLETE
-    // HubRuntimeState (identity only, missing the user-gguf/openai display
-    // stems). Capture-only lambda (config); safe to form this early.
+    // HERE now (moved up from the tray-hub-opener block below) so every hub
+    // opener assembles the SAME complete truth instead of hand-building an
+    // INCOMPLETE HubRuntimeState (identity only, missing the user-gguf/openai
+    // display stems). Capture-only lambda (config); safe to form this early.
     const auto make_hub_runtime = [&config]() {
         emebalachat::HubRuntimeState hub_runtime;
         hub_runtime.local_model_identity = emebalachat::ResolveBuiltinModelIdentity();
@@ -5997,21 +5678,6 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
         hub_runtime.user_gguf_model_display = emebalachat::ResolveUserGgufModelDisplayStem(config);
         hub_runtime.openai_model_display = emebalachat::ResolveOpenAiModelDisplay(config);
         return hub_runtime;
-    };
-
-    // 261226_0001 T1-IA (blueprint §6.1 defect 1): the REQ-060 load-mode dialog
-    // is RETIRED. Its one control (engine_host.warmup) is the hub's
-    // kIdWarmupCombo, so the positional seam now summons the hub - the deferred
-    // kMsgOpenEngineLoadSettings handler and any stale poster keep working and
-    // land on the ONE surface that owns the setting.
-    // 261227 P1-19: the shim lands on Tab 2 (Engines & Models — where
-    // kIdWarmupCombo lives), NOT Tab 0, and carries the COMPLETE runtime state
-    // via the shared make_hub_runtime() (the old body passed an identity-only
-    // HubRuntimeState to OpenSettingsHub).
-    emebalachat::g_open_engine_host_settings = [&config, make_hub_runtime]() {
-        emebalachat::OpenSettingsHubAtTab(
-            config, static_cast<int>(emebalachat::settings_hub::HubTab::kEngines),
-            make_hub_runtime(), emebalachat::g_hControllerWnd);
     };
 
     // 261116_0003 P9b-3 U4a: publish the user-language ADD open for the
@@ -6580,51 +6246,50 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
                         // the notice THE INSTANT setup exits — wait on the
                         // handle (signaled at installer process exit), close
                         // it, then exactly ONE fresh check decides.
-                        std::thread([setup_gate]() {
-                            // 261227 P1-04: shutdown latch — before the wait, and
-                            // re-checked after the INFINITE setup-gate wait before
-                            // any diag:: touch or controller post.
-                            if (emebalachat::g_shutting_down.load(std::memory_order_acquire)) {
+                        try {
+                            std::thread([setup_gate]() {
+                                // 261227 P1-04: shutdown latch — before the wait, and
+                                // re-checked after the INFINITE setup-gate wait before
+                                // any diag:: touch or controller post.
+                                if (emebalachat::g_shutting_down.load(std::memory_order_acquire)) {
+                                    ::CloseHandle(setup_gate);
+                                    return;
+                                }
+                                ::WaitForSingleObject(setup_gate, INFINITE);
                                 ::CloseHandle(setup_gate);
-                                return;
-                            }
-                            ::WaitForSingleObject(setup_gate, INFINITE);
-                            ::CloseHandle(setup_gate);
-                            if (emebalachat::g_shutting_down.load(std::memory_order_acquire)) {
-                                return; // teardown won the race after the wait
-                            }
-                            const bs::ComponentCheckResult fresh = bs::CheckComponents();
-                            if (fresh.missing.empty()) {
-                                DIAG_LOG("ENGINEHOST", "bootstrap/017: components arrived within grace window; suppressing repair-unavailable modal");
-                                return; // setup finished the store; no notice warranted
-                            }
-                            if (emebalachat::g_shutting_down.load(std::memory_order_acquire)) {
-                                return;
-                            }
+                                if (emebalachat::g_shutting_down.load(std::memory_order_acquire)) {
+                                    return; // teardown won the race after the wait
+                                }
+                                const bs::ComponentCheckResult fresh = bs::CheckComponents();
+                                if (fresh.missing.empty()) {
+                                    DIAG_LOG("ENGINEHOST", "bootstrap/017: components arrived within grace window; suppressing repair-unavailable modal");
+                                    return; // setup finished the store; no notice warranted
+                                }
+                                if (emebalachat::g_shutting_down.load(std::memory_order_acquire)) {
+                                    return;
+                                }
+                                emebalachat::RequestEngineUnavailableModal(
+                                    emebalachat::g_hControllerWnd,
+                                    emebalachat::I18n::Get(emebalachat::StringId::RepairFailedTitle),
+                                    emebalachat::I18n::Get(emebalachat::StringId::RepairFailedBody),
+                                    emebalachat::modeldownloader::MissingIsModelOnly(fresh.missing));
+                            }).detach();
+                        } catch (const std::exception& e) {
+                            // 270101 W1R-F-18: fail soft - the thread was
+                            // never created, so close the gate handle and
+                            // show the same unavailable notice inline.
+                            if (setup_gate) ::CloseHandle(setup_gate);
+                            DIAG_F("MAIN/WinMain/010: bootstrap grace thread spawn failed (%s); showing the local-engine unavailable notice inline\n",
+                                   e.what());
                             emebalachat::RequestEngineUnavailableModal(
                                 emebalachat::g_hControllerWnd,
                                 emebalachat::I18n::Get(emebalachat::StringId::RepairFailedTitle),
                                 emebalachat::I18n::Get(emebalachat::StringId::RepairFailedBody),
-                                emebalachat::modeldownloader::MissingIsModelOnly(fresh.missing));
-                        }).detach();
+                                emebalachat::modeldownloader::MissingIsModelOnly(check.missing));
+                        }
                     }
                 }
             }
-        }
-    };
-
-    // REQ-060 (session 261009_0001): the engine submenu's "번역 모델 로드 설정…"
-    // row. The modal open is DEFERRED past the TrackPopupMenuEx teardown via
-    // kMsgOpenEngineLoadSettings — entering a modal synchronously from the
-    // tray dispatch is the REQ-047 D3 "minimized window, no input" root cause
-    // (the same contract as the manager row, kMsgOpenGgufManager). The save
-    // body lives in g_open_engine_host_settings (set above), so this callback
-    // only posts the pure (0,0) wake-up; a post failure logs shape-only.
-    trayCallbacks.on_open_engine_load_settings = [&]() {
-        if (::PostMessageW(emebalachat::g_hControllerWnd,
-                           emebalachat::kMsgOpenEngineLoadSettings, 0, 0) == FALSE) {
-            DIAG_F("MAIN/EngineLoadSettings/000: PostMessage load-settings open failed (GLE %lu)\n",
-                   ::GetLastError());
         }
     };
 
@@ -6985,6 +6650,24 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
     };
 
     tray.Create(hController, hInstance, trayCallbacks);
+    // 270101 W1R-F-15: publish the WM_ENDSESSION clean-shutdown seam now that
+    // tray + config exist. One-shot (a repeated WM_ENDSESSION is a no-op);
+    // mirrors Section 12's essentials in their order: tray icon removed,
+    // config persisted through the same SaveToFile path, the SESSION
+    // "session end" record written, then diag_logger drained + closed
+    // (Shutdown() is documented safe to call twice; Section 12 still runs
+    // every step again if the OS lets the process continue).
+    emebalachat::g_on_session_end = [&config, &tray]() {
+        static std::atomic<bool> session_end_done{false};
+        if (session_end_done.exchange(true, std::memory_order_acq_rel)) {
+            return;
+        }
+        tray.Destroy();
+        config.SaveToFile();
+        DIAG_LOG("SESSION", "session end (OS logoff/shutdown) (dropped=%llu)",
+                 static_cast<unsigned long long>(diag::DroppedCount()));
+        diag::Shutdown();
+    };
     // V10F P3-C1 (UX-1 Option B, wave B): the settings container's first row
     // ("일반…") opens the settings hub. Precedence: this slot wins over
     // Callbacks::on_open_settings_hub (SetOpenSettingsHubCallback's contract);
@@ -7000,8 +6683,8 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
     // openers (tray Settings row + About account row), so the two surfaces
     // can never assemble a different runtime truth.
     // 261227 P1-19: make_hub_runtime is defined ONCE, above beside the
-    // g_open_engine_host_settings shim it now also feeds (the tray Settings row
-    // and the About account row still consume this same lambda).
+    // tray-hub-opener block (the tray Settings row and the About account row
+    // still consume this same lambda).
     const std::function<void()> open_settings_hub = [&config, make_hub_runtime]() {
         emebalachat::OpenSettingsHub(config, make_hub_runtime(),
                                      emebalachat::g_hControllerWnd);
@@ -8793,14 +8476,51 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
                     candidate = trimmed;
                 }
             }
-            if (!candidate.empty()) {
-                std::error_code fs_ec;
-                bool file_ok = std::filesystem::is_regular_file(candidate, fs_ec) &&
-                               !fs_ec;
+            // 270101 W1R-R02: the file-image path also refuses a candidate
+            // whose ANCESTOR chain contains a junction/symlink —
+            // CreateFileW's FILE_FLAG_OPEN_REPARSE_POINT below only protects
+            // the FINAL component, so C:\Users\x\junction\to\anywhere\image.png
+            // would otherwise be followed. The shared tag-aware chain walk
+            // (F-07 fix: refuses only symlink / mount-point tags, accepts
+            // OneDrive cloud placeholders) runs BEFORE the open; a link
+            // anywhere in the chain refuses the file-image path.
+            if (!candidate.empty() &&
+                IsLocalFixedOrRemovableImagePath(candidate) &&
+                !emebalachat::engine_client_policy_sync::PathChainHasReparsePoint(
+                    std::filesystem::path(candidate))) {
+                // 270101 W1R-SEC-02: ONE CreateFileW with
+                // FILE_FLAG_OPEN_REPARSE_POINT (the final component is never
+                // followed through a symlink/junction) supplies every fact:
+                // the reparse-point attribute, the regular-disk-file shape
+                // and the size. The previous std::filesystem probe FOLLOWED
+                // reparse points and touched the candidate before any consent
+                // gate; a non-local path never reaches this point at all.
+                HANDLE file_handle = ::CreateFileW(
+                    candidate.c_str(), GENERIC_READ,
+                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                    nullptr, OPEN_EXISTING,
+                    FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT,
+                    nullptr);
+                struct ScopedExplainFileHandle {
+                    HANDLE h = INVALID_HANDLE_VALUE;
+                    ~ScopedExplainFileHandle() {
+                        if (h != INVALID_HANDLE_VALUE) ::CloseHandle(h);
+                    }
+                } explain_file{ file_handle };
+                bool file_ok = false;
                 std::uintmax_t file_size = 0;
-                if (file_ok) {
-                    file_size = std::filesystem::file_size(candidate, fs_ec);
-                    file_ok = !fs_ec;
+                if (file_handle != INVALID_HANDLE_VALUE) {
+                    BY_HANDLE_FILE_INFORMATION info{};
+                    if (::GetFileInformationByHandle(file_handle, &info) &&
+                        ::GetFileType(file_handle) == FILE_TYPE_DISK &&
+                        (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0 &&
+                        (info.dwFileAttributes & FILE_ATTRIBUTE_DEVICE) == 0 &&
+                        (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0) {
+                        file_size =
+                            (static_cast<std::uintmax_t>(info.nFileSizeHigh) << 32) |
+                            static_cast<std::uintmax_t>(info.nFileSizeLow);
+                        file_ok = true;
+                    }
                 }
                 // 261229_0002 R1 (security #1): the probe runs ONLY when the
                 // consent preconditions allow it (or the user confirmed once);
@@ -8815,37 +8535,67 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
                 if (emebalachat::GateExplainImageAttachment(candidate, file_size,
                                                             file_ok, vision) ==
                     emebalachat::ExplainImageGateVerdict::kExplain) {
-                    // 261229_0002 R1 (security #2): bounded read. The buffer is
-                    // capped at kMaxExplainImageFileBytes+1 (the gate already
-                    // proved file_size <= the cap) and the gcount must equal
-                    // the probed size with a clean stream - a file that grew
-                    // or shrank between the stat and the open fails soft
-                    // instead of being slurped without bound.
+                    // 261229_0002 R1 (security #2) + 270101 W1R-SEC-02: bounded
+                    // read from the SAME reparse-point-checked handle. The
+                    // buffer is capped at kMaxExplainImageFileBytes+1 (the gate
+                    // already proved file_size <= the cap); asking ReadFile for
+                    // file_size+1 bytes makes a grown file return MORE than the
+                    // probed size and a shrunk file LESS, so either mismatch
+                    // (or a read error) fails soft instead of slurping without
+                    // bound.
                     bool read_ok = false;
                     std::string bytes;
-                    {
-                        std::ifstream in(candidate, std::ios::binary);
-                        if (in) {
-                            bytes.resize(emebalachat::kMaxExplainImageFileBytes + 1);
-                            in.read(bytes.data(),
-                                    static_cast<std::streamsize>(bytes.size()));
-                            const std::streamsize got = in.gcount();
-                            if (!in.bad() && got >= 0 &&
-                                static_cast<std::uintmax_t>(got) == file_size &&
-                                static_cast<std::uintmax_t>(got) <=
-                                    emebalachat::kMaxExplainImageFileBytes) {
-                                bytes.resize(static_cast<std::size_t>(got));
-                                read_ok = true;
-                            }
+                    if (file_ok &&
+                        file_size <= emebalachat::kMaxExplainImageFileBytes) {
+                        bytes.resize(emebalachat::kMaxExplainImageFileBytes + 1);
+                        DWORD got = 0;
+                        if (::ReadFile(file_handle, bytes.data(),
+                                       static_cast<DWORD>(file_size) + 1u, &got,
+                                       nullptr) != FALSE &&
+                            static_cast<std::uintmax_t>(got) == file_size &&
+                            static_cast<std::uintmax_t>(got) <=
+                                emebalachat::kMaxExplainImageFileBytes) {
+                            bytes.resize(static_cast<std::size_t>(got));
+                            read_ok = true;
                         }
                     }
                     if (read_ok) {
-                        image_mime = emebalachat::ExplainImageMimeFromExtension(candidate);
-                        image_base64 = emebalachat::Base64EncodeBytes(bytes.data(),
-                                                                      bytes.size());
-                        if (!image_base64.empty()) {
-                            is_image_run = true;
-                            text = candidate; // the cards quote the dropped path
+                        // 270101 W1R-SEC-02: WIC re-encode of the file bytes
+                        // through the SAME normalizer the clipboard /
+                        // screen-region capture chain uses
+                        // (NormalizeClipboardImageSource: WIC decode -> 16 MP
+                        // cap -> 4096 long-edge downscale -> 32bppBGRA -> PNG
+                        // in memory). The re-encode IS the metadata strip:
+                        // only decoded pixels are written, so EXIF/GPS/text
+                        // chunks never reach the cloud. The PNG-format arm is
+                        // the normalizer's raw-image-bytes path (WIC sniffs the
+                        // container from the stream), so PNG/JPEG/GIF/BMP files
+                        // all re-encode; bytes WIC cannot decode (corrupt file,
+                        // codec-less WebP, a disguised extension) refuse the
+                        // file-image path.
+                        emebalachat::ClipboardImagePng normalized =
+                            emebalachat::NormalizeClipboardImageSource(
+                                bytes.data(), bytes.size(),
+                                emebalachat::ClipboardImagePngFormatId());
+                        if (normalized) {
+                            image_mime = "image/png";
+                            image_base64 = emebalachat::Base64EncodeBytes(
+                                normalized.png.data(), normalized.png.size());
+                            if (!image_base64.empty()) {
+                                is_image_run = true;
+                                text = candidate; // the cards quote the dropped path
+                                // 270101 W1R-SEC-02: a FILE-sourced image now
+                                // rides the same ImageConsent gate as the
+                                // clipboard/screen legs (previously it
+                                // attached on text consent alone).
+                                clipboard_image_requires_consent = true;
+                            }
+                        }
+                        // Same scrub discipline as the capture legs: the
+                        // re-encoded pixels are zeroized before scope exit.
+                        if (normalized.png.capacity() != 0) {
+                            SecureZeroMemory(normalized.png.data(),
+                                             normalized.png.capacity());
                         }
                     }
                     if (bytes.capacity() != 0) {
@@ -8978,10 +8728,13 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
         // privacy line, [ExplainImageConfirm] / [취소]); confirm re-submits
         // with image_consent_confirmed and the EXISTING run (planner gates
         // included) proceeds; cancel dismisses and on_dismissed drops the
-        // staged attachment. File-drop images (W6) keep their untouched flow.
+        // staged attachment. 270101 W1R-SEC-02: FILE-sourced images now ride
+        // this same gate too (the file leg sets
+        // clipboard_image_requires_consent), so every image Explain run asks
+        // before any egress.
         // 261231 FIX 2 (CEO directive): the image-send consent card shows ONCE
-        // per app lifetime. After the first confirmed image (clipboard or
-        // screen) the persisted flag short-circuits this interception and the
+        // per app lifetime. After the first confirmed image (clipboard, file,
+        // or screen) the persisted flag short-circuits this interception and the
         // run proceeds as consented; the vision-trust card and the one-shot
         // cloud consent below are unchanged.
         // 261231 FIX 5 (origin binding): the grant only covers the provider it
@@ -11341,7 +11094,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
             }
             if (result.engine_host_changed) {
                 // SetEngineHostConfig -> RefreshActiveEngine -> warmup
-                // re-evaluation, the g_open_engine_host_settings OK-path push.
+                // re-evaluation.
                 engine.SetEngineHostConfig(config.engine_host);
             }
             // 261226_0001 Wave 1 follow-up Unit D2: the checkbox reads/writes
@@ -11425,149 +11178,17 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
     });
 
     // 9. Start Pipeline Worker, Keyboard Hook, and Mouse Hook
-    worker.Start();
-    const bool hook_started = hook.Start();
-    const bool mouse_started = mouse_hook.Start();
-    // 260905 diagnostics: subsystem startup state recorded right after the
-    // hooks are (or are not) installed — a dead hook is the first thing to
-    // rule out for "nothing translates" reports.
-    DIAG_LOG("SESSION", "subsystems started worker=1 hook=%s mouse=%s active=%d toggle_vk=0x%02X",
-             hook_started ? "ok" : "FAILED",
-             mouse_started ? "ok" : "FAILED",
-             hook.EffectiveActive() ? 1 : 0,
-             hook.ToggleHotkey().vk);
+    const bool hook_started = StartTranslationSubsystems(worker, hook, mouse_hook);
 
-    // 261226_0001 F6 (v0.10.14): FIRST-RUN INTERACTIVE TUTORIAL (language-free,
-    // zero on-screen text; 860x540 DIP stage, 36 s timeline). Trigger contract:
-    //   * AFTER the blocking first-run privacy notice was dismissed — the
-    //     privacy_notice_shown flag is true in memory here on every path
-    //     (already-persisted, or set before the MessageBoxW above returned);
-    //   * only while config.tutorial_shown is still false;
-    //   * no modal is open: every startup modal above (privacy notice,
-    //     telemetry consent) is a synchronous call that has already returned,
-    //     so none is live at this point (any_modal_open=false);
-    //   * tutorial_shown is persisted ONLY at completion or skip, inside the
-    //     outcome callback below (record-then-show is forbidden: a restart
-    //     mid-tutorial replays the tutorial);
-    //   * completion ALSO records sandbox_shown=true — the tutorial SUPERSEDES
-    //     the W0.2 "Try it here" sandbox card, which is therefore suppressed on
-    //     any run where the tutorial was actually presented
-    //     (first_run_tutorial_presented keeps the card block below off).
+    // 270101 WAVE-D: the tutorial window is a caller-owned local so the About
+    // rewatch callback keeps capturing a live object (it is created here).
     emebalachat::TutorialWindow first_run_tutorial;
     bool first_run_tutorial_presented = false;
-    // The eligibility consult runs FIRST (F6 wiring pin: the trigger
-    // predicate precedes the outcome-callback's tutorial_shown write, so no
-    // record-then-show can happen before the trigger is evaluated).
-    const emebalachat::AppConfig::Snapshot tutorial_snap = config.GetSnapshot();
-    const bool tutorial_eligible = emebalachat::tutorial::ShouldShowFirstRunTutorial(
-        config.privacy_notice_shown, tutorial_snap.tutorial_shown,
-        /*any_modal_open=*/false);
-    // 261226_0001 fix5b: the ONE outcome callback, shared by the first-run
-    // Create below and the About-row rewatch Create. REWATCH-verified
-    // idempotence: SetTutorialShown(true) re-writes the already-true flag,
-    // Completed re-sets sandbox_shown (retiring the sandbox card — allowed by
-    // the fix5b contract), and neither arm re-enters any first-run side
-    // effect (the sandbox card block and first_run_tutorial_presented below
-    // are startup-only reads). No first-run gating is needed on the callback.
-    const auto tutorial_outcome_cb =
-        [&config](emebalachat::TutorialOutcome outcome) {
-            config.SetTutorialShown(true);
-            if (outcome == emebalachat::TutorialOutcome::Completed) {
-                config.SetSandboxShown(true);
-            }
-            const bool persisted = config.SaveToFile();
-            DIAG_LOG("SESSION",
-                     "261226 first-run tutorial outcome=%s persisted=%d",
-                     outcome == emebalachat::TutorialOutcome::Completed ? "completed"
-                                                                       : "skipped",
-                     persisted ? 1 : 0);
-        };
-    if (tutorial_eligible) {
-        if (first_run_tutorial.Create(hInstance, tutorial_outcome_cb)) {
-            first_run_tutorial.Show();
-            first_run_tutorial_presented = true;
-            DIAG_LOG("SESSION", "261226 first-run tutorial presented");
-        } else {
-            DIAG_LOG("SESSION",
-                     "261226 first-run tutorial creation failed; shown-flag NOT persisted");
-        }
-    }
-
-    // 261226_0001 fix5b (v0.10.14): ABOUT > tutorial-rewatch row. The About
-    // card's click seam (SetTutorialRewatchCallback, registered after the
-    // first-run block so it can name the wWinMain locals) lands here.
-    // DispatchTutorialRewatch enforces both guardrails before anything
-    // touches the window: zero Show()s while the tutorial is already visible
-    // (IsVisibleOnAnyThread, the atomic publication — no double-show) and
-    // zero while a modal owns the screen (g_screen_modal_depth + the picker's
-    // own modal loop). The first-run eligibility flow above is untouched:
-    // this path only ever runs from the row click, long after startup.
-    // Show() itself re-guards on impl_->shown, so a raced second click is
-    // still a no-op. On a rewatch the window was destroyed by Finish(), so
-    // Create() runs again (re-supplying the outcome callback + the window's
-    // UIA name, I18n::Get(StringId::AppName)) before Show().
-    about_window.SetTutorialRewatchCallback(
-        [&first_run_tutorial, hInstance, tutorial_outcome_cb]() {
-            const bool tutorial_visible =
-                emebalachat::TutorialWindow::IsVisibleOnAnyThread();
-            const bool modal_owns_screen =
-                emebalachat::LanguagePickerShowing() ||
-                emebalachat::g_screen_modal_depth.load(std::memory_order_acquire) > 0;
-            const bool dispatched = emebalachat::DispatchTutorialRewatch(
-                tutorial_visible, modal_owns_screen,
-                [&first_run_tutorial, hInstance, tutorial_outcome_cb]() {
-                    if (first_run_tutorial.Hwnd() == nullptr &&
-                        !first_run_tutorial.Create(hInstance, tutorial_outcome_cb)) {
-                        DIAG_LOG("UI",
-                                 "261226 tutorial rewatch: Create failed; nothing shown");
-                        return;
-                    }
-                    first_run_tutorial.Show();
-                });
-            DIAG_LOG("UI",
-                     "261226 tutorial rewatch request dispatched=%d visible=%d modal=%d",
-                     dispatched ? 1 : 0, tutorial_visible ? 1 : 0,
-                     modal_owns_screen ? 1 : 0);
-        });
-
-    // 261226_0001 Wave 0.2 Unit C (§7.1-4): first-run "Try it here" sandbox
-    // card. Shown once, only on the run whose blocking privacy notice just
-    // fired, and only when the hook actually started (the card is a real
-    // translation TARGET; without the Enter hook it would do nothing).
-    // Review remediation (P1-2): `sandbox_shown=true` is persisted through the
-    // locked verb SetSandboxShown ONLY AFTER CreateFirstRunSandboxWindow
-    // succeeded (record-then-show is forbidden: a failed creation must not
-    // consume the one-shot record); a failed creation rolls the in-memory show
-    // latch back via FirstRunSandboxState::AbortShow().
-    // 261226_0001 F6: the tutorial supersedes this card — the block is skipped
-    // on any run where the tutorial was presented (completion then records
-    // sandbox_shown=true as well, so the card is retired for good).
-    {
-        const bool sandbox_shown_before = config.GetSnapshot().sandbox_shown;
-        if (!first_run_tutorial_presented && hook_started &&
-            emebalachat::FirstRunSandboxState::ShouldShow(privacy_notice_fired_this_run,
-                                                          sandbox_shown_before)) {
-            if (emebalachat::g_first_run_sandbox.BeginShow(privacy_notice_fired_this_run,
-                                                           sandbox_shown_before)) {
-                HWND sandbox_hwnd = emebalachat::CreateFirstRunSandboxWindow(
-                    hInstance,
-                    emebalachat::I18n::Get(emebalachat::StringId::SandboxTitle),
-                    emebalachat::I18n::Get(emebalachat::StringId::SandboxPlaceholder));
-                if (sandbox_hwnd != nullptr) {
-                    config.SetSandboxShown(true);
-                    const bool sandbox_persisted = config.SaveToFile();
-                    DIAG_LOG("SESSION",
-                             "261226 first-run sandbox card created; shown-flag persisted=%d",
-                             sandbox_persisted ? 1 : 0);
-                } else {
-                    emebalachat::g_first_run_sandbox.AbortShow();
-                    emebalachat::PublishFirstRunSandboxState();
-                    DIAG_LOG("SESSION",
-                             "261226 first-run sandbox card creation failed; shown-flag NOT persisted");
-                }
-            }
-        }
-    }
+    PresentFirstRunTutorial(config, hInstance, about_window, first_run_tutorial,
+                            first_run_tutorial_presented);
+    ShowFirstRunSandboxCard(config, hInstance, hook_started,
+                            privacy_notice_fired_this_run,
+                            first_run_tutorial_presented);
 
     // REQ-R14 watchdog: re-verify hook thread liveness every 30 s (covers the
     // UAC secure-desktop trip and any silent OS removal path that emitted no
@@ -11578,375 +11199,46 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
     // 10. Startup sound
     emebalachat::PlayToggleOn();
 
-    // 11. Main Message Loop
-    //
-    // 261128_0001 fix-r1 (R1-01): the modeless settings hub is prefiltered
-    // through IsDialogMessage BEFORE Translate/Dispatch (the standard
-    // modeless-dialog pump idiom), so Enter/Esc/Tab reach it with dialog
-    // semantics (Enter commits a captured hotkey chord via WM_COMMAND IDOK,
-    // Esc cancels the capture via IDCANCEL, Tab/Shift-Tab navigate natively)
-    // instead of dying in the plain dispatch. Every other message (and every
-    // message when no hub is live) keeps the native path unchanged.
-    MSG msg = {};
-    while (::GetMessageW(&msg, nullptr, 0, 0) > 0) {
-        if (emebalachat::TrySettingsHubIsDialogMessage(msg)) {
-            continue;
-        }
-        // 261227 P1-16 (audit §2.2): the modeless translation editor gets the
-        // same dialog-semantics prefilter (Tab/Esc navigation inside its
-        // panes) — unit W0-D1 owns the body (translation_editor_window.*).
-        // Like the hub feeder, a live editor consumes the message and every
-        // other case keeps the native path unchanged.
-        if (emebalachat::translation_editor_window::TryTranslationEditorIsDialogMessage(
-                msg)) {
-            continue;
-        }
-        ::TranslateMessage(&msg);
-        ::DispatchMessageW(&msg);
+    RunMessageLoop();
+
+    RunShutdown(engine, worker, probe_service, mouse_hook, hook, config, tray,
+                badge, tooltip, drag_icon, about_window, explain_coordinator,
+                reading_jobs, back_translate_worker, drag_translate_worker,
+                retranslate_worker, explain_worker, hController, hrCom, hMutex);
+}
+
+int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine, int nCmdShow) {
+    (void)hPrevInstance;
+    (void)pCmdLine;
+    (void)nCmdShow;
+
+    RunStartupPreamble();
+
+    HANDLE hMutex = nullptr;
+    if (!AcquireSingleInstance(hInstance, hMutex)) {
+        return 0;
     }
 
-    // 12. Clean Shutdown
-    //
-    // 261227 P1-04: latch FIRST — the detached bootstrap threads (repair
-    // download, setup-gate grace waits) check this before any diag:: touch or
-    // controller post, so teardown below and their late wake-ups can no longer
-    // race (the g_hControllerWnd store is atomic now, but the latch removes
-    // the work, not just the UB).
-    emebalachat::g_shutting_down.store(true, std::memory_order_release);
-    //
-    // REQ-R16 (audit §5 latent item 4): deterministic, cancellation-first
-    // teardown. Order matters:
-    //  a) engine.RequestCancel() latches the shutdown flag. REQ-043 (M6 T5):
-    //     with the embedded engine gone there is no llama decode/warmup to
-    //     unwind — the latch now short-circuits the surviving engines: an
-    //     in-flight or queued cloud WinHTTP request and an in-flight
-    //     engine-host pipe request report Canceled instead of starting work
-    //     that could transmit user text after an exit intent, and every
-    //     subsequent Translate() short-circuits.
-    //  b) WaitInferenceIdle gives the bounded (2 s) confirmation that no
-    //     Translate() is still in flight (the engine mutex is held across the
-    //     whole cloud/host request) before the manager is destroyed.
-    engine.RequestCancel();
-    // V10F BUG-09/RISK-01: the pipeline worker can hold a queued or in-flight
-    // Enter translation that the engine latch alone does not unwind promptly -
-    // RequestCancelTranslation flips its per-task cancel (GUI-thread safe,
-    // RELEASE store) so the task ends Canceled instead of starting engine
-    // work that could transmit user text after the exit intent.
-    worker.RequestCancelTranslation();
-    // fix-list-round15 R18 (unit F-4): latch the probe service's shutdown
-    // intent HERE - at the start of the sequence, before the language-sync
-    // drain below, whose accepted-plan path calls
-    // probe_service.MaybeTriggerForPick (:2513). Without this latch a pick
-    // drained there STARTS a probe after the cancel latch above; its Translate
-    // short-circuits to Canceled+empty, the transport maps that to {}, the fold
-    // reads Unsupported(reason=empty) and the locked verb PERSISTS the false
-    // verdict - suppressing that language's first-use trigger until a manual
-    // retest. Both spawn seams decline while the intent is set, so the drain
-    // can produce no new work at all; the bounded join below still covers every
-    // probe started BEFORE this point, so its exhaustive claim holds a fortiori.
-    probe_service.BeginShutdown();
-    mouse_hook.Stop();
-    hook.Stop();
-    worker.Stop();
-    // 261227 P1-03: cancel + bounded join of the user-.gguf registration copy
-    // worker (the only joinable registration producer). CopyFileExW aborts at
-    // the next progress callback once the latch is set; the wait is bounded
-    // so a stuck filesystem cannot stall teardown. 261227 FR-1 (R1 P3): a
-    // worker that outlives the bounded wait touches only the process-lifetime
-    // heap slot (GgufCopySlot - never destroyed, see its declaration) and
-    // posts to an already-destroyed HWND (an inert PostMessageW) - the same
-    // accepted trade-off as the REQ-045 repair thread, now with the static
-    // destruction hazard removed rather than merely tolerated.
-    emebalachat::g_gguf_copy_cancel.store(true, std::memory_order_release);
-    if (emebalachat::g_gguf_copy_thread.joinable()) {
-        if (::WaitForSingleObject(emebalachat::g_gguf_copy_thread.native_handle(),
-                                 5000) == WAIT_TIMEOUT) {
-            emebalachat::g_gguf_copy_thread.detach();
-        } else {
-            emebalachat::g_gguf_copy_thread.join();
-        }
-    }
-    // V10F BUG-09/RISK-01: the tray icon and the on-disk config are retired
-    // BEFORE the bounded worker joins below. Rationale: (a) a tray click/menu
-    // pick in the join window could dispatch new work or a config write while
-    // the teardown is bounded-waiting - Destroy() removes the notify icon so
-    // the interaction surface is gone (the later language-sync drain's
-    // refresh_tray() call is benign: 261209_0001 U8, UpdateStatus never
-    // touches the shell directly, it only stores a pending display snapshot,
-    // and Destroy() gates that store off, so no NIM_MODIFY can follow the
-    // icon delete); (b) if a bounded join escalates to
-    // the TerminateProcess backstop (probe_service.ShutdownJoinWorkers, the
-    // last bounded join below), everything after this point would never run -
-    // persisting config HERE guarantees the session's writes survive that
-    // escalation. Every later mutation path still self-persists (the drain's
-    // ApplyLanguageChange and the probe recorded callback both call
-    // SaveToFile themselves), so nothing is lost by the early write.
-    tray.Destroy();
-    config.SaveToFile();
-    // R6 Phase 3 (audit item 7): join the drag-translate worker here, BEFORE
-    // the language-sync queue drain below (no producer can post a
-    // kMsgApplyLanguageSync payload after this point) and before any surface
-    // Destroy(). Bounded: engine.RequestCancel() makes an in-flight decode
-    // unwind at the next token boundary (REQ-R16), and a clipboard settle is
-    // <= ~200 ms. Warmup-thread join precedent ~30 lines below.
-    drag_translate_worker.Stop(); // request_stop() + cv.notify_all()
-    drag_translate_worker.Join(); // if (joinable()) join()
-    // F9 (ADR-A1-5): same shutdown discipline for the re-translate worker -
-    // stop + notify + join right here, so it is down before the surfaces it
-    // marshals to are Destroy()ed. Bounded the same way: engine.RequestCancel()
-    // (latched above) makes an in-flight decode unwind at the next token
-    // boundary, and a superseded/empty result renders nothing anyway.
-    retranslate_worker.Stop(); // request_stop() + cv.notify_all()
-    retranslate_worker.Join(); // if (joinable()) join()
-    // 261226_0001 Wave 2 Unit E: same discipline for the Explain worker - it
-    // marshals into the popover, so it is down before the surfaces are
-    // Destroy()ed; an in-flight ExplainCompletion unwinds through the cancelled
-    // reading-job token / the Explain abort slot.
-    reading_jobs.explain_cancel.store(true, std::memory_order_release);
-    emebalachat::OpenAiCompatibleClient::RequestAbortCurrent(
-        emebalachat::OpenAiRequestSlotPurpose::Explain);
-    explain_worker.Stop();
-    explain_worker.Join();
-    // 261108_0002 (WS3): the back-translation worker owns the SAME engine
-    // manager and marshals into the SAME tooltip, so it is torn down at this
-    // identical position - after every producer is down (worker.Stop() above
-    // means the pipeline can no longer fire the callback) and before any
-    // surface Destroy(). Bounded like the two joins above: engine.RequestCancel()
-    // (latched at the top of this block) short-circuits an in-flight or queued
-    // round trip, and an empty/canceled result renders nothing.
-    back_translate_worker.Stop(); // request_stop() + cv.notify_all()
-    back_translate_worker.Join(); // if (joinable()) join()
-    // R6 Phase 1 (B3): drain any language-sync requests still queued before
-    // the coordinator is retired, so a cycle posted a moment before shutdown
-    // still persists instead of being silently dropped. SEC-B5: the payloads
-    // now live in g_lang_sync_queue (the message is a parameter-less wake-up,
-    // so no PeekMessageW sweep exists anymore); the same-thread GUI deque
-    // drain at the IDENTICAL old position (every language-sync producer joined
-    // above, coordinator retired below) preserves the shutdown ordering:
-    // producers joined -> drain -> retire. The probe service produces nothing
-    // for THIS queue, but this loop is itself a probe PRODUCER: the
-    // coordinator it calls reaches probe_service.MaybeTriggerForPick (:2513),
-    // so the probe-worker join has to come AFTER this loop (R15-20, below).
-    // Any kMsgApplyLanguageSync notification still sitting in the message
-    // queue is harmless (carries no payload).
-    for (const emebalachat::LanguageSyncRequest& req : emebalachat::DrainLanguageSyncQueue()) {
-        if (emebalachat::g_apply_language_change) {
-            emebalachat::g_apply_language_change(
-                req.context, std::string_view{ req.source },
-                std::string_view{ req.target }, req.cycle, req.play_chime);
-        }
-    }
-    // fix-list-round15 R15-11 + R15-20: the probe workers own JOINABLE threads
-    // (never detached), so they join here - at the tail of the shutdown drain,
-    // which is what makes the join exhaustive. The language-sync drain just
-    // above re-runs the coordinator, whose accepted-plan path calls
-    // probe_service.MaybeTriggerForPick (:2513), and the service's own retired
-    // latch flips only after the completion drain below - so that loop can
-    // START a probe. The R15-20 finding: the join used to sit BEFORE the loop,
-    // leaving a drain-spawned worker unjoined while the comments claimed
-    // otherwise. After the move it covers that probe too, while still running
-    // after engine.RequestCancel() (latched above) unwinds any in-flight probe
-    // Translate and before the completion drain, the coordinator retires,
-    // WaitInferenceIdle and every engine-teardown step. Bounded like the
-    // WaitInferenceIdle confirmation below: a cancel-ignoring request that
-    // outlives the bound escalates to the safe terminal state inside
-    // ShutdownJoinWorkers (TerminateProcess - the engine is never destroyed
-    // under the live worker). No deadlock in the new position: the bounded wait
-    // blocks on the workers' own completion signal only, and the drain's spawn
-    // path returns right after StartProbe (it never waits on a probe). Past
-    // this point every started probe - including one the drain just spawned -
-    // has queued its outcome, so the in-flight set drains exact below.
-    probe_service.ShutdownJoinWorkers(
-        std::chrono::milliseconds(emebalachat::kUserLanguageProbeShutdownJoinBoundMs));
-    // 261116_0003 P9b-3 U3 + fix-list-round15 R15-11/R15-20: drain probe
-    // completions at the identical position. The worker join immediately above
-    // makes this drain EXHAUSTIVE (no probe thread can still be inside
-    // Translate): it runs AFTER the language-sync drain, so a probe that drain
-    // just spawned through MaybeTriggerForPick (:2513) is joined too. Each
-    // queued completion folds + records through the locked verb and frees its
-    // in-flight slot, so the in-flight bookkeeping ends exact. A completion
-    // that somehow still lands after this drain stays queued and is dropped by
-    // Retire(), never applied after teardown.
-    probe_service.DrainOutcomes();
-    // Retire the probe drain with the coordinators below so a late
-    // kMsgUserLanguageProbeDone can never call into destroyed state.
-    emebalachat::g_drain_user_language_probes = nullptr;
-    probe_service.Retire();
-    // Retire the coordinator BEFORE the surfaces it writes to are destroyed.
-    // The double-Ctrl+C worker (joined by hook.Stop() above) and the drag
-    // worker (joined immediately before this block, R6 Phase 3) can no longer
-    // post sync requests; the hook thread itself is down. Once unset,
-    // ControllerWndProc discards any still-queued requests (pop without
-    // apply) without touching config/engine/badge/tray/tooltip.
-    emebalachat::g_apply_language_change = nullptr;
-    // 261119_0001 P6-U5: retire the UI-language seam with it, so a late picker
-    // commit (kMsgOpenLanguagePalette) can never call into destroyed
-    // config/tray state.
-    emebalachat::g_apply_ui_language = nullptr;
-    // REQ-047 D3: retire the OpenAI coordinator with it, so a late posted
-    // kMsgOpenOpenAiSettings can never call into destroyed config/engine/tray.
-    emebalachat::g_apply_openai_settings = nullptr;
-    // V10F-R1 F-17: the consent-origin seam retires with the same contract.
-    emebalachat::g_apply_openai_consent_origin = nullptr;
-    // 261205_0002 fix round 1 (R1-01): the live prompt-bank context seam
-    // retires with the same contract.
-    emebalachat::g_openai_prompt_context = nullptr;
-    // REQ-051 (Symptom D): the kDeleted seam retires with the same contract.
-    emebalachat::g_apply_openai_deleted = nullptr;
-    // REQ-048 R2-D: retire the gguf-model-manager coordinator with it, so a
-    // late posted kMsgOpenGgufManager can never call into destroyed state.
-    emebalachat::g_open_gguf_model_manager = nullptr;
-    // REQ-060: retire the load-settings coordinator with it, so a late posted
-    // kMsgOpenEngineLoadSettings can never call into destroyed state.
-    emebalachat::g_open_engine_host_settings = nullptr;
-    // 261227 P2-05: retire the system-broadcast theme refresh with the same
-    // contract (it captures wWinMain's config + apply_theme_change_impl), so a
-    // late WM_THEMECHANGE-family broadcast can never call into destroyed state.
-    emebalachat::g_apply_system_theme_refresh = nullptr;
-    // 261227 P1-03: retire the registration-copy completion seam with the
-    // same contract (it captures wWinMain's config/engine/refresh_tray), so a
-    // late kMsgGgufCopyDone wake-up can never call into destroyed state. The
-    // copy worker itself is cancelled + joined above.
-    emebalachat::g_gguf_copy_complete = nullptr;
-    // 261116_0003 P9b-3 U4a: retire the user-language dialog coordinators with
-    // the same contract, so a late posted kMsgOpenUserLangAdd /
-    // kMsgOpenUserLangManager can never call into destroyed state.
-    emebalachat::g_open_user_lang_add = nullptr;
-    emebalachat::g_open_user_lang_manager = nullptr;
-    emebalachat::g_refresh_builtin_model_state = nullptr;
-    // 261226_0001 Wave 3 Unit F (T3-Auth): retire the account-readiness gate
-    // with the same contract (a late posted kMsgOpenAccountDialog reads the
-    // null std::function as OFF and drops), then run the account sweep —
-    // sets the loopback cancel flag, drains/joins the worker (bounded: a
-    // pending WinHTTP call ends at its timeout) and zeroes the in-memory
-    // credential copies.
-    emebalachat::g_account_auth_flag = nullptr;
-    emebalachat::account::AccountManager::Instance().Shutdown();
-#ifndef EMEBALA_DISABLE_TELEMETRY
-    // 261226_0001 Wave 4a Unit G (T4a telemetry): shutdown sweep - cancel any
-    // in-flight ping (abort latch + WinHTTP handle close) and join the
-    // low-priority sender thread (bounded by the 5 s transport budget).
-    emebalachat::telemetry::TelemetryService::Instance().Shutdown();
-    emebalachat::telemetry::TelemetryService::Instance().SetCompletionCallback(nullptr);
-#endif
-    // Post-retire verify-empty (SEC-B5, spec 234100 §7.4): with all producers
-    // joined and the drain above already run, the deque is expected to be
-    // empty; the swap-out releases any residue's std::string memory before
-    // teardown continues.
-    emebalachat::DrainLanguageSyncQueue(); // discard any residue
-    // REQ-045 P4-8 (item 1): drain any still-queued "engine unavailable" modal
-    // requests at the identical shutdown position (all producers joined above).
-    // REQ-048 P1 note: the detached bootstrap grace thread (up to 120 s) is NOT
-    // a joined producer — it may still PostMessageW after this drain; a post to
-    // an already-destroyed controller HWND fails harmlessly (FALSE return, no
-    // payload — pure (0,0) wake-up), same accepted trade-off as the REQ-045
-    // repair thread. The queue itself holds std::wstring payloads whose memory
-    // is released by the swap-out; the drain prevents an apply-after-destroy
-    // path on the surfaces the modal parents to. Any kMsgEngineUnavailableModal
-    // notification still sitting in the OS queue is harmless.
-    emebalachat::DrainEngineModalQueue();
-    // REQ-043 (M6 T5): the warmup_thread / engine_switch_preload_thread joins
-    // are removed with the preload machinery — no preload thread exists
-    // anymore, so no join is needed and no thread can touch `engine` before
-    // destruction (all producers joined above via Stop()/Join() calls).
-    if (!engine.WaitInferenceIdle(2000)) {
-        DIAG_F("MAIN/Shutdown/004: engine did not report idle within 2 s; forcing teardown (a host/cloud request may still be winding down)\n");
-    }
-    if (emebalachat::g_hPowerWnd) {
-        ::WTSUnRegisterSessionNotification(emebalachat::g_hPowerWnd);
-    }
-    // V10F BUG-09/RISK-01: tray.Destroy() moved ABOVE the bounded worker joins
-    // (right after worker.Stop()); the notify icon is already gone here.
-    badge.Destroy();
-    // 261226_0001 Wave 0.2 Unit C (§7.1-4): tear down the first-run sandbox
-    // card (a top-level popup, not owned by any other surface) on the GUI
-    // thread before the remaining HWND teardown.
-    emebalachat::DestroyFirstRunSandboxWindow();
-    // 261226_0001 Wave 0.2 Unit C review remediation (P1-1): clear the OpenAI
-    // parameter-strip observer BEFORE the tooltip/config it captures go away
-    // (the client copies the observer under its own mutex, so a late emit
-    // thread sees the cleared slot — the std::function's captures stay valid
-    // only after this point if no observer can run).
-    emebalachat::SetOpenAiParamStripObserver(nullptr);
-    tooltip.Destroy();
-    drag_icon.Destroy();
-    about_window.Destroy();
-    // 261227 P1-02 (audit §2.2): tear down the modeless settings hub (hub +
-    // both prompt editors) BEFORE the wWinMain locals its g_actions/state
-    // capture die, and before COM teardown — unit W0-B owns the body
-    // (settings_hub_window.*). A no-op when the hub was never opened.
-    emebalachat::ShutdownSettingsHub();
-    // 261227 P1-01 (audit §2.2): explicit first-run tutorial teardown beside
-    // about_window.Destroy() — unit W0-F2 owns the body (tutorial_window.*);
-    // without it ~TutorialWindow() released D2D factory/target/geometries
-    // AFTER CoUninitialize(). A no-op when the tutorial was never shown.
-    emebalachat::TutorialShutdown();
-    // V10F-R1 F-09: the modeless translation editor has no parent/owner, so it
-    // never appeared in any teardown list; destroy it here (GUI thread) before
-    // the HWND teardown continues, then zeroize the translation-history ring
-    // (full user content) before the process teardown frees its buffers.
-    emebalachat::translation_editor_window::ShutdownDestroy();
-    // 261226_0001 Wave 2 Unit E: tear down the Explain popover and zeroize the
-    // in-memory explanation cache (user content; never persisted).
-    emebalachat::ExplainPopoverWindow::ShutdownDestroy();
-    explain_coordinator.ClearAtShutdown();
-    emebalachat::translation_history::Clear();
-    // 260922_0001 A8: join the resident sound worker last — the hook thread
-    // (stopped above via hook.Stop()) and the tray menu callbacks (retired by
-    // tray.Destroy()) were the only PlaySoundAsync producers, so no enqueue
-    // can race the shutdown latch. Bounded by at most one in-flight Beep.
-    emebalachat::ShutdownSound();
+    const HRESULT hrCom = InitializeComAndGraphics();
 
-    // 261226_0001 Wave 2 Unit E: retire the explain hotkey + its GUI seam.
-    if (hController) {
-        ::UnregisterHotKey(hController, emebalachat::kExplainHotkeyId);
-    }
-    emebalachat::g_request_explain_hotkey = nullptr;
-    if (hController) {
-        ::DestroyWindow(hController);
-    }
-    if (emebalachat::g_hPowerWnd) {
-        ::DestroyWindow(emebalachat::g_hPowerWnd);
-        emebalachat::g_hPowerWnd = nullptr;
-    }
-    emebalachat::g_pDragIcon = nullptr;
-    emebalachat::g_pMouseHook = nullptr;
-    emebalachat::g_pHook = nullptr;
-    emebalachat::g_pBadge = nullptr;
-    emebalachat::g_pTray = nullptr;
-    emebalachat::g_pTooltip = nullptr; // REQ-005 (M6 T6): release the repair-thread view
-    emebalachat::g_hControllerWnd = nullptr;
+    emebalachat::AppConfig config;
+    bool privacy_notice_fired_this_run = false;
+    LoadStartupConfig(config);
 
-    // 261227 FR-W1-2 (W1R4-01 P1): release the shared D2D/DWrite/WIC factories
-    // AFTER every surface that could have used them is destroyed and BEFORE
-    // CoUninitialize() (GraphicsContext lifetime contract; idempotent, safe
-    // even when Init() failed).
-    emebalachat::ui::GraphicsContext::Get().Shutdown();
-    // 261229 (W5 follow-up): unbind the runtime config instance before the
-    // AppConfig storage leaves scope (the 261229 text-zoom accessor uses it).
-    emebalachat::SetAppConfigInstance(nullptr);
+    InitializeUiLanguage(config, privacy_notice_fired_this_run);
 
-    // V10F BUG-09/RISK-01: the unconditional exit save moved ABOVE the bounded
-    // worker joins (right after worker.Stop()); nothing below mutates config.
-    // 261227 P2-06 (audit §2.3): guard the teardown — CoInitializeEx
-    // (:3178-3179) can return RPC_E_CHANGED_MODE (a foreign apartment already
-    // initialized this thread); an unconditional CoUninitialize() would tear
-    // THAT apartment down. Match the init's SUCCEEDED(hrCom) predicate.
-    if (SUCCEEDED(hrCom)) {
-        ::CoUninitialize();
-    }
+    // 5. Initialize Sound State
+    emebalachat::SetSoundEnabled(config.sound_enabled);
 
-    if (hMutex) {
-        ::ReleaseMutex(hMutex);
-        ::CloseHandle(hMutex);
-    }
+    const emebalachat::EngineType engine_type = ResolveStartupEngineType(config);
+    const std::string resolved_model_path = ResolveStartupModelPath(config);
+    emebalachat::TranslationManager engine(engine_type, resolved_model_path);
+    ConfigureEngineFromConfig(config, engine);
 
-    // 260905 diagnostics: session end bookkeeping + deterministic drain of the
-    // queue (Shutdown joins the flush thread after writing everything still
-    // enqueued — the last lines of every run are "session end" + drop count).
-    DIAG_LOG("SESSION", "session end (dropped=%llu)",
-             static_cast<unsigned long long>(diag::DroppedCount()));
-    diag::Shutdown();
+    HWND hController = nullptr;
+    CreateControllerWindow(hInstance, config, hController);
 
+    RunUiRuntime(config, engine, hInstance, hController, hrCom, hMutex,
+                 privacy_notice_fired_this_run);
     return 0;
 }

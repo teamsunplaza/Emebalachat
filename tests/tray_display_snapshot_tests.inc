@@ -373,9 +373,13 @@ void TestSourcePins() {
     TEST_CHECK(apply_body.find("kTrayTipMaxChars") != std::string::npos,
                "fix2 F2-01: GUI apply documents and stays inside the composition budget");
 
-    // The main.cpp WndProc consumer (GUI-thread apply).
-    TEST_CHECK(main_src.find("msg == SystemTray::WM_TRAY_APPLY_STATUS") != std::string::npos &&
-                   main_src.find("g_pTray->ApplyPendingStatus();") != std::string::npos,
+    // The WndProc consumer (GUI-thread apply). 270101 WAVE-D Phase 3: the
+    // procedure moved to src/app_controller.cpp.
+    std::string ctrl_src;
+    TEST_CHECK(ReadAppControllerSrc(ctrl_src),
+               "U8: the controller source is readable");
+    TEST_CHECK(ctrl_src.find("msg == SystemTray::WM_TRAY_APPLY_STATUS") != std::string::npos &&
+                   ctrl_src.find("g_pTray->ApplyPendingStatus();") != std::string::npos,
                "U8: the controller WndProc applies the pending status on the GUI thread");
 
     // The stress-tested seam exists.

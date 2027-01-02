@@ -517,6 +517,22 @@ public:
         dpi_ = 0;
         ready_ = false;
         d2d_attempted_ = false;
+        // 270101 W1R-FLICKER: the frame buffer is rebuilt on the next paint
+        // (a theme/DPI change can change the control's pixel size).
+        if (old_bitmap_ != nullptr && mem_dc_ != nullptr) {
+            ::SelectObject(mem_dc_, old_bitmap_);
+            old_bitmap_ = nullptr;
+        }
+        if (dib_ != nullptr) {
+            ::DeleteObject(dib_);
+            dib_ = nullptr;
+        }
+        if (mem_dc_ != nullptr) {
+            ::DeleteDC(mem_dc_);
+            mem_dc_ = nullptr;
+        }
+        buf_w_ = 0;
+        buf_h_ = 0;
     }
 
     void DropD2DTarget() noexcept {
@@ -602,6 +618,53 @@ public:
     }
     ID2D1StrokeStyle* RoundStroke() noexcept { return round_stroke_.Get(); }
 
+    // 270101 W1R-FLICKER: the offscreen frame buffer. Mirrors the secondary-
+    // dialog kit's BeginBuffer/EndBuffer (dialog_chrome_kit.hpp): one 32-bit
+    // top-down DIB, grown on demand and reused. Every chrome body paints into
+    // it and the caller blits ONE frame to the screen DC, so the four live-DC
+    // passes (GDI fill -> D2D shapes -> GDI captions -> focus ring) can never
+    // be seen half-drawn - the erase/fill/text wipe that made the tab strip
+    // flash while the pointer crossed it.
+    HDC BeginBuffer(int width, int height) {
+        if (width <= 0 || height <= 0) return nullptr;
+        if (mem_dc_ == nullptr) mem_dc_ = ::CreateCompatibleDC(nullptr);
+        if (mem_dc_ == nullptr) return nullptr;
+        // An unbalanced painter must never delete a still-selected DIB.
+        if (old_bitmap_ != nullptr) {
+            ::SelectObject(mem_dc_, old_bitmap_);
+            old_bitmap_ = nullptr;
+        }
+        if (dib_ == nullptr || width > buf_w_ || height > buf_h_) {
+            if (dib_ != nullptr) {
+                ::DeleteObject(dib_);
+                dib_ = nullptr;
+            }
+            BITMAPINFO bi{};
+            bi.bmiHeader.biSize = sizeof(bi.bmiHeader);
+            bi.bmiHeader.biWidth = width;
+            bi.bmiHeader.biHeight = -height; // top-down: DC y == client y
+            bi.bmiHeader.biPlanes = 1;
+            bi.bmiHeader.biBitCount = 32;
+            bi.bmiHeader.biCompression = BI_RGB;
+            dib_ = ::CreateDIBSection(mem_dc_, &bi, DIB_RGB_COLORS, nullptr,
+                                      nullptr, 0);
+            buf_w_ = width;
+            buf_h_ = height;
+        }
+        if (dib_ == nullptr) return nullptr;
+        old_bitmap_ = ::SelectObject(mem_dc_, dib_);
+        return mem_dc_;
+    }
+
+    void EndBuffer(HDC target, int width, int height) noexcept {
+        if (mem_dc_ == nullptr || target == nullptr) return;
+        ::BitBlt(target, 0, 0, width, height, mem_dc_, 0, 0, SRCCOPY);
+        if (old_bitmap_ != nullptr) {
+            ::SelectObject(mem_dc_, old_bitmap_);
+            old_bitmap_ = nullptr;
+        }
+    }
+
 private:
     void CreateD2DTarget() noexcept {
         d2d_attempted_ = true;
@@ -667,6 +730,12 @@ private:
     bool ready_ = false;
     bool d2d_active_ = false;
     bool d2d_attempted_ = false;
+    // 270101 W1R-FLICKER: the offscreen frame (BeginBuffer/EndBuffer above).
+    HDC mem_dc_ = nullptr;
+    HBITMAP dib_ = nullptr;
+    HGDIOBJ old_bitmap_ = nullptr;
+    int buf_w_ = 0;
+    int buf_h_ = 0;
 };
 
 inline HubChromeResourceSet& HubChromeResources() {
@@ -908,6 +977,15 @@ struct HubChromeMotionState {
     bool press_target = false;
     bool focus_target = false;
     int check_target = -1;
+    // 270101 W1R-FLICKER: the tab strip tracks WHICH tab is under the pointer
+    // (the old single per-HWND hover_target could only pulse the ACTIVE tab, so
+    // hovering a neighbour dimmed the tab the user was not pointing at). -1 =
+    // no tab under the pointer.
+    int hovered_tab = -1;
+    // True between the WM_MOUSEMOVE that first entered a tab and the
+    // WM_MOUSELEAVE that ends it, so TrackMouseEvent is armed once per enter
+    // instead of on every mouse pixel.
+    bool leave_armed = false;
     bool indicator_ready = false;
     int indicator_active = -1;
     float indicator_target_x = 0.0f;
@@ -1788,6 +1866,11 @@ inline bool PaintHubChromeTabStrip(HWND hwnd, HDC dc) {
 
     int row_bottom = 0;
     RECT active_rc{};
+    // 270101 W1R-FLICKER: the item rects are measured ONCE per frame and
+    // reused by the hover pill and the active indicator.
+    constexpr int kMaxPaintedTabs = 32;
+    RECT item_rcs[kMaxPaintedTabs]{};
+    bool item_have[kMaxPaintedTabs]{};
     for (int i = 0; i < count; ++i) {
         RECT trc{};
         if (::SendMessageW(hwnd, TCM_GETITEMRECT, static_cast<WPARAM>(i),
@@ -1795,13 +1878,24 @@ inline bool PaintHubChromeTabStrip(HWND hwnd, HDC dc) {
             trc = mirror_rect(trc);
             row_bottom = trc.bottom > row_bottom ? trc.bottom : row_bottom;
             if (i == active) active_rc = trc;
+            if (i < kMaxPaintedTabs) {
+                item_rcs[i] = trc;
+                item_have[i] = true;
+            }
         }
     }
     HubChromeUpdateIndicator(hwnd, motion_state, active, active_rc, pal, dpi);
 
     const int radius = HubChromeRadius(pal.tab_radius, dpi);
-    const float emphasis = motion::Clamp01(
-        motion_state.hover.Value() + motion_state.press.Value());
+    // 270101 W1R-FLICKER: the hover emphasis belongs to the tab UNDER THE
+    // POINTER. The old single-flag model pulsed the ACTIVE tab whenever the
+    // pointer was anywhere on the strip, so pointing at a neighbour dimmed the
+    // tab the user was looking at.
+    const int hovered = motion_state.hovered_tab;
+    const float active_hover =
+        hovered == active ? motion_state.hover.Value() : 0.0f;
+    const float emphasis =
+        motion::Clamp01(active_hover + motion_state.press.Value());
     {
         HubChromeCanvas canvas(dc, rc, dpi);
         if (pal.tab_indicator == 1 && pal.section_hairline && row_bottom > 0) {
@@ -1826,6 +1920,18 @@ inline bool PaintHubChromeTabStrip(HWND hwnd, HDC dc) {
                             HubChromeResources().hairline_pen());
             }
         }
+        // 270101 W1R-FLICKER: a subtle hover pill under an INACTIVE tab; the
+        // ACTIVE tab keeps its own steady indicator and never pulses for a
+        // neighbour's hover.
+        if (hovered >= 0 && hovered < count && hovered < kMaxPaintedTabs &&
+            hovered != active && item_have[hovered]) {
+            RECT pill = item_rcs[hovered];
+            ::InflateRect(&pill, -2, -2);
+            const UINT32 fill = BlendOver(pal.surface_hover,
+                                          motion_state.hover.Value(),
+                                          pal.surface_card);
+            canvas.FillRound(pill, radius, fill, HubChromeResources().hover());
+        }
         const int x = static_cast<int>(std::lround(motion_state.indicator_x.Value()));
         const int w = static_cast<int>(std::lround(motion_state.indicator_w.Value()));
         const int top = static_cast<int>(std::lround(motion_state.indicator_top));
@@ -1839,12 +1945,11 @@ inline bool PaintHubChromeTabStrip(HWND hwnd, HDC dc) {
                 // blue block is gone.
                 const UINT32 rest_fill = BlendOver(
                     pal.accent_primary, 0.22f, pal.surface_card);
-                const UINT32 hovered = BlendOver(pal.surface_hover,
-                                                 motion_state.hover.Value(),
-                                                 rest_fill);
+                const UINT32 hovered_fill = BlendOver(pal.surface_hover,
+                                                      active_hover, rest_fill);
                 const UINT32 fill = BlendOver(
                     HubChromePressTint(pal, pal.surface_card),
-                    motion_state.press.Value(), hovered);
+                    motion_state.press.Value(), hovered_fill);
                 canvas.FillRound(pill, radius, fill,
                                  HubChromeResources().accent_subtle());
             } else if (pal.tab_indicator == 1) {
@@ -1927,6 +2032,38 @@ inline bool HubChromeTabPointerOnItem(HWND hwnd, LPARAM lp) {
     const LRESULT hit = ::SendMessageW(hwnd, TCM_HITTEST, 0,
                                        reinterpret_cast<LPARAM>(&info));
     return hit >= 0 && (info.flags & TCHT_ONITEM) != 0;
+}
+
+// 270101 W1R-FLICKER: the same hit test answered as an INDEX (-1 = the pointer
+// is not on a tab). TCHT_ONITEM excludes the inter-tab borders, so moving
+// between two tabs through the 1-pixel gap no longer toggles "hovered" off and
+// back on, which is what repeatedly restarted the 120 ms hover tween.
+inline int HubChromeTabHitIndex(HWND hwnd, LPARAM lp) {
+    TCHITTESTINFO info{};
+    info.pt.x = GET_X_LPARAM(lp);
+    info.pt.y = GET_Y_LPARAM(lp);
+    if (HubChromeUiRtl()) {
+        RECT rc{};
+        if (::GetClientRect(hwnd, &rc) != FALSE)
+            info.pt.x = rc.left + rc.right - 1 - info.pt.x;
+    }
+    const LRESULT hit = ::SendMessageW(hwnd, TCM_HITTEST, 0,
+                                       reinterpret_cast<LPARAM>(&info));
+    return hit >= 0 && (info.flags & TCHT_ONITEM) != 0 ? static_cast<int>(hit)
+                                                      : -1;
+}
+
+// 270101 W1R-FLICKER: per-tab hover. Only a CHANGE of the hovered tab costs a
+// repaint (the old code invalidated on every mouse pixel and let SysTabControl32
+// invalidate again with bErase), and the hover tween runs only while a tab is
+// actually under the pointer.
+inline void HubChromeSetHoveredTab(HWND hwnd, int index) {
+    HubChromeMotionState& state = HubChromeMotionStateFor(hwnd);
+    if (state.hovered_tab == index) return;
+    state.hovered_tab = index;
+    HubChromeSetFlag(hwnd, kHubChromeHover, index >= 0);
+    HubChromeSetHover(hwnd, index >= 0);
+    ::InvalidateRect(hwnd, nullptr, FALSE);
 }
 
 // 261227 5A: a mirrored RTL strip paints tab i at the horizontal mirror of the
@@ -2072,6 +2209,38 @@ inline LRESULT CALLBACK HubRootChromeSubclass(HWND hwnd, UINT msg, WPARAM wp,
     return ::DefSubclassProc(hwnd, msg, wp, lp);
 }
 
+// 270101 W1R-FLICKER: ONE body dispatch for every role, so the three paint
+// messages can never drift apart again.
+inline bool PaintHubChromeBody(HWND hwnd, HDC dc, int role, bool danger,
+                               bool heart) {
+    if (role == 0) return PaintHubChromeTabStrip(hwnd, dc);
+    if (role == 1) return PaintHubChromePush(hwnd, dc, danger, heart);
+    if (role == 2) return true; // display child: nothing to paint
+    if (role == 3) return PaintHubChromeToggle(hwnd, dc, false);
+    if (role == 4) return PaintHubChromeToggle(hwnd, dc, true);
+    return PaintHubChromeCombo(hwnd, dc);
+}
+
+// 270101 W1R-FLICKER: render one whole frame offscreen, then blit it once.
+// The body paints an opaque frame (the canvas base fill below every rounded
+// corner), so the caller's erase pass is a no-op and the screen only ever
+// shows a complete frame. A failed buffer falls back to the live DC (the
+// pre-fix path), never to a blank control.
+inline bool PaintHubChromeBuffered(HWND hwnd, HDC dc, int role, bool danger,
+                                   bool heart) {
+    if (dc == nullptr) return false;
+    RECT rc{};
+    ::GetClientRect(hwnd, &rc);
+    const int w = rc.right - rc.left;
+    const int h = rc.bottom - rc.top;
+    HDC mem = HubChromeResources().BeginBuffer(w, h);
+    if (mem == nullptr) return PaintHubChromeBody(hwnd, dc, role, danger, heart);
+    ::FillRect(mem, &rc, HubChromeResources().canvas());
+    const bool painted = PaintHubChromeBody(hwnd, mem, role, danger, heart);
+    HubChromeResources().EndBuffer(dc, w, h);
+    return painted;
+}
+
 // One paint-dispatch helper for every paint message; returns FALSE when the
 // body declined (resource failure / hidden control) so the proc can hand the
 // message to the native class.
@@ -2088,7 +2257,17 @@ inline bool HubChromePaintDispatch(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
         // The combo display child leaves its background untouched (the combo
         // body painted the face underneath it).
         if (role == 2) return true;
-        return HubChromeEraseFace(hwnd, reinterpret_cast<HDC>(wp));
+        // 270101 W1R-FLICKER: EVERY body below now paints a complete opaque
+        // frame into the offscreen buffer, so erasing here would only paint
+        // surface_canvas onto the live screen right before the (different)
+        // surface_card frame lands - the guaranteed dark flash this class of
+        // window cannot hide. Claim the message without touching a pixel; the
+        // legacy fill stays as the fallback for a failed resource acquire.
+        if (!HubChromeResources().Acquire(AcquireHubChromePalette(),
+                                          ui::WindowDpi(hwnd))) {
+            return HubChromeEraseFace(hwnd, reinterpret_cast<HDC>(wp));
+        }
+        return true;
     }
     if (HubChromeIsHidden(hwnd)) return false;
     if (msg == WM_PAINT) {
@@ -2103,30 +2282,26 @@ inline bool HubChromePaintDispatch(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
         PAINTSTRUCT ps{};
         HDC dc = ::BeginPaint(hwnd, &ps);
         bool painted = true;
-        if (role == 0) painted = PaintHubChromeTabStrip(hwnd, dc);
-        else if (role == 1) painted = PaintHubChromePush(hwnd, dc, danger, heart);
-        else if (role == 2) painted = true;  // display child: nothing to paint
-        else if (role == 3) painted = PaintHubChromeToggle(hwnd, dc, false);
-        else if (role == 4) painted = PaintHubChromeToggle(hwnd, dc, true);
-        else painted = PaintHubChromeCombo(hwnd, dc);
+        if (role == 2) {
+            painted = true; // display child: nothing to paint
+        } else {
+            painted = PaintHubChromeBuffered(hwnd, dc, role, danger, heart);
+        }
         ::EndPaint(hwnd, &ps);
         return painted;
     }
     if (msg == WM_PRINTCLIENT) {
-        HDC dc = reinterpret_cast<HDC>(wp);
         // 261129_0200 fix-r2 (review R2-2): the role-5 combo body had no arm
         // here, so a combo receiving WM_PRINTCLIENT fell through the ternary
         // to the TOGGLE body and rendered an unchecked checkbox glyph plus
         // caption - falsifying the one-body contract this function's comment
         // asserts and corrupting PrintWindow/external captures. The arm now
-        // mirrors the WM_PRINT one exactly (role 2 stays a no-op: the display
-        // child owns no pixels).
-        return role == 0 ? PaintHubChromeTabStrip(hwnd, dc)
-             : role == 1 ? PaintHubChromePush(hwnd, dc, danger, heart)
-             : role == 2 ? true  // display child: nothing to paint
-             : role == 3 ? PaintHubChromeToggle(hwnd, dc, false)
-             : role == 4 ? PaintHubChromeToggle(hwnd, dc, true)
-                         : PaintHubChromeCombo(hwnd, dc);
+        // runs the SAME buffered body as WM_PAINT (role 2 stays a no-op: the
+        // display child owns no pixels).
+        return role == 2 ? true // display child: nothing to paint
+                         : PaintHubChromeBuffered(
+                               hwnd, reinterpret_cast<HDC>(wp), role, danger,
+                               heart);
     }
     if (msg == WM_PRINT) {
         const DWORD flags = static_cast<DWORD>(lp);
@@ -2135,12 +2310,10 @@ inline bool HubChromePaintDispatch(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
             if (role != 2) HubChromeEraseFace(hwnd, dc);
         }
         if ((flags & PRF_CLIENT) != 0) {
-            if (role == 0) PaintHubChromeTabStrip(hwnd, dc);
-            else if (role == 1) PaintHubChromePush(hwnd, dc, danger, heart);
-            else if (role == 3) PaintHubChromeToggle(hwnd, dc, false);
-            else if (role == 4) PaintHubChromeToggle(hwnd, dc, true);
-            else if (role == 5) PaintHubChromeCombo(hwnd, dc);
-            // role 2 (display child) deliberately paints nothing
+            // 270101 W1R-FLICKER: the capture path renders through the same
+            // buffered body, so PrintWindow evidence and live pixels stay one
+            // implementation (role 2 deliberately paints nothing).
+            PaintHubChromeBuffered(hwnd, dc, role, danger, heart);
         }
         return true;
     }
@@ -2178,17 +2351,26 @@ inline LRESULT CALLBACK HubTabStripSubclass(HWND hwnd, UINT msg, WPARAM wp,
         return ::DefSubclassProc(hwnd, msg, wp, lp);
     }
     if (msg == WM_MOUSEMOVE) {
-        HubChromeSetFlag(hwnd, kHubChromeHover,
-                         HubChromeTabPointerOnItem(hwnd, lp));
-        HubChromeSetHover(hwnd, HubChromeFlag(hwnd, kHubChromeHover));
-        if (HubChromeFlag(hwnd, kHubChromeHover)) HubChromeTrackLeave(hwnd);
-        return ::DefSubclassProc(hwnd, msg, wp,
-                                 HubChromeMirrorStripPointer(hwnd, lp));
+        // 270101 W1R-FLICKER: the native SysTabControl32 hot-tracker answers
+        // WM_MOUSEMOVE with InvalidateRect(rcItem, TRUE) on every tab crossing,
+        // which re-erases (the surface_canvas flash) and re-paints the whole
+        // strip. The strip paints its own per-tab hover pill, so the message is
+        // consumed here and NEVER forwarded: selection rides the button
+        // messages below, keyboard navigation the key messages, and neither
+        // needs the pointer path. TrackMouseEvent is armed once per enter.
+        HubChromeMotionState& state = HubChromeMotionStateFor(hwnd);
+        HubChromeSetHoveredTab(hwnd, HubChromeTabHitIndex(hwnd, lp));
+        if (!state.leave_armed) {
+            state.leave_armed = true;
+            HubChromeTrackLeave(hwnd);
+        }
+        return 0;
     }
     if (msg == WM_MOUSELEAVE) {
+        HubChromeMotionStateFor(hwnd).leave_armed = false;
         HubChromeSetFlag(hwnd, kHubChromeHover, false);
-        HubChromeSetHover(hwnd, false);
-        return ::DefSubclassProc(hwnd, msg, wp, lp);
+        HubChromeSetHoveredTab(hwnd, -1);
+        return 0;
     }
     if (msg == WM_LBUTTONDOWN) {
         HubChromeMarkPointerFocus(hwnd);

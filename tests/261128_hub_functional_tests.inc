@@ -253,9 +253,11 @@ void TestHubFunctional() {
                        std::string::npos,
                    "261128 hub: TCS_FOCUSNEVER is gone (arrow/Ctrl+Tab reach "
                    "the four tabs)");
-        TEST_CHECK(hub_cpp.find("WS_CHILD | WS_VISIBLE | WS_TABSTOP, rc.left") !=
-                       std::string::npos,
-                   "261128 hub: the tab strip still carries WS_TABSTOP");
+        TEST_CHECK(hub_cpp.find("WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_CLIPSIBLINGS, "
+                                "rc.left") != std::string::npos,
+                   "261128 hub: the tab strip still carries WS_TABSTOP (270101 W1R "
+                   "adds WS_CLIPSIBLINGS so a sibling repaint cannot bleed over the "
+                   "strip)");
 
         // The warmup gap fix: description at y70, the old y96 row gone.
         TEST_CHECK(hub_cpp.find("tb.AddItem(LBL, 8, 70, 444, 22, kIdWarmupDesc, "

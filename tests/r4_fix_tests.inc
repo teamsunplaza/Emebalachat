@@ -591,7 +591,12 @@ void TestR4ConsentOriginDialogHalf() {
                "R4 F-17: the saved seam applies the origin through the locked verb");
     TEST_CHECK(main_cpp.find("config.SetHttpConsentOrigin(\"\");") != std::string::npos,
                "R4 F-17: the kDeleted seam revokes the origin through the verb");
-    TEST_CHECK(main_cpp.find("g_apply_openai_consent_origin(consent_origin_scope);") !=
+    // 270101 WAVE-D Phase 3: the kSaved dispatch is ControllerWndProc's, in
+    // src/app_controller.cpp.
+    std::string ctrl_cpp;
+    const bool ctrl_read = ReadAppControllerSrc(ctrl_cpp);
+    TEST_CHECK(ctrl_read &&
+                   ctrl_cpp.find("g_apply_openai_consent_origin(consent_origin_scope);") !=
                    std::string::npos,
                "R4 F-17: the kSaved branch forwards the dialog's origin");
     TEST_CHECK(main_cpp.find("g_apply_openai_consent_origin = nullptr;") != std::string::npos,

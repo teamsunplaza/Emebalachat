@@ -178,10 +178,11 @@ void TestR3Fup07CommentPin() {
 void TestR3HttpConsentOrigin() {    std::cout << "[RUN] Testing R3 F-17 http_consent_origin persistence..." << std::endl;
     const int failures_before = g_failed_count;
 
-    std::string config_hpp, config_cpp;
+    std::string config_hpp, config_cpp, config_storage_cpp;
     R3ReadSrc(L"src\\config.hpp", config_hpp);
     R3ReadSrc(L"src\\config.cpp", config_cpp);
-    TEST_CHECK(!config_hpp.empty() && !config_cpp.empty(),
+    R3ReadSrc(L"src\\config_storage.cpp", config_storage_cpp);
+    TEST_CHECK(!config_hpp.empty() && !config_cpp.empty() && !config_storage_cpp.empty(),
                "R3 F-17: config sources resolve for the pins");
     TEST_CHECK(config_hpp.find("void SetHttpConsentOrigin(std::string origin);") != std::string::npos &&
                    config_hpp.find("std::string GetHttpConsentOrigin() const;") != std::string::npos,
@@ -194,9 +195,9 @@ void TestR3HttpConsentOrigin() {    std::cout << "[RUN] Testing R3 F-17 http_con
     TEST_CHECK(config_cpp.find("openai_http_consent_origin = std::move(origin);") != std::string::npos &&
                    config_cpp.find("std::lock_guard<std::mutex> lock(mutex_);") != std::string::npos,
                "R3 F-17: the write verb takes mutex_ (the locked-writer discipline)");
-    TEST_CHECK(config_cpp.find("ParseOpenAiHttpConsentOrigin") != std::string::npos,
+    TEST_CHECK(config_storage_cpp.find("ParseOpenAiHttpConsentOrigin") != std::string::npos,
                "R3 F-17: the load path parses the origin out of the openai block");
-    TEST_CHECK(config_cpp.find("kMaxOpenAiHttpConsentOriginConfigBytes") != std::string::npos,
+    TEST_CHECK(config_storage_cpp.find("kMaxOpenAiHttpConsentOriginConfigBytes") != std::string::npos,
                "R3 F-17: the origin is byte-capped at the load choke point");
 
     // Behavioral: default "" + the key rides the openai block round trip.

@@ -122,7 +122,19 @@ bool UserLanguageProbeService::StartProbe(LanguageEngine engine,
     // first-use picks no longer accumulates one handle per probe.
     ReapFinishedWorkers();
     const std::string stored = UserLanguageStoredName(entry);
-    in_flight_.insert(InFlightKey(stored, engine_id, model));
+    const std::string flight_key = InFlightKey(stored, engine_id, model);
+    // 270101 W1R-F11: reserve the vector slot BEFORE any accounting exists.
+    // With the capacity in place the push_back below cannot reallocate and the
+    // std::thread move into it is noexcept, so no allocation failure can ever
+    // destroy a still-joinable std::thread (std::terminate). A reserve failure
+    // starts no probe and leaves the service state untouched.
+    try {
+        workers_.reserve(workers_.size() + 1);
+    } catch (...) {
+        DIAG_LOG("PROBE", "worker slot reserve failed (probe not started)");
+        return false;
+    }
+    in_flight_.insert(flight_key);
 
     Outcome seed;
     seed.stored_name = stored;
@@ -140,45 +152,78 @@ bool UserLanguageProbeService::StartProbe(LanguageEngine engine,
     // is pushed into workers_ (GUI-thread-only) and joined by
     // ShutdownJoinWorkers before the engine leaves scope; R18 (unit F-4) also
     // reclaims it opportunistically through ReapFinishedWorkers once idle.
-    std::thread worker([state, controller, seed = std::move(seed)] {
-        Outcome outcome = seed;
-        try {
-            if (state->transport) {
-                outcome.output = state->transport(kUserLanguageProbeSentence,
-                                                  outcome.engine, outcome.model,
-                                                  outcome.stored_name, outcome.status);
-            } else {
+    // 270101 W1R-F11: thread construction is wrapped - a spawn failure
+    // (std::system_error / std::bad_alloc) must undo the pre-increment, or
+    // ShutdownJoinWorkers would wait out its bound for a worker that never
+    // existed and escalate to TerminateProcess at app exit.
+    std::thread worker;
+    try {
+        worker = std::thread([state, controller, seed = std::move(seed)] {
+            Outcome outcome = seed;
+            try {
+                if (state->transport) {
+                    outcome.output = state->transport(kUserLanguageProbeSentence,
+                                                      outcome.engine, outcome.model,
+                                                      outcome.stored_name, outcome.status);
+                } else {
+                    outcome.status = TranslationStatus::EngineFailed;
+                }
+            } catch (...) {
+                // A transport exception is transient: release the slot without a
+                // persisted verdict so the next pick can probe again.
+                outcome.output.clear();
                 outcome.status = TranslationStatus::EngineFailed;
             }
-        } catch (...) {
-            // A transport exception is transient: release the slot without a
-            // persisted verdict so the next pick can probe again.
-            outcome.output.clear();
-            outcome.status = TranslationStatus::EngineFailed;
-        }
-        {
-            std::lock_guard<std::mutex> lk(state->outcomes_mu);
-            state->outcomes.push_back(std::move(outcome));
-        }
-        // SEC-B5 shape: the payload traveled by value above; the wake-up is
-        // parameter-less. A failed post leaves the entry queued for the next
-        // drain (same contract as kMsgApplyLanguageSync).
-        if (controller != nullptr &&
-            ::PostMessageW(controller, kMsgUserLanguageProbeDone, 0, 0) == FALSE) {
-            DIAG_LOG("PROBE", "completion post failed gle=%lu (outcome stays queued)",
-                     ::GetLastError());
-        }
-        // R15-11: the LAST statement. The outcome is already queued, so
-        // active_workers == 0 guarantees every outcome is drainable and this
-        // thread is one statement from exit - the bounded shutdown join below
-        // can then never block on engine work.
+            {
+                std::lock_guard<std::mutex> lk(state->outcomes_mu);
+                state->outcomes.push_back(std::move(outcome));
+            }
+            // SEC-B5 shape: the payload traveled by value above; the wake-up is
+            // parameter-less. A failed post leaves the entry queued for the next
+            // drain (same contract as kMsgApplyLanguageSync).
+            if (controller != nullptr &&
+                ::PostMessageW(controller, kMsgUserLanguageProbeDone, 0, 0) == FALSE) {
+                DIAG_LOG("PROBE", "completion post failed gle=%lu (outcome stays queued)",
+                         ::GetLastError());
+            }
+            // R15-11: the LAST statement. The outcome is already queued, so
+            // active_workers == 0 guarantees every outcome is drainable and this
+            // thread is one statement from exit - the bounded shutdown join below
+            // can then never block on engine work.
+            {
+                std::lock_guard<std::mutex> lk(state->workers_mu);
+                --state->active_workers;
+            }
+            state->workers_cv.notify_all();
+        });
+    } catch (...) {
+        // 270101 W1R-F11: no worker exists, so undo the pre-increment and wake
+        // any bounded shutdown wait (it now sees active_workers == 0), release
+        // the in-flight slot and report the probe as not started.
         {
             std::lock_guard<std::mutex> lk(state->workers_mu);
             --state->active_workers;
         }
         state->workers_cv.notify_all();
-    });
-    workers_.push_back(std::move(worker));
+        in_flight_.erase(flight_key);
+        DIAG_LOG("PROBE", "worker spawn failed (probe not started)");
+        return false;
+    }
+    try {
+        // Reserved capacity: no allocation, and std::thread's move constructor
+        // is noexcept, so handing the worker to the vector cannot throw.
+        workers_.push_back(std::move(worker));
+    } catch (...) {
+        // 270101 W1R-F11: unreachable behind the reserve; kept so an unwinding
+        // scope could never destroy a joinable std::thread (the joined worker's
+        // lambda owns the active_workers decrement).
+        if (worker.joinable()) {
+            worker.join();
+        }
+        in_flight_.erase(flight_key);
+        DIAG_LOG("PROBE", "worker slot push failed (probe aborted)");
+        return false;
+    }
     return true;
 }
 

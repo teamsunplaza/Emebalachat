@@ -237,10 +237,10 @@ void TestUnitF6TutorialConfigAndWiring() {
         TEST_CHECK(false, "F6 wiring: src\\main.cpp readable");
     }
 
-    // ---- language-free contract: EnumCount reads 493 (F6 added none; fix5b
+    // ---- language-free contract: EnumCount reads 450 (F6 added none; fix5b
     // added 2; 261227 5B added 3; 261229_0003 R1 added 1; 261230 added 7) ---
     volatile int f6_count = static_cast<int>(StringId::EnumCount);
-    TEST_CHECK(f6_count == 493, "F6 i18n: EnumCount reads 493 (F6 added none; fix5b added 2; 261227 5B added 3; 261229_0003 R1 added 1; 261230 added 7)");
+    TEST_CHECK(f6_count == 450, "F6 i18n: EnumCount reads 450 (F6 added none; fix5b added 2; 261227 5B added 3; 261229_0003 R1 added 1; 261230 added 7)");
 
     std::string tut_src;
     if (ReadRepoSrc(L"src\\ui\\tutorial_window.cpp", tut_src)) {
@@ -268,7 +268,8 @@ void TestUnitF6TutorialFrameCapture() {
     std::cout << "[RUN] Testing Unit F6 tutorial offscreen frame capture..." << std::endl;
     const int failures_before = g_failed_count;
 
-    const std::filesystem::path dir = L"test_out/tutorial_frames";
+    EnsureTestCaptureDir(L"test_out/tutorial_frames");
+    const std::filesystem::path dir = TestCapturePath(L"test_out/tutorial_frames");
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);
 

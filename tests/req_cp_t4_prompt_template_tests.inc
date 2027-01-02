@@ -166,9 +166,13 @@ void TestReqCpT4PromptTemplates() {
                "REQ-CP T4 (b): subtitle-realtime-v1 body is distinct from hymt2-official");
 
     // ---- (c) source pins: the registry + the A2 threading ------------------
-    const std::filesystem::path cfg_cpp = ResolveRepoFile(L"src\\config.cpp");
+    // 270102 Wave E4-B (E-4.3): the prompt-template registry and both bodies
+    // moved VERBATIM from the chat config.cpp into the engine repo's
+    // src/language_core.cpp (Emebala_common). Needles unchanged; only the
+    // file they are read from moved.
+    const std::filesystem::path cfg_cpp = ResolveRepoFile(L"src\\language_core.cpp");
     if (cfg_cpp.empty()) {
-        std::cout << "[SKIP] src/config.cpp not resolvable; REQ-CP T4 (c) pins skipped." << std::endl;
+        std::cout << "[SKIP] src/language_core.cpp not resolvable; REQ-CP T4 (c) pins skipped." << std::endl;
     } else {
         std::ifstream in(cfg_cpp, std::ios::binary);
         const std::string src((std::istreambuf_iterator<char>(in)),
@@ -176,17 +180,17 @@ void TestReqCpT4PromptTemplates() {
         // The registry constants exist (design §8 closed set).
         TEST_CHECK(src.find("kPromptTemplateSubtitleRealtime") != std::string::npos &&
                        src.find("kPromptTemplateLiteraryFlow") != std::string::npos,
-                   "REQ-CP T4 (c): config.cpp carries the subtitle-realtime-v1 + literary-flow-v1 refs");
+                   "REQ-CP T4 (c): language_core.cpp carries the subtitle-realtime-v1 + literary-flow-v1 refs");
         // Fail-closed fallback to hymt2-official on unknown ref.
         TEST_CHECK(src.find("Unknown ref: fall through to hymt2-official") != std::string::npos,
-                   "REQ-CP T4 (c): config.cpp fails closed to hymt2-official on an unknown ref");
+                   "REQ-CP T4 (c): language_core.cpp fails closed to hymt2-official on an unknown ref");
         // The subtitle body is present verbatim (design §8.2 anchor).
         TEST_CHECK(src.find("Translate this subtitle line from ") != std::string::npos &&
                        src.find("output the input unchanged") != std::string::npos,
-                   "REQ-CP T4 (c): config.cpp carries the subtitle-realtime-v1 body (§8.2)");
+                   "REQ-CP T4 (c): language_core.cpp carries the subtitle-realtime-v1 body (§8.2)");
         // The literary body is present verbatim (design §8.3 anchor).
         TEST_CHECK(src.find("for on-screen reading") != std::string::npos,
-                   "REQ-CP T4 (c): config.cpp carries the literary-flow-v1 body (§8.3)");
+                   "REQ-CP T4 (c): language_core.cpp carries the literary-flow-v1 body (§8.3)");
     }
 
     const std::filesystem::path tc_cpp = ResolveRepoFile(L"src\\engine_core\\translation_common.cpp");

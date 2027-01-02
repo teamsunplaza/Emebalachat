@@ -58,7 +58,7 @@ Traditional desktop translation utilities suffer from clunky Electron wrappers, 
 - **Invisible In-Place Translation** — Type naturally in your native language, press <kbd>Enter</kbd>, and watch the text instantly transform—working in any chat, form, or document field. By default the translated text only **replaces** what you typed; toggling Auto-Send (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Enter</kbd>) makes the app also **send** it for you.
 - **Hardware-Accelerated Minimalist UI** — Non-intrusive floating pill badge rendered via hardware Direct2D displaying real-time translation state and language pairs.
 
-**It is not:** an Electron app or a clipboard-history polluter. **Core translation is free, server-free, and login-free forever.** An optional Emebala account (opt-in cross-app sync) and optional anonymous usage stats (off by default, strict allowlist, isolated endpoint) activate only when you explicitly choose them — see [Privacy & Data Handling](#privacy--data-handling-technical) §1 and ADR-002.
+**It is not:** an Electron app or a clipboard-history polluter. **Core typing translation is free, server-free, and login-free forever.** Since v0.10.14 the Emebala account surface is on by default (`account_auth_enabled: true`): while signed out, the five global hotkeys, the Explain entries, and the floating back-translation toggle are gated off (`AccountManager::FeaturesGateOpen()`), while typing translation and drag-to-translate keep working. Signing in (email/password or Google), or typing the shared supporter trial account shown in the sign-in window, opens every gated feature; setting `account_auth_enabled: false` removes the account surface and restores the ungated behavior. Optional anonymous usage stats stay off by default (strict allowlist, isolated endpoint) and activate only when you explicitly opt in — see [Privacy & Data Handling](#privacy--data-handling-technical) §1 and ADR-002.
 
 ## Download (Windows 10 / 11 x64)
 
@@ -257,6 +257,7 @@ The 107-target registry covers the mainstream set, but it cannot know what a fre
 | <kbd>F9</kbd> | **Toggle Active / Paused** | Enables or pauses real-time translation with audio chime + on-screen notice (default `hotkey_toggle` value; configurable, see below) |
 | <kbd>Ctrl</kbd> + <kbd>F9</kbd> | **Cycle Target Language** | Cycles forward through the target list of the **typing** pair for the **active engine**, the same view the language menu shows (102 targets with Hy-MT3 or 38 with retained Hy-MT2, 102 on Google, all 107 on the free-form engines, or the declared subset when a declaration is active); a current target outside that list restarts the cycle at its first entry, and a pinned language the active engine does not offer stays usable through the routing rules above |
 | <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>T</kbd> | **Translate Selection** | Translates the current selection and replaces it in place (0.10.10+), bypassing line-block heuristics; does not fire while paused. Configurable as `hotkey_selection_translate`. |
+| *(unset by default)* | **Explain Selection** | Optional global hotkey (`hotkey_explain_selection`, default `""` = nothing registered) that explains the current selection in the Explain popover; it never pastes and restores the clipboard before any network request. |
 | <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Enter</kbd> | **Toggle Auto-Send Mode** | Toggles whether <kbd>Enter</kbd> is automatically sent (chat apps) / a newline injected (editors) after translation |
 | <kbd>Enter</kbd> | **Translate & Replace** | Intercepts the bare Enter, translates the current input block (only the block being typed after your last manual newline), replaces the text in place, and sends only when Auto-Send allows it |
 | <kbd>Shift</kbd> + <kbd>Enter</kbd> | **Newline Pass-through** | Inserted by the host app untouched (chat-app convention); counted internally so the next <kbd>Enter</kbd> translates only the newest block |
@@ -267,39 +268,41 @@ The 107-target registry covers the mainstream set, but it cannot know what a fre
 | **Badge Right-Click** | **Context Menu** | Opens the same menu as the tray icon (engine, UI language, typing & drag language pairs, toggles, About, Exit) |
 | **Badge Left-Drag** | **Reposition Window** | Moves badge across monitors; saves position persistently |
 
-**Customizing hotkeys via `config.json`** — edit `hotkey_toggle` (default `"F9"`), `hotkey_lang` (default `"Ctrl+F9"`), `hotkey_mode` (default `"Ctrl+Shift+Enter"`), and `hotkey_selection_translate` (0.10.10+, default `"Ctrl+Alt+T"`, translates and replaces the current selection); values accept `Mod+Key`: Ctrl/Shift/Alt/Win + F1-F24, Enter, Esc, Tab, Space, Insert, Delete, Home, End, PgUp/PgDn, arrows, A-Z, 0-9. Invalid or empty values fall back to the compiled-in defaults. `drag_hotkey` supports only `"double_ctrl_c"`. When combos overlap, one action fires in order: toggle > lang > mode > selection translate (the three main combos are matched as one priority-ordered table before the selection combo is checked, so a selection combo that collides with any of them never fires). Editing the file by hand needs a restart; since 0.10.11 the settings hub applies a changed combo **immediately** (it re-installs the keyboard hook in-session, and if the re-install fails it restores your previous keys and tells you the new ones take effect after a restart, so a bad moment never leaves you hotkey-less in silence).
+**Customizing hotkeys via `config.json`** — edit `hotkey_toggle` (default `"F9"`), `hotkey_lang` (default `"Ctrl+F9"`), `hotkey_mode` (default `"Ctrl+Shift+Enter"`), `hotkey_selection_translate` (0.10.10+, default `"Ctrl+Alt+T"`, translates and replaces the current selection), and `hotkey_explain_selection` (0.10.14, default `""` = unset, explains the current selection); values accept `Mod+Key`: Ctrl/Shift/Alt/Win + F1-F24, Enter, Esc, Tab, Space, Insert, Delete, Home, End, PgUp/PgDn, arrows, A-Z, 0-9. Invalid or empty values fall back to the compiled-in defaults. `drag_hotkey` supports only `"double_ctrl_c"`. When combos overlap, one action fires in order: toggle > lang > mode > selection translate (the three main combos are matched as one priority-ordered table before the selection combo is checked, so a selection combo that collides with any of them never fires). Editing the file by hand needs a restart; since 0.10.11 the settings hub applies a changed combo **immediately** (it re-installs the keyboard hook in-session, and if the re-install fails it restores your previous keys and tells you the new ones take effect after a restart, so a bad moment never leaves you hotkey-less in silence). While signed out under the default account gate (`account_auth_enabled: true`), the five hotkeys (toggle, cycle language, auto-send toggle, selection translate, Explain selection) are gated off and their keystrokes pass through to the focused app; the Enter translation pipeline itself keeps working.
 
 **Multi-line posts (forums, editors).** Only the block you are currently typing is translated; lines above your caret are preserved exactly as they are and are never re-translated automatically. If you edited or inserted a line higher up and want just that line translated, place the caret at the end of that line and press <kbd>Enter</kbd> — lines below it stay untouched. When the app intentionally leaves such text untranslated, it shows a one-time notice instead of staying silent. (Selecting text and pressing double <kbd>Ctrl</kbd>+<kbd>C</kbd> shows a read-only translation card at the cursor — it never replaces your text.)
 
 ## Settings hub (0.10.10+)
 
-Open **Settings…** from the tray menu to edit runtime options without hand-editing JSON. The modeless window has four tabs:
+Open **Settings…** from the tray menu to edit runtime options without hand-editing JSON. The modeless window has six tabs:
 
-- **General**: auto-send, previous-sentence context pilot, floating back-translation, sound, badge visibility, start with Windows, drag-to-translate, UI language, theme, and all four hotkeys.
-- **Translation engines**: active engine, cloud-fallback consent, global local-model load policy, and entry points for OpenAI settings, the GGUF manager, model download, and declared-language reset.
+- **General**: auto-send, previous-sentence context pilot, floating back-translation, sound, badge visibility, start with Windows, drag-to-translate, UI language, theme, all five hotkeys (toggle, cycle target language, auto-send toggle, selection translate, and the optional Explain selection hotkey), and the hotkey guide (cheat sheet).
 - **Languages**: the typing and drag pairs each show explicit **Source** and **Target** rows with their own **Change…** buttons (0.10.13), plus Add / Manage My languages. A language pick commits immediately as soon as the picker closes: no Apply step is required, Cancel never rolls a pick back, and an open hub refreshes its language rows after every pick and after a UI-language change without overwriting other drafts.
-- **Advanced**: diagnostic-log switches, optional system prompts, sampling presets, the config folder, update check, reset to defaults, and the hotkey guide. The footer immediately left of **OK** carries a heart button labeled **Support on Gumroad** (**Gumroad에서 응원** in Korean) that opens `https://teamsunplaza.gumroad.com/l/emebala` in your browser. The About window has the same heart button immediately left of **Check for updates**; neither product surface uses donation wording.
+- **Engines & Models**: active engine selector, cloud-fallback consent, global local-model load policy (`engine_host.warmup`), and entry points for OpenAI settings, the GGUF manager, model download, and declared-language reset.
+- **Features & Prompts**: the Explain section (drag-bar Explain switch, OpenAI fallback switch, and its privacy notice) and the unified **Custom instructions / 맞춤 지시문** editor (see below).
+- **Account & Privacy**: the two diagnostic-log switches (with the content warning), the Emebala account section (status, sign-in / sign out, the **Manage account page…** button, and the signed-out hint), and the anonymous usage-stats section (share / don't share, exact-JSON preview, last-sent row). A guest under the default account gate sees the gated rows greyed out.
+- **Advanced**: the sampling section (presets and the four sampling fields with their status line), the config folder, update check, and reset to defaults (with its scope line). The footer immediately left of **OK** carries a heart button labeled **Support on Gumroad** (**Gumroad에서 응원** in Korean) that opens `https://teamsunplaza.gumroad.com/l/emebala` in your browser. The About window has the same heart button immediately left of **Check for updates**; neither product surface uses donation wording.
 
 **Apply** validates the whole draft before saving. A validation or sampling-policy failure keeps the window open, reveals the tab that owns the error, and leaves Cancel available to discard the pending edits. If saving `config.json` itself fails after other changes have reached their runtime stores, the status row says that some settings were not saved and some changes may already be active; Cancel closes the dialog but cannot roll those changes back. Hotkey, theme, engine, and diagnostic-log changes take effect in the running session; diagnostic consent follows the live logger gates even when saving the settings file fails. The hub uses native Win32 controls with custom themed painting, not a Direct2D rewrite, so keyboard navigation, IME, and UI Automation behavior remain native.
 
-**Optional system prompts (0.10.12).** Advanced and the named OpenAI profile editor each open a system-prompt editor with exactly two tabs, defaulting to **Edit**:
+**Custom instructions (0.10.14, 맞춤 지시문).** The **Features & Prompts** tab and the named OpenAI profile editor each open the unified custom-instructions editor. The v0.10.12 two-tab editor and its separate "Active status & defaults" tab are retired: the editor is one surface, and each family has its own view in it.
 
-1. **Edit** contains prompt text, one shared preset selector, and the shared **Load**, **Save**, and **Clear** actions. Both editors have a mode selector; the hub also has the scope selector. The compact summary names the saved effective winner and mode; a separate unsaved-draft marker appears when the current draft differs.
-2. **Active status & defaults** contains three scrollable read-only panels: the **Currently effective (saved)** preview, the **Built-in default / official reference / rules** panel, and the full preset inspector. The saved preview names the winning scope or active OpenAI profile, its mode, and the rendered saved text. An edited draft never replaces this saved view. Switching tabs does not save the draft.
-
-The OpenAI built-in panel distinguishes the `system` instruction from the separate `user` message and labels its explanatory schematic as neither stored Custom text nor exact wire output. Local and User GGUF explicitly have **no additional system prompt**. The hub's built-in panel also shows the official Hy-MT3 user-message instruction verbatim as a reference, separate from the rendered preview; User GGUF follows its own model template and does not universally use that Hy-MT instruction.
-
-The editable modes are Inherit, Custom, Empty (send none), and Built-in. For local and User GGUF, Built-in is labeled **Built-in default (no system prompt)**. The resolution chains are **active OpenAI profile > OpenAI global > common > built-in** and **local or User-GGUF scope > common > no system message**. A lone `system_prompt` text key retains legacy Custom behavior. Absent keys mean Inherit. Present empty, unknown, whitespace-suffixed, or mistyped override tokens are Invalid and stop inheritance; Invalid blocks saving and preserves the source file until explicitly repaired, for example by selecting Inherit and pressing Apply. Custom text supports `{source}` and `{target}`. The editor limit is 4000 UTF-16 code units and the load/write cap is 16,384 UTF-8 bytes on code-point boundaries. A longer saved value is displayed in full, but cannot be applied until shortened. No text is silently truncated into a valid value. Applying Custom with empty text reports that it was saved as Empty.
+- **Two families.** The **Translation prompts** family holds the five scopes — **Common default**, **OpenAI**, **Local (Hy-MT)**, **User .gguf**, and each named OpenAI profile (edited from the OpenAI settings window). The **Explain prompts** family holds the single standalone Explain instruction (`explain_system_prompt`): non-empty plain text replaces the built-in mode prompt for every Explain request completely, `{source}` and `{target}` stay literal there, and it never joins the translation precedence chain.
+- **Applied-first.** The editor opens with the resolved currently-sent text shown read-only, named by a provenance line (`Currently sent text · source: <scope> (<mode>)`), with the route line naming the engine/model. **Edit as Custom** unlocks the edit box; a separate unsaved-draft marker appears when the current draft differs from the saved state. **[Load default]** fills the edit with the current scope's built-in default prompt as Custom text.
+- **Modes.** Apply (Inherit), Custom, Empty (send none), and Built-in default. For local and User GGUF, Built-in is labeled **Built-in default (no system prompt)**; an empty prompt that was saved as Empty renders the **No system prompt is sent** notice inside the box.
+- **Resolution chains.** **Active OpenAI profile > OpenAI global > common > built-in**, and **local or User-GGUF scope > common > no system message**. A lone `system_prompt` text key retains legacy Custom behavior; absent keys mean Inherit. Present empty, unknown, whitespace-suffixed, or mistyped override tokens (`system_prompt_override` is `custom` or `builtin`) are Invalid and stop inheritance; Invalid blocks saving and preserves the source file until explicitly repaired, for example by choosing a valid mode (such as Apply) and confirming the editor. Custom text supports `{source}` and `{target}` (rendered per request). The editor limit is 4000 UTF-16 code units and the load/write cap is 16,384 UTF-8 bytes on code-point boundaries. A longer saved value is displayed in full but cannot be applied until shortened; no text is silently truncated into a valid value. Applying Custom with empty text reports that it was saved as Empty.
+- **Local delivery (`custom_prompt_v1`).** The built-in Hy-MT engine has no system-role slot, so for the Local and User-GGUF scopes a saved custom instruction is sent to the shared engine host as the optional `custom_prompt` member (capability `custom_prompt_v1`; the host must report `0.10.14.r23` or later) and the worker prepends it to the official user turn — the vendored Jinja chat-template render, the built-in ChatML wrap, and the raw completion form all carry it. It rides ahead of the official instruction; only the app has already expanded `{source}`/`{target}`. Hosts older than `custom_prompt_v1` ignore it, and the editor shows that caveat. The kill switch `custom_prompt_to_engine_enabled` (default `true`) stops the local send when set to `false`.
+- **OpenAI.** The built-in reference shows the `system` instruction separately from the `user` message, and the built-in schematic is labeled as explanatory text, not stored Custom text nor literal wire output. The hub's Local/Common reference shows the official Hy-MT3 user-message instruction verbatim with the note that this engine has no system-role slot and a saved custom instruction is sent as part of the user message; User GGUF follows its own model chat template and does not universally use that Hy-MT instruction.
 
 The model line uses the same live typed identity as the tray and settings engine selector: official models show the short label plus official stem, the other built-in states use their localized status label, and User GGUF shows its actual model identity. Family-only and unknown are not reported as model absence or mislabeled as Hy-MT3/Hy-MT2.
 
-**Shared presets 1/2/3.** Presets 1, 2, and 3 are one bank shared by Common, OpenAI, Local, User GGUF, and every named OpenAI profile, not a separate bank or precedence layer. All three start empty. A single preset selector chooses the slot used by the three shared actions, replacing the former nine numbered buttons. The **Active status & defaults** tab shows each saved name and full text, with the selected slot highlighted, and provenance reports Loaded from, Modified from, or No preset used.
+**Shared presets 1/2/3.** Presets 1, 2, and 3 are one bank shared by Common, OpenAI, Local, User GGUF, every named OpenAI profile, and the Explain family, not a separate bank or precedence layer. All three start empty. A single preset selector chooses the slot used by the three shared actions. Provenance reports Loaded from, Modified from, or No preset used.
 
-- **Load** copies the selected slot's saved text into the selected scope as a **Custom draft**. It does not save the scope. Press **Apply** to persist that draft. Empty slots cannot be loaded. Later bank edits do not change scope text already loaded because Load makes a copy, not a live link.
+- **Load** copies the selected slot's saved text into the current edit as a **Custom draft**. It does not save the scope. Press **Apply** to persist that draft. Empty slots cannot be loaded. Later bank edits do not change scope text already loaded because Load makes a copy, not a live link.
 - **Save** immediately saves the current editor text to the selected shared preset slot, even if that scope draft has not been applied. Overwriting asks for confirmation. It does not change the active scope or its saved winner. A failed write restores the previous slot and reports the failure.
 - **Clear** clears the selected bank slot immediately after confirmation, including a damaged slot that needs repair. Already applied scope text is unchanged.
 
-**Google and host caveats.** The editor always states that this setting does not apply to Google Translate; Google never receives a system prompt. For a custom prompt that would use a local or User-GGUF host, the effective panel also warns that a host without the additive `system_prompt_v1` capability may not apply it. The saved panel therefore describes the configured/request-selected winner, not proof of decode-level application on an unsupported host.
+**Google and host caveats.** The editor always states that this setting does not apply to Google Translate; Google never receives a system prompt. For a custom prompt that would use a local or User-GGUF host, the editor warns that a host without the `custom_prompt_v1` capability (engine `0.10.14.r23` or later) ignores it. The provenance line therefore describes the configured/request-selected winner, not proof of decode-level application on an unsupported host.
 
 **Privacy.** Both scope text and preset text are stored in plaintext in `config.json`. Once applied, the selected engine/provider receives the prompt with every request. Never enter passwords, API keys, or other secrets. The empty preset bank and existing absent prompt keys add no request bytes. The official Hy-MT3 defaults and sampling values are unchanged; no adapted or official prompt variant was activated as a new default.
 
@@ -318,39 +321,80 @@ The canonical config file is `%LOCALAPPDATA%\Emebalachat\config.json`. On first 
   "ui_theme": "fluent",
   "engine_type": "auto",
   "model_path": "models/Hy-MT3-1.8B-Q8_0.gguf",
+  "user_model_id": "",
   "source_language": "Auto Detect",
   "target_language": "English",
+  "drag_source_language": "Auto Detect",
+  "drag_target_language": "English",
+  "drag_target_pinned": false,
+  "type_source_language": "Auto Detect",
+  "type_target_language": "English",
   "user_languages_version": 1,
   "user_languages": [],
   "auto_send": false,
   "sound_enabled": true,
+  "back_translation_enabled": false,
   "drag_to_translate": true,
+  "explain_on_drag": true,
+  "explain_allow_openai_fallback": false,
+  "explain_cloud_consent": false,
+  "explain_cloud_consent_origin": "",
+  "explain_openai_model": "",
+  "explain_system_prompt": "",
+  "account_auth_enabled": true,
+  "telemetry_consent": "unset",
+  "telemetry_schema_version": 1,
+  "telemetry_last_sent_utc_date": "",
+  "telemetry_consent_at_utc": "",
+  "telemetry_policy_version": "",
+  "telemetry_schema_hash": "",
+  "telemetry_prompt_shown": false,
+  "telemetry_last_attempt_utc_date": "",
+  "smart_bypass_pulse": true,
+  "badge_visible": true,
   "cloud_fallback_enabled": false,
   "local_context_enabled": false,
+  "custom_prompt_to_engine_enabled": true,
   "engine_host": { "enabled": true, "spawn": true, "idle_exit_ms": 600000, "worker_idle_ms": 90000, "warmup": false },
+  "openai": { "base_url": "", "model": "", "reasoning_effort": "", "explain_reasoning_effort": "", "api_key_dpapi": "", "api_key_sha256": "", "http_consent_given": false, "http_consent_origin": "", "send_temperature": false, "temperature": 0.2, "explain_send_temperature": false, "explain_temperature": 0.2, "vision_trusted_models": [] },
+  "openai_model_history": [],
+  "openai_declared_languages": [],
   "diag_log_enabled": false,
   "diag_log_content": false,
   "privacy_notice_shown": false,
+  "sandbox_shown": false,
+  "tutorial_shown": false,
   "drag_hotkey": "double_ctrl_c",
   "hotkey_toggle": "F9",
   "hotkey_lang": "Ctrl+F9",
   "hotkey_mode": "Ctrl+Shift+Enter",
   "hotkey_selection_translate": "Ctrl+Alt+T",
+  "hotkey_explain_selection": "",
   "temperature": 0.0,
   "top_p": 0.6,
   "top_k": 20,
   "repetition_penalty": 1.0,
+  "tooltip_font_scale": 1.0,
   "badge_x": -1,
   "badge_y": -1
 }
 ```
+
+Keys that are emitted only after the corresponding feature is used are absent from the template and from
+a fresh file: `openai.explain_image_consent_once` + `openai.explain_image_consent_origin` (the one-time
+image-send consent record, written only while true and bound to the origin it was granted for),
+`openai_profiles`, `system_prompt` / `system_prompt_override` (common and OpenAI), `local`, `user_gguf`,
+and `system_prompt_presets`. The app also omits the empty `openai.vision_trusted_models`,
+`openai_declared_languages`, `openai_model_history` arrays and a `tooltip_font_scale` of exactly `1.0`; the
+template shows them as their default values. `config.example.json` documents every one of these keys with
+its `_..._doc` note.
 
 </details>
 
 <details>
 <summary><strong>Parameter details (all keys)</strong></summary>
 
-- `ui_language`: Interface language (`"auto"` = follow Windows display language, or a locale code such as `"ko"`, `"en"`, `"ja"`, `"zh-CN"`, `"zh-TW"`). All 89 locales that carry UI string tables are selectable as interface languages, and every one of them carries a complete string table. 119 of the 353 `StringId` fields (`EnumCount` in `src/i18n.hpp`), including the host-unsupported notice, prompt-editor tabs, mode/preset controls and truth panels, the unavailable/family-only/unknown model labels, and the strings added for the 0.10.10+ settings hub, tooltip/editor actions, model-load notices, and cheat-sheet gestures, still hold English text in all 87 locales other than Korean and English (89 minus those two), pending the follow-up translation pass, so a non-Korean UI can mix translated and English labels. Changeable live from the tray menu: **UI 언어** > **Auto** or **검색…** opens a searchable picker (type a code, an endonym, an English name, or the name in any interface language).
+- `ui_language`: Interface language (`"auto"` = follow Windows display language, or a locale code such as `"ko"`, `"en"`, `"ja"`, `"zh-CN"`, `"zh-TW"`). All 89 locales that carry UI string tables are selectable as interface languages, and every one of them carries a complete string table. `StringId`'s `EnumCount` in `src/i18n.hpp` is **450** (43 never-wired IDs removed 270101 W1R-3A). Each of the 87 locales other than Korean and English carries **267** designated initializers; the remaining **183** fields inherit the struct's English trailing defaults (the documented English-draft policy), so a non-Korean UI can mix translated and English labels until the follow-up translation pass. Changeable live from the tray menu: **UI 언어** > **Auto** or **검색…** opens a searchable picker (type a code, an endonym, an English name, or the name in any interface language).
 - `ui_theme` (0.10.5+): UI design theme: `"fluent"` (default, Fluent Craft), `"editorial"` (Warm Editorial), or `"monolith"` (Refined Monolith). Changeable live from the tray **UI Theme** submenu or the 3-pill switcher at the top of the About window; the picked value persists in this key. Unknown values fall back to `"fluent"`.
 - `engine_type`:
   - `"auto"` (default): Prefers local LLM if the model exists; falls back to Google Translate when the model is absent or a local attempt fails.
@@ -361,6 +405,7 @@ The canonical config file is `%LOCALAPPDATA%\Emebalachat\config.json`. On first 
 - `model_path`: Legacy key, kept only for migrating older configs. Since 0.10.1 the local engine is the shared engine host, which always loads the pinned model from the shared store (`%LOCALAPPDATA%\Emebala\Common\models\Hy-MT3-1.8B-Q8_0.gguf`, or the legacy Hy-MT2 filename when an upgrade is declined); the value of this key drives no serving decision anymore. The installer still records the shared-store absolute path here so existing configs stay valid, but editing it has no effect.
 - `source_language` / `target_language`: Legacy single pair, kept only for migrating older configs. The runtime uses the two context pairs below.
 - `drag_source_language` / `drag_target_language`: Language pair for **drag-to-translate** (tooltip/drag icon). Defaults on first install: source `Auto Detect`, target = your Windows display language (the OS language at the moment config.json is first created). Once a config.json exists the pair is sticky and later launches keep the stored values.
+- `drag_target_pinned` (default `false`): whether the drag target is a target you picked explicitly. `false` (key absent on older configs) marks `drag_target_language` as a never-touched automatic default that the same-language collision pivot may still adjust per request; `true` means the drag target came from an explicit pick and is never re-pivoted. Cleared by the reset-to-defaults action.
 - `type_source_language` / `type_target_language`: Language pair for **typing** translation. Defaults: source `Auto Detect`, target `English`.
 - `auto_send`: If `true`, an <kbd>Enter</kbd> keypress is synthesized after replacing text (chat send / editor newline). Default `false` (translation replaces text but does not send). Toggle live with <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Enter</kbd>.
 - `sound_enabled`: Enables synthesized audio tones for hotkey actions.
@@ -373,14 +418,18 @@ The canonical config file is `%LOCALAPPDATA%\Emebalachat\config.json`. On first 
   - `spawn` (default `true`): start the engine on demand when it is not running (fixed path `%LOCALAPPDATA%\Emebala\Common\engine\Emebala.Engine.exe`).
   - `idle_exit_ms` (default `600000` = 10 minutes): persisted for observability only — the engine applies its own 10-minute idle-exit default and this value does not change it. When the engine exits, the next translation request respawns it automatically.
   - `worker_idle_ms` (0.10.3+, default `90000` = 90 seconds): how long a translation worker may sit unused before the engine host exits it to free its memory. The host reads this value once at startup from `config.json`; values below 5000 clamp to 5000, above 86400000 (24 h) clamp to 86400000, and 0 or negative restores the default. The next translation after an eviction respawns the worker automatically.
-  - `warmup` (0.10.3+, default `false`): global translation-model load policy, editable in the settings hub's **Translation engines** tab combo and in the separate "Translation model load settings…" dialog. When `false` ("Load when used (recommended)"), the worker and the model stay unloaded until your first translation, keeping memory free at the cost of a slower first translation. When `true` ("Preload"), the app holds a standing engine-host connection so the worker is pre-spawned and the pinned model is loaded in the background. The first translation starts immediately, but the model stays resident until the app exits. In the GGUF model manager, **Set model** (or double-clicking a row) activates that model. Since the 2026-11-29 replacement, per-model residency is display-only there; the old per-model **Load mode** button is gone. That change does not remove this global warmup control.
+  - `warmup` (0.10.3+, default `false`): global translation-model load policy, editable in the settings hub's **Engines & Models** tab combo. When `false` ("Load when used (recommended)"), the worker and the model stay unloaded until your first translation, keeping memory free at the cost of a slower first translation. When `true` ("Preload"), the app holds a standing engine-host connection so the worker is pre-spawned and the pinned model is loaded in the background. The first translation starts immediately, but the model stays resident until the app exits. In the GGUF model manager, **Set model** (or double-clicking a row) activates that model. Since the 2026-11-29 replacement, per-model residency is display-only there; the old per-model **Load mode** button is gone. That change does not remove this global warmup control.
   Whenever the engine cannot be used (missing binaries, connection failure, version/token mismatch, busy, timeout), translation does not fail silently: the app offers a one-click repair, falls back to the cloud engine under the normal consent rules, or shows a clear notice that local translation is unavailable.
-- `openai` (0.10.1+): Settings for the OpenAI Compatible engine — `base_url`, `model`, and the API key, stored Windows-user-encrypted as `api_key_dpapi` plus an `api_key_sha256` integrity digest (never in cleartext). Normally written for you by the settings dialog; `http_consent_given` records your explicit consent before a plaintext `http://` endpoint is used. Since 0.10.11 the block also carries an opt-in temperature pair: `send_temperature` (default `false`) and `temperature` (default `0.2`, clamped into `[0, 2]` at load and at write). While the switch is `false` — the shipped default — the request body is byte-for-byte what older builds sent: no `temperature` key at all, so the server applies its own default ("Auto (server default)" in the dialog). Setting it to `true` ("Custom") adds `"temperature": <value>` to every chat request; the value is a finite JSON number, never `nan`/`inf`, and exactly `true` (case-sensitive) enables the send — anything else reads as `false`. The pair travels with the named profile: each `openai_profiles` entry keeps its own copy, and profile activation refills the dialog. The switch is deliberately opt-in and `top_p` / `top_k` / `repetition_penalty` are **never** sent to an OpenAI-compatible endpoint. Reasoning models (o1, o3, gpt-5, DeepSeek-R1, QwQ, …) reject a temperature request: the dialog warns you when Custom is on, the client additionally omits the key for a known reasoning model name, and if a server still answers HTTP 400 the app retries once without the temperature key (the extra retry attempt exists only while the switch is on, so default request volume is unchanged).
+- `openai` (0.10.1+): Settings for the OpenAI Compatible engine — `base_url`, `model`, and the API key, stored Windows-user-encrypted as `api_key_dpapi` plus an `api_key_sha256` integrity digest (never in cleartext). Normally written for you by the settings dialog; `http_consent_given` records your explicit consent before a plaintext `http://` endpoint is used; `http_consent_origin` records the canonical origin (`host:port`) the plaintext-`http://` consent was granted for, and a different origin never inherits the grant. Since 0.10.11 the block also carries an opt-in temperature pair: `send_temperature` (default `false`) and `temperature` (default `0.2`, clamped into `[0, 2]` at load and at write). While the switch is `false` — the shipped default — the request body is byte-for-byte what older builds sent: no `temperature` key at all, so the server applies its own default ("Auto (server default)" in the dialog). Setting it to `true` ("Custom") adds `"temperature": <value>` to every chat request; the value is a finite JSON number, never `nan`/`inf`, and exactly `true` (case-sensitive) enables the send — anything else reads as `false`. The pair travels with the named profile: each `openai_profiles` entry keeps its own copy, and profile activation refills the dialog. The switch is deliberately opt-in and `top_p` / `top_k` / `repetition_penalty` are **never** sent to an OpenAI-compatible endpoint. Reasoning models (o1, o3, gpt-5, DeepSeek-R1, QwQ, …) reject a temperature request: the dialog warns you when Custom is on, the client additionally omits the key for a known reasoning model name, and if a server still answers HTTP 400 the app retries once without the temperature key (the extra retry attempt exists only while the switch is on, so default request volume is unchanged). Each `openai_profiles[]` entry is a named profile with the same block shape (name plus the connection, model, prompt and temperature fields); `openai_profiles` is emitted only after a profile is saved, and activating a profile refills the dialog. The block also carries the Explain leg's own `explain_reasoning_effort`, `explain_send_temperature` and `explain_temperature` keys and the one-time `explain_image_consent_once` / `explain_image_consent_origin` record (documented below).
+- `openai.explain_reasoning_effort` (default `""`): the Explain leg's own reasoning effort. `""` follows the translate block's `reasoning_effort` (the pre-0.10.14 behavior); a non-empty value overrides the Explain request only, with the same 64-character clamp and server-advertised token rules as `reasoning_effort`. The translate and Explain legs therefore never leak into each other.
+- `openai.explain_send_temperature` / `openai.explain_temperature` (default `false` / `0.2`): the Explain leg's opt-in temperature pair with the same names and semantics as the `send_temperature` / `temperature` pair, clamped into `[0, 2]` at load and write. While `false` the Explain request carries no `temperature` key at all; the translate pair never leaks into the Explain leg.
+- `openai.explain_image_consent_once` / `openai.explain_image_consent_origin` (conditional, inside the `openai` block only while true): the one-time image-send consent record. The first confirmed image explanation (clipboard image or screen-region capture) stores `explain_image_consent_once: true` together with the canonical origin it was confirmed for. Later images to the same provider are sent without asking again; a different origin, or a stored grant without an origin, re-shows the consent card. Absent on every fresh and pre-0.10.14 file, so the card is shown for the first image.
 - `user_model_id` (0.10.1+): Registry id of the `.gguf` model you registered in the user model manager; this is what `engine_type: "user_gguf"` serves.
 - `user_languages_version` / `user_languages` (0.10.8+): Your own registered languages (the **My languages** group) and their cached capability-probe verdicts. App-managed through the tray add/manager dialogs; the block-local version is 1, an absent key reads as 1, and a block from a newer schema version is preserved verbatim and refused for editing. The entry/probe schema and every byte cap are documented in `config.example.json`.
-- `system_prompt` / `system_prompt_override` (0.10.12): optional at the common top level, inside `openai`, inside `local`, inside `user_gguf`, and inside each `openai_profiles[]` entry. Absent keys mean Inherit. A lone text key preserves legacy Custom behavior; `custom` with empty text means Empty (send none); `builtin` selects the built-in prompt. Custom renders `{source}` and `{target}` per request. Invalid, empty, unknown, whitespace-suffixed, or mistyped override tokens stop inheritance and refuse saves until repaired. Text is plaintext and sent to the selected engine/provider with every request; Google is excluded.
-- `system_prompt_presets` (0.10.12): one optional shared array of at most three `{ "name": "...", "text": "..." }` slots used by every scope and named profile. An absent key creates no serialized key and changes no existing bytes; fresh slots are empty. Names are capped at 96 UTF-8 bytes and text at 16,384 UTF-8 bytes. Nonempty banks retain all three positions so clearing one slot never renumbers another; a fully cleared bank is `[]`. Malformed containers or entries, extra slots, non-string fields, and over-cap values are Invalid and block `SaveToFile` while preserving the original file until repaired or cleared. Presets are storage only: Load copies text into a Custom draft requiring Apply, Save writes the bank slot immediately without changing the active scope, and no request reads the bank.
-- `diag_log_enabled`: **Master switch** for the diagnostic log FILE. Default `false` — a shipped build writes no log file at all (the file is opened lazily, only on the first enabled write). Tick **Diagnostic log** in Settings → Advanced and press [확인] to start logging in the current session; hand-editing this key in `config.json` takes effect at the next start instead. See [Privacy & Data Handling](#privacy--data-handling-technical) §6.
+- `system_prompt` / `system_prompt_override` (0.10.12; unified **Custom instructions** editor in 0.10.14): optional at the common top level, inside `openai`, inside `local`, inside `user_gguf`, and inside each `openai_profiles[]` entry. Absent keys mean Inherit (shown as **Apply**). A lone text key preserves legacy Custom behavior; `custom` with empty text means Empty (send none); `builtin` selects the built-in prompt. Custom renders `{source}` and `{target}` per request. Invalid, empty, unknown, whitespace-suffixed, or mistyped override tokens stop inheritance and refuse saves until repaired. Text is plaintext and sent to the selected engine/provider with every request; Google is excluded. For the Local and User-GGUF scopes the shared engine host receives the rendered text as the optional `custom_prompt` member (capability `custom_prompt_v1`) and prepends it to the official user turn; hosts older than that capability ignore it. The standalone Explain instruction is `explain_system_prompt` (its own **Explain prompts** family in the editor), not one of these keys.
+- `system_prompt_presets` (0.10.12): one optional shared array of at most three `{ "name": "...", "text": "..." }` slots used by every scope, every named profile, and the Explain family. An absent key creates no serialized key and changes no existing bytes; fresh slots are empty. Names are capped at 96 UTF-8 bytes and text at 16,384 UTF-8 bytes. Nonempty banks retain all three positions so clearing one slot never renumbers another; a fully cleared bank is `[]`. Malformed containers or entries, extra slots, non-string fields, and over-cap values are Invalid and block `SaveToFile` while preserving the original file until repaired or cleared. Presets are storage only: Load copies text into a Custom draft requiring Apply, Save writes the bank slot immediately without changing the active scope, and no request reads the bank.
+- `custom_prompt_to_engine_enabled` (0.10.14, default `true`): the kill switch for local custom-instruction delivery. When `true`, a custom instruction saved for the Local or User-GGUF scope is sent to the shared engine host (the optional `custom_prompt` member behind the `custom_prompt_v1` capability) and prepended to the official user turn. Set `false` to stop sending it; the OpenAI-compatible engine's own `system_prompt` scopes are unaffected. The key is absent on pre-0.10.14 files and then reads as `true`.
+- `diag_log_enabled`: **Master switch** for the diagnostic log FILE. Default `false` — a shipped build writes no log file at all (the file is opened lazily, only on the first enabled write). Tick **Diagnostic log** in Settings → Account & Privacy and press [확인] to start logging in the current session; hand-editing this key in `config.json` takes effect at the next start instead. See [Privacy & Data Handling](#privacy--data-handling-technical) §6.
 - `diag_log_content`: Diagnostic-log privacy gate, **subordinate to `diag_log_enabled`**. When `false` (default, and while the master switch is off), logs record **shape only** — key codes, lengths, timings, window class. Set `true` to additionally record user content (typed characters, window titles, captured text, translation output). **Applies through the settings hub immediately in both directions** — un-ticking it stops content recording for the rest of the run, no restart needed (hand-edited, the key follows `diag_log_enabled` at the next start). If the settings file itself cannot be written, the in-session gates **keep** the values the checkboxes show (consent fails CLOSED: a withdrawn content consent stays off for the rest of the run and is never silently re-enabled; 261128_0001 fix round 4, R2-16), while the in-memory config pair reverts to the surviving file, so a restart re-applies the last **saved** consent pair exactly as the file holds it (never an unsaved draft) and the next start cannot silently reverse the decision, and a settings hub reopened afterwards ticks the boxes from those live runtime gates instead of the reverted file values, so the dialog never contradicts what is actually being recorded (261128_0001 fix round 5, R5-03). The dialog stays open with the status row naming the save failure in its own dedicated localized message (261128_0001 final-completion, R2-15 caption). `content: true` with `enabled: false` still writes nothing. Only enable while actively troubleshooting: your typed content will be written to disk.
 - `privacy_notice_shown`: One-shot record of the blocking first-run privacy notice. Default `false` — a fresh install shows the notice once; dismissing it sets the flag to `true` so it never re-appears. Do not set this by hand unless you understand what the notice says.
 - `drag_hotkey`: Drag-capture gesture pattern; only `"double_ctrl_c"` is supported.
@@ -388,20 +437,19 @@ The canonical config file is `%LOCALAPPDATA%\Emebalachat\config.json`. On first 
 - `temperature` / `top_p` / `top_k` / `repetition_penalty`: Sampling parameters for the local and user-`.gguf` engines. These keys have been in `config.json` for a long time, but **since 0.10.11 they actually take effect**: at every app start, and again whenever the settings hub applies a change, the app merges them into the shared engine policy file (`%LOCALAPPDATA%\Emebala\Common\engine_client_policy.json`, under `clients → emebala-chat → sampling`; `repetition_penalty` maps onto the file's `rep_pen` key). The merge rewrites only those four values — the sections belonging to the other Emebala apps and any unknown keys are preserved — and the engine picks the new values up on its next policy read without a restart. The settings hub offers four presets (0.10.11): **Accurate** (the shipped defaults `0 / 0.6 / 20 / 1.0`, deterministic), **Natural** (`0.7 / 0.6 / 20 / 1.05`, the Tencent Hy-MT model card recommendation; the publisher card and GGUF metadata disagree on `top_p`, so existing presets are unchanged), **Balanced** (`0.3 / 0.85 / 40 / 1.05`) and **Custom** (the four edit fields). The hub's status line tells you which engines the values apply to: they do nothing on the Google and OpenAI-compatible engines, and at temperature 0 the engine serves greedy translation so `top_p`/`top_k` are ignored. **If the policy file cannot be written** (unreadable/corrupt document, wrong schema version, another app's section not an object, a document — or a merged rewrite — over the 1 MiB size cap, a reparse point in the path, or an I/O failure) the hub refuses the whole apply, jumps the dialog to the Advanced tab so the line "could not save the sampling settings to the engine policy file" is actually visible and focused, and keeps the dialog open so [취소] still means discard; a failed sync at startup never blocks the app — it is logged shape-only and the engine keeps serving with the last policy it read. A per-model override wins over these values: see `user_model_id` and the model registry profiles below.
 - Per-model sampling profiles (0.10.11, engine side): a user-registered `.gguf` model may carry its own `profiles` block in the shared model registry (`%LOCALAPPDATA%\Emebala\Common\models\registry.json`). When the chat engine translates with such a model, the precedence is **model profile → the `emebala-chat` policy values above → compiled-in defaults**, and every model added through the app since 0.10.11 is seeded with the Balanced profile automatically (existing profiles are never touched, and a profile is only used when all four values are inside the valid ranges). The bundled Hy-MT3 model carries no profile, so it is served by the policy values above. MT3 and MT2 share the same chat template and 8192 context length; the migration changes neither sampling presets nor context size.
 - `badge_x` / `badge_y`: Screen coordinates of the floating badge (`-1` places it at the bottom-right of the primary monitor, above the taskbar).
-- `explain_*` (0.10.14, drag-bar Explain): `explain_on_drag` (default `true`) adds the **Explain** half to the floating drag bar; when the key is ABSENT in an existing `config.json` the app seeds it from `drag_to_translate` at load (a disabled drag bar never comes back) and writes it back. `explain_allow_openai_fallback` (default `false`) lets the built-in local and Google engines route an Explain request to a configured OpenAI-compatible profile WITHOUT asking — it still requires `explain_cloud_consent`. `explain_cloud_consent` (default `false`) is the dedicated consent for generative explanation: text is sent to an OpenAI-compatible endpoint only when it is true (never inferred from `cloud_fallback_enabled` or `engine_type`), and the prompt names the destination host before the first cloud request. `explain_cloud_consent_origin` records the exact host the consent was granted for (a different host never inherits the grant). `explain_openai_model` (`""` = follow `openai.model`) overrides the model for the Explain request only. `explain_system_prompt` (`""` = the app's built-in Explain instructions) is a separate standalone plaintext Explain prompt, capped at 16,384 UTF-8 bytes, sent with every Explain request once non-empty; it is not one of the `system_prompt_v1` scopes and Google and the built-in local model never receive it. The built-in Hy-MT model and Google Translate never answer Explain themselves; results are kept in memory only (LRU-20, zeroized on exit) and are never written to disk or logs.
-- `hotkey_explain_selection` (default `""`): optional global hotkey that explains the current selection, an alternative to the drag-bar / tooltip Explain entry. Uses the same `Mod+Key` grammar as the other hotkeys; `""` means unset (nothing is registered, so no chord collides) and an invalid value is simply not registered. The hotkey never pastes and restores the clipboard before any network request.
+- `explain_*` (0.10.14, drag-bar Explain): `explain_on_drag` (default `true`) adds the **Explain** half to the floating drag bar; when the key is ABSENT in an existing `config.json` the app seeds it from `drag_to_translate` at load (a disabled drag bar never comes back) and writes it back. `explain_allow_openai_fallback` (default `false`) lets the built-in local and Google engines route an Explain request to a configured OpenAI-compatible profile WITHOUT asking — it still requires `explain_cloud_consent`. `explain_cloud_consent` (default `false`) is the dedicated consent for generative explanation: text is sent to an OpenAI-compatible endpoint only when it is true (never inferred from `cloud_fallback_enabled` or `engine_type`), and the prompt names the destination host before the first cloud request. `explain_cloud_consent_origin` records the exact host the consent was granted for (a different host never inherits the grant). `explain_openai_model` (`""` = follow `openai.model`) overrides the model for the Explain request only. `explain_system_prompt` (`""` = the app's built-in Explain instructions) is the standalone plaintext Explain prompt (its own **Explain prompts** family in the Custom instructions editor), capped at 16,384 UTF-8 bytes, sent with every Explain request once non-empty; it is not one of the translation prompt scopes and Google and the built-in local model never receive it. Image explanations (a clipboard image, a dropped image file, or a screen-region capture of an image drag) are staged first and sent only after the image consent card is confirmed; the grant then persists once per provider in `openai.explain_image_consent_once` / `openai.explain_image_consent_origin`, and a model whose vision support the catalog cannot confirm asks a separate one-time trust card (`openai.vision_trusted_models`). The built-in Hy-MT model and Google Translate never answer Explain themselves; results are kept in memory only (LRU-20, zeroized on exit) and are never written to disk or logs.
+- `hotkey_explain_selection` (default `""`): optional global hotkey that explains the current selection, an alternative to the drag-bar / tooltip Explain entry. Uses the same `Mod+Key` grammar as the other hotkeys; `""` means unset (nothing is registered, so no chord collides) and an invalid value is simply not registered. The hotkey never pastes and restores the clipboard before any network request. It is one of the gated features while signed out under the default account gate.
 - `openai.reasoning_effort` (default `""`): reasoning effort sent to the OpenAI-compatible endpoint (settings dialog → Reasoning effort). `""` means UNSET and the request body omits the `reasoning_effort` key entirely — the mandatory default, because a non-reasoning model answers HTTP 400 to that key. Otherwise one of `none`/`minimal`/`low`/`medium`/`high`, or a value the server itself advertises in its `/v1/models` metadata; a server that still rejects the value is retried once without the key, and a value the selected model does not offer is preserved, not silently dropped.
 - `openai.vision_trusted_models` (default `[]`, emitted inside the `openai` block only while non-empty): per-`(origin, model)` list of models you trusted as vision-capable although the vision support probe (`GET /v1/models`) could not confirm it. Each entry is one string `"origin|model"` where the origin is the canonical origin of `openai.base_url`; a trust entry binds BOTH parts and never applies across providers or models. Caps: at most 32 entries of at most 1024 bytes each; entries without both parts, with an empty part, or with an extra `|` are dropped at load. Written when you confirm the Explain popover's vision trust card; declining the card is not persisted.
 - `openai_model_history` (default `[]`, app-managed): model-id history behind the OpenAI settings window's model combo — the combo lists this history first, then the fetched `/v1/models` list, deduped in that order. At most 32 trimmed entries, empty and duplicate entries dropped in order. A purely local convenience list: it is never sent to any endpoint.
-- `telemetry_*` (0.10.14, optional anonymous usage stats, default OFF): `telemetry_consent` (`"unset"` = nothing is ever sent; `"granted"` = one tiny allowlisted HTTPS POST per UTC day), `telemetry_schema_version`, `telemetry_policy_version` and `telemetry_schema_hash` (the local consent record — a schema or policy change resets consent to `unset` and re-asks), `telemetry_last_attempt_utc_date` (caps sends to one per UTC day), `telemetry_last_sent_utc_date` (records the last successful 2xx send), `telemetry_consent_at_utc` (when consent was granted), and `telemetry_prompt_shown` (the app-managed one-shot prompt latch; deleting the key makes the dialog re-ask once). The payload is a strict allowlist (app version, OS family, engine mode, provider booleans, official-model enum, GGUF size bucket, provider class, UTC date) and never carries text, keys, filenames, paths, URLs, account IDs, language pairs, or IPs. Change it any time in the settings hub's Account & Privacy tab, which shows a live preview of the exact JSON. Build-time kill switch: `-DEMEBALA_TELEMETRY=OFF` compiles the feature out entirely.
-- `account_auth_enabled` (default `true`): Emebala Family account sign-in surface (email and Google against `https://api.emebala.org`). The session is a DPAPI-wrapped envelope at `%LOCALAPPDATA%\Emebala\Common\account_session.json` (per-user, protected DACL, named-mutex refresh protocol), never stored in `config.json`. Set `false` to remove every auth surface; translation itself never requires an account. Profile editing and account deletion live in Emebala Reader.
-- `account_news_optin` (default `false`): product-news email preference for an Emebala account. It is uploaded to `/api/users/me/preferences` only when account sign-in is enabled and you change it in the hub; nothing is sent while the account surface is disabled.
+- `telemetry_*` (0.10.14, optional anonymous usage stats, default OFF): `telemetry_consent` (`"unset"` = nothing is ever sent; `"granted"` = one tiny allowlisted HTTPS POST per UTC day), `telemetry_schema_version`, `telemetry_policy_version` and `telemetry_schema_hash` (the local consent record — a schema or policy change resets consent to `unset` and re-asks), `telemetry_last_attempt_utc_date` (caps sends to one per UTC day), `telemetry_last_sent_utc_date` (records the last successful 2xx send), `telemetry_consent_at_utc` (when consent was granted), and `telemetry_prompt_shown` (the app-managed one-shot prompt latch; deleting the key makes the dialog re-ask once). The payload is a strict allowlist (app version, OS family, engine mode, provider booleans, official-model enum, GGUF size bucket, provider class, UTC date) and never carries text, keys, filenames, paths, URLs, account IDs, language pairs, or IPs. Change it any time in the settings hub's Account & Privacy tab, which shows a live preview of the exact JSON. Build-time kill switch: `-DEMEBALA_TELEMETRY=OFF` compiles the feature out entirely. **Worker token note (270101 W1R):** the client now sends the `x-emebala-token` header with a compile-time default token (`emebala-chat-telemetry-v1`, overridable with `-DEMEBALA_TELEMETRY_TOKEN=...`); a deployment binds the Worker's `TELEMETRY_TOKEN` secret to the SAME value (rotate both together). While the binding is absent the Worker accepts writes and answers `204` with an `x-emebala-auth-warning: TELEMETRY_TOKEN-unbound` header. The Worker caps writes at 120 per client per UTC day and its in-memory counter map is bounded (oldest-entry eviction).
+- `account_auth_enabled` (default `true`): Emebala Family account sign-in surface (email/password and Google against `https://api.emebala.org`, with a shared supporter trial account shown in the sign-in window for typing in without registering). The session is a DPAPI-wrapped envelope at `%LOCALAPPDATA%\Emebala\Common\account_session.json` (per-user, protected DACL, named-mutex refresh protocol), never stored in `config.json`. This key is also the feature gate (`AccountManager::FeaturesGateOpen()`): while it is `true` and you are signed out, the five global hotkeys (toggle, cycle target language, auto-send toggle, selection translate, Explain selection), the Explain entries (drag bar, tooltip, selection hotkey), and the floating back-translation toggle are gated off — the hook-registered hotkeys pass through to other apps, the Explain selection hotkey is ignored, the hub rows grey out, and typing translation and drag-to-translate keep working. Signing in (or the supporter trial account) opens every gated feature. Set `false` to remove every auth surface and restore the pre-0.10.14 ungated behavior. Account management is reachable from Chat too: the Account & Privacy tab's **Manage account page…** button mints a one-time portal link (`POST /api/auth/portal-link`) and opens the web account page in your browser, where profile editing and account deletion live (Emebala Reader offers the same account portal).
+- ~~`account_news_optin`~~ REMOVED 270101 W1R-3C (the key was never wired to any UI; a legacy copy round-trips as an unknown key and can be deleted).
 - `badge_visible` (default `true`): show/hide the floating translation badge. Persisted across restarts and written back on every save; the key is absent on `config.json` files written before 0.10.14 and then reads as `true`. The tray row and the badge stay in sync; the key controls only the badge's visibility, not translation.
 - `tooltip_font_scale` (default `1.0`): shared reading-text zoom for the translation tooltip's and the Explain popover's −/+ buttons (0.10.14). One scale multiplies the READING text only (the translation body and the back-translation comparison bodies); headers, buttons and the provenance chip keep their own sizes. Each −/+ press steps it by 0.15 and the value clamps into `[0.7, 1.8]` at read/write; the app writes the key only while it differs from `1.0`, and an absent key reads as `1.0`.
 - `smart_bypass_pulse` (default `true`, 0.10.14): quiet badge micro-reason when the smart-bypass filter skips your input — a ~1.2 s bubble naming the reason ("already Korean" / "link or number skipped" / "script mismatch"), so "why didn't it translate?" answers itself. Turn it off in the settings hub for a fully silent bypass. Never records or sends anything.
 - `sandbox_shown` (default `false`, app-managed, 0.10.14): one-shot first-run practice-card record; the app sets it only after the tiny "try it here" input box has actually been shown. Deleting the key (or setting `false`) makes the card appear once more on the next start. Purely local.
 - `tutorial_shown` (default `false`, app-managed, 0.10.14): one-shot first-run interactive tutorial record; the app sets it to `true` once the tutorial has actually been shown, so it appears exactly once. Deleting the key (or setting `false`) makes it show again; an absent key reads as `false`. Purely local, never sent anywhere.
-- Writer-only Explain temperature keys: `explain_send_temperature` / `explain_temperature` are written by the app (same names and semantics as the `openai` pair, for the Explain leg) but are intentionally ABSENT from `config.example.json` and from this reference until they are documented; a fresh example config never contains them.
 
 </details>
 
@@ -416,24 +464,37 @@ with no internet access.
 
 ### 1. The Privacy Contract (ADR-002)
 
-Emebala Chat follows one three-row privacy contract (ADR-002). Only the first row is on
-by default. The other two are optional surfaces that activate only when you
-explicitly choose them, and each is independent of the other and of diagnostic
-logging.
+Emebala Chat follows one three-row privacy contract (ADR-002). The core translation row
+is always on. The Emebala account sign-in surface is on by default (`account_auth_enabled:
+true`) but account data moves only when you sign in; the anonymous usage stats row is off
+by default and activates only when you explicitly opt in. Each row is independent of the
+others and of diagnostic logging.
 
 | Surface | Default | What it means |
 |:--------|:--------|:--------------|
-| **Core translation** | Always on | **Free, server-free, and login-free forever.** No Emebala account or sign-in is ever needed to translate. Emebala runs no translation backend: the local model computes on your own CPU/GPU, and the Google Translate and OpenAI-compatible engines talk directly to the service you chose. |
-| **Optional Emebala account** | Off (opt-in) | Sign in only if you want optional cross-app sync (presets, glossary, user languages, preferences) shared between Emebala apps through `api.emebala.org`. Translation never requires it, and staying signed out changes nothing. |
+| **Core translation** | Always on | **Free, server-free, and login-free forever.** No Emebala account or sign-in is ever needed to translate — typing translation and drag-to-translate work while signed out. Emebala runs no translation backend: the local model computes on your own CPU/GPU, and the Google Translate and OpenAI-compatible engines talk directly to the service you chose. |
+| **Optional Emebala account** | Sign-in surface on by default (`account_auth_enabled: true`); no account data moves until you sign in | Sign in only if you want optional cross-app sync (presets, glossary, user languages, preferences) shared between Emebala apps through `api.emebala.org`. While signed out under the default account gate, the five global hotkeys, the Explain entries, and the floating back-translation toggle are gated off (`AccountManager::FeaturesGateOpen()`); typing translation and drag-to-translate keep working. Signing in — or the shared supporter trial account — opens them. `account_auth_enabled: false` removes every auth surface and restores the old ungated behavior. |
 | **Optional anonymous usage stats** | Off (default OFF) | A neutral one-time choice with equal-weight buttons (default focus "Don't Share"). If you opt in, at most one tiny stateless HTTPS POST per UTC day goes to a separate, isolated endpoint (`https://telemetry.emebala.org/v1/ping`). Strict allowlist only; never linked to an account or an install ID. The Worker stores no IP address, no User-Agent, and no ID. Cloudflare Analytics Engine stores an event timestamp, purged automatically after 3 months. |
 
 - **Core translation: server-free, login-free forever.** There is no Emebala-run
-  translation backend and no Emebala server that receives your translated text.
-- **Optional Emebala account (off by default).** Sign-in uses Google OAuth in your
-  system browser. While signed in, the shared cross-app session is kept in a
+  translation backend and no Emebala server that receives your translated text. Typing
+  translation and drag-to-translate never check, need, or nag for an account.
+- **Optional Emebala account (sign-in surface on by default; no account data sent until
+  you sign in).** Sign in with email/password or Google OAuth in your system browser; a
+  shared supporter trial account is shown in the sign-in window to type in without
+  registering. While signed in, the shared cross-app session is kept in a
   DPAPI-encrypted file on your device (`%LOCALAPPDATA%\Emebala\Common\account_session.json`);
   account and sync data live on `api.emebala.org` under the [Emebala privacy policy](https://emebala.org/privacy/).
-  No translation feature checks, needs, or nags for an account.
+  **The default `account_auth_enabled: true` makes sign-in the gate for five convenience
+  features:** the global hotkeys (<kbd>F9</kbd> toggle, <kbd>Ctrl</kbd>+<kbd>F9</kbd>
+  cycle language, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Enter</kbd> auto-send toggle,
+  <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>T</kbd> selection translate, and the Explain
+  selection hotkey), the Explain entries (drag bar, tooltip, selection hotkey), and the
+  floating back-translation toggle. While signed out, the hook-registered hotkeys pass
+  through to other apps, the Explain selection hotkey is ignored, and the gated hub rows
+  grey out. Account management (profile editing, account deletion) lives on the web
+  account portal, reachable from the hub's **Manage account page…** button
+  (`POST /api/auth/portal-link`) as well as Emebala Reader.
 - **Optional anonymous usage stats (default OFF, explicit opt-in only).** Nothing is
   sent before you explicitly opt in. Closing or dismissing the one-time dialog
   counts as "no" forever. The payload is a fixed, stateless allowlist (`schema: 1`):
@@ -452,8 +513,9 @@ logging.
   - **Cloud translation, behind the consent gate.** The Google Translate client (§3) sends exactly one thing: the single string you asked to translate, and only under the consent rules of §4. Pinning `engine_type: "local"` with `cloud_fallback_enabled: false` (the default) sends nothing at all.
   - **A user-configured OpenAI-compatible engine.** Requests go only to the base URL you entered yourself, and only after you configured that engine; the app never falls back to it implicitly (its key is stored DPAPI-protected and shown back only masked, see [Key Features §2](#2-translation-engines-and-routes)).
   - **Update and model downloads, on your explicit request.** The About window's **Check for updates** (0.10.2+) fetches the GitHub release metadata and, when you ask it to, downloads the installer; the in-app model download fetches the pinned Hy-MT3 GGUF from its revision-pinned Hugging Face URL. Those two verify the SHA-256 of what they downloaded before anything is run or served. The `.gguf` manager's own **Add from Hugging Face** download (same window family as the model list) is a third, separate request to the URL you entered: it validates the downloaded file's GGUF structure before registering it rather than a pinned hash. Neither runs in the background.
+  - **Explain, on your explicit trigger and consent.** A text explanation sends the selected text (never anything else) to the OpenAI-compatible profile you configured, and only after the dedicated `explain_cloud_consent` covers that host. An image explanation sends the staged clipboard image, dropped image file, or screen-region capture only after the image consent card is confirmed (then once per confirmed provider origin); a model whose vision support the catalog cannot confirm asks a separate one-time trust card first. Google and the built-in local model never receive Explain data.
   - **Optional anonymous usage stats, only after explicit opt-in.** At most one HTTPS POST per UTC day to `https://telemetry.emebala.org/v1/ping` with the allowlisted fields above. Nothing is sent while the choice is off or unset, and a fresh install sends nothing.
-  - **Optional Emebala account, only after you sign in.** Sign-in and optional cross-app sync talk to `https://api.emebala.org`; a signed-out app sends nothing there.
+  - **Optional Emebala account, only after you sign in.** Sign-in and optional cross-app sync talk to `https://api.emebala.org`; a signed-out app sends nothing there. The **Manage account page…** button mints a one-time portal link through the same host and opens it in your browser.
   - Nothing else. The About window's links, including the heart support button, open your *browser*; the app itself fetches nothing from them.
 - **Diagnostic logging is OFF by default** (§6): a shipped, untouched install writes no log file at all, and logs are shape-only unless you explicitly opt in to content.
 
@@ -540,9 +602,7 @@ popup exists:
 
 ### 5. End-to-end data flow (nothing is captured that you do not submit)
 
-There is **no screen-capture path in the app** — no screenshot, BitBlt, OCR, or
-region-grab code exists anywhere in `src/`. Text reaches the translator through
-exactly two user-triggered flows:
+Text reaches the translator through exactly two user-triggered flows:
 
 - **Typing pipeline:** you type (keys are intercepted locally, translated locally,
   re-emitted locally); on <kbd>Enter</kbd> the text present in the focused field is
@@ -564,12 +624,45 @@ exactly two user-triggered flows:
 - **TTS:** speech synthesis uses the local Windows voice engine; audio never leaves
   the machine.
 
+**Screen capture exists in exactly one feature, behind an explicit consent card.**
+The Explain / Image-Translate feature (`src/win32_input.cpp`, `CaptureScreenRectPng` and
+`TryExpandDragRectToImageElement`) is the only code path in `src/` that reads screen
+pixels:
+
+- **When it runs.** Only for an Explain request started by an explicit drag-gesture
+  Explain (the drag bar's **Explain** half) whose clipboard produced no text and no
+  picture. It **never runs on the translation path**: typing translation and
+  drag-to-translate never capture the screen, a clipboard image is read only from the
+  clipboard your own copy put there, and a dropped image file is read only from the
+  path you dropped onto the window.
+- **How it captures.** A <kbd>BitBlt</kbd> of the drag rectangle; for a small drag
+  (≤ 48 px) the rectangle is first expanded to the whole image element under the drag
+  center through UI Automation (`IUIAutomation`: an Image control always, a Group only
+  when a bounded subtree probe proves it carries no text). The expansion is bounded,
+  fails soft back to the exact drag rectangle, and a capture over the 16 MP source cap
+  is refused before any bitmap is allocated.
+- **What it protects first.** The app hides its own tooltip, drag bar, and Explain
+  popover and waits (bounded) for them to leave the screen before the single capture;
+  if any of them cannot be hidden in time the capture is skipped rather than risk
+  sending the app's own pixels, and the same skip applies when the popover re-shows
+  between the wait and the <kbd>BitBlt</kbd>.
+- **What is sent, and when.** Captured or clipboard pixels are normalized and
+  re-encoded to PNG in memory through WIC: only decoded pixels are written, so every
+  source metadata chunk (EXIF, comments, thumbnails) is dropped. Nothing egresses at
+  capture time: the image is staged, the consent card names the destination host, the
+  model, and the actual pixel size, and the image is sent only after you confirm. That
+  confirmed consent is stored once per exact provider origin
+  (`openai.explain_image_consent_once` + `openai.explain_image_consent_origin`); a
+  different host asks again. A model whose vision support the catalog cannot confirm
+  gets a separate one-time trust card (`openai.vision_trusted_models`) before any image
+  is sent. No OCR runs anywhere.
+
 ### 6. Diagnostic logs — OFF by default, opt-in, and honestly bounded
 
 - **Master switch `diag_log_enabled`, default `false`:** a shipped, untouched install
   writes **no log file at all** — zero file I/O. The logger defers the file open
   lazily; the first write happens only after you turn logging on — through
-  Settings → Advanced → **Diagnostic log** + [확인] (takes effect in the running
+  Settings → Account & Privacy → **Diagnostic log** + [확인] (takes effect in the running
   session) or by setting `diag_log_enabled: true` in `config.json` and restarting
   ([`src/diag_logger.cpp`](src/diag_logger.cpp), `SetEnabled`/`OpenLogFileLocked`).
 - **Location:** `%LOCALAPPDATA%\Emebalachat\logs\emebalachat_yymmddhhmmss.log`
@@ -598,7 +691,7 @@ exactly two user-triggered flows:
   titles, captured source text, and translation output get written to disk. This is
   the troubleshooting mode that can capture PII — enable it only while actively
   diagnosing, and turn both switches back to `false` afterwards. **Un-ticking it in
-  Settings → Advanced and pressing [확인] stops content recording immediately, in the
+  Settings → Account & Privacy and pressing [확인] stops content recording immediately, in the
   running session** — a revoked consent is never left active until a restart.
   (`content: true` alone, with `enabled: false`, still writes nothing.)
 - **200 MB cap:** the total `logs\` footprint is pruned automatically — oldest
@@ -668,7 +761,7 @@ The output binaries will be placed in `build\`:
 
 ### Running Unit Tests
 
-Emebala Chat includes a self-contained unit test suite. The current v0.10.14 NONLIVE run measured **24,547 checks, 0 failures** (interface simplification, session 261229, 2026-12-29). The pass requirement is **Failures: 0**. The total is environment-conditional, for example console-attachment and clipboard-staging checks, so it is not an exact acceptance count. The trailing-orphan-context CT14 suite measured **79 checks, 0 failures** in NONLIVE mode. The suite verifies every core module:
+Emebala Chat includes a self-contained unit test suite. The current v0.10.14 NONLIVE runs measure **26,4xx+ checks, 0 failures** (environment-conditional; **Failures: 0** is the invariant). The total is environment-conditional, for example console-attachment and clipboard-staging checks, so it is not an exact acceptance count. The trailing-orphan-context CT14 suite measured **79 checks, 0 failures** in NONLIVE mode. The suite verifies every core module:
 
 ```powershell
 .\build\run_tests.exe
@@ -687,13 +780,13 @@ Expected output (excerpt):
 [RUN] Testing Smart Bypass...
 [PASS] Smart Bypass tests completed.
 ...
-Total Checks: approximately 24,547 in the current NONLIVE run (environment-conditional; Failures must be 0)
+Total Checks: 26,4xx+ (environment-conditional; Failures: 0 is the invariant)
 Failures:     0
 ========================================
 >>> ALL CORE TESTS PASSED SUCCESSFULLY! <<<
 ```
 
-Shared engine stamp remains `0.10.14.r22`. The same binary is registered as the CTest suite `CoreTests`; `ctest --test-dir build` runs it together with the translate-pool, VRAM-gate, installer, and crash-isolation suites (**5/5** after the 261228 polish and again after the 261229 interface simplification). The 261229 run measured **24,547 checks, 0 failures** with all four installer gates passing, the telemetry-off build compiling clean, and the installer recompiled. Independent acceptance probes passed **134/134**. The r17 final installed app, host, and worker hashes match the r16 build, and independent checks through the running installed host and worker passed **7/7, exit 0** with the installed legacy Hy-MT2 model. The exact 24,012-unit REQ-R01 input completed with **4,131 output units, 21 non-empty lines, and 10,293 ms**, followed by a successful normal translation; context-injected and no-context outputs contained no orphan closers. The post-install stock run with `EMEBALA_261209_LIVE=1` measured **21,075 checks, 0 failures, exit 0**, but its Hy-MT3-assertion blocks were skipped because no MT3 GGUF is installed, so those blocks are not counted as live PASS. The r17 installed MT2 checks supply the equivalent real host/worker completion evidence. All four installer gates passed again in r17, and the final installer compiled successfully. Interactive desktop E2E and final visual/manual QA remain unverified.
+Shared engine stamp is `0.10.14.r23`. The same binary is registered as the CTest suite `CoreTests`; `ctest --test-dir build` runs it together with the translate-pool, VRAM-gate, installer, and crash-isolation suites (**5/5**). The current v0.10.14 NONLIVE runs measure **26,4xx+ checks, 0 failures** (environment-conditional; Failures: 0 is the invariant) with the installer gates passing and the telemetry-off build compiling clean. Independent acceptance probes passed **134/134**. The r17 final installed app, host, and worker hashes match the r16 build, and independent checks through the running installed host and worker passed **7/7, exit 0** with the installed legacy Hy-MT2 model. The exact 24,012-unit REQ-R01 input completed with **4,131 output units, 21 non-empty lines, and 10,293 ms**, followed by a successful normal translation; context-injected and no-context outputs contained no orphan closers. The post-install stock run with `EMEBALA_261209_LIVE=1` measured **21,075 checks, 0 failures, exit 0**, but its Hy-MT3-assertion blocks were skipped because no MT3 GGUF is installed, so those blocks are not counted as live PASS. The r17 installed MT2 checks supply the equivalent real host/worker completion evidence. All four installer gates passed again in r17, and the final installer compiled successfully. Interactive desktop E2E and final visual/manual QA remain unverified.
 
 ### Installer Generation (Inno Setup)
 
@@ -701,7 +794,7 @@ To package Emebala Chat into a single, self-extracting Windows installer:
 
 1. Download and install [Inno Setup 6.4+](https://jrsoftware.org/isinfo.php) (older compilers are rejected at compile time).
 2. Ensure `build\Emebala_chat.exe`, `build\Emebala.Engine.exe` (the shared inference host), **and** `build\Emebala.Engine.ggml-translate.exe` + `build\worker.ggml-translate.manifest` (its translation worker — both mandatory bundle components; the worker carries the unified family name since session 260930_0003; the manifest uses the per-family `worker.<family>.manifest` scheme since M7 A-1) have been built. The compile of the host target fails without them when the llama.cpp backend is enabled.
-3. Run the installer gates (`python tools\check_installer_encoding.py`, `python tools\check_installer_display_text.py`, `python tools\check_uninstall_contract.py`, and `python tools\check_installer_mt3_state.py`), then the Inno Setup compiler:
+3. Run the installer gates (`python tools\check_installer_encoding.py`, `python tools\check_installer_display_text.py`, `python tools\check_uninstall_contract.py`, and `python tools\check_installer_mt3_state.py`; `python tools\check_listener_bundle.py` on a release machine where the Listener-owned staging files under `installer\bundled\engine\` exist, and `python tools\check_model_sha_sync.py` to confirm the three model-SHA pins still agree), then the Inno Setup compiler:
 
 ```powershell
 & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer\setup.iss
@@ -736,14 +829,20 @@ C:\path\to\Emebalachat\
 │   ├── assets\                 # Optional setup icons & wizard graphics
 │   └── output\                 # Compiled installer binaries
 ├── src\                        # Production C++20 source code
+│   ├── account_constants.hpp   # Account/auth endpoint & cap constants
+│   ├── account_manager.hpp/.cpp # Emebala Family account state machine + feature gate
+│   ├── account_store.hpp/.cpp  # DPAPI-wrapped shared account session file
 │   ├── app.manifest            # Per-Monitor V2, ComCtl32 v6, asInvoker
 │   ├── app_icon.rc             # App icon + embedded manifest resource
+│   ├── auth_client.hpp/.cpp    # WinHTTP account/auth client (register/login/refresh/portal-link)
 │   ├── bidi_utils.hpp/.cpp     # RTL classification & first-strong direction detection
 │   ├── config.hpp/.cpp         # Config serialization & 108-row registry (engine masks)
 │   ├── diag_logger.hpp/.cpp    # Per-run diagnostic log (shape-only by default)
 │   ├── engine.hpp/.cpp         # Router: shared engine host / Google / OpenAI-compatible
 │   ├── engine_client_policy_sync.hpp/.cpp # Shared sampling-policy merge writer
+│   ├── explain_coordinator.hpp/.cpp # Explain prompts, vision gates & in-memory answer cache
 │   ├── gguf_validator.hpp/.cpp # Registration-time, llama-free GGUF header gate
+│   ├── google_loopback_oauth.hpp/.cpp # PKCE loopback OAuth listener for Google sign-in
 │   ├── google_translate.hpp/.cpp # Standalone WinHTTP Google Translate client
 │   ├── hook.hpp/.cpp           # Low-level keyboard hook (WH_KEYBOARD_LL)
 │   ├── hook_thread.hpp        # Dedicated hook message-pump thread
@@ -754,8 +853,11 @@ C:\path\to\Emebalachat\
 │   ├── model_verify_sample.hpp # Shared model-verification content sample
 │   ├── mouse_hook.hpp/.cpp     # Low-level mouse hook (drag-to-translate gestures)
 │   ├── openai_compatible_client.hpp/.cpp # OpenAI-compatible HTTP/SSE client
+│   ├── repair_consent_filter.hpp # One-click engine repair consent filter
 │   ├── smart_bypass.hpp/.cpp   # URLs, numbers, emojis, script matching filter
 │   ├── sound.hpp/.cpp          # Synthesized WinMM audio notifications
+│   ├── telemetry_client.hpp/.cpp # Optional anonymous usage-stats client (fail-silent)
+│   ├── telemetry_payload.hpp/.cpp # Strict allowlist telemetry payload builder
 │   ├── translation_coordinator.hpp/.cpp # Cross-engine translation coordination
 │   ├── translation_context.hpp # Local previous-sentence context builder
 │   ├── translation_history.hpp/.cpp # 10-entry, memory-only translation history
@@ -766,35 +868,52 @@ C:\path\to\Emebalachat\
 │   ├── user_language_probe.hpp/.cpp # First-use user-language capability probe
 │   ├── version.hpp             # App name & version string source
 │   ├── vulkan_guard.hpp/.cpp   # Delay-load guard + driverless backend probe
-│   ├── win32_input.hpp/.cpp    # Key injection & RAII clipboard manager
+│   ├── win32_input.hpp/.cpp    # Key injection, RAII clipboard manager & Explain image capture
 │   ├── worker.hpp/.cpp         # Background pipeline worker thread
 │   └── ui\                     # Direct2D presentation + native Win32 dialogs
 │       ├── about_window.hpp/.cpp # About, update check & reset-to-defaults
+│       ├── account_auth_dialog.hpp/.cpp # Email/password & Google sign-in dialog
+│       ├── anim_scheduler.hpp  # One coalesced, auto-killing animation tick
 │       ├── asset_loader.hpp/.cpp # PNG/ICO loading for D2D surfaces
 │       ├── badge.hpp/.cpp      # Direct2D / DirectWrite floating pill badge
 │       ├── badge_transient.hpp # Badge status/transient state helpers
+│       ├── builtin_model_identity.hpp # Typed official/family-only/absent/unknown identity
+│       ├── d2d_context.hpp/.cpp # Shared D2D/DWrite/WIC factories + card brush cache
+│       ├── dialog_chrome_kit.hpp # Shared subclass-based dialog chrome (no owner-draw)
 │       ├── dpi.hpp/.cpp        # Per-Monitor V2 DPI awareness helpers
 │       ├── drag_icon.hpp/.cpp  # Draggable floating translation icon
 │       ├── dwrite_helpers.hpp  # DirectWrite text/layout helpers
-│       ├── engine_host_settings_window.hpp/.cpp # Global local load policy
+│       ├── explain_popover_window.hpp/.cpp # Explain / Image-Translate result popover
 │       ├── gguf_model_manager_window.hpp/.cpp # User GGUF registration & activation
+│       ├── icons.hpp           # Closed-geometry vector icon library
 │       ├── language_search_palette.hpp/.cpp # Searchable language picker
 │       ├── layered_renderer.hpp/.cpp # Layered D2D window rendering
 │       ├── model_download_dialog.hpp/.cpp # Consent + model download progress
+│       ├── motion.hpp          # Spring1D / tween / easing primitives
 │       ├── openai_settings_window.hpp/.cpp # Endpoint profiles & model settings
 │       ├── settings_hub_chrome.hpp # Native-control themed painting stack
 │       ├── settings_hub_chrome_selfcheck.cpp # Painting/layout self-check helpers
-│       ├── settings_hub_window.hpp/.cpp # Four-tab modeless settings hub
+│       ├── settings_hub_window.hpp/.cpp # Six-tab modeless settings hub + custom-instructions editor
+│       ├── support_link.hpp    # Gumroad support-link constants
+│       ├── system_prompt_editor_core.hpp/.cpp # Built-in/effective/draft prompt truth core
+│       ├── telemetry_consent_dialog.hpp/.cpp # One-time anonymous usage-stats consent dialog
+│       ├── text_zoom.hpp/.cpp  # Shared reading-text zoom (−/+ buttons)
 │       ├── theme.hpp           # Three-theme tokens & contrast definitions
 │       ├── tooltip.hpp/.cpp    # Translation/back-translation result card
 │       ├── translation_editor_window.hpp/.cpp # In-memory correction & re-translate
 │       ├── tray.hpp/.cpp       # Shell_NotifyIconW system tray integration
+│       ├── tray_command_model.hpp # Typed tray command ids & action resolver
+│       ├── tutorial_window.hpp/.cpp # First-run animated interactive tutorial
+│       ├── typography.hpp      # Segoe UI Variable text-format resolution
 │       ├── user_language_dialog.hpp/.cpp # Add-my-language dialog
 │       ├── user_language_manager_dialog.hpp/.cpp # Probe evidence & overrides
 │       └── window_chrome.hpp   # DWM/uxtheme native dark-chrome helpers
+├── .github\workflows\build-test.yml # CI: configure/build, run_tests, ctest & installer gates (CPU leg)
+├── tools\                      # Python/PowerShell verification & gate scripts (stdlib-only)
+├── telemetry\                  # Isolated Cloudflare Worker collector (deployed separately)
 └── tests\                      # Native unit test suite (run_tests.cpp + the
                                 # per-feature *.inc suites it includes)
-    └── run_tests.cpp           # ~24,547 measured v0.10.14 NONLIVE checks; environment-conditional
+    └── run_tests.cpp           # 26,4xx+ v0.10.14 NONLIVE checks; environment-conditional (Failures: 0 is the invariant)
 ```
 
 ### Architecture

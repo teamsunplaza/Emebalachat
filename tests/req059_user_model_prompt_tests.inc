@@ -187,16 +187,18 @@ void TestReq059UserModelPrompt() {
     }
 
     // config.hpp declares the helper.
-    const std::filesystem::path cfg_hpp = ResolveRepoFile(L"src\\config.hpp");
+    // 270102 Wave E4-B (E-4.3): the declaration moved with the body into
+    // the engine repo's src/language_core.hpp.
+    const std::filesystem::path cfg_hpp = ResolveRepoFile(L"src\\language_core.hpp");
     if (cfg_hpp.empty()) {
-        std::cout << "[SKIP] src/config.hpp not resolvable; REQ-059 header pin skipped."
+        std::cout << "[SKIP] src/language_core.hpp not resolvable; REQ-059 header pin skipped."
                   << std::endl;
     } else {
         std::ifstream in(cfg_hpp, std::ios::binary);
         const std::string src((std::istreambuf_iterator<char>(in)),
                               std::istreambuf_iterator<char>());
         TEST_CHECK(src.find("BuildCompletionPrompt") != std::string::npos,
-                   "REQ-059 (b): config.hpp declares BuildCompletionPrompt");
+                   "REQ-059 (b): language_core.hpp declares BuildCompletionPrompt");
     }
 
     if (g_failed_count == failures_before) {

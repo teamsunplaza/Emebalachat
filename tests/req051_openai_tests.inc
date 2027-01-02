@@ -268,7 +268,7 @@ void TestReq051I18nCountAndCoverage() {
     volatile int enum_count = static_cast<int>(StringId::EnumCount);
     // 261229_0003 R1 (fix 3): PromptEmptyNotice at the enum tail: 481 -> 482.
     // 261230 prompt-reference ids: EnumCount 490 -> 492.
-    TEST_CHECK(enum_count == 493,
+    TEST_CHECK(enum_count == 450,
                "REQ-051: StringId::EnumCount is 364 after the OpenAiDeleteSettings + REQ-UC + REQ-MD + REQ-060 + v0.10.5 theme appends + the 5 261108_0002 WS3 back-translation ids (FIX-WS3B added BackTranslateReference) + the 3 261111_0001 U6 user-model ids + the 2 261116_0003 P5 language-picker ids + the 1 261116_0003 P6a flat-menu search-row id + the 1 261116_0003 P7 engine-chip count id + the 23 261116_0003 P9b-1 user-language surface ids + the 1 261116_0003 P9b-3 U5 picker AUTO chip id + the 2 261116_0003 P9c-1b OpenAI declaration checklist ids + the 4 261121_0001 v0.10.9 U-C ids (2 OpenAI reasoning-effort ids + 2 back-translation section ids) - the 1 dead 261121_0002 SEC-M1 translate_truncated_notice id + the 5 261121_0002 progress/cancel ids + the 6 261122_0001 B-U2 OpenAI profile ids + the 8 261122_0002 Phase-2 translation-card editor ids + the 7 261122_0002 Phase-3 settings-window redesign ids + the 19 261122_0002 Phase-3 micro-pass ids + the 1 261123_0001 user-model load-failure hint id + the 1 261123_0001 Unit-C local-context checkbox id + the 2 261124_0001 model-load-failed ids + the 18 261128_0001 sampling-i18n ids + the 1 261128_0001 fix-r1 hotkey section-header id + the 4 261128_0001 fix-r1-remaining ids + the 1 261128_0001 final-completion save-failure id + the 1 261204 SP1-09 host-unsupported id + the 1 261205_0002 support id + the 27 261205_0002 prompt-editor-v2 ids + the 1 261205_0002 S6 model-identity id + the 20 261206_0001 Wave 1C ids");
 
     // The new caption resolves non-empty in all 37 authored tables, and no
@@ -310,8 +310,10 @@ void TestReq051OpenAiDialogStructuralPins() {
 
     std::string osw_src;
     Req051ReadSrc("src/ui/openai_settings_window.cpp", osw_src);
+    std::string i18n_hpp_src;
     std::string i18n_src;
-    Req051ReadSrc("src/i18n.cpp", i18n_src);
+    Req051ReadSrc("src/i18n.hpp", i18n_hpp_src);
+    Req051ReadSrc("src/i18n_tables.cpp", i18n_src);
     if (osw_src.empty()) {
         std::cout << "[SKIP] src/ui/openai_settings_window.cpp not resolvable from the test CWD; "
                      "REQ-051 structural pins skipped." << std::endl;
@@ -433,11 +435,11 @@ void TestReq051OpenAiDialogStructuralPins() {
                "REQ-051 D pin: the template wires the i18n delete caption to IDC_DELETE_BTN");
 
     // ---- (c) i18n plumbing pins -------------------------------------------
-    if (!i18n_src.empty()) {
-        TEST_CHECK(i18n_src.find("X(openai_delete_settings)") != std::string::npos,
-                   "REQ-051 pin: the X-macro carries the openai_delete_settings field");
+    if (!i18n_hpp_src.empty() && !i18n_src.empty()) {
+        TEST_CHECK(i18n_hpp_src.find("X(openai_delete_settings)") != std::string::npos,
+                   "REQ-051 pin: the X-macro in src/i18n.hpp carries the openai_delete_settings field");
         TEST_CHECK(i18n_src.find("case StringId::OpenAiDeleteSettings:") != std::string::npos,
-                   "REQ-051 pin: the Get() switch maps OpenAiDeleteSettings");
+                   "REQ-051 pin: the generated Get() switch maps OpenAiDeleteSettings");
         TEST_CHECK(i18n_src.find(".openai_delete_settings = L\"설정 삭제\",") != std::string::npos,
                    "REQ-051 pin: the Korean designated initializer carries the caption");
     }

@@ -155,7 +155,10 @@ void TestReq054ToggleStemPreserve() {
                    "is gone");
         // Wiring precedes the message loop (ShowContextMenu can only fire
         // after both exist).
-        const size_t msg_pos = src.find("while (::GetMessageW");
+        // 270101 WAVE-D: the loop body is the RunMessageLoop() section function;
+        // the resolver is wired in RunUiRuntime, which starts the loop through
+        // this one call.
+        const size_t msg_pos = src.find("RunMessageLoop();");
         TEST_CHECK(msg_pos != std::string::npos && resolver_pos < msg_pos,
                    "REQ-056 (d): the resolver is wired before the message loop");
 

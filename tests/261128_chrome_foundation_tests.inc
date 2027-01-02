@@ -207,31 +207,50 @@ void TestChromeFoundation() {
             // 261226_0001 Wave 4a Unit G: the telemetry consent dialog adds the
             // thirteenth (12 -> 13) between settings_hub_window.cpp and
             // translation_editor_window.cpp.
-            TEST_CHECK(includers.size() == 13,
-                       "261128 chrome: exactly 13 src/ files include "
-                       "window_chrome.hpp (hub + tray + palette + openai + gguf "
-                       "+ add-language + manager + download + editor wiring + "
-                       "main.cpp first-run sandbox card + explain popover + "
-                       "account auth dialog + telemetry consent dialog)");
-            if (includers.size() == 13) {
+            // 270101 WAVE-D Phase 3: app_controller.cpp inherits main.cpp's
+            // include set with the moved ControllerWndProc (its engine-identity
+            // arm raises the same dark-chrome notice), adding the fourteenth
+            // (13 -> 14) and sorting first.
+            // 270101 W1R Wave E1-H: the system-prompt editor TU moved out of
+            // settings_hub_window.cpp and needs the same fail-soft dark dialog
+            // chrome (ui::chrome inline helpers), so the include set grows
+            // 14 -> 15 with settings_hub_prompt_editor.cpp sorting ahead of
+            // settings_hub_window.cpp.
+            // 270101 W1R Wave E2-H: the hub paint TU moved out of
+            // settings_hub_window.cpp and applies the same dark chrome
+            // (ui::chrome inline helpers), so the include set grows 15 -> 16
+            // with settings_hub_paint.cpp sorting ahead of
+            // settings_hub_prompt_editor.cpp.
+            TEST_CHECK(includers.size() == 16,
+                       "261128 chrome: exactly 16 src/ files include "
+                       "window_chrome.hpp (hub shell + hub paint + prompt editor + tray + "
+                       "palette + openai + gguf + add-language + manager + "
+                       "download + editor wiring + main.cpp first-run sandbox "
+                       "card + explain popover + account auth dialog + telemetry "
+                       "consent dialog + the controller TU)");
+            if (includers.size() == 16) {
                 TEST_CHECK(includers[0] == "account_auth_dialog.cpp" &&
-                               includers[1] == "explain_popover_window.cpp" &&
-                               includers[2] == "gguf_model_manager_window.cpp" &&
-                               includers[3] == "language_search_palette.cpp" &&
-                               includers[4] == "main.cpp" &&
-                               includers[5] == "model_download_dialog.cpp" &&
-                               includers[6] == "openai_settings_window.cpp" &&
-                               includers[7] == "settings_hub_window.cpp" &&
-                               includers[8] == "telemetry_consent_dialog.cpp" &&
-                               includers[9] == "translation_editor_window.cpp" &&
-                               includers[10] == "tray.cpp" &&
-                               includers[11] == "user_language_dialog.cpp" &&
-                               includers[12] == "user_language_manager_dialog.cpp",
-                           "261128 chrome: the thirteen includers are the "
-                           "settings hub, the tray, the seven wired dialogs, "
-                           "main.cpp's first-run sandbox card, the Explain "
-                           "popover, the account auth dialog and the telemetry "
-                           "consent dialog");
+                               includers[1] == "app_controller.cpp" &&
+                               includers[2] == "explain_popover_window.cpp" &&
+                               includers[3] == "gguf_model_manager_window.cpp" &&
+                               includers[4] == "language_search_palette.cpp" &&
+                               includers[5] == "main.cpp" &&
+                               includers[6] == "model_download_dialog.cpp" &&
+                               includers[7] == "openai_settings_window.cpp" &&
+                               includers[8] == "settings_hub_paint.cpp" &&
+                               includers[9] == "settings_hub_prompt_editor.cpp" &&
+                               includers[10] == "settings_hub_window.cpp" &&
+                               includers[11] == "telemetry_consent_dialog.cpp" &&
+                               includers[12] == "translation_editor_window.cpp" &&
+                               includers[13] == "tray.cpp" &&
+                               includers[14] == "user_language_dialog.cpp" &&
+                               includers[15] == "user_language_manager_dialog.cpp",
+                           "261128 chrome: the sixteen includers are the "
+                           "settings-hub shell, its paint module, its prompt editor, "
+                           "the tray, the seven wired dialogs, main.cpp's first-run "
+                           "sandbox card, the Explain popover, the account auth "
+                           "dialog, the telemetry consent dialog and the "
+                           "controller TU");
             }
         }
     }

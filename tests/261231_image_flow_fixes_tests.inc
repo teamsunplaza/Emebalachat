@@ -210,15 +210,15 @@ void Test261231ImageFlowFixes() {
         // No new UI text: the flag is a config-only record.
         // FIX-073 (C4127): volatile witness keeps the runtime pin genuine.
         const volatile int observed_enum_count = static_cast<int>(StringId::EnumCount);
-        TEST_CHECK(observed_enum_count == 493,
-                   "261231 FIX 2: StringId::EnumCount stays 493 (no new UI string)");
+        TEST_CHECK(observed_enum_count == 450,
+                   "261231 FIX 2: StringId::EnumCount stays 450 (no new UI string)");
         const std::string cfg_cpp = f31::ReadSrc261231(L"src\\config.cpp");
+        const std::string cfg_storage_cpp = f31::ReadSrc261231(L"src\\config_storage.cpp");
         const std::string cfg_hpp = f31::ReadSrc261231(L"src\\config.hpp");
-        TEST_CHECK(cfg_cpp.find("ParseOpenAiExplainImageConsentOnce") != std::string::npos &&
+        TEST_CHECK(cfg_storage_cpp.find("ParseOpenAiExplainImageConsentOnce") != std::string::npos &&
                        cfg_cpp.find("SetExplainImageConsentOnce") != std::string::npos &&
                        cfg_hpp.find("explain_image_consent_once") != std::string::npos,
-                   "261231 FIX 2 src: the key has one parser, one locked verb and the "
-                   "declared member/snapshot field");
+                   "261231 FIX 2 src: storage has the parser, config.cpp has the locked verb and the header declares the member/snapshot field");
     }
 
     // ---- FIX 3: the Group gate + bounded subtree text probe ----------------

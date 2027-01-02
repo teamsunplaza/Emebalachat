@@ -136,8 +136,15 @@ public:
     }
     ScopedAuthRequest(const ScopedAuthRequest&) = delete;
     ScopedAuthRequest& operator=(const ScopedAuthRequest&) = delete;
+    // 270101 W1R-F-06: the ONLY reader of state_->handle, guarded by
+    // state_->mu so AbortCurrent's close/null can never race an
+    // unsynchronized read (the ScopedTelemetryRequest::get() shape,
+    // remediation P2-5). closed_by_abort hands back nullptr so a handle the
+    // abort thread just closed is never passed to another WinHTTP call.
     HINTERNET get() const {
-        return state_ ? state_->handle : nullptr;
+        if (!state_) return nullptr;
+        std::lock_guard<std::mutex> lock(state_->mu);
+        return state_->closed_by_abort ? nullptr : state_->handle;
     }
 
 private:
@@ -253,8 +260,9 @@ AuthTransportResponse WinHttpAuthTransport::Send(
 
     // ASCII-only method + path (compile-time literals from account_constants);
     // widened locally, never from user input. The method rides the actual
-    // verb — GET for /api/users/me and preferences reads, PUT for the
-    // preferences write, POST for every /api/auth/* mutation.
+    // verb — GET for /api/users/me, POST for every /api/auth/* mutation
+    // (270101 W1R-3C: the PUT preferences write is removed with the dead
+    // slice, so no caller sends "PUT" anymore).
     std::wstring wmethod;
     std::wstring wpath;
     for (const char* p = method; *p != '\0'; ++p) {
@@ -274,6 +282,16 @@ AuthTransportResponse WinHttpAuthTransport::Send(
                            L"Accept: application/json\r\n";
     ScopedSecretScrub headers_scrub{headers};
     if (!bearer_token.empty()) {
+        // 270101 W1R-SEC-06: the bearer value must be printable ASCII
+        // (0x21..0x7E, IsSafeHttpHeaderValue) — a CR/LF or control byte in a
+        // tampered token would ride into WinHttpSendRequest as injected
+        // header bytes. Fail closed through the ordinary empty-response path
+        // (shape-only DIAG, never the token).
+        if (!IsSafeHttpHeaderValue(bearer_token)) {
+            DIAG_F("AUTH/Transport/008: unsafe token header value "
+                   "(control/CRLF/non-ASCII) - refusing to send (fail-closed)\n");
+            return out;
+        }
         std::wstring wide_bearer;
         ScopedSecretScrub bearer_scrub{wide_bearer};
         for (const char c : bearer_token) {
@@ -540,9 +558,7 @@ std::string BuildEmailBody(const char* key, const std::string& email) {
     return body;
 }
 
-std::string BuildPreferencesBody(bool news) {
-    return news ? "{\"news\":true}" : "{\"news\":false}";
-}
+// 270101 W1R-3C: BuildPreferencesBody removed with the dead preferences slice.
 
 // ---- tolerant parsers -----------------------------------------------------
 
@@ -570,15 +586,7 @@ bool ParseUserJson(std::string_view body, AuthUserInfo& out) {
     return ParseUserObject(user->text, out);
 }
 
-bool ParsePreferencesJson(std::string_view body, bool& news_out) {
-    JsonPairs pairs;
-    if (!enginehost::JsonParseObject(body, pairs)) return false;
-    const JsonValue* v = enginehost::detail::FindField(pairs, "news");
-    if (!v || v->is_string) return false;
-    if (v->text != "true" && v->text != "false") return false;
-    news_out = (v->text == "true");
-    return true;
-}
+// 270101 W1R-3C: ParsePreferencesJson removed with the dead preferences slice.
 
 std::string ParseErrorCodeJson(std::string_view body) {
     JsonPairs pairs;
@@ -725,44 +733,8 @@ AuthResult AuthClient::GetMe(const std::string& bearer, AuthUserInfo& out) {
     return result;
 }
 
-AuthResult AuthClient::GetPreferences(const std::string& bearer,
-                                      bool& news_out) {
-    AuthResult result;
-    // D1: the LIVE route is GET/PUT /api/users/me/preferences.
-    const AuthTransportResponse resp =
-        transport_.Send("GET", kPathPreferences, "", kAuthTimeouts, bearer,
-                        nullptr);
-    if (resp.transport_failed()) {
-        result.transport_failed = true;
-        return result;
-    }
-    result.http_status = resp.status;
-    if (resp.status >= 200 && resp.status < 300) {
-        if (!ParsePreferencesJson(resp.body, news_out)) result.parse_failed = true;
-        return result;
-    }
-    result.error_code = ParseErrorCodeJson(resp.body);
-    return result;
-}
-
-AuthResult AuthClient::PutPreferences(const std::string& bearer, bool news,
-                                      bool& news_out) {
-    AuthResult result;
-    const AuthTransportResponse resp =
-        transport_.Send("PUT", kPathPreferences, BuildPreferencesBody(news),
-                        kAuthTimeouts, bearer, nullptr);
-    if (resp.transport_failed()) {
-        result.transport_failed = true;
-        return result;
-    }
-    result.http_status = resp.status;
-    if (resp.status >= 200 && resp.status < 300) {
-        if (!ParsePreferencesJson(resp.body, news_out)) result.parse_failed = true;
-        return result;
-    }
-    result.error_code = ParseErrorCodeJson(resp.body);
-    return result;
-}
+// 270101 W1R-3C: AuthClient::GetPreferences / PutPreferences removed — the
+// account_news_optin slice had zero production callers.
 
 // 261230 (account differentiation): the portal-link mint. The bearer travels
 // as wstring (the manager snapshots the session JWT as UTF-16 for the

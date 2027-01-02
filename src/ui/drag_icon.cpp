@@ -1,4 +1,5 @@
 #include "drag_icon.hpp"
+#include "accessibility_bridge.hpp" // 270101 WAVE-B: overlay UIA text element
 #include "diag_logger.hpp"
 #include "asset_loader.hpp"
 #include "dpi.hpp"
@@ -79,6 +80,19 @@ bool DragIconWindow::Create(HINSTANCE hInstance) {
     if (!hwnd_) {
         return false;
     }
+
+    // 270101 WAVE-B: name the enabled drag action pair for screen readers.
+    ui::a11y::InstallTextElement(hwnd_, [this]() -> std::wstring {
+        std::wstring name;
+        if (translate_enabled_) {
+            name = I18n::Get(StringId::DragActionTranslate);
+        }
+        if (explain_enabled_ && explain_allowed_) {
+            if (!name.empty()) name += L", ";
+            name += I18n::Get(StringId::DragActionExplain);
+        }
+        return name;
+    });
 
     // REQ-R15: initial DIB + render-target binding at the default (96 dpi)
     // geometry; ShowAt() re-scales to the monitor the icon actually lands on.
@@ -293,6 +307,7 @@ void DragIconWindow::SetExplainAllowed(bool allowed) {
     layout_ = next;
     hovered_action_ = DragBarAction::None;
     if (same || !hwnd_) return;
+    ui::a11y::NotifyTextChanged(hwnd_);
     if (layout_.window_width_dip <= 0.0f) {
         Hide();
         return;
@@ -404,6 +419,7 @@ void DragIconWindow::ShowAt(int x, int y) {
     ::SetWindowPos(hwnd_, nullptr, 0, 0, 0, 0,
                    SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOMOVE | SWP_NOSIZE);
     visible_.store(true, std::memory_order_release);
+    ui::a11y::NotifyTextChanged(hwnd_);
     StartFadeoutTimer();
     EnsureAnimation();
 }
@@ -1005,10 +1021,14 @@ LRESULT CALLBACK DragIconWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
     }
 
     if (!pThis) {
+        if (msg == WM_NCDESTROY) ui::a11y::Remove(hwnd);
         return ::DefWindowProcW(hwnd, msg, wParam, lParam);
     }
 
     switch (msg) {
+        case WM_GETOBJECT:
+            return ui::a11y::OnGetObject(hwnd, wParam, lParam);
+
         // REQ-R10 (audit §3.4): ShowAt marshaled from the mouse-hook thread via
         // RequestShowAt()/PostMessageW. This case runs on the GUI thread that
         // owns the single-threaded D2D render target, curing D2DERR_WRONG_THREAD.
@@ -1235,6 +1255,10 @@ LRESULT CALLBACK DragIconWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
             }
             return 0;
         }
+
+        case WM_NCDESTROY:
+            ui::a11y::Remove(hwnd);
+            return ::DefWindowProcW(hwnd, msg, wParam, lParam);
 
         case WM_DESTROY:
             return 0;

@@ -406,16 +406,44 @@ void TestSp4App() {
         // The SP-4a client stays the sole emission authority (section (5)):
         // this is the user-visible honest notice that the prompt will not be
         // applied, keyed on the deployed orchestrator record.
-        TEST_CHECK(Sp4cCount(main_cpp, "EngineVersionAtLeast(out.recorded, 0, 10, 14)") == 1 &&
-                       Sp4cCount(main_cpp, "engine_host_components::LoadDefaultComponents()") == 1 &&
+        // 270101 W1R-DRIFT-03: the probe no longer decides on a bare version
+        // floor. RecordedEngineHasCustomPromptV1 proves the capability from the
+        // record's OWN custom_prompt_v1 advertisement, or the .r23+ stamped
+        // revision, or a base version strictly newer than 0.10.14; a bare
+        // 0.10.14.r22 stays in the not-confirmed arm.
+        TEST_CHECK(Sp4cCount(main_cpp, "EngineVersionAtLeast(out.recorded, 0, 10, 14)") == 0 &&
+                       Sp4cCount(main_cpp, "bool RecordedEngineHasCustomPromptV1(") == 1 &&
+                       Sp4cCount(main_cpp,
+                                 "bool OrchestratorRecordAdvertisesCustomPromptV1(") == 1 &&
+                       Sp4cCount(main_cpp,
+                                 "out.supports = RecordedEngineHasCustomPromptV1("
+                                 "out.recorded, *entry);") == 1 &&
+                       Sp4cCount(main_cpp,
+                                 "engine_host_components::LoadDefaultComponents()") == 1 &&
                        Sp4cCount(main_cpp, "Find(\"orchestrator\")") == 1,
-                   "SP1-09: the deployed orchestrator version in components.json is the "
-                   "capability probe (custom_prompt_v1 shipped with the 0.10.14 host)");
+                   "SP1-09: the deployed orchestrator record feeds the custom_prompt_v1 "
+                   "capability resolver (no version-floor-only probe remains)");
+        {
+            std::size_t b = 0;
+            std::size_t e = 0;
+            const bool have_cap = Sp4cFunctionSpan(
+                main_cpp, "bool RecordedEngineHasCustomPromptV1(", b, e);
+            const std::string cap = have_cap ? main_cpp.substr(b, e - b) : "";
+            TEST_CHECK(have_cap && cap.find("recorded.rfind(\".r\")") != std::string::npos &&
+                           cap.find("revision >= 23 || "
+                                    "OrchestratorRecordAdvertisesCustomPromptV1(entry)") !=
+                               std::string::npos,
+                       "SP1-09: the 0.10.14 floor is confirmed ONLY by the .r23+ revision "
+                       "or the record's custom_prompt_v1 token (the version alone never "
+                       "decides)");
+        }
         TEST_CHECK(Sp4cCount(main_cpp,
-                             "if (recorded[i] < '0' || recorded[i] > '9') break;") == 1 &&
+                             "if (recorded[i] < '0' || recorded[i] > '9') break;") == 2 &&
                        Sp4cCount(main_cpp, "if (have != want[k]) return have > want[k];") == 1,
-                   "SP1-09: the version probe compares NUMERIC segments and stops at a "
-                   "non-numeric one (0.10.9 < 0.10.12, and \"0.10.12.r21\" is 0.10.12)");
+                   "SP1-09: the version probes compare NUMERIC segments and stop at a "
+                   "non-numeric one (0.10.9 < 0.10.12, and \"0.10.12.r21\" is 0.10.12; "
+                   "the W1R-DRIFT-03 revision parser reuses the same digit-run idiom, "
+                   "hence the count of 2)");
         {
             std::size_t b = 0;
             std::size_t e = 0;

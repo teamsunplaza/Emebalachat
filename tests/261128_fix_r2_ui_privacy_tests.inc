@@ -60,9 +60,11 @@
 //     control write) and every behavioral hub leg installs HubActions::save_config
 //     (R5-06), so the persist step is a witness that writes NOTHING: the fold
 //     cannot reach the live %LOCALAPPDATA%\Emebalachat\config.json even on an
-//     unexpected any_change (the known folder ignores a LOCALAPPDATA redirect,
-//     verified; only the policy writer honors the var, and its store is staged
-//     inside a temp dir);
+//     unexpected any_change (the config path resolves through the
+//     FOLDERID_LocalAppData known folder, which no env redirect can move);
+//     270101 W1R-DRIFT08: the policy writer resolves the same known folder
+//     now, so every policy store this suite stages is pinned inside a temp
+//     dir through SetLocalAppDataRootOverrideForTest (RAII reset);
 //   * R5-03 changed the seed shape: the two checkboxes now show the diag::
 //     runtime pair while the *_persisted mirror shows the file's, so the fold's
 //     diag diff runs against the MIRROR. The fixtures therefore leave the
@@ -73,8 +75,16 @@
 // ---------------------------------------------------------------------------
 
 #include "../src/ui/settings_hub_window.hpp"
+#include "../src/engine_client_policy_sync.hpp" // 270101 W1R-DRIFT08: root override seam
 
 #include <commctrl.h> // TCM_GETCURSEL (the reveal witness on the live strip)
+#include <optional> // 270101 W1R-DRIFT08: std::nullopt reset
+
+namespace emebalachat {
+// 270101 W1R-SEC14: config temp-name nonce test seam (defined in src/config.cpp
+// at ::emebalachat scope; the header is not in this unit's write set).
+void SetConfigTempNonceHexForTest(const wchar_t* hex16);
+} // namespace emebalachat
 
 namespace {
 
@@ -108,34 +118,25 @@ int R2TabSel(HWND dlg) {
     return static_cast<int>(::SendMessageW(tab, TCM_GETCURSEL, 0, 0));
 }
 
-// LOCALAPPDATA redirect (the policy writer's default-store resolution honors
-// it — the same staging tests/261128_fix_r1_hub_tests.inc uses).
-std::wstring R2PrevLocalAppData() {
-    std::wstring prev;
-    // C4996: _wdupenv_s replaces _wgetenv (same safe-call convention).
-    {
-        wchar_t* raw = nullptr;
-        std::size_t len = 0;
-        if (::_wdupenv_s(&raw, &len, L"LOCALAPPDATA") == 0 &&
-            raw != nullptr && *raw) {
-            prev = raw;
+// 270101 W1R-DRIFT08: pins the policy writer's default-store root to a staged
+// temp dir through the module's test-only override seam (the writer resolves
+// SHGetKnownFolderPath(FOLDERID_LocalAppData) first now, so a LOCALAPPDATA env
+// redirect no longer moves the store — the env route would hit the REAL user
+// store). The RAII stage restores production resolution on every exit path,
+// the same pattern tests/policy_sync_hardening_tests.inc section 8 uses.
+struct R2PolicyRootStage {
+    explicit R2PolicyRootStage(const std::string& dir) {
+        if (!dir.empty()) {
+            emebalachat::engine_client_policy_sync::SetLocalAppDataRootOverrideForTest(
+                std::optional<std::wstring>(std::filesystem::path(dir).wstring()));
         }
-        if (raw != nullptr) std::free(raw);
     }
-    return prev;
-}
-
-void R2SetLocalAppData(const std::string& dir) {
-    std::wstring env = L"LOCALAPPDATA=";
-    env += std::wstring(dir.begin(), dir.end());
-    ::_wputenv(env.c_str());
-}
-
-void R2RestoreLocalAppData(const std::wstring& prev) {
-    std::wstring restore = L"LOCALAPPDATA=";
-    if (!prev.empty()) restore += prev;
-    ::_wputenv(restore.c_str());
-}
+    ~R2PolicyRootStage() {
+        emebalachat::engine_client_policy_sync::SetLocalAppDataRootOverrideForTest(std::nullopt);
+    }
+    R2PolicyRootStage(const R2PolicyRootStage&) = delete;
+    R2PolicyRootStage& operator=(const R2PolicyRootStage&) = delete;
+};
 
 void R2StageMalformedStore(const std::string& dir) {
     std::error_code ec;
@@ -231,9 +232,8 @@ void TestFixR2UiPrivacy() {
     // ---- 3. Behavioral R2-01: the sync failure is VISIBLE -----------------
     {
         const std::string dir = UniqueTempDir("fix_r2_reveal");
-        const std::wstring prev_env = R2PrevLocalAppData();
         if (!dir.empty()) {
-            R2SetLocalAppData(dir);
+            R2PolicyRootStage policy_root_stage(dir);
             R2StageMalformedStore(dir);
 
             bool after_apply_called = false;
@@ -316,7 +316,7 @@ void TestFixR2UiPrivacy() {
                 ::DestroyWindow(dlg);
             }
             emebalachat::SetHubActions(emebalachat::HubActions{});
-            R2RestoreLocalAppData(prev_env);
+            // policy_root_stage restores the production store root at block exit.
             std::error_code ec;
             std::filesystem::remove_all(dir, ec);
         }
@@ -332,9 +332,8 @@ void TestFixR2UiPrivacy() {
     // section 1 plus the source pins in section 6).
     {
         const std::string dir = UniqueTempDir("fix_r2_fold");
-        const std::wstring prev_env = R2PrevLocalAppData();
         if (!dir.empty()) {
-            R2SetLocalAppData(dir);
+            R2PolicyRootStage policy_root_stage(dir);
             R2StageMalformedStore(dir);
             emebalachat::HubActions actions;
             actions.apply_extra = [](const sh::HubExtraSettings&) {};
@@ -382,7 +381,7 @@ void TestFixR2UiPrivacy() {
                 ::DestroyWindow(dlg);
             }
             emebalachat::SetHubActions(emebalachat::HubActions{});
-            R2RestoreLocalAppData(prev_env);
+            // policy_root_stage restores the production store root at block exit.
             std::error_code ec;
             std::filesystem::remove_all(dir, ec);
         }
@@ -392,7 +391,6 @@ void TestFixR2UiPrivacy() {
     {
         const std::string log_dir = UniqueTempDir("fix_r2_diag");
         const std::string pol_dir = UniqueTempDir("fix_r2_diag_pol");
-        const std::wstring prev_env = R2PrevLocalAppData();
         const bool prior_enabled = diag::IsEnabled();
         const bool prior_content = diag::ContentLoggingEnabled();
         // The file-sink half is only driven while this suite owns the logger
@@ -404,7 +402,9 @@ void TestFixR2UiPrivacy() {
                 TEST_CHECK(diag::Init(log_dir),
                            "fix-r2 R2-05: the logger is Init'ed on a private temp dir");
             }
-            R2SetLocalAppData(pol_dir);
+            // 270101 W1R-DRIFT08: pin the policy store root to the staged temp
+            // dir for this leg (RAII reset to std::nullopt at block exit).
+            R2PolicyRootStage policy_root_stage(pol_dir);
 
             // (a) REVOCATION, read from the middle of the apply. R5-03 changed
             // the fixture's SHAPE but not its target: the boxes now seed from the
@@ -565,7 +565,7 @@ void TestFixR2UiPrivacy() {
             }
 
             emebalachat::SetHubActions(emebalachat::HubActions{});
-            R2RestoreLocalAppData(prev_env);
+            // policy_root_stage restores the production store root at block exit.
             if (we_own_logger) {
                 diag::Shutdown(); // leaves the runtime flags off (the shipped default)
             } else {
@@ -584,6 +584,18 @@ void TestFixR2UiPrivacy() {
         std::string hub_hpp;
         const bool have_cpp = ReadRepoSrc(L"src\\ui\\settings_hub_window.cpp", hub_cpp);
         const bool have_hpp = ReadRepoSrc(L"src\\ui\\settings_hub_window.hpp", hub_hpp);
+        // 270101 W1R Wave E1-H integration: the ::MessageBoxW( count pin below
+        // spans both hub TUs (the prompt editor moved to its own file), so the
+        // reader concatenates [settings_hub_window.cpp,
+        // settings_hub_prompt_editor.cpp] in the canonical order.
+        std::string hub_prompt_editor_src;
+        const bool have_hub_editor =
+            ReadRepoSrc(L"src\\ui\\settings_hub_prompt_editor.cpp",
+                        hub_prompt_editor_src);
+        TEST_CHECK(have_hub_editor,
+                   "270101 E1-H: settings_hub_prompt_editor.cpp resolves for the "
+                   "wiring pins");
+        hub_cpp += hub_prompt_editor_src;
         TEST_CHECK(have_cpp && have_hpp,
                    "fix-r2: the hub sources resolve for the wiring pins");
         if (have_cpp) {
@@ -768,6 +780,17 @@ void TestFixR2UiPrivacy() {
     {
         std::string hub_cpp;
         ReadRepoSrc(L"src\\ui\\settings_hub_window.cpp", hub_cpp);
+        // 270101 W1R Wave E1-H integration: the ::MessageBoxW( count pin below
+        // spans both hub TUs; concatenate in the canonical order so the count
+        // and every slice/order pin in this block keep their pre-split meaning.
+        std::string hub_prompt_editor_src;
+        const bool have_hub_editor =
+            ReadRepoSrc(L"src\\ui\\settings_hub_prompt_editor.cpp",
+                        hub_prompt_editor_src);
+        TEST_CHECK(have_hub_editor,
+                   "270101 E1-H: settings_hub_prompt_editor.cpp resolves for the "
+                   "wiring pins");
+        hub_cpp += hub_prompt_editor_src;
         TEST_CHECK(!hub_cpp.empty(),
                    "fix-r3 R2-15: settings_hub_window.cpp resolves for the wiring pins");
         if (!hub_cpp.empty()) {
@@ -917,9 +940,9 @@ void TestFixR2UiPrivacy() {
         emebalachat::I18n::SetLocale(initial); // suite-state hygiene
 
         std::string i18n_src;
-        ReadRepoSrc(L"src\\i18n.cpp", i18n_src);
+        ReadRepoSrc(L"src\\i18n_tables.cpp", i18n_src);
         TEST_CHECK(!i18n_src.empty(),
-                   "fix-r3 R2-15 caption: src\\i18n.cpp resolves for the wiring pins");
+                   "fix-r3 R2-15 caption: src\\i18n_tables.cpp resolves for the wiring pins");
         if (!i18n_src.empty()) {
             const std::string case_head = "case StringId::SettingsSaveFailed:";
             const std::size_t case_at = i18n_src.find(case_head);
@@ -1053,15 +1076,15 @@ void TestFixR2UiPrivacy() {
     // reparse refusal are pinned where they live: inside SaveToFileLocked.
     {
         std::string config_src;
-        const bool have_cfg = ReadRepoSrc(L"src\\config.cpp", config_src);
-        TEST_CHECK(have_cfg, "fix-r5 R5-07: src/config.cpp resolves for the writer pins");
+        const bool have_cfg = ReadRepoSrc(L"src\\config_storage.cpp", config_src);
+        TEST_CHECK(have_cfg, "fix-r5 R5-07: src/config_storage.cpp resolves for the writer pins");
         if (have_cfg) {
             const std::size_t locked_at =
                 config_src.find("bool AppConfig::SaveToFileLocked(");
             const std::size_t body_end =
                 locked_at == std::string::npos
                     ? std::string::npos
-                    : config_src.find("\nAppConfig::Snapshot AppConfig::GetSnapshot()",
+                    : config_src.find("\nstd::string AppConfig::ToJsonString()",
                                       locked_at);
             const std::string body =
                 (locked_at != std::string::npos && body_end != std::string::npos)
@@ -1129,14 +1152,16 @@ void TestFixR2UiPrivacy() {
 
     // ---- 9c. fix-r6 R6-01 (261128_0001 last micro): a CREATE_NEW collision
     // preserves the pre-existing object -------------------------------------
-    // The unique temp name is "<target>.tmp.<pid>.<seq>", so an object planted
-    // at the name the next save will use collides the CREATE_NEW open. The
+    // The unique temp name is "<target>.tmp.<pid>.<seq>.<nonce>" (270101
+    // W1R-SEC14 added the 16-hex CSPRNG nonce), so an object planted at the
+    // name the next save will use collides the CREATE_NEW open. The
     // SaveTempGuard must still be UNARMED at that point: the pre-existing
     // object is not ours to delete (and a remove attempt on it would also be a
-    // false CFG/Save/001 cleanup). No guessing window is used for <seq>: the
-    // R5-07 shape (target IS an existing directory) fails the save AFTER the
-    // temp is created, and the move-retry backoff (Sleep 100/200 ms) keeps the
-    // temp on disk long enough for the watcher thread to read the exact name.
+    // false CFG/Save/001 cleanup). The R5-07 shape (target IS an existing
+    // directory) fails the save AFTER the temp is created, and the move-retry
+    // backoff (Sleep 100/200 ms) keeps the temp on disk long enough for the
+    // watcher thread to read the exact name. The nonce is random now, so the
+    // collision leg pins it through the SetConfigTempNonceHexForTest seam.
     {
         wchar_t temp_dir[MAX_PATH] = {0};
         const UINT temp_len = ::GetTempPathW(MAX_PATH, temp_dir);
@@ -1180,6 +1205,12 @@ void TestFixR2UiPrivacy() {
             TEST_CHECK(probe_failed,
                        "fix-r6 R6-01: the directory-target probe fails closed after "
                        "its temp was created (the R5-07 shape)");
+            // 270101 W1R-SEC14: the temp name gained a 64-bit CSPRNG hex nonce
+            // after the pid+seq pair (<target>.tmp.<pid>.<seq>.<16 hex>), so the
+            // pre-SEC14 exact-name pin is updated to the new shape: the watcher
+            // reads the suffix and checks the trailing 16-char hex nonce, then
+            // pins the seq-collision semantics with the test nonce seam (the
+            // nonce is random, so a planted name can no longer be predicted).
             const std::wstring suffix =
                 L".tmp." + std::to_wstring(::GetCurrentProcessId()) + L".";
             const std::wstring prefix = L"probe_as_dir" + suffix;
@@ -1187,24 +1218,46 @@ void TestFixR2UiPrivacy() {
                                  seen.compare(0, prefix.size(), prefix) == 0;
             TEST_CHECK(!seen.empty() && name_ok,
                        "fix-r6 R6-01: the watcher read the exact temp name "
-                       "(<target>.tmp.<pid>.<seq>) off the probe leg");
+                       "(<target>.tmp.<pid>.<seq>.<nonce>) off the probe leg");
+            // Parse "<seq>.<nonce>": the tail after the last '.' is the 16-char
+            // lowercase-hex CSPRNG nonce (W1R-SEC14).
+            const std::wstring tail = name_ok ? seen.substr(prefix.size()) : std::wstring();
+            const std::size_t dot = tail.find(L'.');
+            const std::wstring seq_part = dot == std::wstring::npos ? std::wstring() : tail.substr(0, dot);
+            const std::wstring nonce_part = dot == std::wstring::npos ? std::wstring() : tail.substr(dot + 1);
+            bool nonce_hex = nonce_part.size() == 16;
+            for (const wchar_t c : nonce_part) {
+                const bool digit = c >= L'0' && c <= L'9';
+                const bool lower = c >= L'a' && c <= L'f';
+                if (!digit && !lower) nonce_hex = false;
+            }
+            TEST_CHECK(name_ok && !seq_part.empty() && nonce_hex,
+                       "270101 W1R-SEC14: the config temp name carries the "
+                       "pid.<seq>.<16 lowercase hex nonce> shape");
             unsigned long long seq = 0;
             if (name_ok) {
-                seq = std::wcstoull(seen.c_str() + prefix.size(), nullptr, 10);
+                seq = std::wcstoull(seq_part.c_str(), nullptr, 10);
             }
 
-            // Leg 2: plant the name(s) the NEXT save will use (the probe
-            // consumed <seq>, so the next save builds <seq>+1) and force the
-            // collision. Every planted object must survive byte-untouched.
+            // Leg 2: with the W1R-SEC14 nonce pinned to a known 16-hex value via
+            // the test seam, the NEXT save builds the same-fixed name
+            // (seq+1 + that nonce); planting it forces the CREATE_NEW collision.
+            // Every planted object must survive byte-untouched. The seam is
+            // cleared right after so the production CSPRNG resumes.
             const std::filesystem::path target = dir / L"collision_target.json";
+            const wchar_t* const kPinnedNonce = L"0123456789abcdef";
+            emebalachat::SetConfigTempNonceHexForTest(kPinnedNonce);
             std::filesystem::path plants[3];
             for (int k = 0; k < 3; ++k) {
                 plants[k] = std::filesystem::path(
-                    target.native() + suffix + std::to_wstring(seq + 1 + k));
+                    target.native() + suffix + std::to_wstring(seq + 1 + k) + L"." +
+                    kPinnedNonce);
                 std::ofstream pf(plants[k], std::ios::binary);
                 pf << "PLANTED";
             }
-            TEST_CHECK(!cfg.SaveToFile(target),
+            const bool collided_save = cfg.SaveToFile(target);
+            emebalachat::SetConfigTempNonceHexForTest(nullptr);
+            TEST_CHECK(!collided_save,
                        "fix-r6 R6-01: a CREATE_NEW collision fails the save closed");
             for (const auto& plant : plants) {
                 std::ifstream pf(plant, std::ios::in | std::ios::binary);
@@ -1233,7 +1286,6 @@ void TestFixR2UiPrivacy() {
     {
         const std::string log_dir = UniqueTempDir("fix_r5_seed");
         const std::string pol_dir = UniqueTempDir("fix_r5_seed_pol");
-        const std::wstring prev_env = R2PrevLocalAppData();
         const bool prior_enabled = diag::IsEnabled();
         const bool prior_content = diag::ContentLoggingEnabled();
         const bool we_own_logger = !diag::IsInitialized();
@@ -1242,8 +1294,10 @@ void TestFixR2UiPrivacy() {
                 TEST_CHECK(diag::Init(log_dir),
                            "fix-r5 R5-06: the logger is Init'ed on a private temp dir");
             }
-            R2SetLocalAppData(pol_dir); // the policy sync must SUCCEED (an absent
-                                         // store is Created, not refused)
+            // 270101 W1R-DRIFT08: pin the policy store root to the staged temp
+            // dir (RAII reset at block exit); the policy sync must SUCCEED (an
+            // absent store is Created, not refused).
+            R2PolicyRootStage policy_root_stage(pol_dir);
             int save_calls = 0;
             bool save_verdict = false; // what the seam answers
             emebalachat::HubActions seam;
@@ -1379,7 +1433,7 @@ void TestFixR2UiPrivacy() {
             }
 
             emebalachat::SetHubActions(emebalachat::HubActions{});
-            R2RestoreLocalAppData(prev_env);
+            // policy_root_stage restores the production store root at block exit.
             diag::SetEnabled(prior_enabled);
             diag::SetContentLogging(prior_content);
             if (we_own_logger) {

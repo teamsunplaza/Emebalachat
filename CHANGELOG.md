@@ -5,6 +5,88 @@ All notable changes to Emebala Chat are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] - 2027-01-01
+
+Wave-1 report remediation: fixes and documentation alignment for the 2026-12-31 /
+2027-01-01 multi-report audit (architecture, stability, security, UI/prompts,
+build/test, readiness). The version number and installer are finalized at release.
+
+### Docs-to-code alignment
+
+- **Privacy contract**: the README privacy section now discloses the
+  consent-gated Explain screen capture (BitBlt + UIA image-element expansion,
+  WIC re-encode with metadata stripped, never on the translation path) and the
+  account feature gate, replacing the claims that no screen-capture code and no
+  account check existed.
+- **Account and features**: the README, `config.example.json` and AGENTS.md now
+  describe `account_auth_enabled` (default `true`) as the feature gate for the
+  five global hotkeys, the Explain entries, and the floating back-translation
+  toggle, how setting it to `false` restores the old behavior, the
+  email/password and supporter-trial sign-in, and the in-Chat **Manage account
+  page…** portal.
+- **Custom instructions**: the README, AGENTS.md and `config.example.json`
+  describe the unified applied-first editor (Translation + Explain families,
+  five scopes + Explain), local delivery through `custom_prompt_v1`, and the
+  `custom_prompt_to_engine_enabled` kill switch.
+- **Settings hub**: the README documents the six tabs, the five hotkeys, and the
+  new locations of prompts, diagnostics and account; the retired "Translation
+  model load settings" dialog reference is removed.
+- **Configuration reference**: `config.example.json` gains the 18 keys that
+  were serialized but undocumented (including
+  `custom_prompt_to_engine_enabled`, the Explain reasoning/temperature keys, the
+  image-consent record, the language-pair keys, and the conditional
+  scope/preset/profile blocks).
+- **Counts and inventory**: the `StringId` `EnumCount` is documented as 493
+  (280 designated initializers per non-KO/EN table, 213 inherited), the module
+  trees and CMake target lists are brought up to date, and the bundled engine
+  revision is documented as `0.10.14.r23`.
+- **Telemetry deployment note**: the README records that the Worker enforces
+  `x-emebala-token` only while `TELEMETRY_TOKEN` is bound and that the v0.10.14
+  client does not send the header, so the token must stay unbound until a
+  header-sending client lands.
+- **Changelog backfill**: the missing 2026-12-30/31 entries were added to
+  this file and to the shipped `CHANGELOG.txt`.
+
+### Hardened
+
+- **Privacy and consent**: the Explain file-image path no longer probes network
+  paths before consent and always strips metadata; the secret pre-flight check
+  detects split Google/AWS keys; HTTP header injection through API keys, base
+  URLs and Bearer tokens is rejected; the plaintext-HTTP consent allowlist is
+  narrowed to loopback/link-local; the account portal URL is validated before
+  it is opened in the browser.
+- **Installer**: reparse-point TOCTOU races on user-writable paths are closed,
+  and bare executables are invoked by absolute path.
+- **Engine and IPC**: the shared host's named pipes add first-instance,
+  remote-client rejection, anonymous security and worker peer checks; the
+  worker no longer inherits handles or keeps the worker token in its
+  environment; the local control-token scrub covers the resolved target
+  language; crash dumps and build hardening (PDB, Brepro, guard:cf, CETCOMPAT)
+  cover the engine binaries.
+- **Lifecycle and stability**: the file-dialog title use-after-free, missing
+  `WM_ENDSESSION` handling, uncaught thread-spawn exceptions, the mouse-wheel
+  delta read, the telemetry `WinHttpOpen` flag misuse, the per-chunk
+  `PostMessageW` flood, account-manager shutdown hangs, the auth-client request
+  race, the `%LOCALAPPDATA%` path-resolution split, the reparse-point path
+  chain, fixed `MAX_PATH` truncations, clipboard format filtering, the tray
+  subclass teardown and the static brush leak are all fixed.
+- **UI**: the prompt editor's Explain family is a two-state Built-in/Custom
+  selector (no silent overwrite), Apply saves both prompt families
+  symmetrically, the OpenAI profile editor keeps its custom instructions on
+  confirm, the hub's tab-hover flicker is fixed at its five causes, and the
+  dead account notice control is removed.
+- **Build and test**: `run_tests.exe` honors the CTest filter arguments and no
+  longer clobbers the user's real `config.json` or writes image artifacts into
+  the repo tree; the CI workflow runs the build, tests and installer gates
+  without duplicating runs; dead `/DELAYLOAD` options are removed; the manifest
+  gains long-path and version fields.
+
+### Repository hygiene
+
+- The seven untracked internal `security-review-*.md` reports at the repository
+  root moved under the git-ignored `reports/audit_261231/` folder, so a
+  `git add .` can no longer commit them to the public repository.
+
 ## [0.10.14] - 2026-12-26
 
 Trust-foundation and interface release: a six-root-cause fix for the F9
@@ -249,12 +331,128 @@ support for the Explain drag:
 
 ### Engine and verification
 
-- The shared engine binaries are unchanged this release, so the installer's
-  `ENGINE_REVISION` stays `.r22`; only the bundled version string moves to
-  `0.10.14.r22`.
+- The shared engine binaries are unchanged at this point in the release, so the
+  installer's `ENGINE_REVISION` stayed `.r22`; a later pass (see the 2026-12-31
+  entry below) ships the `custom_prompt_v1` engine capability and moves the
+  bundled engine revision to `0.10.14.r23`.
 - Final NONLIVE suite: 23,178 checks, 0 failures, exit 0 (fix-program tree,
   2026-12-27). CTest: 5/5. Counts are environment-conditional; failures must
   always be 0.
+
+### Prompt editor Option B, vision trust and screen-capture Explain (2026-12-30)
+
+- **Applied-first prompt editor (Option B)**: the prompt editor opens on the
+  resolved currently-sent text as a read-only preview with a provenance line and
+  an **Edit as Custom** unlock; the resolution ladder and send-source panel are
+  gone, empty modes say "No system prompt is sent", and the General tab drops its
+  painted row bands for a 34-DIP row rhythm.
+- **Opaque dialog chrome**: every themed dialog declares zero frame margins and
+  `DWMSBT_NONE` so the hub, prompt editor and OpenAI settings window no longer
+  band on real screens; the settings hub's Mica Alt backdrop is removed.
+- **Built-in prompt reference**: the editor shows the scope's built-in default
+  as clearly read-only reference (Common: translation default; Local: the
+  official Hy-MT3 user-message instruction; User GGUF: chat-template note) that
+  can never leak into a saved draft; the Local reference substitutes
+  `{source}`/`{target}` and explains that the engine has no system-role slot.
+- **Vision trust gate**: the vision probe is three-valued (Vision / NotVision /
+  Unknown). A catalog that cannot confirm vision no longer hard-refuses image
+  Explain: Unknown asks a one-time per-`(origin, model)` trust card persisted in
+  `openai.vision_trusted_models`; declining is zero egress, and the image
+  consent card still gates every first send. A literal `"vision": false` stays a
+  definitive no, and an absent key now classifies Unknown instead of NotVision.
+- **Clipboard image Explain**: a webpage image drag arrives as a clipboard bitmap
+  (CF_PNG/DIBV5/DIB/BITMAP); the capture leg normalizes it to PNG in memory
+  (15 MiB / 16 MP / 4096-px caps, WIC re-encode with metadata stripped, RAII
+  scrub) and feeds the existing vision attach channel behind an image consent
+  card fired before the planner.
+- **Screen-region Explain**: when an Explain drag's clipboard produced nothing,
+  the drag rectangle itself is captured with BitBlt (8 px minimum extent, 16 MP
+  cap) and sent through the same consent and vision gates; the app hides its
+  tooltip and drag bar and waits (bounded) for them before the capture.
+- **UIA image-element expansion**: a small drag (≤ 48 px) over an embedded image
+  expands to the whole image element through UI Automation (Image control type
+  only; drag icon hidden before the single BitBlt), and the consent card
+  discloses the actual capture dimensions.
+- **Account feature gate and account portal**: `AccountManager::FeaturesGateOpen()`
+  now gates the five global hotkeys, the Explain entries and the floating
+  back-translation toggle while signed out under the default
+  `account_auth_enabled: true`; the hub's Account & Privacy tab gains a
+  **Manage account page…** button (`POST /api/auth/portal-link`) and a
+  supporter-account hint, replacing the Emebala Reader notice.
+- **Prompt reference placeholder fix**: the Local reference substitutes its
+  placeholders and carries the explanatory note (`EnumCount` 490 → 492).
+- Full NONLIVE suite passed with 0 failures this pass (counts are
+  environment-conditional; failures must always be 0).
+
+### Custom instructions reach the local engine; Image Translate; once-consent; UIA capture (2026-12-31)
+
+- **Custom instructions (`custom_prompt_v1`)**: the feature is renamed
+  **Custom instructions / 맞춤 지시문** across the UI (wire-level wording stays).
+  The local and User-GGUF custom instructions now reach the shared engine host
+  as the optional `custom_prompt` member (capability `custom_prompt_v1`, 16 KiB
+  cap) and are prepended to the official user turn by the worker on the Jinja
+  chat-template render, the built-in ChatML wrap, and the raw completion form;
+  hosts older than the capability ignore it. `custom_prompt_to_engine_enabled`
+  (default `true`) is the kill switch, read live from `config.json` with
+  last-known-good semantics on a torn file. The host capability floor rises to
+  `0.10.14.r23`.
+- **Image Translate mode**: the Explain popover gains a fourth mode, **Image
+  translate / 이미지 번역** (image runs on the OpenAI-compatible route only),
+  reusing the capture, consent and vision-trust infrastructure and asking for
+  the translated text only.
+- **Once-per-provider image consent**: the image-send consent card is shown once
+  per provider origin (`openai.explain_image_consent_once` +
+  `explain_image_consent_origin`); the grant is origin-bound and never follows a
+  host change, and the card discloses the real capture dimensions and that later
+  images to the same provider are sent without asking again.
+- **UIA capture hardening**: the small-drag element probe accepts a Group only
+  when a bounded subtree scan proves it carries no text (fail-closed on budget
+  exhaustion), the drag icon is hidden before the single BitBlt, and the
+  Explain popover no longer overdraws the confirm button; body line spacing
+  fixes first-line clipping.
+- **Engine revision**: the shared engine now carries `custom_prompt_v1` plus the
+  Phase-2 pipe/close fixes, so `ENGINE_REVISION` moves from `.r22` to `.r23`
+  (`ENGINE_BUNDLED_VERSION` = `0.10.14.r23`).
+
+### 261231 full-tree audit remediation (Phase 1-3) (2026-12-31)
+
+- **Phase 1 hardening**: the pipeline worker catches exceptions at the task
+  boundary so a pathological clipboard can no longer terminate the app; the
+  clipboard read is capped and the format-backup wait is bounded so a hung
+  delay-render owner cannot block forever; a failed Ctrl+V is propagated so the
+  paste ledger never records a paste that did not land; the Explain capture
+  dismisses a pinned/visible popover and re-arms the hidden gate right before the
+  BitBlt (skip rather than leak our own card pixels); a failed Explain-selection
+  hotkey registration restores the previous binding and reports it.
+- **Phase 2 remediation**: the Google capability bit is enforced at the cloud
+  seam (BO/NN/WAR/KK-ARAB/MN-MONG fail honestly); the user-language probe no
+  longer persists transient failures as a permanent Unsupported verdict; 429/403
+  no longer trigger an immediate identical re-send; the OpenAI plaintext-HTTP
+  consent origin is read through an mtime/size cache and the consent is
+  restricted to loopback/link-local with a refusal reason; the updater gains an
+  empty-by-default release-tag-to-digest pinned map (a future table can only
+  narrow, never widen) and a saturating Content-Length parse; 400-parameter
+  retries get a bounded cancel-aware backoff; unknown config keys are captured
+  and re-emitted verbatim; start-with-Windows writes the full exe path and
+  reports failures at the hub; the diagnostic log is opened `_O_EXCL` with retry;
+  the config read path is reparse-safe; the telemetry Worker enforces
+  `x-emebala-token` only when `TELEMETRY_TOKEN` is bound and adds a per-client
+  daily write cap; the crash-dump handler fails soft (System32-only dbghelp,
+  10-file rotation).
+- **Phase 3 tests and tooling**: new suites cover engine pipe cancel windows,
+  routing gates/probes/consent cache, transport consent and a real WinHTTP
+  loopback harness, config carriers and Node-executed telemetry checks, and UI
+  chrome/overlay golden-frame pixel gates at 96/144 DPI; all test-TU warnings
+  were cleared with zero assertion drift. The transport seam is test-only
+  (production default byte-identical) and pins request-line/headers, non-200
+  body capture, 302 never-followed and 429 bodies against a loopback server.
+- **CI and release tooling**: `.github/workflows/build-test.yml` configures,
+  builds, runs `run_tests.exe` and `ctest`, and runs the four installer gates on
+  a Windows CPU runner (two-repo checkout through `EMEBALA_ENGINE_DIR`);
+  `tools/check_listener_bundle.py` gates the Listener engine-bundle staging
+  (release machine only, since the staging folder is git-ignored); the Inno
+  script gains a commented SignTool template behind `SIGNED_BUILD 0` pending a
+  certificate and the release checklist gains the PENDING-CERT signing step.
 
 ## [0.10.13] - 2026-12-10
 

@@ -338,9 +338,11 @@ void TestWs1SingleWordSourcePins() {
     std::cout << "[RUN] Testing WS1 source pins (261108_0002)..." << std::endl;
     const int failures_before = g_failed_count;
 
-    const std::filesystem::path cfg_cpp = ResolveRepoFile(L"src\\config.cpp");
+    // 270102 Wave E4-B (E-4.3): the SFT instruction bodies moved with
+    // BuildPrompt into the engine repo's src/language_core.cpp.
+    const std::filesystem::path cfg_cpp = ResolveRepoFile(L"src\\language_core.cpp");
     if (cfg_cpp.empty()) {
-        std::cout << "[SKIP] src/config.cpp not resolvable; WS1 config pins skipped." << std::endl;
+        std::cout << "[SKIP] src/language_core.cpp not resolvable; WS1 config pins skipped." << std::endl;
     } else {
         std::ifstream in(cfg_cpp, std::ios::binary);
         const std::string src((std::istreambuf_iterator<char>(in)),
@@ -351,18 +353,18 @@ void TestWs1SingleWordSourcePins() {
         // the brand markers without a test failure.
         TEST_CHECK(src.find("kPromptSourceBlockBegin") == std::string::npos &&
                        src.find("kPromptSourceBlockEnd") == std::string::npos,
-                   "WS1 pin: the RC-3 source-block markers are gone from config.cpp");
+                   "WS1 pin: the RC-3 source-block markers are gone from language_core.cpp");
         TEST_CHECK(src.find("DefangPromptFences") == std::string::npos,
-                   "WS1 pin: DefangPromptFences is gone from config.cpp (no unused static function)");
+                   "WS1 pin: DefangPromptFences is gone from language_core.cpp (no unused static function)");
         // No fence LITERAL survives in code. The historical RC-3 rationale
         // comments still name the markers (they must, to explain the change),
         // so the pin targets the quoted string literal, not the bare token.
         TEST_CHECK(src.find("<<<EMEBALA_SOURCE") == std::string::npos ||
                        src.find("\"<<<EMEBALA_SOURCE") == std::string::npos,
-                   "WS1 pin: no EMEBALA source fence string literal remains in config.cpp");
+                   "WS1 pin: no EMEBALA source fence string literal remains in language_core.cpp");
         // The clean AUTO-source instruction is present in both branches.
         TEST_CHECK(src.find("without any additional explanation:\\n\\n") != std::string::npos,
-                   "WS1 pin: config.cpp carries the clean English SFT instruction");
+                   "WS1 pin: language_core.cpp carries the clean English SFT instruction");
         // The pinned-source comment contract survives (byte-identical pins).
         TEST_CHECK(src.find("Pinned source: the historical form, byte-identical") != std::string::npos,
                    "WS1 pin: the pinned-source byte-identical contract is still documented");

@@ -21,9 +21,13 @@
 //          (bytes, mtime, formatting, even JSON comments survive); any changed
 //          or missing managed key -> rewrite. Flag, not enum: the existing
 //          `status != Ok && status != Created` failure arms stay correct.
-//   R1-16  LOCALAPPDATA absent/whitespace/relative/literal -> IoError with NO
-//          filesystem access and NO literal "%LOCALAPPDATA%" tree; a valid
-//          override resolves and syncs under it.
+//   R1-16  unusable LocalAppData root (empty/whitespace/relative/literal) ->
+//          IoError with NO filesystem access and NO literal "%LOCALAPPDATA%"
+//          tree; a valid root resolves and syncs under it. 270101 W1R-DRIFT08:
+//          the root resolves through SHGetKnownFolderPath(FOLDERID_LocalAppData)
+//          first (the LOCALAPPDATA env var is only the fallback), so this suite
+//          drives the matrix through SetLocalAppDataRootOverrideForTest instead
+//          of the environment variable.
 //   R1-18  temp hygiene: unpredictable names (a legacy predictable-name plant
 //          is left untouched), the locked-target atomic path returns false and
 //          removes its temp (no orphans), failed directory-create leaves
@@ -33,8 +37,8 @@
 //
 // Process/environment hygiene: the powershell child is waited-on and
 // Terminated-if-lingering, every fixture lives in a unique pid+tick-tagged temp
-// dir that is removed at case end, and the real LOCALAPPDATA env value is
-// restored by an RAII guard.
+// dir that is removed at case end, and the module's LocalAppData root override
+// seam is cleared by an RAII guard (it is never engaged outside section 8).
 // ---------------------------------------------------------------------------
 
 #include <atomic>
@@ -45,6 +49,7 @@
 #include <initializer_list>
 #include <iostream>
 #include <iterator>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -580,29 +585,18 @@ void TestPolicySyncHardening() {
         std::filesystem::remove_all(dir);
     }
 
-    // ---- 8. R1-16: LOCALAPPDATA resolution fails closed ----------------------
+    // ---- 8. R1-16: LocalAppData root resolution fails closed -----------------
+    // 270101 W1R-DRIFT08: SyncChatSamplingToDefaultStore resolves its root
+    // through SHGetKnownFolderPath(FOLDERID_LocalAppData) first, with the
+    // LOCALAPPDATA environment variable only as the fallback when the
+    // known-folder call fails — an env redirect no longer moves the store. The
+    // fail-closed matrix is therefore driven through the module's test-only
+    // root override seam (SetLocalAppDataRootOverrideForTest), which feeds the
+    // SAME `usable` check production resolution uses.
     {
-        // Save and restore the real environment value around every variant.
-        std::wstring saved;
-        std::size_t saved_len = 0;
-        const bool had =
-            _wgetenv_s(&saved_len, nullptr, 0, L"LOCALAPPDATA") == 0 && saved_len > 1;
-        if (had) {
-            saved.resize(saved_len);
-            _wgetenv_s(&saved_len, &saved[0], saved_len, L"LOCALAPPDATA");
-            while (!saved.empty() && saved.back() == L'\0') saved.pop_back();
-        }
-        struct EnvRestore {
-            bool had;
-            std::wstring value;
-            ~EnvRestore() {
-                if (had) {
-                    _wputenv_s(L"LOCALAPPDATA", value.c_str());
-                } else {
-                    _wputenv_s(L"LOCALAPPDATA", L"");
-                }
-            }
-        } restore{had, saved};
+        struct RootOverrideReset {
+            ~RootOverrideReset() { SetLocalAppDataRootOverrideForTest(std::nullopt); }
+        } reset;
 
         std::filesystem::path literal_plant;
         {
@@ -611,7 +605,8 @@ void TestPolicySyncHardening() {
             if (!ec) std::filesystem::remove_all(literal_plant);
         }
 
-        auto expect_fail_closed = [&literal_plant](const char* label) {
+        auto expect_fail_closed = [&literal_plant](const wchar_t* root, const char* label) {
+            SetLocalAppDataRootOverrideForTest(std::optional<std::wstring>(std::wstring(root)));
             const SamplingSyncInput in{0.3f, 0.9f, 40, 1.15f};
             const SyncResult r = SyncChatSamplingToDefaultStore(in);
             TEST_CHECK(r.status == SyncStatus::IoError, label);
@@ -627,31 +622,29 @@ void TestPolicySyncHardening() {
             }
         };
 
-        _wputenv_s(L"LOCALAPPDATA", L"");
-        expect_fail_closed("LOCALAPPDATA unset -> IoError (R1-16 fail closed)");
+        expect_fail_closed(L"", "empty LocalAppData root -> IoError (R1-16 fail closed)");
 
-        _wputenv_s(L"LOCALAPPDATA", L"   ");
-        expect_fail_closed("LOCALAPPDATA whitespace-only -> IoError");
+        expect_fail_closed(L"   ", "whitespace-only LocalAppData root -> IoError");
 
-        _wputenv_s(L"LOCALAPPDATA", L"relative\\store");
-        expect_fail_closed("LOCALAPPDATA relative -> IoError (never rooted under the CWD)");
+        expect_fail_closed(L"relative\\store",
+                           "relative LocalAppData root -> IoError (never rooted under the CWD)");
 
-        _wputenv_s(L"LOCALAPPDATA", L"%LOCALAPPDATA%");
-        expect_fail_closed("LOCALAPPDATA literal-expansion trap -> IoError");
+        expect_fail_closed(L"%LOCALAPPDATA%",
+                           "literal-expansion trap root -> IoError");
 
         // Positive arm: a valid override ROOT resolves the family path and the
         // sync works under it (proves the gate did not break resolution).
         const auto dir = FreshStageDir(L"store");
         const std::string la = WideToNarrow(dir.native());
         if (la.find('?') == std::string::npos) {
-            _wputenv_s(L"LOCALAPPDATA", dir.native().c_str());
+            SetLocalAppDataRootOverrideForTest(std::optional<std::wstring>(dir.native()));
             const SamplingSyncInput in{0.3f, 0.9f, 40, 1.15f};
             const SyncResult r = SyncChatSamplingToDefaultStore(in);
             TEST_CHECK(r.status == SyncStatus::Created,
-                       "valid LOCALAPPDATA override creates the Common-store document");
+                       "valid LocalAppData root creates the Common-store document");
             const auto expected = dir / L"Emebala" / L"Common" / L"engine_client_policy.json";
             TEST_CHECK(r.path == expected,
-                       "default-store path is %LOCALAPPDATA%\\Emebala\\Common\\...");
+                       "default-store path is <LocalAppData>\\Emebala\\Common\\...");
             TEST_CHECK(std::filesystem::exists(expected),
                        "store document written under the override");
             // A repeat call with equal values is the startup no-op (R1-06).

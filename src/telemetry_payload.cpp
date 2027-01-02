@@ -71,6 +71,19 @@ std::string SanitizeAppVersion(std::string_view raw) {
 
 } // namespace
 
+// ---- request headers -------------------------------------------------------
+
+std::wstring BuildTelemetryRequestHeaders(const wchar_t* token) {
+    std::wstring headers =
+        L"Content-Type: application/json\r\nAccept: application/json\r\n";
+    if (token != nullptr && token[0] != L'\0') {
+        headers += L"x-emebala-token: ";
+        headers += token;
+        headers += L"\r\n";
+    }
+    return headers;
+}
+
 // ---- enum -> wire tokens --------------------------------------------------
 
 const char* TelemetryOsFamilyName(TelemetryOsFamily value) {

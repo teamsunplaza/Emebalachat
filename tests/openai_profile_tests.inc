@@ -515,15 +515,23 @@ void TestOpenAiProfileFixA1() {
     // ---- R1-02 (a): the write-surface pin over config.hpp/cpp --------------
     {
         const std::filesystem::path config_cpp = ResolveRepoFile(L"src\\config.cpp");
+        const std::filesystem::path config_storage = ResolveRepoFile(L"src\\config_storage.cpp");
         const std::filesystem::path config_hpp = ResolveRepoFile(L"src\\config.hpp");
         std::string cpp_src;
+        std::string storage_src;
         std::string hpp_src;
-        const bool cpp_read = !config_cpp.empty() && read_src(config_cpp, cpp_src);
+        const bool cpp_domain_read = !config_cpp.empty() && read_src(config_cpp, cpp_src);
+        const bool cpp_storage_read =
+            !config_storage.empty() && read_src(config_storage, storage_src);
+        const bool cpp_read = cpp_domain_read && cpp_storage_read;
+        if (cpp_read) {
+            cpp_src += "\n" + storage_src;
+        }
         const bool hpp_read = !config_hpp.empty() && read_src(config_hpp, hpp_src);
         // R1-07 lesson: a source pin that cannot resolve its file must HARD-FAIL,
         // never print PASS over zero assertions.
         TEST_CHECK(cpp_read && hpp_read,
-                   "fix-A1 R1-02: src/config.cpp + src/config.hpp resolve for the "
+                   "fix-A1 R1-02: src/config.cpp + src/config_storage.cpp + src/config.hpp resolve for the "
                    "write-surface pin");
         if (cpp_read) {
             const std::size_t begin_marker = cpp_src.find("fix-A1 R1-02 BEGIN");
@@ -1032,7 +1040,7 @@ void TestOpenAiProfileI18nStrings() {
     volatile int enum_count = static_cast<int>(StringId::EnumCount);
     // 261229_0003 R1 (fix 3): PromptEmptyNotice at the enum tail: 481 -> 482.
     // 261230 prompt-reference ids: EnumCount 490 -> 492.
-    TEST_CHECK(enum_count == 493,
+    TEST_CHECK(enum_count == 450,
                "B-U2: StringId::EnumCount is 364 (207 + the six OpenAI profile ids + the 8 261122_0002 Phase-2 translation-card editor ids + the 7 261122_0002 Phase-3 settings-window redesign ids + the 19 261122_0002 Phase-3 micro-pass ids + the 1 261123_0001 user-model load-failure hint id + the 1 261123_0001 Unit-C local-context checkbox id + the 2 261124_0001 model-load-failed ids + the 18 261128_0001 sampling-i18n ids + the 1 261128_0001 fix-r1 hotkey section-header id + the 4 261128_0001 fix-r1-remaining ids + the 1 261128_0001 final-completion save-failure id + the 1 261204 SP1-09 host-unsupported id + the 1 261205_0002 heart-links id + the 27 261205_0002 prompt-editor-v2 ids + the 1 261205_0002 S6 model-identity id + the 20 261206_0001 Wave 1C ids)");
 
     // ---- (b) insertion order ----------------------------------------------
@@ -1067,7 +1075,7 @@ void TestOpenAiProfileI18nStrings() {
                    profile_confirm == profile_template + 1 &&
                    profile_limit == profile_confirm + 1 &&
                    progress_after == profile_limit + 1 &&
-                   p5_sentinel == enum_count - 281,
+                   p5_sentinel == enum_count - 249,
                "B-U2: the six profile ids are contiguous right after "
                "BackTransSectionOriginal and right before the 261121_0002 "
                "progress/cancel run, so the P5 sentinel witness (EnumCount - 281) "
@@ -1168,8 +1176,8 @@ void TestOpenAiProfileI18nStrings() {
 
     // ---- (f) designator presence + the English positional slot -------------
     std::string i18n_src;
-    if (!ReadRepoSrc(L"src\\i18n.cpp", i18n_src)) {
-        TEST_CHECK(false, "B-U2: src/i18n.cpp must be readable for the designator-presence pin");
+    if (!ReadRepoSrc(L"src\\i18n_tables.cpp", i18n_src)) {
+        TEST_CHECK(false, "B-U2: src/i18n_tables.cpp must be readable for the designator-presence pin");
     } else {
         const char* kFields[] = {
             "openai_profile_label",
@@ -1977,8 +1985,12 @@ void TestOpenAiProfileDialogBehavior() {
                                body.find("RefreshReasoningCombo(dlg, st);") != std::string::npos,
                            "B-U4 select: the reasoning effort is re-seeded through the R3 "
                            "helper and the combo repopulated");
-                TEST_CHECK(body.find("SecureZeroMemory(") != std::string::npos,
-                           "B-U4 select: the unprotected cleartext is zeroed before return");
+                // 270101 W1R-SEC13: the scrub moved to the shared ScrubString,
+                // which wipes the whole allocation (capacity() bytes) instead
+                // of the size()-deep prefix.
+                TEST_CHECK(body.find("ScrubString(key);") != std::string::npos,
+                           "B-U4 select: the unprotected cleartext is scrubbed before "
+                           "return (ScrubString wipes capacity() bytes)");
             }
         }
 
@@ -2125,9 +2137,28 @@ void TestOpenAiProfileDialogBehavior() {
             const std::string ok_src = osw_src.substr(ok_at, cancel_at - ok_at);
             TEST_CHECK(ok_src.find("*st->cfg = std::move(out);") != std::string::npos,
                        "B-U4 IDOK: the active block output is still the on-screen fields");
-            TEST_CHECK(ok_src.find("st->profiles") == std::string::npos,
-                       "B-U4 IDOK: the IDOK branch never mutates the profile library "
-                       "(staging is the buttons' job)");
+            // 270101 W1R-P0: the IDOK branch intentionally commits the staged
+            // prompt form now. The OLD pin ("never mutates the profile library")
+            // encoded the data loss this unit removed: a prompt edited through
+            // [맞춤 지시문…] was dropped by [확인]. The new contract is
+            // narrower than [프로필 저장]: the commit addresses the SAME upsert
+            // identity, runs through the SAME form bridge, and stays inside the
+            // existing library (no append, no reorder) before the block is
+            // handed out.
+            const std::size_t ok_commit =
+                ok_src.find("ApplySystemPromptFormToProfile(");
+            const std::size_t ok_handout =
+                ok_src.find("*st->cfg = std::move(out);");
+            TEST_CHECK(ok_src.find("PlanOpenAiProfileUpsert(st->profiles, out)") !=
+                               std::string::npos &&
+                           ok_commit != std::string::npos &&
+                           ok_handout != std::string::npos &&
+                           ok_commit < ok_handout &&
+                           ok_src.find("if (prompt_index < st->profiles.size())") !=
+                               std::string::npos,
+                       "B-U4 IDOK: the prompt form is committed into the identity-matched "
+                       "existing entry (same upsert + same bridge as [프로필 저장], never an "
+                       "append) before the active block is handed out");
         }
         if (settings_del_at != std::string::npos && save_at != std::string::npos &&
             settings_del_at < save_at) {
@@ -2255,14 +2286,20 @@ void TestOpenAiProfileCallerWiring() {
     }
 
     // ---- (b)+(c)+(d) the deferred handler: seed, 4-arg call, branches -----
-    const std::size_t handler_at = main_src.find("if (msg == kMsgOpenOpenAiSettings) {");
+    // 270101 WAVE-D Phase 3: the handler lives in ControllerWndProc, which moved
+    // to src/app_controller.cpp; the handler order inside the procedure is
+    // unchanged, so the same anchors slice the same body there.
+    std::string ctrl_src;
+    TEST_CHECK(ReadAppControllerSrc(ctrl_src),
+               "B-U5 (b): src/app_controller.cpp must be resolvable from the test CWD");
+    const std::size_t handler_at = ctrl_src.find("if (msg == kMsgOpenOpenAiSettings) {");
     TEST_CHECK(handler_at != std::string::npos,
                "B-U5 (b): the deferred kMsgOpenOpenAiSettings handler is locatable");
     if (handler_at != std::string::npos) {
         const std::size_t handler_end =
-            main_src.find("if (msg == kMsgOpenGgufManager)", handler_at);
+            ctrl_src.find("if (msg == kMsgOpenGgufManager)", handler_at);
         const std::string handler =
-            main_src.substr(handler_at, handler_end == std::string::npos
+            ctrl_src.substr(handler_at, handler_end == std::string::npos
                                             ? std::string::npos
                                             : handler_end - handler_at);
 
@@ -2293,7 +2330,12 @@ void TestOpenAiProfileCallerWiring() {
                                  "config.openai_profiles;") != std::string::npos,
                    "B-U5 (c): the tray dispatch snapshots the library next to the openai "
                    "block (a copy — the AppConfig vector never aliases the fold)");
-        TEST_CHECK(count_in(main_src, "s_pending_openai_profiles.reset();") == 3,
+        // 270101 WAVE-D: the handler site lives in the controller TU now (the
+        // other two are still in main.cpp); the slot is still dropped at all
+        // three consumption sites and never left armed.
+        TEST_CHECK(count_in(main_src, "s_pending_openai_profiles.reset();") +
+                           count_in(ctrl_src, "s_pending_openai_profiles.reset();") == 3 &&
+                       count_in(ctrl_src, "s_pending_openai_profiles.reset();") == 1,
                    "B-U5 (c): the snapshot slot is dropped at ALL THREE consumption sites "
                    "(the handler + the PostMessage-failure rollback in "
                    "open_openai_settings_deferred + the REQ-047 D3-mandated inline copy in "
@@ -3430,7 +3472,7 @@ static std::wstring Sp3bCtrlText(HWND dlg, int id) {
 // translation (the SP-3a editor's WM_PRINT algorithm), then write the DIB as
 // a BMP-with-.png-name evidence artifact (the SP-3a report cites the same
 // format). No window is ever shown.
-static bool Sp3bSavePng(HWND dlg, const wchar_t* path) {
+static bool Sp3bSavePng(HWND dlg, const std::wstring& path) {
     RECT rc{};
     ::GetClientRect(dlg, &rc);
     HDC screen = ::GetDC(nullptr);
@@ -3487,7 +3529,7 @@ static bool Sp3bSavePng(HWND dlg, const wchar_t* path) {
     bi.biPlanes = 1;
     bi.biBitCount = 32;
     bi.biCompression = BI_RGB;
-    HANDLE file = ::CreateFileW(path, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+    HANDLE file = ::CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
                                FILE_ATTRIBUTE_NORMAL, nullptr);
     DWORD written = 0;
     const bool ok = file != INVALID_HANDLE_VALUE &&
@@ -3577,6 +3619,8 @@ static bool Sp3bAutoYes(HWND) { return true; }
 void TestOpenAiProfileSystemPromptSp3b() {
     std::cout << "[TEST] 261203_0001 SP-3b: per-profile system prompt staged form..."
               << std::endl;
+    EnsureTestCaptureDir(L"docs/261203_0001_session_bugfix-v01012/sp3b-settings-strip-ko.png");
+    EnsureTestCaptureDir(L"docs/261205_0002_session_v01012-completion/sp5-profile-ko.png");
     const int failures_before = g_failed_count;
     namespace eb = emebalachat;
 
@@ -3798,8 +3842,8 @@ void TestOpenAiProfileSystemPromptSp3b() {
             TEST_CHECK(Sp3bCtrlText(dlg, eb::kOpenAiPromptStripBtnId) ==
                            I18n::Get(StringId::SystemPromptEditorAction),
                        "SP-3b (D): the strip button carries the localized editor action");
-            TEST_CHECK(Sp3bSavePng(dlg, L"docs/261203_0001_session_bugfix-v01012/"
-                                        L"sp3b-settings-strip-ko.png"),
+            TEST_CHECK(Sp3bSavePng(dlg, TestCapturePath(L"docs/261203_0001_session_bugfix-v01012/"
+                                        L"sp3b-settings-strip-ko.png")),
                        "SP-3b (F): the settings dialog + strip rendered offscreen");
 
             // Select: a pick refills the form from that entry's OWN pair.
@@ -3840,8 +3884,8 @@ void TestOpenAiProfileSystemPromptSp3b() {
                 TEST_CHECK(Sp5SelectedMode(editor) ==
                                static_cast<int>(SystemPromptMode::Custom),
                            "SP-3b (D): the editor opens on the seeded Custom mode");
-                TEST_CHECK(Sp3bSavePng(editor, L"docs/261203_0001_session_bugfix-v01012/"
-                                                L"sp3b-editor-ko.png"),
+                TEST_CHECK(Sp3bSavePng(editor, TestCapturePath(L"docs/261203_0001_session_bugfix-v01012/"
+                                                L"sp3b-editor-ko.png")),
                            "SP-3b (F): the Korean editor rendered offscreen");
                 // Apply: Custom text writes back into the staged form.
                 ::SendMessageW(::GetDlgItem(editor, eb::kIdSpEdit), WM_SETTEXT, 0,
@@ -3977,8 +4021,8 @@ void TestOpenAiProfileSystemPromptSp3b() {
             L"Custom instructions — named profile", en_seed, &out_state, &en_applied,
             message_parent);
         TEST_CHECK(en_editor != nullptr &&
-                       Sp3bSavePng(en_editor, L"docs/261203_0001_session_bugfix-v01012/"
-                                              L"sp3b-editor-en.png"),
+                       Sp3bSavePng(en_editor, TestCapturePath(L"docs/261203_0001_session_bugfix-v01012/"
+                                              L"sp3b-editor-en.png")),
                    "SP-3b (F): the English editor rendered offscreen");
         eb::CloseOpenAiProfilePromptEditorForTest();
 
@@ -4102,8 +4146,8 @@ void TestOpenAiProfileSystemPromptSp3b() {
             TEST_CHECK(Sp3bCtrlText(dlg, eb::kOpenAiPromptStripModeId) ==
                            I18n::Get(StringId::SystemPromptInvalidShort),
                        "SP round3 F3 (G1): a profile pick keeps the named Invalid read-out");
-            TEST_CHECK(Sp3bSavePng(dlg, L"docs/261203_0001_session_bugfix-v01012/"
-                                        L"sp-r3-profile-invalid-strip-ko.png"),
+            TEST_CHECK(Sp3bSavePng(dlg, TestCapturePath(L"docs/261203_0001_session_bugfix-v01012/"
+                                        L"sp-r3-profile-invalid-strip-ko.png")),
                        "SP round3 F3 (G1): the Invalid strip rendered offscreen");
         }
 
@@ -4122,8 +4166,8 @@ void TestOpenAiProfileSystemPromptSp3b() {
             TEST_CHECK(Sp3bCtrlText(editor, eb::kIdSpStatus) ==
                            I18n::Get(StringId::SystemPromptInvalidHint),
                        "SP round3 F3 (G2): the editor names the save/repair condition");
-            TEST_CHECK(Sp3bSavePng(editor, L"docs/261203_0001_session_bugfix-v01012/"
-                                            L"sp-r3-profile-invalid-editor-ko.png"),
+            TEST_CHECK(Sp3bSavePng(editor, TestCapturePath(L"docs/261203_0001_session_bugfix-v01012/"
+                                            L"sp-r3-profile-invalid-editor-ko.png")),
                        "SP round3 F3 (G2): the Invalid editor rendered offscreen");
             ::SendMessageW(editor, WM_COMMAND, MAKEWPARAM(eb::kIdSpOk, BN_CLICKED), 0);
             TEST_CHECK(::IsWindow(editor) && !applied,
@@ -4378,7 +4422,7 @@ static void TestOpenAiProfilePromptSp5() {
                        ::IsWindowEnabled(::GetDlgItem(dlg, eb::kIdSpPresetClear)),
                    "SP S5: empty preset slot disables Load while keeping Save/Clear enabled "
                    "(no preset hint/provenance paragraphs on the single surface)");
-        TEST_CHECK(Sp3bSavePng(dlg, L"docs/261205_0002_session_v01012-completion/sp5-profile-ko.png"),
+        TEST_CHECK(Sp3bSavePng(dlg, TestCapturePath(L"docs/261205_0002_session_v01012-completion/sp5-profile-ko.png")),
                    "SP S5: Korean profile editor rendered offscreen");
 
         Sp5EditText(dlg, L"scope draft");
@@ -4715,7 +4759,7 @@ static void TestOpenAiProfilePromptSp5() {
         L"S5", profile_seed, &out, &applied, message_parent, context);
     if (dlg != nullptr) {
         Sp5AssertChildrenFit(dlg);
-        TEST_CHECK(Sp3bSavePng(dlg, L"docs/261205_0002_session_v01012-completion/sp5-profile-en.png"),
+        TEST_CHECK(Sp3bSavePng(dlg, TestCapturePath(L"docs/261205_0002_session_v01012-completion/sp5-profile-en.png")),
                    "SP S5: English profile editor rendered offscreen");
         Sp5Command(dlg, eb::kIdSpCancel);
     }
@@ -4799,6 +4843,20 @@ void Test261205FixR1Profile() {
         const bool hub_read =
             !ResolveRepoFile(L"src\\ui\\settings_hub_window.cpp").empty() &&
             read_src(ResolveRepoFile(L"src\\ui\\settings_hub_window.cpp"), hub_src);
+        // 270101 W1R Wave E1-H integration: the system-prompt editor lives in
+        // settings_hub_prompt_editor.cpp; the R1-01 refresh/persist slices and
+        // the R1-13 summary-write count follow it there, so the hub reader
+        // concatenates [settings_hub_window.cpp, settings_hub_prompt_editor.cpp]
+        // (canonical order: the same bytes and order as the pre-split file).
+        std::string hub_prompt_editor_src;
+        const bool hub_editor_read =
+            !ResolveRepoFile(L"src\\ui\\settings_hub_prompt_editor.cpp").empty() &&
+            read_src(ResolveRepoFile(L"src\\ui\\settings_hub_prompt_editor.cpp"),
+                     hub_prompt_editor_src);
+        TEST_CHECK(hub_editor_read,
+                   "270101 E1-H: settings_hub_prompt_editor.cpp resolves for the "
+                   "R1-01/R1-13 hub pins");
+        hub_src += "\n" + hub_prompt_editor_src;
         TEST_CHECK(main_read && osw_read && osh_read && hub_read,
                    "R1-01: main.cpp + openai_settings_window.cpp/.hpp + "
                    "settings_hub_window.cpp resolve (the wiring pins never pass over "
@@ -4811,9 +4869,14 @@ void Test261205FixR1Profile() {
                            main_src.find("ctx.save_config = [&config]") != std::string::npos,
                        "R1-01: wWinMain publishes the live AppConfig and its save callback "
                        "through the prompt-context seam");
-            TEST_CHECK(main_src.find("prompt_context = g_openai_prompt_context();") !=
+            // 270101 WAVE-D Phase 3: the deferred handler is ControllerWndProc's,
+            // in src/app_controller.cpp.
+            std::string ctrl_src;
+            const bool ctrl_read = ReadAppControllerSrc(ctrl_src);
+            TEST_CHECK(ctrl_read &&
+                           ctrl_src.find("prompt_context = g_openai_prompt_context();") !=
                            std::string::npos &&
-                           main_src.find("&consent_origin_scope, prompt_context);") !=
+                           ctrl_src.find("&consent_origin_scope, prompt_context);") !=
                                std::string::npos,
                        "R1-01: the deferred handler threads the context through "
                        "ShowOpenAiSettingsDialogEx (6th argument)");
@@ -5158,6 +5221,8 @@ void Test261205FixR2Profile() {
 
     const std::filesystem::path hub_src_path =
         ResolveRepoFile(L"src\\ui\\settings_hub_window.cpp");
+    const std::filesystem::path hub_editor_src_path =
+        ResolveRepoFile(L"src\\ui\\settings_hub_prompt_editor.cpp");
     const std::filesystem::path profile_src_path =
         ResolveRepoFile(L"src\\ui\\openai_settings_window.cpp");
     const std::filesystem::path config_cpp_path = ResolveRepoFile(L"src\\config.cpp");
@@ -5167,7 +5232,15 @@ void Test261205FixR2Profile() {
         return std::string((std::istreambuf_iterator<char>(in)),
                            std::istreambuf_iterator<char>());
     };
-    const std::string r3_hub_src = read_r3_source(hub_src_path);
+    std::string r3_hub_src = read_r3_source(hub_src_path);
+    // 270101 W1R Wave E1-H integration: the R3-02 preset-verb slices follow the
+    // prompt editor into settings_hub_prompt_editor.cpp; concatenate both hub
+    // TUs in the canonical order so the slices keep their pre-split bytes.
+    const std::string r3_hub_editor_src = read_r3_source(hub_editor_src_path);
+    TEST_CHECK(!r3_hub_editor_src.empty(),
+               "270101 E1-H: settings_hub_prompt_editor.cpp resolves for the "
+               "R3-02 hub pins");
+    r3_hub_src += "\n" + r3_hub_editor_src;
     const std::string r3_profile_src = read_r3_source(profile_src_path);
     const std::string r3_config_cpp = read_r3_source(config_cpp_path);
     const std::string r3_config_hpp = read_r3_source(config_hpp_path);

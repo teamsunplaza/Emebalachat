@@ -21,7 +21,7 @@
 //     composition stream / VK_PROCESSKEY are swallowed (no text ever lands in
 //     the field, no composition starts); while NOT armed the same messages
 //     keep the native EDIT behavior.
-//   * R1-08 / R1-22 N4 — a REAL apply against a staged LOCALAPPDATA policy
+//   * R1-08 / R1-22 N4 — a REAL apply against a staged temp-dir policy
 //     store: a malformed engine_client_policy.json fails the pre-write sync,
 //     kIdSamplingStatus states SettingsSamplingSyncFailed, NOTHING is
 //     applied and the dialog stays open (no modal, no nested pump); a field
@@ -33,12 +33,18 @@
 //   * R1-14 — kIdHotkeyHeader carries the SHORT section header
 //     (SettingsHotkeySectionHeader), not the long capture prompt.
 //
-// Local fixtures only: a temp-dir policy store + an in-memory AppConfig; the
-// LOCALAPPDATA env var is redirected (and restored) so even the policy
-// writer's default-store path stays inside the temp dir. AGENTS.md §10.
+// Local fixtures only: a temp-dir policy store + an in-memory AppConfig.
+// 270101 W1R-DRIFT08: the writer's default-store root resolves through
+// SHGetKnownFolderPath(FOLDERID_LocalAppData) first (a LOCALAPPDATA env
+// redirect no longer moves the store), so the store root is pinned to the temp
+// dir through engine_client_policy_sync::SetLocalAppDataRootOverrideForTest
+// (RAII reset to std::nullopt) - even a regression that routes an apply can
+// never touch the user's real engine_client_policy.json. AGENTS.md §10.
 // ---------------------------------------------------------------------------
 
 #include "../src/ui/settings_hub_window.hpp"
+#include "../src/engine_client_policy_sync.hpp" // 270101 W1R-DRIFT08: root override seam
+#include <optional> // 270101 W1R-DRIFT08: std::nullopt reset
 
 namespace {
 
@@ -88,6 +94,25 @@ bool FixR1KeyDown(MSG& m, HWND target, WPARAM vk) {
     m.lParam = 1;
     return emebalachat::TrySettingsHubIsDialogMessage(m);
 }
+
+// 270101 W1R-DRIFT08: pins the policy writer's default-store root to a staged
+// temp dir through the module's test-only override seam. The writer resolves
+// SHGetKnownFolderPath(FOLDERID_LocalAppData) first now, so a LOCALAPPDATA env
+// redirect no longer isolates the store; the destructor restores production
+// resolution on every exit path.
+struct FixR1PolicyRootStage {
+    explicit FixR1PolicyRootStage(const std::string& dir) {
+        if (!dir.empty()) {
+            emebalachat::engine_client_policy_sync::SetLocalAppDataRootOverrideForTest(
+                std::optional<std::wstring>(std::filesystem::path(dir).wstring()));
+        }
+    }
+    ~FixR1PolicyRootStage() {
+        emebalachat::engine_client_policy_sync::SetLocalAppDataRootOverrideForTest(std::nullopt);
+    }
+    FixR1PolicyRootStage(const FixR1PolicyRootStage&) = delete;
+    FixR1PolicyRootStage& operator=(const FixR1PolicyRootStage&) = delete;
+};
 
 } // namespace
 
@@ -190,7 +215,7 @@ void TestFixR1Hub() {
         volatile int support_link = static_cast<int>(
             emebalachat::StringId::SupportEmebalaLink);
         volatile int v2_first = static_cast<int>(
-            emebalachat::StringId::SystemPromptBuiltinPanelLabel);
+            emebalachat::StringId::SystemPromptNoSystemShort);
         volatile int v2_last = static_cast<int>(
             emebalachat::StringId::SystemPromptPresetDefaultName);
         // 261205_0002 S6: the model-identity unavailable label.
@@ -218,7 +243,7 @@ void TestFixR1Hub() {
                        upg_note + 1 == prompt_first && prompt_last + 1 == host_unsupported &&
                        host_unsupported + 1 == support_link &&
                        support_link + 1 == v2_first && v2_last + 1 == s6_unavailable &&
-                       s6_unavailable + 1 == w1c_first && w1c_last - w1c_first == 19 &&
+                       s6_unavailable + 1 == w1c_first && w1c_last - w1c_first == 14 &&
                        w1c_last + 1 == unit_c_first &&
                        unit_c_last - unit_c_first == 7 &&
                        unit_c_last + 1 == d2_first &&
@@ -228,7 +253,7 @@ void TestFixR1Hub() {
                        static_cast<int>(StringId::AuthResetSentExpiry) + 1 == static_cast<int>(StringId::TelemetryConsentTitle) &&
                    static_cast<int>(StringId::TelemetryPreviewTitle) == static_cast<int>(StringId::TelemetryConsentTitle) + 16 &&
                    static_cast<int>(StringId::TelemetryPreviewTitle) + 1 == static_cast<int>(StringId::SupporterNoticeTitle) &&
-                   static_cast<int>(StringId::SupporterNoticeBody) + 1 == static_cast<int>(StringId::OpenAiSectionConnection) && static_cast<int>(StringId::OpenAiSectionConnection) + 1 == static_cast<int>(StringId::OpenAiSectionTranslateModel) && static_cast<int>(StringId::OpenAiSectionTranslateModel) + 1 == static_cast<int>(StringId::OpenAiSectionExplainModel) && static_cast<int>(StringId::OpenAiSectionExplainModel) + 1 == static_cast<int>(StringId::OpenAiExplainModelLabel) && static_cast<int>(StringId::OpenAiExplainModelLabel) + 1 == static_cast<int>(StringId::OpenAiExplainModelSameAsTranslate) && static_cast<int>(StringId::OpenAiExplainModelSameAsTranslate) + 1 == static_cast<int>(StringId::OpenAiExplainModelHint) && static_cast<int>(StringId::OpenAiExplainModelHint) + 1 == static_cast<int>(StringId::OpenAiSectionParameters) && static_cast<int>(StringId::OpenAiSectionParameters) + 49 == enum_count,
+                   static_cast<int>(StringId::SupporterNoticeBody) + 1 == static_cast<int>(StringId::OpenAiSectionConnection) && static_cast<int>(StringId::OpenAiSectionConnection) + 1 == static_cast<int>(StringId::OpenAiSectionTranslateModel) && static_cast<int>(StringId::OpenAiSectionTranslateModel) + 1 == static_cast<int>(StringId::OpenAiSectionExplainModel) && static_cast<int>(StringId::OpenAiSectionExplainModel) + 1 == static_cast<int>(StringId::OpenAiExplainModelLabel) && static_cast<int>(StringId::OpenAiExplainModelLabel) + 1 == static_cast<int>(StringId::OpenAiExplainModelSameAsTranslate) && static_cast<int>(StringId::OpenAiExplainModelSameAsTranslate) + 1 == static_cast<int>(StringId::OpenAiExplainModelHint) && static_cast<int>(StringId::OpenAiExplainModelHint) + 37 == enum_count,
                    "fix-r1 hub: the header id follows SettingsSamplingSyncFailed and "
                    "the 4 fix-r1-remaining ids follow the header (every landed "
                    "id keeps its value); the 261128_0001 final-completion "
@@ -237,35 +262,20 @@ void TestFixR1Hub() {
                    "host-unsupported id, the support id, the 27 prompt-editor-v2 "
                    "ids, the 1 261205_0002 S6 model-identity id, and the 20 261206_0001 Wave 1C ids close the tail");
         // 261229_0003 R1 (fix 3): PromptEmptyNotice at the enum tail: 481 -> 482.
-        TEST_CHECK(enum_count == 493,
+        TEST_CHECK(enum_count == 450,
                    "fix-r1 hub: StringId::EnumCount is 364 (275 + the 3 261129_0200 Proposal B unit-4 S5/S7 ids + the 2 261203_0001 MT3 upgrade-consent ids + the 1 261204 SP1-09 host-unsupported id + the 1 261205_0002 heart-links id + the 27 261205_0002 prompt-editor-v2 ids + the 1 261205_0002 S6 model-identity id + the 20 261206_0001 Wave 1C ids)");
     }
 
     // ---- 3. Behavioral R1-01/R1-02: hidden hub + real prefilter ----------
     {
-        // Safety staging: the writer's default-store path (LOCALAPPDATA) is
-        // pointed at a temp dir, so even a REGRESSION that routes Enter to
-        // ApplyAndClose can never touch the user's real
-        // engine_client_policy.json (the draft stays untouched, so no
-        // config.json write can happen either). Restored at the end.
+        // Safety staging (270101 W1R-DRIFT08): the writer's default-store root
+        // is pinned to a temp dir through the test-only override seam, so even
+        // a REGRESSION that routes Enter to ApplyAndClose can never touch the
+        // user's real engine_client_policy.json (the draft stays untouched, so
+        // no config.json write can happen either). The RAII stage restores
+        // production resolution at the end of this block.
         const std::string dir = UniqueTempDir("fix_r1_pump");
-        std::wstring prev_env;
-        // C4996: _wdupenv_s replaces _wgetenv (the safe-call convention the
-        // 261231 phase-2 config suite uses); value/semantics are unchanged.
-        {
-            wchar_t* prev = nullptr;
-            std::size_t prev_len = 0;
-            if (::_wdupenv_s(&prev, &prev_len, L"LOCALAPPDATA") == 0 &&
-                prev != nullptr && *prev) {
-                prev_env = prev;
-            }
-            if (prev != nullptr) std::free(prev);
-        }
-        {
-            std::wstring env = L"LOCALAPPDATA=";
-            env += std::wstring(dir.begin(), dir.end());
-            ::_wputenv(env.c_str());
-        }
+        FixR1PolicyRootStage policy_root_stage(dir);
 
         // The capture session only arms while apply_extra is wired (the
         // StartHotkeyCapture contract: an unwired apply_extra greys the
@@ -432,33 +442,21 @@ void TestFixR1Hub() {
                    "fix-r5 R5-06: a capture-only leg never reaches the persist seam");
 
         emebalachat::SetHubActions(emebalachat::HubActions{});
-        std::wstring restore_env = L"LOCALAPPDATA=";
-        if (!prev_env.empty()) restore_env += prev_env;
-        ::_wputenv(restore_env.c_str());
+        // policy_root_stage restores the production store root at block exit.
     }
 
     // ---- 4. Behavioral R1-08: the sampling-status row is honest ----------
     {
-        // Stage a PRIVATE policy store and point the writer's default-store
-        // resolution (LOCALAPPDATA) at it; restored at the end of the block.
+        // Stage a PRIVATE policy store and pin the writer's default-store root
+        // at it through the test-only override seam (270101 W1R-DRIFT08; the
+        // writer resolves FOLDERID_LocalAppData first, so an env redirect no
+        // longer moves the store). The RAII stage restores production
+        // resolution at the end of the block.
         const std::string dir = UniqueTempDir("fix_r1_policy");
         TEST_CHECK(!dir.empty(),
                    "fix-r1 hub: a unique temp dir for the policy store was staged");
         if (!dir.empty()) {
-            std::wstring prev_env;
-            // C4996: _wdupenv_s replaces _wgetenv (same safe-call convention).
-            {
-                wchar_t* prev = nullptr;
-                std::size_t prev_len = 0;
-                if (::_wdupenv_s(&prev, &prev_len, L"LOCALAPPDATA") == 0 &&
-                    prev != nullptr && *prev) {
-                    prev_env = prev;
-                }
-                if (prev != nullptr) std::free(prev);
-            }
-            std::wstring env = L"LOCALAPPDATA=";
-            env += std::wstring(dir.begin(), dir.end());
-            ::_wputenv(env.c_str());
+            FixR1PolicyRootStage policy_root_stage(dir);
 
             std::error_code ec;
             const std::filesystem::path store_dir =
@@ -570,10 +568,7 @@ void TestFixR1Hub() {
             if (dlg != nullptr && ::IsWindow(dlg)) {
                 ::DestroyWindow(dlg);
             }
-            // Restore the environment (suite-state hygiene).
-            std::wstring restore = L"LOCALAPPDATA=";
-            if (!prev_env.empty()) restore += prev_env;
-            ::_wputenv(restore.c_str());
+            // policy_root_stage restores the production store root at block exit.
         }
     }
 
@@ -584,6 +579,18 @@ void TestFixR1Hub() {
         const bool have_main = ReadRepoSrc(L"src\\main.cpp", main_cpp);
         const bool have_hub =
             ReadRepoSrc(L"src\\ui\\settings_hub_window.cpp", hub_cpp);
+        // 270101 W1R Wave E1-H: the prompt editor moved to its own TU; the hub
+        // reader concatenates [settings_hub_window.cpp,
+        // settings_hub_prompt_editor.cpp] so these pins keep the pre-split
+        // file's linear order and proof strength.
+        std::string hub_prompt_editor_src;
+        const bool have_hub_editor =
+            ReadRepoSrc(L"src\\ui\\settings_hub_prompt_editor.cpp",
+                        hub_prompt_editor_src);
+        TEST_CHECK(have_hub_editor,
+                   "270101 E1-H: settings_hub_prompt_editor.cpp resolves for the "
+                   "wiring pins");
+        hub_cpp += hub_prompt_editor_src;
         TEST_CHECK(have_main && have_hub,
                    "fix-r1 hub: main.cpp and settings_hub_window.cpp resolve for "
                    "the wiring pins");

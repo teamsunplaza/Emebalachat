@@ -333,7 +333,8 @@ void TestEveryTypedActionRoundTrips() {
         TrayCommand::Kind::ToggleBadge, TrayCommand::Kind::ToggleStartWithWindows,
         TrayCommand::Kind::OpenCheatSheet, TrayCommand::Kind::OpenAbout,
         TrayCommand::Kind::Exit, TrayCommand::Kind::OpenGgufManager,
-        TrayCommand::Kind::OpenEngineLoadSettings, TrayCommand::Kind::OpenOpenAiSettings,
+        // 270101 W1R-3C: Kind::OpenEngineLoadSettings removed (unreachable).
+        TrayCommand::Kind::OpenOpenAiSettings,
         TrayCommand::Kind::OpenSettingsHub, TrayCommand::Kind::OpenUserLangAdd,
         TrayCommand::Kind::OpenUserLangManage, TrayCommand::Kind::SelectTheme,
         TrayCommand::Kind::Noop,

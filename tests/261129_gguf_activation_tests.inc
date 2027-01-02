@@ -234,12 +234,20 @@ void TestActivationCaptionAndTemplate() {
     // The retired residency caption is gone from every table and from the
     // whole production tree (only historical session docs may still name it).
     std::string i18n;
-    u29::ReadSrc(L"src\\i18n.cpp", i18n);
-    TEST_CHECK(!i18n.empty() && u29::Count(i18n, "gguf_manager_activate_model") == 90 &&
-                   i18n.find("gguf_manager_toggle_policy") == std::string::npos,
-               "261129 D: i18n.cpp has 90 activate-field references (the X-macro row + "
-               "88 designated table rows + the Get() mapping; the English aggregate is "
-               "positional by design) and zero toggle references");
+    u29::ReadSrc(L"src\\i18n.hpp", i18n);
+    std::string i18n_tables_src;
+    u29::ReadSrc(L"src\\i18n_tables.cpp", i18n_tables_src);
+    TEST_CHECK(!i18n.empty() && !i18n_tables_src.empty() &&
+                   u29::Count(i18n, "X(gguf_manager_activate_model)") == 1 &&
+                   u29::Count(i18n, "gguf_manager_activate_model") == 1 &&
+                   u29::Count(i18n_tables_src, "    .gguf_manager_activate_model = ") == 88 &&
+                   u29::Count(i18n_tables_src, "gguf_manager_activate_model") == 89 &&
+                   i18n.find("gguf_manager_toggle_policy") == std::string::npos &&
+                   i18n_tables_src.find("gguf_manager_toggle_policy") == std::string::npos,
+               "261129 D: src/i18n.hpp + src/i18n_tables.cpp carry 90 activate-field references "
+               "(1 X-macro row in hpp + 88 designated table rows + 1 Get() mapping in the "
+               "generated TU; the English aggregate is positional by design) and zero toggle "
+               "references");
     std::string i18n_hpp;
     u29::ReadSrc(L"src\\i18n.hpp", i18n_hpp);
     TEST_CHECK(!i18n_hpp.empty() &&

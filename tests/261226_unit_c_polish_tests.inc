@@ -602,18 +602,23 @@ void TestOpenAiParamStripState() {
         TEST_CHECK(main_src.find("EnqueueOpenAiParamStripEventForGui(config, model, effort,") !=
                        std::string::npos,
                    "strip state: the registered observer only enqueues for the GUI thread");
-        TEST_CHECK(main_src.find("DrainOpenAiParamStripOnGuiThread();") != std::string::npos &&
-                       main_src.find("kMsgOpenAiParamStrip") != std::string::npos,
+        // 270101 WAVE-D Phase 3: the drain and its caller arm live in the
+        // controller TU (src/app_controller.cpp) with the rest of the WndProc.
+        std::string ctrl_src;
+        const bool ctrl_read = ReadAppControllerSrc(ctrl_src);
+        TEST_CHECK(ctrl_read &&
+                       ctrl_src.find("DrainOpenAiParamStripOnGuiThread();") != std::string::npos &&
+                       ctrl_src.find("kMsgOpenAiParamStrip") != std::string::npos,
                    "strip state: ObserveStrip runs on the GUI thread via the controller drain");
-        TEST_CHECK(main_src.find("g_openai_param_strip.ObserveStrip(") != std::string::npos,
+        TEST_CHECK(ctrl_src.find("g_openai_param_strip.ObserveStrip(") != std::string::npos,
                    "strip state: the GUI-thread drain calls ObserveStrip");
-        // No worker-thread ObserveStrip: the only ObserveStrip call in main.cpp
-        // sits inside DrainOpenAiParamStripOnGuiThread.
-        const std::size_t observe_pos = main_src.find("g_openai_param_strip.ObserveStrip(");
-        const std::size_t drain_pos = main_src.find("void DrainOpenAiParamStripOnGuiThread()");
+        // No worker-thread ObserveStrip: the only ObserveStrip call in the
+        // controller TU sits inside DrainOpenAiParamStripOnGuiThread.
+        const std::size_t observe_pos = ctrl_src.find("g_openai_param_strip.ObserveStrip(");
+        const std::size_t drain_pos = ctrl_src.find("void DrainOpenAiParamStripOnGuiThread()");
         TEST_CHECK(observe_pos != std::string::npos && drain_pos != std::string::npos &&
                        observe_pos > drain_pos &&
-                       main_src.find("g_openai_param_strip.ObserveStrip(", observe_pos + 1) ==
+                       ctrl_src.find("g_openai_param_strip.ObserveStrip(", observe_pos + 1) ==
                            std::string::npos,
                    "strip state: exactly one ObserveStrip call site, inside the GUI-thread drain");
     } else {
@@ -629,7 +634,7 @@ void TestOpenAiParamStripState() {
 }
 
 void TestUnitCPolishI18nSentinelPins() {
-    std::cout << "[RUN] Testing Unit C i18n sentinel pins (EnumCount 361)..." << std::endl;
+    std::cout << "[RUN] Testing Unit C i18n sentinel pins (EnumCount 450)..." << std::endl;
     const int failures_before = g_failed_count;
 
     volatile int enum_count = static_cast<int>(StringId::EnumCount);
@@ -649,10 +654,10 @@ void TestUnitCPolishI18nSentinelPins() {
 
     volatile int explain_first = static_cast<int>(StringId::SettingsExplainOnDrag);
     volatile int explain_last = static_cast<int>(StringId::ExplainModeContext);
-    // 261230: EnumCount is 493 after the five 261230 tail ids + the two
+    // 261230: EnumCount is 450 after the five 261230 tail ids + the two
     // prompt-reference ids.
-    TEST_CHECK(enum_count == 493,
-               "Unit C i18n: StringId::EnumCount is 493 (435 + the 2 FIX-1 F1 "
+    TEST_CHECK(enum_count == 450,
+               "Unit C i18n: StringId::EnumCount is 450 (435 + the 2 FIX-1 F1 "
                "supporter-notice ids + the later Wave 2/3/5B/261229/261230 tail ids)");
     TEST_CHECK(pulse_target == close_btn + 1 && pulse_link == pulse_target + 1 &&
                    pulse_script == pulse_link + 1 && chip_local == pulse_script + 1 &&
@@ -660,15 +665,15 @@ void TestUnitCPolishI18nSentinelPins() {
                    sandbox_prompt == sandbox_title + 1 && strip_hint == sandbox_prompt + 1 &&
                    strip_hint + 1 == hub_features &&
                    hub_features + 1 == hub_account && hub_account + 1 == tray_auto &&
-                   tray_auto + 1 == explain_first && explain_last == explain_first + 23 &&
+                   tray_auto + 1 == explain_first && explain_last == explain_first + 21 &&
                    explain_last + 1 == static_cast<int>(StringId::AccountAuthDisabled) &&
                    static_cast<int>(StringId::AuthResetSentExpiry) + 1 == static_cast<int>(StringId::TelemetryConsentTitle) &&
                    static_cast<int>(StringId::TelemetryPreviewTitle) == static_cast<int>(StringId::TelemetryConsentTitle) + 16 &&
                    static_cast<int>(StringId::TelemetryPreviewTitle) + 1 == static_cast<int>(StringId::SupporterNoticeTitle) &&
-                   static_cast<int>(StringId::SupporterNoticeBody) + 1 == static_cast<int>(StringId::OpenAiSectionConnection) && static_cast<int>(StringId::OpenAiSectionConnection) + 1 == static_cast<int>(StringId::OpenAiSectionTranslateModel) && static_cast<int>(StringId::OpenAiSectionTranslateModel) + 1 == static_cast<int>(StringId::OpenAiSectionExplainModel) && static_cast<int>(StringId::OpenAiSectionExplainModel) + 1 == static_cast<int>(StringId::OpenAiExplainModelLabel) && static_cast<int>(StringId::OpenAiExplainModelLabel) + 1 == static_cast<int>(StringId::OpenAiExplainModelSameAsTranslate) && static_cast<int>(StringId::OpenAiExplainModelSameAsTranslate) + 1 == static_cast<int>(StringId::OpenAiExplainModelHint) && static_cast<int>(StringId::OpenAiExplainModelHint) + 1 == static_cast<int>(StringId::OpenAiSectionParameters) && static_cast<int>(StringId::OpenAiSectionParameters) + 49 == enum_count,
+                   static_cast<int>(StringId::SupporterNoticeBody) + 1 == static_cast<int>(StringId::OpenAiSectionConnection) && static_cast<int>(StringId::OpenAiSectionConnection) + 1 == static_cast<int>(StringId::OpenAiSectionTranslateModel) && static_cast<int>(StringId::OpenAiSectionTranslateModel) + 1 == static_cast<int>(StringId::OpenAiSectionExplainModel) && static_cast<int>(StringId::OpenAiSectionExplainModel) + 1 == static_cast<int>(StringId::OpenAiExplainModelLabel) && static_cast<int>(StringId::OpenAiExplainModelLabel) + 1 == static_cast<int>(StringId::OpenAiExplainModelSameAsTranslate) && static_cast<int>(StringId::OpenAiExplainModelSameAsTranslate) + 1 == static_cast<int>(StringId::OpenAiExplainModelHint) && static_cast<int>(StringId::OpenAiExplainModelHint) + 37 == enum_count,
                "Unit C i18n: the 8 new ids are contiguous at the enum tail right before EnumCount");
-    TEST_CHECK(enum_count - 281 == no_match,
-               "Unit C i18n: the P5 sentinel moved from EnumCount - 176 to EnumCount - 281");
+    TEST_CHECK(enum_count - 249 == no_match,
+               "Unit C i18n: the P5 sentinel moved from EnumCount - 176 to EnumCount - 249");
 
     // All 8 resolve non-empty in every authored locale (English trailing default).
     const auto& locales = GetSupportedUiLocales();
@@ -698,26 +703,21 @@ void TestUnitCPolishI18nSentinelPins() {
     // Structural pins: the English positional table keeps the AUTO chip LAST and
     // the new tail block sits immediately before it.
     std::string i18n_cpp;
-    if (ReadRepoSrc(L"src\\i18n.cpp", i18n_cpp)) {
+    if (ReadRepoSrc(L"src\\i18n_tables.cpp", i18n_cpp)) {
         TEST_CHECK(i18n_cpp.find(
                        "    L\"Some parameters were excluded for this model\",\n"
                        "    L\"Features & Prompts\",\n"
                        "    L\"Account & Privacy\",\n"
                        "    L\"Auto (local first, cloud fallback)\",\n"
-                       "    // 261226_0001 Wave 2 Unit E: slots 364..387, before the AUTO chip closer\n"
-                       "    // (positional, same MSVC C7556 rule as every other tail block; the AUTO\n"
-                       "    // chip stays this table's LAST initializer per the P9b-3 U5 tail pin).\n"
                        "    L\"Show the Explain button on the drag bar\",\n"
                        "    L\"Translate\",\n"
                        "    L\"Explain\",\n"
                        "    L\"Explain\",\n"
-                       "    L\"Selected text\",\n"
                        "    L\"Generating an explanation...\",\n"
                        "    L\"Simpler\",\n"
                        "    L\"Detailed\",\n"
                        "    L\"View translation\",\n"
                        "    L\"Cancel\",\n"
-                       "    L\"Explanation cancelled.\",\n"
                        "    L\"Could not create an explanation.\",\n"
                        "    L\"The current engine cannot explain text.\",\n"
                        "    L\"OpenAI-compatible settings...\",\n"
@@ -731,9 +731,6 @@ void TestUnitCPolishI18nSentinelPins() {
                        "    L\"Plain\",\n"
                        "    L\"Summary\",\n"
                        "    L\"Context\",\n"
-                       "    // 261226_0001 Wave 3 Unit F (T3-Auth): slots 389..417, before the AUTO\n"
-                       "    // chip closer (positional, same MSVC C7556 rule as every other tail\n"
-                       "    // block; the AUTO chip stays this table's LAST initializer).\n"
                        "    L\"Account sign-in is not available yet.\",\n"
                        "    L\"Signed in as {e}\",\n"
                        "    L\"Sign in / Create account…\",\n"
@@ -764,91 +761,46 @@ void TestUnitCPolishI18nSentinelPins() {
                        "    L\"This account has been locked.\",\n"
                        "    L\"Something went wrong. Please try again.\",\n"
                        "    L\"If the address is valid, we sent a reset link. It is valid for 30 minutes.\",\n"
-                       "    // 261226_0001 Wave 4a Unit G (T4a telemetry): slots 418..434, before the\n"
-                       "    // AUTO chip closer (positional, same MSVC C7556 rule as every other tail\n"
-                       "    // block; the AUTO chip stays this table's LAST initializer).\n"
                        "    L\"Optional anonymous usage statistics\",\n"
-                       "    L\"This app can optionally send one anonymous usage summary once per UTC day. It is off by default, and nothing is sent unless you enable it.\\n\"\n"
-                       "    L\"\\n\"\n"
-                       "    L\"The summary contains only app version, OS family (Win10/11), engine mode, provider class, official model or GGUF size tier, GPU mode, and UTC date. It never includes translation text or personal information.\\n\"\n"
-                       "    L\"\\n\"\n"
-                       "    L\"Why this data is collected:\\n\"\n"
-                       "    L\"- We prioritize fixes and prompt tuning for the engines and model families people actually use.\\n\"\n"
-                       "    L\"- We improve GPU/CPU acceleration heuristics for real-world hardware.\\n\"\n"
-                       "    L\"\\n\"\n"
-                       "    L\"What is never collected or stored:\\n\"\n"
-                       "    L\"- Typed or translated text, clipboard content, window titles, prompts, or presets\\n\"\n"
-                       "    L\"- API keys, personal .gguf filenames/paths, private server URLs, or custom model names\\n\"\n"
-                       "    L\"- Name, email, Emebala account ID, device ID, or language pairs\\n\"\n"
-                       "    L\"- Your IP address is never logged, hashed, or stored (used transiently by Cloudflare only for HTTPS delivery and rate limiting)\\n\"\n"
-                       "    L\"\\n\"\n"
-                       "    L\"Saying no changes nothing - every feature stays 100% identical and free forever. We will not ask again unless the data schema changes, and you can inspect the exact JSON or change this anytime under Settings -> Account & Privacy.\",\n"
-                       "    L\"Preview exact JSON packet\\u2026\",\n"
+                       "    L\"This app can optionally send one anonymous usage summary once per UTC day. It is off by default, and nothing is sent unless you enable it.\\n\\nThe summary contains only app version, OS family (Win10/11), engine mode, provider class, official model or GGUF size tier, GPU mode, and UTC date. It never includes translation text or personal information.\\n\\nWhy this data is collected:\\n- We prioritize fixes and prompt tuning for the engines and model families people actually use.\\n- We improve GPU/CPU acceleration heuristics for real-world hardware.\\n\\nWhat is never collected or stored:\\n- Typed or translated text, clipboard content, window titles, prompts, or presets\\n- API keys, personal .gguf filenames/paths, private server URLs, or custom model names\\n- Name, email, Emebala account ID, device ID, or language pairs\\n- Your IP address is never logged, hashed, or stored (used transiently by Cloudflare only for HTTPS delivery and rate limiting)\\n\\nSaying no changes nothing - every feature stays 100% identical and free forever. We will not ask again unless the data schema changes, and you can inspect the exact JSON or change this anytime under Settings -> Account & Privacy.\",\n"
+                       "    L\"Preview exact JSON packet…\",\n"
                        "    L\"Inspect source on GitHub\",\n"
                        "    L\"Privacy Policy\",\n"
                        "    L\"Share Anonymous Stats\",\n"
                        "    L\"Don't Share\",\n"
-                       "    L\"Processor & transfer: Cloudflare, Inc. (US/global edge) \\u00B7 Timing/method: max 1 HTTPS POST per UTC day after opt-in \\u00B7 Retention: Workers Analytics Engine records an event timestamp, automatically purged after 3 months (no IP, User-Agent, or identifier stored) \\u00B7 Withdraw: choose Don't share anytime under Settings -> Account & Privacy \\u00B7 Contact: teamsunplaza@gmail.com\",\n"
+                       "    L\"Processor & transfer: Cloudflare, Inc. (US/global edge) · Timing/method: max 1 HTTPS POST per UTC day after opt-in · Retention: Workers Analytics Engine records an event timestamp, automatically purged after 3 months (no IP, User-Agent, or identifier stored) · Withdraw: choose Don't share anytime under Settings -> Account & Privacy · Contact: teamsunplaza@gmail.com\",\n"
                        "    L\"Sent at most once per UTC day to a separate unauthenticated endpoint - never linked to any Emebala account.\",\n"
                        "    L\"Anonymous usage stats\",\n"
-                       "    L\"Share anonymous usage stats (optional \\u00B7 off by default)\",\n"
+                       "    L\"Share anonymous usage stats (optional · off by default)\",\n"
                        "    L\"Don't share\",\n"
                        "    L\"Sends only app version, OS family (Win10/11), engine mode, provider class, official model/GGUF size tier, GPU mode, and UTC date once per day; never text, keys, filenames, account IDs, or stored IPs. Processor & cross-border transfer: Cloudflare, Inc. (US/global edge). Retention: Workers Analytics Engine records an event timestamp, automatically purged after 3 months. Contact: teamsunplaza@gmail.com. Withdraw: choose Don't share anytime here; turning it off cancels an in-flight request immediately.\",\n"
-                       "    L\"Preview Exact JSON\\u2026\",\n"
+                       "    L\"Preview Exact JSON…\",\n"
                        "    L\"Last sent: Never\",\n"
                        "    L\"Last sent: {d} (UTC)\",\n"
                        "    L\"Exact JSON to be sent\",\n"
-                       "    // 261226_0001 FIX-1 F1 (v0.10.14): slots 435..436, before the AUTO chip\n"
-                       "    // closer (positional, same MSVC C7556 rule as every other tail block; the\n"
-                       "    // AUTO chip stays this table's LAST initializer).\n"
                        "    L\"Try every feature without signing up\",\n"
                        "    L\"ID: {id}\\nPW: {pw}\",\n"
-                       "    // 261226_0001 F8 (v0.10.14): slots 437..443, before the AUTO chip closer\n"
-                       "    // (positional, same MSVC C7556 rule as every other tail block; the AUTO\n"
-                       "    // chip stays this table's LAST initializer).\n"
                        "    L\"Connection\",\n"
                        "    L\"Translate model\",\n"
                        "    L\"Explain model\",\n"
                        "    L\"Explain model\",\n"
                        "    L\"Same as the translate model\",\n"
                        "    L\"Leave empty to use the translate model. Explain only runs on this OpenAI endpoint.\",\n"
-                       "    L\"Parameters\",\n"
                        "    L\"Translation prompts\",\n"
                        "    L\"Explain prompts\",\n"
-                       "    L\"Choose the instruction that wins for translation. The preview shows what the active request sends.\",\n"
-                       "    L\"One instruction for every drag Explain request. It replaces the built-in mode prompt when nonempty.\",\n"
-                       "    L\"Resolution ladder\",\n"
-                       "    L\"Sent from: {s}\",\n"
                        "    L\"Explain feature, single scope · sent with drag Explain\",\n"
-                       "    L\"Sends this instruction with every Explain request.\",\n"
                        "    L\"Use the built-in mode instruction\",\n"
                        "    L\"Plain text replaces the built-in instruction entirely. {source} and {target} stay literal.\",\n"
-                       "    L\"Inspect all presets\",\n"
                        "    L\"Common\",\n"
                        "    L\"OpenAI\",\n"
                        "    L\"Local\",\n"
                        "    L\"User GGUF\",\n"
                        "    L\"Profile\",\n"
-                       "    L\"Common — the base instruction for every engine\",\n"
-                       "    L\"OpenAI — custom instructions for OpenAI requests\",\n"
-                       "    L\"Local — used for Hy-MT local translation\",\n"
-                       "    L\"User GGUF — carried in the model chat template\",\n"
-                       "    L\"Profile — takes priority for this OpenAI profile\",\n"
-                       "    // 261226_0001 fix5b: slots for the About tutorial-rewatch row label +\n"
-                       "    // hover hint (positional, ahead of the AUTO chip so it stays this\n"
-                       "    // table's LAST initializer — the P9b-3 U5 tail pin).\n"
                        "    L\"Replay the interactive tutorial\",\n"
                        "    L\"A 36-second, wordless animated tour\",\n"
-                       "    // 261227 5B: the About account-row caption + the hub Explain hotkey and\n"
-                       "    // fallback captions (positional, ahead of the AUTO chip so it stays this\n"
-                       "    // table's LAST initializer).\n"
                        "    L\"Free account · Sync\",\n"
                        "    L\"Allow OpenAI fallback\",\n"
                        "    L\"Explain selection\",\n"
-                       "    // 261229_0003 B U8: the prompt provenance line, edit-as-custom, the clear\n"
-                       "    // Inherit label, the image-explain set, the vision line + action and the\n"
-                       "    // drag image mode (positional, ahead of the AUTO chip so it stays this\n"
-                       "    // table's LAST initializer).\n"
                        "    L\"Currently sent text · source: {scope} ({mode})\",\n"
                        "    L\"Edit as Custom\",\n"
                        "    L\"Inherit (default)\",\n"
@@ -860,20 +812,18 @@ void TestUnitCPolishI18nSentinelPins() {
                        "    L\"Open explain model settings\",\n"
                        "    L\"Image explain\",\n"
                        "    L\"No system prompt is sent\",\n"
-                       "    L\"Screen region image explanation\\n\"\n"
-                       "    L\"Send the selected screen region image to the explain model. Continue?\",\n"
+                       "    L\"Screen region image explanation\\nSend the selected screen region image to the explain model. Continue?\",\n"
                        "    L\"Manage account page…\",\n"
                        "    L\"Could not open the account page. Please try again in a moment.\",\n"
-                       "    L\"Sign in to use this feature.\",\n"
                        "    L\"To use every feature without an account, type the shared support account (ID/PW) shown in the sign-in window.\",\n"
                        "    L\"Could not verify vision support\",\n"
-                       "    L\"Could not confirm whether this model supports vision (images). \"\n"
-                       "    L\"Trust this model as a vision model and send the image?\",\n"
+                       "    L\"Could not confirm whether this model supports vision (images). Trust this model as a vision model and send the image?\",\n"
                        "    L\"Trust as vision model\",\n"
                        "    L\"This engine has no system-role slot. A saved custom instruction is sent as part of the user message, before the official instruction below; hosts older than the custom_prompt_v1 capability ignore it.\",\n"
                        "    L\"<text to translate>\",\n"
                        "    L\"Image translate\",\n"
-                       "    L\"Auto - local for supported languages, cloud for the rest\",\n};") !=
+                       "    L\"Auto - local for supported languages, cloud for the rest\",\n"
+                       "};") !=
                        std::string::npos,
                    "Unit C i18n: the English positional tail carries the new block before the AUTO chip");
         TEST_CHECK(i18n_cpp.find("case StringId::OpenAiParamStrippedHint: return s.openai_param_stripped_hint;") !=
@@ -882,13 +832,13 @@ void TestUnitCPolishI18nSentinelPins() {
                            std::string::npos,
                    "Unit C i18n: the Get() switch maps the new ids");
     } else {
-        TEST_CHECK(false, "Unit C i18n: src\\i18n.cpp must be readable");
+        TEST_CHECK(false, "Unit C i18n: src\\i18n_tables.cpp must be readable");
     }
 
     if (g_failed_count == failures_before) {
-        std::cout << "[PASS] Unit C i18n sentinel pins (EnumCount 361) passed." << std::endl;
+        std::cout << "[PASS] Unit C i18n sentinel pins (EnumCount 450) passed." << std::endl;
     } else {
-        std::cout << "[FAIL] Unit C i18n sentinel pins (EnumCount 361): "
+        std::cout << "[FAIL] Unit C i18n sentinel pins (EnumCount 450): "
                   << (g_failed_count - failures_before) << " check(s) failed." << std::endl;
     }
 }
@@ -1165,6 +1115,13 @@ void TestUnitCRemediationPins() {
     if (ReadRepoSrc(L"src\\main.cpp", main_src) &&
         ReadRepoSrc(L"src\\worker.hpp", worker_hpp) &&
         ReadRepoSrc(L"src\\openai_compatible_client.hpp", client_hpp)) {
+        // 270101 WAVE-D: the process-wide state these pins police moved into the
+        // AppContext registry (src/app_context.hpp); main.cpp keeps reference
+        // aliases under the historical names.
+        std::string ctx_hpp;
+        const bool have_ctx = ReadRepoSrc(L"src\\app_context.hpp", ctx_hpp);
+        std::string ctrl_src;
+        const bool have_ctrl = ReadAppControllerSrc(ctrl_src);
         // ---- P1-1: both wrappers registered exactly once --------------------
         TEST_CHECK(worker_hpp.find("SetSmartBypassBypassedCallback") != std::string::npos &&
                        client_hpp.find("SetOpenAiParamStripObserver") != std::string::npos,
@@ -1178,13 +1135,21 @@ void TestUnitCRemediationPins() {
                        count_of(main_src, "emebalachat::SetOpenAiParamStripObserver(") == 2 &&
                        count_of(main_src, "emebalachat::SetOpenAiParamStripObserver(nullptr);") == 1,
                    "remediation: SetOpenAiParamStripObserver registered exactly once and cleared once");
-        const std::size_t worker_start = main_src.find("worker.Start();");
+        const std::size_t worker_start =
+            main_src.find("StartTranslationSubsystems(worker, hook, mouse_hook);");
+        const std::size_t runtime_def = main_src.find("static void RunUiRuntime(");
         const std::size_t engine_unavail = main_src.find("worker.SetEngineUnavailableCallback(");
         const std::size_t tooltip_destroy = main_src.find("tooltip.Destroy();");
         const std::size_t strip_clear =
             main_src.find("emebalachat::SetOpenAiParamStripObserver(nullptr);");
+        // 270101 WAVE-D: worker.Start() lives in StartTranslationSubsystems now, so
+        // the file-order anchor is the one call that starts the subsystems from
+        // RunUiRuntime (the body-level `worker.Start();` text sits in a section
+        // function defined ahead of the registrations and can no longer express
+        // execution order).
         TEST_CHECK(bypass_reg != std::string::npos && engine_unavail != std::string::npos &&
                        worker_start != std::string::npos &&
+                       runtime_def != std::string::npos && runtime_def < bypass_reg &&
                        bypass_reg < engine_unavail && engine_unavail < worker_start,
                    "remediation: typing-pulse callback registers before worker.Start() and before "
                    "the engine-unavailable anchor (P5-F1 last-callback pin preserved)");
@@ -1208,24 +1173,31 @@ void TestUnitCRemediationPins() {
             TEST_CHECK(false, "remediation: typing-pulse wrapper body must be locatable");
         }
         // ---- P2-6: sandbox cross-thread state is atomic + marshalled --------
-        TEST_CHECK(main_src.find("std::atomic<HWND> g_first_run_sandbox_hwnd_atomic{nullptr};") !=
+        TEST_CHECK(have_ctx &&
+                       ctx_hpp.find("std::atomic<HWND> first_run_sandbox_hwnd_atomic{nullptr};") !=
                            std::string::npos &&
-                       main_src.find("std::atomic<bool> g_first_run_sandbox_visible{false};") !=
+                       ctx_hpp.find("std::atomic<bool> first_run_sandbox_visible{false};") !=
                            std::string::npos &&
-                       main_src.find("std::atomic<HWND> g_first_run_sandbox_success_target{nullptr};") !=
+                       ctx_hpp.find("std::atomic<HWND> first_run_sandbox_success_target{nullptr};") !=
                            std::string::npos,
-                   "remediation: sandbox hwnd/visible/success-target are atomic publications");
-        TEST_CHECK(main_src.find("kMsgFirstRunSandboxClose") != std::string::npos &&
-                       main_src.find("kMsgFirstRunSandboxSuccess") != std::string::npos &&
-                       main_src.find("HandleFirstRunSandboxCloseOnGuiThread()") != std::string::npos &&
-                       main_src.find("HandleFirstRunSandboxSuccessOnGuiThread()") != std::string::npos,
+                   "remediation: sandbox hwnd/visible/success-target are atomic publications "
+                   "(AppContext members)");
+        // 270101 WAVE-D Phase 3: the sandbox marshal arms and helpers are the
+        // controller TU's (src/app_controller.cpp); the ids sit in its header.
+        TEST_CHECK(have_ctrl &&
+                       ctrl_src.find("kMsgFirstRunSandboxClose") != std::string::npos &&
+                       ctrl_src.find("kMsgFirstRunSandboxSuccess") != std::string::npos &&
+                       ctrl_src.find("HandleFirstRunSandboxCloseOnGuiThread()") != std::string::npos &&
+                       ctrl_src.find("HandleFirstRunSandboxSuccessOnGuiThread()") != std::string::npos,
                    "remediation: hook/mouse/worker sandbox requests marshal to the GUI thread");
         // ---- P2-9: strip identity confined to the GUI thread ----------------
-        const std::size_t strip_handler = main_src.find("if (msg == kMsgOpenAiParamStrip) {");
-        TEST_CHECK(main_src.find("std::mutex g_pending_openai_param_strip_mu;") != std::string::npos &&
-                       main_src.find("g_pending_openai_param_strip_events") != std::string::npos &&
+        const std::size_t strip_handler = ctrl_src.find("if (msg == kMsgOpenAiParamStrip) {");
+        TEST_CHECK(have_ctx &&
+                       ctx_hpp.find("std::mutex pending_openai_param_strip_mu;") !=
+                           std::string::npos &&
+                       ctrl_src.find("g_pending_openai_param_strip_events") != std::string::npos &&
                        strip_handler != std::string::npos &&
-                       main_src.substr(strip_handler, 400)
+                       ctrl_src.substr(strip_handler, 400)
                                .find("DrainOpenAiParamStripOnGuiThread();") != std::string::npos,
                    "remediation: strip events queue under a mutex and drain on the GUI thread");
         // ---- P2-8: no unlocked OpenAI config reads in the provenance builder -

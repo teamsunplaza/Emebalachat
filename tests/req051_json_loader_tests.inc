@@ -1,6 +1,6 @@
 // ---------------------------------------------------------------------------
 // REQ-051 (handoff §6 bullet 2): JSON loader leniency audit — the 9cf0d40
-// config.cpp BOM disaster lesson is "asymmetry between what the writer saves
+// config_json_codec.cpp BOM disaster lesson is "asymmetry between what the writer saves
 // and what the reader accepts comes back as self-destruction". This suite
 // pins the BOM tolerance for every host-side JSON reader route that is
 // linkable here (src/config.cpp itself carries the 9cf0d40 §8 regression
@@ -350,15 +350,15 @@ void TestReq051JsonLoaderStructuralPins() {
         }
     }
 
-    // Service pin (not owned by this scope): the 9cf0d40 config.cpp BOM fix
+    // Service pin (not owned by this scope): the 9cf0d40 config_json_codec.cpp BOM fix
     // this audit generalizes must not be regressed by any parallel wave.
-    const std::filesystem::path cfg_path = ResolveRepoFile(L"src\\config.cpp");
+    const std::filesystem::path cfg_path = ResolveRepoFile(L"src\\config_json_codec.cpp");
     if (!cfg_path.empty()) {
         std::ifstream cfg_in(cfg_path, std::ios::binary);
         const std::string cfg_src((std::istreambuf_iterator<char>(cfg_in)),
                                   std::istreambuf_iterator<char>());
         TEST_CHECK(cfg_src.find("REQ-051-1") != std::string::npos,
-                   "REQ-051: src/config.cpp keeps its 9cf0d40 BOM-skip (REQ-051-1) intact");
+                   "REQ-051: src/config_json_codec.cpp keeps its 9cf0d40 BOM-skip (REQ-051-1) intact");
     }
 
     if (g_failed_count == failures_before) {

@@ -96,7 +96,8 @@ UserLanguageProbeStatusTransport MakeProductionUserLanguageProbeTransport(
     TranslationManager& engine);
 
 // The completion wake-up. WM_APP + 0x600 sits above every allocated id (the
-// controller's 0x300..0x502 block, main.cpp:424-661, and the surfaces' own
+// controller's 0x300..0x505 block, main.cpp:424-661 — 0x502 is FREE, the
+// load-settings surface was retired 270101 W1R-3C — and the surfaces' own
 // ranges); the message carries NO payload (SEC-B5: any posted wParam/lParam is
 // untrusted by design).
 inline constexpr UINT kMsgUserLanguageProbeDone = WM_APP + 0x600;

@@ -321,7 +321,8 @@ void TestOpenAiTemperatureConfig() {
     {
         const std::filesystem::path config_hpp = ResolveRepoFile(L"src\\config.hpp");
         const std::filesystem::path config_cpp = ResolveRepoFile(L"src\\config.cpp");
-        std::string hpp_src, cpp_src;
+        const std::filesystem::path config_storage = ResolveRepoFile(L"src\\config_storage.cpp");
+        std::string hpp_src, cpp_src, storage_src;
         auto read_src = [](const std::filesystem::path& p, std::string& out) {
             std::ifstream in(p, std::ios::binary);
             if (!in) return false;
@@ -330,8 +331,9 @@ void TestOpenAiTemperatureConfig() {
         };
         const bool hpp_ok = !config_hpp.empty() && read_src(config_hpp, hpp_src);
         const bool cpp_ok = !config_cpp.empty() && read_src(config_cpp, cpp_src);
-        TEST_CHECK(hpp_ok && cpp_ok,
-                   "T13: src/config.hpp + src/config.cpp resolve for the source pins");
+        const bool storage_ok = !config_storage.empty() && read_src(config_storage, storage_src);
+        TEST_CHECK(hpp_ok && cpp_ok && storage_ok,
+                   "T13: src/config.hpp + src/config.cpp + src/config_storage.cpp resolve for the source pins");
         if (hpp_ok) {
             TEST_CHECK(hpp_src.find("void SetOpenAiSendTemperature(bool enabled);") !=
                                std::string::npos &&
@@ -348,15 +350,15 @@ void TestOpenAiTemperatureConfig() {
                                std::string::npos,
                        "T13: the members carry the shipped defaults");
         }
-        if (cpp_ok) {
+        if (cpp_ok && storage_ok) {
             TEST_CHECK(cpp_src.find("float ClampOpenAiTemperature(float value)") !=
                            std::string::npos &&
-                           cpp_src.find("ParseOpenAiTemperatureControls") != std::string::npos,
+                           storage_src.find("ParseOpenAiTemperatureControls") != std::string::npos,
                        "T13: the shared clamp and the block parser exist");
-            TEST_CHECK(cpp_src.find("openai_send_temperature = temperature_controls.") !=
+            TEST_CHECK(storage_src.find("openai_send_temperature = temperature_controls.") !=
                            std::string::npos,
                        "T13: the load path assigns through the raw-block parser");
-            TEST_CHECK(cpp_src.find("synthesized.send_temperature = openai_send_temperature;") !=
+            TEST_CHECK(storage_src.find("synthesized.send_temperature = openai_send_temperature;") !=
                            std::string::npos,
                        "T13: the migration synthesis inherits the pair");
             // The fix-E whole-block invariant must survive this unit: exactly

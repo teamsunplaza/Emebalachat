@@ -310,6 +310,12 @@ void TestReq047OpenAiDeferredOpen() {
     read_src("src/main.cpp", main_src);
     std::string osw_src;
     read_src("src/ui/openai_settings_window.cpp", osw_src);
+    // 270101 WAVE-D Phase 3: ControllerWndProc and its helpers moved to
+    // src/app_controller.cpp; the message ids to src/app_controller.hpp. The
+    // handler ORDER inside the procedure is unchanged.
+    std::string ctrl_src, ctrl_hpp;
+    read_src("src/app_controller.cpp", ctrl_src);
+    read_src("src/app_controller.hpp", ctrl_hpp);
     if (main_src.empty()) {
         std::cout << "[SKIP] src/main.cpp not resolvable from the test CWD; REQ-047 D3 structural pins skipped."
                   << std::endl;
@@ -317,7 +323,7 @@ void TestReq047OpenAiDeferredOpen() {
     }
 
     // The deferred-open message constant is declared in the 0x500 band.
-    TEST_CHECK(main_src.find("kMsgOpenOpenAiSettings = WM_APP + 0x500") != std::string::npos,
+    TEST_CHECK(ctrl_hpp.find("kMsgOpenOpenAiSettings = WM_APP + 0x500") != std::string::npos,
                "REQ-047 D3 structural pin: kMsgOpenOpenAiSettings is WM_APP + 0x500");
 
     // The whole on_select_engine(2) body must NOT call ShowOpenAiSettingsDialog
@@ -349,15 +355,15 @@ void TestReq047OpenAiDeferredOpen() {
 
     // The ControllerWndProc handler exists and returns 0 (Tech Gate 반영사항 #4).
     {
-        const size_t handler_pos = main_src.find("if (msg == kMsgOpenOpenAiSettings) {");
+        const size_t handler_pos = ctrl_src.find("if (msg == kMsgOpenOpenAiSettings) {");
         TEST_CHECK(handler_pos != std::string::npos,
                    "REQ-047 D3 structural pin: ControllerWndProc handles kMsgOpenOpenAiSettings");
         if (handler_pos != std::string::npos) {
             // The handler must open the dialog (parent = g_hControllerWnd, owner
             // contract unchanged per §C.3) and route the save/switch through
             // the coordinator.
-            const size_t window = main_src.find("WM_TIMER", handler_pos);
-            const std::string handler = main_src.substr(
+            const size_t window = ctrl_src.find("WM_TIMER", handler_pos);
+            const std::string handler = ctrl_src.substr(
                 handler_pos, (window == std::string::npos ? main_src.size() : window) - handler_pos);
             TEST_CHECK(handler.find("ShowOpenAiSettingsDialog") != std::string::npos,
                        "REQ-047 D3 structural pin: handler opens ShowOpenAiSettingsDialog");
@@ -437,6 +443,10 @@ bool Req047StatusResetsLatch(TranslationStatus status, bool produced_output) {
 } // namespace
 
 void TestReq047EngineUnavailableModal() {
+    // 270101 WAVE-D Phase 3: the handler and helper bodies these pins slice live
+    // in src/app_controller.cpp (the handler order inside the procedure is unchanged).
+    std::string ctrl_src;
+    ReadAppControllerSrc(ctrl_src);
     std::cout << "[RUN] Testing REQ-047 D1 engine-unavailable modal trigger..." << std::endl;
     const int failures_before = g_failed_count;
 
@@ -542,8 +552,8 @@ void TestReq047EngineUnavailableModal() {
     TEST_CHECK(main_src.find("RequestEngineUnavailableModal") != std::string::npos,
                "REQ-047 D1 structural pin: main.cpp marshals through the SEC-ADJ modal seam");
     // The drain handler manages the latch (set on show, clear on success).
-    TEST_CHECK(main_src.find("g_engine_modal_latched = true") != std::string::npos &&
-                   main_src.find("g_engine_modal_latched = false") != std::string::npos,
+    TEST_CHECK(ctrl_src.find("g_engine_modal_latched = true") != std::string::npos &&
+                   ctrl_src.find("g_engine_modal_latched = false") != std::string::npos,
                "REQ-047 D1 structural pin: drain handler sets and clears the latch");
     // The strict-failure wording reuses the existing RepairFailed* pair
     // (design §A.5: reuse first, no new i18n key).
@@ -580,6 +590,10 @@ void TestReq047EngineUnavailableModal() {
 // ---------------------------------------------------------------------------
 
 void TestReq047P5F1LatchDrainOwnership() {
+    // 270101 WAVE-D Phase 3: the handler and helper bodies these pins slice live
+    // in src/app_controller.cpp (the handler order inside the procedure is unchanged).
+    std::string ctrl_src;
+    ReadAppControllerSrc(ctrl_src);
     std::cout << "[RUN] Testing REQ-047 P5-F1 latch drain ownership..." << std::endl;
     const int failures_before = g_failed_count;
 
@@ -633,16 +647,16 @@ void TestReq047P5F1LatchDrainOwnership() {
     // top-level message branch) and prove the latch set/clear/suppress all
     // live there, on the GUI thread.
     {
-        const size_t handler_pos = main_src.find("if (msg == kMsgEngineUnavailableModal)");
+        const size_t handler_pos = ctrl_src.find("if (msg == kMsgEngineUnavailableModal)");
         TEST_CHECK(handler_pos != std::string::npos,
                    "REQ-047 P5-F1 (b): kMsgEngineUnavailableModal drain handler exists");
         if (handler_pos != std::string::npos) {
-            const size_t handler_end = main_src.find("if (msg == kMsgOpenOpenAiSettings)",
+            const size_t handler_end = ctrl_src.find("if (msg == kMsgOpenOpenAiSettings)",
                                                      handler_pos);
             TEST_CHECK(handler_end != std::string::npos && handler_end > handler_pos,
                        "REQ-047 P5-F1 (b): drain handler body is locatable");
             if (handler_end != std::string::npos && handler_end > handler_pos) {
-                const std::string handler = main_src.substr(handler_pos, handler_end - handler_pos);
+                const std::string handler = ctrl_src.substr(handler_pos, handler_end - handler_pos);
                 TEST_CHECK(handler.find("g_engine_modal_latched = true") != std::string::npos,
                            "REQ-047 P5-F1 (b): drain handler sets the latch before showing");
                 TEST_CHECK(handler.find("g_engine_modal_latched = false") != std::string::npos,
@@ -723,6 +737,10 @@ void TestReq047P5F1LatchDrainOwnership() {
 // ---------------------------------------------------------------------------
 
 void TestReq047ModelOfferLatchBypass() {
+    // 270101 WAVE-D Phase 3: the handler and helper bodies these pins slice live
+    // in src/app_controller.cpp (the handler order inside the procedure is unchanged).
+    std::string ctrl_src;
+    ReadAppControllerSrc(ctrl_src);
     std::cout << "[RUN] Testing 260930_0004 D9 model-offer latch bypass..." << std::endl;
     const int failures_before = g_failed_count;
 
@@ -748,16 +766,16 @@ void TestReq047ModelOfferLatchBypass() {
 
     // ---- (a) drain handler: offer bypass inside the latch-drop region --------
     {
-        const size_t handler_pos = main_src.find("if (msg == kMsgEngineUnavailableModal)");
+        const size_t handler_pos = ctrl_src.find("if (msg == kMsgEngineUnavailableModal)");
         TEST_CHECK(handler_pos != std::string::npos,
                    "D9 (a): kMsgEngineUnavailableModal drain handler exists");
-        const size_t handler_end = main_src.find("if (msg == kMsgOpenOpenAiSettings)",
+        const size_t handler_end = ctrl_src.find("if (msg == kMsgOpenOpenAiSettings)",
                                                  handler_pos);
         TEST_CHECK(handler_end != std::string::npos && handler_end > handler_pos,
                    "D9 (a): drain handler body is locatable");
         if (handler_pos != std::string::npos && handler_end != std::string::npos &&
             handler_end > handler_pos) {
-            const std::string handler = main_src.substr(handler_pos, handler_end - handler_pos);
+            const std::string handler = ctrl_src.substr(handler_pos, handler_end - handler_pos);
             // Legacy latch shape intact (REQ-047 P5-F1 pin still applies).
             TEST_CHECK(handler.find("if (emebalachat::g_engine_modal_latched)") !=
                            std::string::npos,
@@ -839,17 +857,17 @@ void TestReq047ModelOfferLatchBypass() {
 
     // ---- (c) declined offer: no dead-end fall-through -------------------------
     {
-        const size_t fn_pos = main_src.find("void ShowLocalEngineUnavailableModal");
+        // 270101 WAVE-D Phase 3: the helper lives in app_controller.cpp, where
+        // the next top-level definition is ReinstallHooksAfterLifecycleEvent.
+        const size_t fn_pos = ctrl_src.find("void ShowLocalEngineUnavailableModal");
         TEST_CHECK(fn_pos != std::string::npos,
                    "D9 (c): ShowLocalEngineUnavailableModal helper exists");
         if (fn_pos != std::string::npos) {
-            // Isolate the helper body up to the end of the function (the next
-            // top-level "// ----" section header).
-            const size_t fn_end = main_src.find("// ---- REQ-045 P4-8", fn_pos);
+            const size_t fn_end = ctrl_src.find("void ReinstallHooksAfterLifecycleEvent(", fn_pos);
             TEST_CHECK(fn_end != std::string::npos && fn_end > fn_pos,
                        "D9 (c): helper body is locatable");
             if (fn_end != std::string::npos && fn_end > fn_pos) {
-                const std::string fn = main_src.substr(fn_pos, fn_end - fn_pos);
+                const std::string fn = ctrl_src.substr(fn_pos, fn_end - fn_pos);
                 const size_t offer_pos = fn.find("OfferModelDownload(nullptr)");
                 const size_t box_pos = fn.find("::MessageBoxW");
                 TEST_CHECK(offer_pos != std::string::npos && box_pos != std::string::npos,
@@ -909,6 +927,10 @@ void TestReq047ModelOfferLatchBypass() {
 // ---------------------------------------------------------------------------
 
 void TestReq047TwoTierGraceSplit() {
+    // 270101 WAVE-D Phase 3: the handler and helper bodies these pins slice live
+    // in src/app_controller.cpp (the handler order inside the procedure is unchanged).
+    std::string ctrl_src;
+    ReadAppControllerSrc(ctrl_src);
     std::cout << "[RUN] Testing 260930_0004 D9 two-tier grace split..." << std::endl;
     const int failures_before = g_failed_count;
 
@@ -1036,13 +1058,19 @@ void TestReq047TwoTierGraceSplit() {
         // fresh CheckComponents between the wait and its post.
         // 261227 FX-2: P1-04's shutdown latch adds a pre-wait early-out close
         // (`if (setup_gate) ::CloseHandle(setup_gate); return;`), so each site
-        // now carries TWO closes: the latch early-out (thread returns without
+        // carried TWO closes: the latch early-out (thread returns without
         // waiting) and the unconditional post-wait close. Each thread path
         // still closes the handle exactly once — one wait, never a double
         // close; the not-held/unknown paths own no handle (null).
+        // 270101 W1R-F-18: std::thread construction is now wrapped in
+        // try/catch, so the catch arm (the thread was NEVER created) also
+        // closes the still-open local handle before its fail-soft notice —
+        // a THIRD close occurrence, mutually exclusive with both in-thread
+        // closes (spawn failure means neither in-thread arm ever runs), so
+        // every execution path still closes the handle at most once.
         TEST_CHECK(count_occurrences(long_branch, "WaitForSingleObject(setup_gate, INFINITE)") == 1 &&
-                       count_occurrences(long_branch, "CloseHandle(setup_gate)") == 2,
-                   std::string("D9-tier (c): ") + tag + " held path waits once and closes the gate handle on every path");
+                       count_occurrences(long_branch, "CloseHandle(setup_gate)") == 3,
+                   std::string("D9-tier (c): ") + tag + " held path waits once and closes the gate handle on every path (latch + post-wait + W1R-F-18 spawn-failure arm)");
         {
             // 261227 FX-2: the latch close precedes the wait and the second
             // close sits between the wait and the fresh check, so neither the
@@ -1069,8 +1097,12 @@ void TestReq047TwoTierGraceSplit() {
         }
         // Posts in the binaries branch: three decision paths, each posting
         // exactly once (held-post, no-knowledge fresh-post, not-held post).
-        TEST_CHECK(count_occurrences(long_branch, "RequestEngineUnavailableModal(") == 3,
-                   std::string("D9-tier (c): ") + tag + " binaries branch posts once per decision path");
+        // 270101 W1R-F-18: the thread-spawn failure catch arm posts ONE
+        // additional fail-soft notice (the thread never ran, so none of the
+        // three decision paths above could post) — four post sites, still at
+        // most one post per execution path.
+        TEST_CHECK(count_occurrences(long_branch, "RequestEngineUnavailableModal(") == 4,
+                   std::string("D9-tier (c): ") + tag + " binaries branch posts once per decision path (including the W1R-F-18 spawn-failure notice)");
     };
     pin_site(boot_site, "boot site", /*offer_at_model_only=*/false);
     pin_site(tray_site, "tray-pick site", /*offer_at_model_only=*/true);
@@ -1085,8 +1117,14 @@ void TestReq047TwoTierGraceSplit() {
                "D9-tier (f): boot site never passes the offer flag");
     TEST_CHECK(count_occurrences(tray_site, "// offer_model_download") == 1,
                "D9-tier (f): tray site keeps the literal offer flag");
-    TEST_CHECK(count_occurrences(tray_site, "MissingIsModelOnly(") == 4,
-               "D9-tier (f): tray site keeps offer computations in all decision paths");
+    // 270101 W1R-F-18: the tray site's thread-spawn failure catch arm computes
+    // its offer from the ALREADY-COMPUTED check.missing (the same expression
+    // as the inline not-held path — no extra disk I/O), so the tray site now
+    // carries FIVE MissingIsModelOnly( occurrences: the branch split, the
+    // inline not-held offer, the inline unknown fresh check, the held-thread
+    // fresh check, and the spawn-failure catch arm.
+    TEST_CHECK(count_occurrences(tray_site, "MissingIsModelOnly(") == 5,
+               "D9-tier (f): tray site keeps offer computations in all decision paths (including the W1R-F-18 spawn-failure arm)");
 
     // (e) the app NEVER CreateMutex's the setup-gate name (that would poison
     // the installer's gate): exactly two OpenMutexW observations exist, and
@@ -1110,13 +1148,13 @@ void TestReq047TwoTierGraceSplit() {
 
     // (d) dialog-side ModelFilePresent guard untouched.
     {
-        const size_t fn_pos = main_src.find("void ShowLocalEngineUnavailableModal");
-        const size_t fn_end = main_src.find("// ---- REQ-045 P4-8", fn_pos);
+        const size_t fn_pos = ctrl_src.find("void ShowLocalEngineUnavailableModal");
+        const size_t fn_end = ctrl_src.find("void ReinstallHooksAfterLifecycleEvent(", fn_pos);
         TEST_CHECK(fn_pos != std::string::npos && fn_end != std::string::npos &&
                        fn_end > fn_pos,
                    "D9-tier (d): ShowLocalEngineUnavailableModal body is locatable");
         if (fn_pos != std::string::npos && fn_end != std::string::npos && fn_end > fn_pos) {
-            const std::string fn = main_src.substr(fn_pos, fn_end - fn_pos);
+            const std::string fn = ctrl_src.substr(fn_pos, fn_end - fn_pos);
             TEST_CHECK(fn.find("offer_model_download && !emebalachat::modeldownloader::ModelFilePresent()") !=
                            std::string::npos,
                        "D9-tier (d): dialog-side ModelFilePresent guard untouched");
@@ -1274,7 +1312,6 @@ void TestReq047U1TrayGgufLabels() {
     for (int li = static_cast<int>(UiLocale::Korean);
          li <= static_cast<int>(UiLocale::Burmese); ++li) {
         I18n::SetLocale(static_cast<UiLocale>(li));
-        if (I18n::Get(StringId::MenuEngineUserGgufEmpty).empty()) ++blank;
         if (I18n::Get(StringId::MenuEngineLocal).empty()) ++blank;
         if (I18n::Get(StringId::MenuEngineOpenAi).empty()) ++blank;
         if (I18n::Get(StringId::MenuEngineUserGguf).empty()) ++blank;
@@ -1282,7 +1319,7 @@ void TestReq047U1TrayGgufLabels() {
     }
     I18n::SetLocale(initial); // suite-state hygiene
     TEST_CHECK(blank == 0,
-               "REQ-047 U1 (a): the 5 touched StringIds are non-empty in all 37 locales");
+               "REQ-047 U1 (a): the 4 remaining touched StringIds are non-empty in all 37 locales");
 
     // Designer-exact Korean pins (decisions #1-#4, spec §6).
     I18n::SetLocale(UiLocale::Korean);
@@ -1294,8 +1331,6 @@ void TestReq047U1TrayGgufLabels() {
                "REQ-047 U1 (a): ko MenuEngineUserGguf is the dynamic-label base");
     TEST_CHECK(I18n::Get(StringId::MenuBrowseGgufFile) == L"다른 .gguf 모델 등록…",
                "REQ-047 U1 (a): ko MenuBrowseGgufFile is the registration action");
-    TEST_CHECK(I18n::Get(StringId::MenuEngineUserGgufEmpty) == L"(미등록)",
-               "REQ-047 U1 (a): ko MenuEngineUserGgufEmpty is the '(미등록)' placeholder");
     I18n::SetLocale(initial);
 
     // ---- (b) tray.cpp structural pins (GUI TU inspected, not linked) -------
@@ -1334,10 +1369,9 @@ void TestReq047U1TrayGgufLabels() {
     // hyphen form (fix R14-10: the project bans em-dashes in user-facing
     // output). REQ-056: the stem is a menu-build-time local derived from
     // the resolver's EngineMenuView (no cached member).
-    TEST_CHECK(tray_src.find("view.user_model_stem") != std::string::npos &&
-                   tray_src.find("StringId::MenuEngineUserGgufEmpty") == std::string::npos,
-               "REQ-047 U1 (b): tray.cpp joins the registered stem via the ' - ' separator; the "
-               "'(미등록)' placeholder is gone (REQ-050 3-1)");
+    TEST_CHECK(tray_src.find("view.user_model_stem") != std::string::npos,
+               "REQ-047 U1 (b): tray.cpp joins the registered stem via the ' - ' separator (the "
+               "'(미등록)' placeholder id is gone since 270101 W1R-3A)");
     TEST_CHECK(tray_src.find("if (!view.user_model_stem.empty())") != std::string::npos &&
                    tray_src.find("if (pref == 3)") == std::string::npos,
                "REQ-047 U1 (b): the checkable entry exists only while a model is registered "
@@ -1378,7 +1412,10 @@ void TestReq047U1TrayGgufLabels() {
         // lambda (derive-at-open), which is wired before the message loop.
         const size_t resolver_pos = main_src.find("SetEngineMenuResolver");
         const size_t stem_pos = main_src.find("std::string user_model_stem;", resolver_pos);
-        const size_t msg_pos = main_src.find("while (::GetMessageW");
+        // 270101 WAVE-D: the loop body is the RunMessageLoop() section function,
+        // and the resolver is wired in RunUiRuntime, which starts the loop
+        // through this one call - the call site is the execution-order anchor.
+        const size_t msg_pos = main_src.find("RunMessageLoop();");
         TEST_CHECK(resolver_pos != std::string::npos && stem_pos != std::string::npos &&
                        stem_pos > resolver_pos,
                    "REQ-056: stem resolution lives inside the engine-menu resolver");

@@ -80,6 +80,7 @@ void TestBadgeVisiblePersistence() {
 
     std::string config_hpp;
     std::string config_cpp;
+    std::string config_storage_cpp;
     std::string hub_cpp;
     std::string hub_hpp;
     std::string tray_cpp;
@@ -87,6 +88,7 @@ void TestBadgeVisiblePersistence() {
     std::string main_cpp;
     const bool readable = ReadSource(L"src\\config.hpp", config_hpp) &&
                           ReadSource(L"src\\config.cpp", config_cpp) &&
+                          ReadSource(L"src\\config_storage.cpp", config_storage_cpp) &&
                           ReadSource(L"src\\ui\\settings_hub_window.cpp", hub_cpp) &&
                           ReadSource(L"src\\ui\\settings_hub_window.hpp", hub_hpp) &&
                           ReadSource(L"src\\ui\\tray.cpp", tray_cpp) &&
@@ -100,10 +102,10 @@ void TestBadgeVisiblePersistence() {
                            std::string::npos &&
                        config_cpp.find("s.badge_visible = badge_visible;") !=
                            std::string::npos &&
-                       config_cpp.find("badge_visible = (v == \"true\");") !=
+                       config_storage_cpp.find("badge_visible = (v == \"true\");") !=
                            std::string::npos &&
-                       config_cpp.find("\\\"badge_visible\\\": ") != std::string::npos,
-                   "D2 badge: config owns the locked verb, Snapshot, loader and serializer");
+                       config_storage_cpp.find("\\\"badge_visible\\\": ") != std::string::npos,
+                   "D2 badge: config owns the locked verb and Snapshot; storage owns the loader and serializer");
         TEST_CHECK(hub_cpp.find("draft.badge_visible = snap.badge_visible;") !=
                        std::string::npos &&
                        hub_cpp.find("st->config->SetBadgeVisible(badge_value);") !=
@@ -117,9 +119,14 @@ void TestBadgeVisiblePersistence() {
                        toggle.find("config.SaveToFile();") != std::string::npos &&
                        toggle.find("badge.SetVisible(next);") != std::string::npos,
                    "D2 badge: the tray toggle persists and applies one coherent value");
+        // 270101 WAVE-D Phase 3: the double-click arm is ControllerWndProc's,
+        // now in src/app_controller.cpp.
+        std::string ctrl_cpp;
+        const bool ctrl_read = ReadAppControllerSrc(ctrl_cpp);
         TEST_CHECK(main_cpp.find("badge.SetVisible(config.GetSnapshot().badge_visible);") !=
                        std::string::npos &&
-                       main_cpp.find("g_pTray->ToggleBadgeVisibility();") !=
+                       ctrl_read &&
+                       ctrl_cpp.find("g_pTray->ToggleBadgeVisibility();") !=
                            std::string::npos,
                    "D2 badge: startup and controller double-click use the persisted path");
         TEST_CHECK(tray_hpp.find("void ToggleBadgeVisibility();") != std::string::npos &&
@@ -183,15 +190,15 @@ void TestUnitD2I18n() {
     volatile int explain_first = static_cast<int>(StringId::SettingsExplainOnDrag);
     volatile int explain_last = static_cast<int>(StringId::ExplainModeContext);
     // 261229_0003 R1 (fix 3): PromptEmptyNotice at the enum tail: 481 -> 482.
-    TEST_CHECK(enum_count == 493 && unit_c_last + 1 == features &&
+    TEST_CHECK(enum_count == 450 && unit_c_last + 1 == features &&
                    features + 1 == account && account + 1 == tray_auto &&
-                   tray_auto + 1 == explain_first && explain_last == explain_first + 23 &&
+                   tray_auto + 1 == explain_first && explain_last == explain_first + 21 &&
                    explain_last + 1 == static_cast<int>(StringId::AccountAuthDisabled) &&
                    static_cast<int>(StringId::AuthResetSentExpiry) + 1 == static_cast<int>(StringId::TelemetryConsentTitle) &&
                    static_cast<int>(StringId::TelemetryPreviewTitle) == static_cast<int>(StringId::TelemetryConsentTitle) + 16 &&
                    static_cast<int>(StringId::TelemetryPreviewTitle) + 1 == static_cast<int>(StringId::SupporterNoticeTitle) &&
-                   static_cast<int>(StringId::SupporterNoticeBody) + 1 == static_cast<int>(StringId::OpenAiSectionConnection) && static_cast<int>(StringId::OpenAiSectionConnection) + 1 == static_cast<int>(StringId::OpenAiSectionTranslateModel) && static_cast<int>(StringId::OpenAiSectionTranslateModel) + 1 == static_cast<int>(StringId::OpenAiSectionExplainModel) && static_cast<int>(StringId::OpenAiSectionExplainModel) + 1 == static_cast<int>(StringId::OpenAiExplainModelLabel) && static_cast<int>(StringId::OpenAiExplainModelLabel) + 1 == static_cast<int>(StringId::OpenAiExplainModelSameAsTranslate) && static_cast<int>(StringId::OpenAiExplainModelSameAsTranslate) + 1 == static_cast<int>(StringId::OpenAiExplainModelHint) && static_cast<int>(StringId::OpenAiExplainModelHint) + 1 == static_cast<int>(StringId::OpenAiSectionParameters) && static_cast<int>(StringId::OpenAiSectionParameters) + 49 == enum_count && enum_count - 281 == no_match,
-               "D2 i18n: EnumCount is 493 (the 24 Wave 2 Explain ids + the 30 Wave 3 "
+                   static_cast<int>(StringId::SupporterNoticeBody) + 1 == static_cast<int>(StringId::OpenAiSectionConnection) && static_cast<int>(StringId::OpenAiSectionConnection) + 1 == static_cast<int>(StringId::OpenAiSectionTranslateModel) && static_cast<int>(StringId::OpenAiSectionTranslateModel) + 1 == static_cast<int>(StringId::OpenAiSectionExplainModel) && static_cast<int>(StringId::OpenAiSectionExplainModel) + 1 == static_cast<int>(StringId::OpenAiExplainModelLabel) && static_cast<int>(StringId::OpenAiExplainModelLabel) + 1 == static_cast<int>(StringId::OpenAiExplainModelSameAsTranslate) && static_cast<int>(StringId::OpenAiExplainModelSameAsTranslate) + 1 == static_cast<int>(StringId::OpenAiExplainModelHint) && static_cast<int>(StringId::OpenAiExplainModelHint) + 37 == enum_count && enum_count - 249 == no_match,
+               "D2 i18n: EnumCount is 450 (the 24 Wave 2 Explain ids + the 30 Wave 3 "
                "account ids + the 2 FIX-1 F1 supporter-notice ids + the 3 261227 5B ids "
                "+ the 1 261229 SystemPromptLoadDefault id + the 5 261230 ids close the "
                "tail) and both tail sentinels are re-derived");
@@ -199,7 +206,7 @@ void TestUnitD2I18n() {
     std::string i18n_cpp;
     std::string tray_cpp;
     std::string hub_cpp;
-    if (ReadSource(L"src\\i18n.cpp", i18n_cpp) &&
+    if (ReadSource(L"src\\i18n_tables.cpp", i18n_cpp) &&
         ReadSource(L"src\\ui\\tray.cpp", tray_cpp) &&
         ReadSource(L"src\\ui\\settings_hub_window.cpp", hub_cpp)) {
         TEST_CHECK(i18n_cpp.find("case StringId::HubTabFeatures: return s.hub_tab_features;") !=

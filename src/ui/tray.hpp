@@ -515,9 +515,8 @@ public:
         // engine submenu's "번역 모델 로드 설정…" entry row (below the model
         // manager row). Entry row, NOT a check target — it opens the
         // translation-model load-mode dialog. main.cpp defers the modal open
-        // to the controller window past the TrackPopupMenuEx teardown (the
-        // REQ-047 D3 contract shared with the manager/OpenAI rows).
-        std::function<void()> on_open_engine_load_settings;
+        // 270101 W1R-3C: the engine-load-settings row was retired with the
+        // shim chain (T1-IA); the warmup combo in the hub is the live surface.
         ThemeSelectCallback on_select_theme;
         // 261108_0002 (WS3, v0.10.6): the "역번역 플로팅 표시 (번역 검증)" check
         // row (ID_TRAY_BACK_TRANSLATE). Appended (not reordered) so every
@@ -761,7 +760,8 @@ public:
 
     // 261209_0001 U8: the value-free wake-up UpdateStatus posts to the owner
     // window from a non-GUI thread. WM_APP band usage is 0x500 OpenAI settings,
-    // 0x501 gguf manager, 0x502 engine load settings, 0x503 language palette,
+    // 0x501 gguf manager, 0x502 FREE (engine load settings retired, 270101
+    // W1R-3C), 0x503 language palette,
     // 0x504 user-language add, 0x505 user-language manager (0x300 language
     // sync, 0x400 engine-unavailable modal live in other bands) — 0x506 is
     // verified unused. wParam/LParam are always 0; the snapshot travels in the

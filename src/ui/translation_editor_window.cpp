@@ -12,7 +12,7 @@
 #endif
 #include "translation_editor_window.hpp"
 
-#include "../diag_logger.hpp"
+#include "diag_logger.hpp"  // 270102 E4-A: canonical Emebala_common header
 #include "../i18n.hpp"
 #include "../win32_input.hpp"
 #include "dpi.hpp"

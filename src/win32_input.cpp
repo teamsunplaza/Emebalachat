@@ -341,14 +341,60 @@ std::atomic<bool (*)()> g_paste_selection_hook{nullptr};
 const DWORD EXTRA_INFO_MARKER = MakeSyntheticMarker();
 
 bool IsGdiClipboardFormat(UINT format) {
+    // 270101 W1R-F14: extended beyond the four GDI-handle standards to the
+    // non-HGLOBAL / non-reproducible clipboard formats. These must never reach
+    // GlobalSize / GlobalLock or be re-published as GlobalAlloc'd bytes by
+    // RestoreClipboard:
+    //   - CF_OWNERDISPLAY (0x80): hMem must be NULL (owner-display protocol).
+    //   - CF_DSPBITMAP / CF_DSPMETAFILEPICT / CF_DSPENHMETAFILE (0x82/0x83/0x8E):
+    //     display aliases carrying a bitmap / metafile-pict / enhanced-metafile
+    //     handle, not a byte block.
+    //   - CF_PRIVATEFIRST..CF_PRIVATELAST (0x200..0x2FF): app-private handles the
+    //     system never frees or converts.
+    //   - CF_GDIOBJFIRST..CF_GDIOBJLAST (0x300..0x3FF): the GDI-object format
+    //     range. W1R-F14 treats the whole range fail-closed (never probed or
+    //     replayed as generic HGLOBAL bytes), so an app-placed GDI-range
+    //     handle is skipped and the snapshot is marked partial when skipped.
+    if (format >= CF_PRIVATEFIRST && format <= CF_PRIVATELAST) {
+        return true;
+    }
+    if (format >= CF_GDIOBJFIRST && format <= CF_GDIOBJLAST) {
+        return true;
+    }
     switch (format) {
-        case CF_BITMAP:        // 2
-        case CF_METAFILEPICT:  // 3
-        case CF_PALETTE:       // 9
-        case CF_ENHMETAFILE:   // 14
+        case CF_BITMAP:           // 2
+        case CF_METAFILEPICT:     // 3
+        case CF_PALETTE:          // 9
+        case CF_ENHMETAFILE:      // 14
+        case CF_OWNERDISPLAY:     // 0x80
+        case CF_DSPBITMAP:        // 0x82
+        case CF_DSPMETAFILEPICT:  // 0x83
+        case CF_DSPENHMETAFILE:   // 0x8E
             return true;
         default:
             return false;
+    }
+}
+
+// 270101 W1R-F14: does skipping this non-HGLOBAL clipboard format lose content
+// the snapshot cannot reproduce? The documented synthesized conversions let
+// the system rebuild a skipped format from a captured byte payload:
+// CF_DIB / CF_DIBV5 -> CF_BITMAP and CF_PALETTE (have_bitmap_bytes is true
+// when the snapshot captured DIB bytes). CF_ENHMETAFILE and CF_METAFILEPICT
+// convert only to each other and neither is captured, so a skipped one is
+// lost. The display (CF_DSP*), owner-display, private (CF_PRIVATEFIRST..LAST)
+// and GDI-object (CF_GDIOBJFIRST..LAST) ranges are never synthesized and are
+// always lost when skipped. Non-GDI formats never reach this predicate (false).
+bool SkippedGdiClipboardFormatLosesContent(UINT format, bool have_bitmap_bytes) {
+    if (!IsGdiClipboardFormat(format)) {
+        return false;
+    }
+    switch (format) {
+        case CF_BITMAP:
+        case CF_PALETTE:
+            return !have_bitmap_bytes; // CF_DIB / CF_DIBV5 synthesize them back
+        default:
+            return true;
     }
 }
 
@@ -425,15 +471,34 @@ ImageResolveStatus ResolveImageBasename(HWND hwnd, std::wstring& out_basename,
         out_gle = ::GetLastError();
         return ImageResolveStatus::OpenFailed;
     }
-    wchar_t image_path[MAX_PATH] = {};
-    DWORD size = MAX_PATH;
-    const BOOL ok = ::QueryFullProcessImageNameW(hProc, 0, image_path, &size);
-    out_gle = ::GetLastError();
+    // 270101 W1R-F13: growable image-path query. The fixed MAX_PATH buffer
+    // made QueryFullProcessImageNameW fail with ERROR_INSUFFICIENT_BUFFER for
+    // a target under a >= 260 char path (deep install), which degraded the
+    // Category A / editor exclusion to the fail-open CategoryB default. Grow
+    // and retry on that error until the call reports the full name.
+    DWORD query_gle = 0;
+    const std::wstring image_path = GrowWin32PathBuffer(
+        MAX_PATH, kGrowableWin32PathMaxChars,
+        [hProc, &query_gle](wchar_t* buffer, std::size_t capacity,
+                            std::size_t& produced) {
+            DWORD size = static_cast<DWORD>(capacity);
+            const BOOL ok = ::QueryFullProcessImageNameW(hProc, 0, buffer, &size);
+            query_gle = ::GetLastError();
+            if (ok) {
+                produced = static_cast<std::size_t>(size);
+                return GrowablePathStep::Done;
+            }
+            if (query_gle == ERROR_INSUFFICIENT_BUFFER) {
+                return GrowablePathStep::NeedMore;
+            }
+            return GrowablePathStep::Failed;
+        });
     ::CloseHandle(hProc);
-    if (!ok || size == 0) {
+    out_gle = query_gle;
+    if (image_path.empty()) {
         return ImageResolveStatus::QueryFailed;
     }
-    std::wstring_view path_view(image_path, size);
+    const std::wstring_view path_view(image_path);
     const auto last_slash = path_view.find_last_of(L"\\/");
     const std::wstring_view filename = (last_slash != std::wstring_view::npos)
         ? path_view.substr(last_slash + 1)
@@ -1911,9 +1976,15 @@ bool CaptureClipboardSnapshot(ClipboardBackup& out, DWORD timeout_ms,
     }
 
     // Enumerate formats, safely filtering out GDI objects
+    // 270101 W1R-F14: skipped non-HGLOBAL formats are collected so the PARTIAL
+    // verdict below can consider what the snapshot DID capture (CF_DIB /
+    // CF_DIBV5 bytes synthesize CF_BITMAP / CF_PALETTE back on demand).
+    std::vector<UINT> skipped_gdi_formats;
+    bool have_bitmap_bytes = false;
     UINT fmt = 0;
     while ((fmt = ::EnumClipboardFormats(fmt)) != 0) {
         if (IsGdiClipboardFormat(fmt)) {
+            skipped_gdi_formats.push_back(fmt);
             continue;
         }
 
@@ -1927,12 +1998,19 @@ bool CaptureClipboardSnapshot(ClipboardBackup& out, DWORD timeout_ms,
 
         SIZE_T sz = ::GlobalSize(hData);
         if (sz > 0 && sz <= kClipboardBackupFormatCap) {
-            const void* ptr = ::GlobalLock(hData);
-            if (ptr) {
+            // 270101 W1R-F14: RAII lock (unlocks on every exit, including a
+            // bad_alloc from the vector allocation below - the old raw
+            // GlobalLock/Unlock pair leaked the lock count on that unwind).
+            // The clipboard's own bytes are the SOURCE, not our copy, so
+            // scrub_bytes stays 0.
+            ScopedGlobalLockBytes locked(hData);
+            if (locked.valid()) {
                 std::vector<uint8_t> buffer(sz);
-                memcpy(buffer.data(), ptr, sz);
+                memcpy(buffer.data(), locked.p, sz);
                 out.formats.emplace_back(fmt, std::move(buffer));
-                ::GlobalUnlock(hData);
+                if (fmt == CF_DIB || fmt == CF_DIBV5) {
+                    have_bitmap_bytes = true;
+                }
             }
         } else if (sz > kClipboardBackupFormatCap) {
             // R1-20: remember that this snapshot is PARTIAL - RestoreClipboard
@@ -1940,6 +2018,18 @@ bool CaptureClipboardSnapshot(ClipboardBackup& out, DWORD timeout_ms,
             out.partial = true;
             DIAG_F("WIN32_INPUT/BackupClipboard/001: format %u size %zu exceeds cap %zu; skipping backup of this format (snapshot marked partial)\n",
                    fmt, sz, kClipboardBackupFormatCap);
+        }
+    }
+
+    // 270101 W1R-F14: a skipped non-HGLOBAL format the snapshot cannot
+    // reproduce from a captured synthesis source is lost content - mark the
+    // snapshot PARTIAL (R1-20) so the restore ladder never treats it as
+    // complete, and log shape-only (format id only, never bytes).
+    for (const UINT skipped : skipped_gdi_formats) {
+        if (SkippedGdiClipboardFormatLosesContent(skipped, have_bitmap_bytes)) {
+            out.partial = true;
+            DIAG_F("WIN32_INPUT/BackupClipboard/007: non-HGLOBAL format %u skipped without a captured synthesis source; snapshot marked partial\n",
+                   skipped);
         }
     }
 

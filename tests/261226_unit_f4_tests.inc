@@ -2,6 +2,7 @@
 
 void TestUnitF4PromptUi() {
     std::cout << "[RUN] Testing Unit F4 prompt editor UI..." << std::endl;
+    EnsureTestCaptureDir(L"docs/261226_0001_session_v0.10.14-implementation/fix3-prompt-editor-translation.png");
     const int failures_before = g_failed_count;
     AppConfig cfg;
     cfg.common_system_prompt = SystemPromptScopeState{SystemPromptMode::Custom, "translation", true};
@@ -12,11 +13,11 @@ void TestUnitF4PromptUi() {
     TEST_CHECK(dlg != nullptr && !::IsWindowVisible(dlg), "F4 UI: editor opens hidden");
     if (dlg) {
         TEST_CHECK(system_prompt_ui_tests::Sp3aSavePng(dlg,
-            L"docs/261226_0001_session_v0.10.14-implementation/fix3-prompt-editor-translation.png"),
+            TestCapturePath(L"docs/261226_0001_session_v0.10.14-implementation/fix3-prompt-editor-translation.png")),
             "F4 UI: translation state renders offscreen");
         ::SendMessageW(dlg, WM_COMMAND, MAKEWPARAM(kIdPromptFamily, BN_CLICKED), 0);
         TEST_CHECK(system_prompt_ui_tests::Sp3aSavePng(dlg,
-            L"docs/261226_0001_session_v0.10.14-implementation/fix3-prompt-editor-explain-builtin.png"),
+            TestCapturePath(L"docs/261226_0001_session_v0.10.14-implementation/fix3-prompt-editor-explain-builtin.png")),
             "F4 UI: Explain built-in state renders offscreen");
         TEST_CHECK(system_prompt_ui_tests::Sp3aText(dlg, kIdPromptModelLine) == I18n::Get(StringId::PromptExplainBanner),
                    "F4 UI: Explain family shows the fixed scope banner");
@@ -27,12 +28,13 @@ void TestUnitF4PromptUi() {
         ::SendMessageW(::GetDlgItem(dlg, kIdPromptEdit), WM_SETTEXT, 0,
                        reinterpret_cast<LPARAM>(L"Explain {source} literally"));
         TEST_CHECK(system_prompt_ui_tests::Sp3aSavePng(dlg,
-            L"docs/261226_0001_session_v0.10.14-implementation/fix3-prompt-editor-explain-custom.png"),
+            TestCapturePath(L"docs/261226_0001_session_v0.10.14-implementation/fix3-prompt-editor-explain-custom.png")),
             "F4 UI: Explain custom state renders offscreen");
         ::SendMessageW(dlg, WM_COMMAND, MAKEWPARAM(kIdPromptApply, BN_CLICKED), 0);
         TEST_CHECK(saves == 1 && cfg.explain_system_prompt == "Explain {source} literally" &&
                        cfg.common_system_prompt.text == "translation",
-                   "F4 UI: Explain Apply saves only the Explain instruction");
+                   "F4 UI + 270101 W1R: Explain Apply commits the Explain instruction "
+                   "(and any pending Translation family draft) in ONE save");
         ::SendMessageW(dlg, WM_COMMAND, MAKEWPARAM(kIdPromptFamily, BN_CLICKED), 0);
         TEST_CHECK(system_prompt_ui_tests::Sp3aText(dlg, kIdPromptEdit) == L"translation",
                    "F4 UI: family switch restores the independent translation draft");
@@ -197,9 +199,8 @@ void TestUnitF4ExplainPrompt() {
     const UiLocale before = I18n::GetCurrentLocale();
     I18n::SetLocale(UiLocale::Korean);
     TEST_CHECK(I18n::Get(StringId::PromptFamilyTranslation) == L"번역 프롬프트" &&
-                   I18n::Get(StringId::PromptFamilyExplain) == L"설명 프롬프트" &&
-                   I18n::Get(StringId::PromptLadderHeading) == L"해석 사다리",
-               "F4 i18n: Korean family and ladder labels are authored");
+                   I18n::Get(StringId::PromptFamilyExplain) == L"설명 프롬프트",
+               "F4 i18n: Korean family labels are authored");
     I18n::SetLocale(UiLocale::English);
     TEST_CHECK(I18n::Get(StringId::PromptFamilyTranslation) == L"Translation prompts" &&
                    I18n::Get(StringId::PromptFamilyExplain) == L"Explain prompts",
@@ -207,9 +208,9 @@ void TestUnitF4ExplainPrompt() {
     I18n::SetLocale(before);
     volatile int f4_count = static_cast<int>(StringId::EnumCount);
     volatile int f4_first = static_cast<int>(StringId::PromptFamilyTranslation);
-    volatile int f4_last = static_cast<int>(StringId::PromptScopeProfileLine);
+    volatile int f4_last = static_cast<int>(StringId::PromptScopeProfileShort);
     // 261229_0003 R1 (fix 3): PromptEmptyNotice at the enum tail: +17 to EnumCount.
-    TEST_CHECK(f4_count == 493 && f4_last == f4_first + 20 && f4_last + 28 == f4_count,
+    TEST_CHECK(f4_count == 450 && f4_last == f4_first + 9 && f4_last + 27 == f4_count,
                "F4 i18n: 25 new ids close EnumCount at 492 (F4 landed 465; fix5b appends 2; "
                "261227 5B appends 3; 261229_0003 B U8 appends 10; 261229_0003 R1 appends 1)");
 

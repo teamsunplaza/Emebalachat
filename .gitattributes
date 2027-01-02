@@ -20,3 +20,17 @@ CHANGELOG.md text eol=lf
 CHANGELOG.txt text eol=lf
 AGENTS.md text eol=lf
 installer/setup.iss text eol=lf
+
+# 270102 Wave E: generated i18n inputs/outputs and split hub TUs are read
+# byte-wise by generator drift gates and LF-authored source pins. Keep the
+# same checkout bytes under core.autocrlf=true without widening other paths.
+src/i18n.cpp text eol=lf
+src/i18n.hpp text eol=lf
+src/i18n_tables.cpp text eol=lf
+i18n/strings.json text eol=lf
+tools/bootstrap_i18n_json.py text eol=lf
+tools/generate_i18n_tables.py text eol=lf
+src/ui/settings_hub_window.cpp text eol=lf
+src/ui/settings_hub_internal.hpp text eol=lf
+src/ui/settings_hub_prompt_editor.cpp text eol=lf
+src/ui/settings_hub_paint.cpp text eol=lf

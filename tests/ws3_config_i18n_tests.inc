@@ -257,30 +257,27 @@ void TestWs3BackTranslationI18n() {
         StringId::BackTranslateHeader,
         StringId::BackTranslateMatchExact,
         StringId::BackTranslateMatchCheck,
-        // 261108_0002 (FIX-WS3B, v0.10.6): the card's reference-line label,
-        // which used to be a hardcoded Korean literal in tooltip.cpp.
-        StringId::BackTranslateReference,
     };
 
-    // Ordering invariant: the five ids were appended AFTER the theme block and
+    // Ordering invariant: the four ids were appended AFTER the theme block and
     // BEFORE the sentinel, so the EnumCount completeness loop covers them. The
     // values ride through volatile ints so the comparisons stay genuine runtime
     // checks (a bare constant expression trips C4127 under /W4).
     // 261111_0001 U6 (v0.10.7): the user-model ids (GgufInvalidModelBody +
     // GgufManagerActiveSuffix/GgufManagerActivated) were appended AFTER this
-    // block, so BackTranslateReference is no longer the enum tail — the pin
+    // block, so BackTranslateMatchCheck is no longer the enum tail — the pin
     // now asserts the block sits below the sentinel (contiguity + the
     // theme-tail bound are unchanged).
     volatile int first_new = static_cast<int>(StringId::MenuBackTranslation);
-    volatile int last_new = static_cast<int>(StringId::BackTranslateReference);
+    volatile int last_new = static_cast<int>(StringId::BackTranslateMatchCheck);
     volatile int theme_tail = static_cast<int>(StringId::ThemeMonolith);
     volatile int sentinel = static_cast<int>(StringId::EnumCount);
     TEST_CHECK(first_new < sentinel && first_new > theme_tail,
                "WS3 i18n: MenuBackTranslation sits between ThemeMonolith and EnumCount");
     TEST_CHECK(last_new < sentinel,
-               "WS3 i18n: BackTranslateReference sits below EnumCount (261111_0001 U6 user-model ids follow it)");
-    TEST_CHECK(last_new - first_new == 4,
-               "WS3 i18n: the five new ids are contiguous");
+               "WS3 i18n: BackTranslateMatchCheck sits below EnumCount (261111_0001 U6 user-model ids follow it)");
+    TEST_CHECK(last_new - first_new == 3,
+               "WS3 i18n: the four new ids are contiguous");
 
     // Korean literal pins (the user-facing strings the design names verbatim).
     I18n::SetLocale(UiLocale::Korean);
@@ -292,8 +289,6 @@ void TestWs3BackTranslationI18n() {
                "WS3 i18n ko: BackTranslateMatchExact literal");
     TEST_CHECK(I18n::Get(StringId::BackTranslateMatchCheck) == L"⚡ 표현 확인",
                "WS3 i18n ko: BackTranslateMatchCheck literal");
-    TEST_CHECK(I18n::Get(StringId::BackTranslateReference) == L"↳ 원문: ",
-               "WS3 i18n ko: BackTranslateReference literal (FIX-WS3B)");
 
     // English literals (the struct defaults; the card's fallback language).
     I18n::SetLocale(UiLocale::English);
@@ -305,8 +300,6 @@ void TestWs3BackTranslationI18n() {
                "WS3 i18n en: BackTranslateMatchExact literal");
     TEST_CHECK(I18n::Get(StringId::BackTranslateMatchCheck) == L"⚡ Check Nuance",
                "WS3 i18n en: BackTranslateMatchCheck literal");
-    TEST_CHECK(I18n::Get(StringId::BackTranslateReference) == L"↳ Original: ",
-               "WS3 i18n en: BackTranslateReference literal (FIX-WS3B)");
 
     // All 37 selectable locales: every new id non-empty. The generic
     // EnumCount loop in TestR6P5P6I18n covers this too; the per-key count here
@@ -331,52 +324,45 @@ void TestWs3BackTranslationI18n() {
                    "WS3 i18n: the new StringId is non-empty in every selector locale (count derived from GetSupportedUiLocales)");
     }
 
-    // Structural pins on src/i18n.cpp: the trailing-field pattern the theme
-    // batch established (defaults in the struct, designators in the 36
-    // non-English tables, positional values in kStringsEnglish).
-    const std::string i18n_src = Ws3ReadSrc("src/i18n.cpp");
-    if (i18n_src.empty()) {
-        std::cout << "[SKIP] src/i18n.cpp not resolvable from the test CWD; "
+    // Structural pins on the E3 split layout: the X-macro, struct default and
+    // assert live in src/i18n.hpp; the 89 tables and the Get() switch live in
+    // the generated src/i18n_tables.cpp (i18n/strings.json source of truth).
+    const std::string i18n_hpp = Ws3ReadSrc("src/i18n.hpp");
+    const std::string i18n_tables = Ws3ReadSrc("src/i18n_tables.cpp");
+    if (i18n_hpp.empty() || i18n_tables.empty()) {
+        std::cout << "[SKIP] src/i18n.hpp or src/i18n_tables.cpp not resolvable from the test CWD; "
                      "WS3 i18n structural pins skipped." << std::endl;
     } else {
-        TEST_CHECK(i18n_src.find("const wchar_t* menu_back_translation = L\"Floating Back-Translation\";") !=
+        TEST_CHECK(i18n_hpp.find("const wchar_t* menu_back_translation = L\"Floating Back-Translation\";") !=
                        std::string::npos,
-                   "WS3 i18n: LocalizedStrings declares the trailing defaulted field");
-        TEST_CHECK(Ws3CountOcc(i18n_src, ".menu_back_translation = ") ==
+                   "WS3 i18n: LocalizedStrings in src/i18n.hpp declares the trailing defaulted field");
+        TEST_CHECK(Ws3CountOcc(i18n_tables, ".menu_back_translation = ") ==
                        static_cast<size_t>(AuthoredUiLocaleCount() - 1),
                    "WS3 i18n: one non-English table per authored locale names .menu_back_translation "
                    "(count derived from the gate)");
-        TEST_CHECK(Ws3CountOcc(i18n_src, ".back_translate_header = ") ==
+        TEST_CHECK(Ws3CountOcc(i18n_tables, ".back_translate_header = ") ==
                            static_cast<size_t>(AuthoredUiLocaleCount() - 1) &&
-                       Ws3CountOcc(i18n_src, ".back_translate_match_exact = ") ==
+                       Ws3CountOcc(i18n_tables, ".back_translate_match_exact = ") ==
                            static_cast<size_t>(AuthoredUiLocaleCount() - 1) &&
-                       Ws3CountOcc(i18n_src, ".back_translate_match_check = ") ==
+                       Ws3CountOcc(i18n_tables, ".back_translate_match_check = ") ==
                            static_cast<size_t>(AuthoredUiLocaleCount() - 1),
                    "WS3 i18n: the other three designators appear in the same per-authored-locale tables");
-        // 261108_0002 (FIX-WS3B): the fifth field follows the same pattern.
-        TEST_CHECK(i18n_src.find("const wchar_t* back_translate_reference = L\"↳ Original: \";") !=
-                       std::string::npos,
-                   "WS3 i18n: LocalizedStrings declares the back_translate_reference default");
-        TEST_CHECK(Ws3CountOcc(i18n_src, ".back_translate_reference = ") ==
-                       static_cast<size_t>(AuthoredUiLocaleCount() - 1),
-                   "WS3 i18n: one non-English table per authored locale names .back_translate_reference");
-        TEST_CHECK(i18n_src.find("case StringId::BackTranslateReference:") != std::string::npos,
-                   "WS3 i18n: I18n::Get maps BackTranslateReference");
-        TEST_CHECK(i18n_src.find("case StringId::MenuBackTranslation:") != std::string::npos &&
-                       i18n_src.find("case StringId::BackTranslateHeader:") != std::string::npos &&
-                       i18n_src.find("case StringId::BackTranslateMatchExact:") != std::string::npos &&
-                       i18n_src.find("case StringId::BackTranslateMatchCheck:") != std::string::npos,
-                   "WS3 i18n: I18n::Get maps all four new ids");
+        TEST_CHECK(i18n_tables.find("case StringId::MenuBackTranslation:") != std::string::npos &&
+                       i18n_tables.find("case StringId::BackTranslateHeader:") != std::string::npos &&
+                       i18n_tables.find("case StringId::BackTranslateMatchExact:") != std::string::npos &&
+                       i18n_tables.find("case StringId::BackTranslateMatchCheck:") != std::string::npos,
+                   "WS3 i18n: the generated I18n::Get switch maps all four new ids");
         // The X-macro list and its generated count must stay untouched by the
         // WS3 fields: they are TRAILING defaults, not X-macro fields. (The
         // count itself moved 157 -> 156 in 261121_0002, when the dead SEC-M1
         // translate_truncated_notice X-macro field was removed; the WS3
         // designators remain non-X-macro.)
-        TEST_CHECK(i18n_src.find("X(menu_back_translation)") == std::string::npos,
-                   "WS3 i18n: the new fields are NOT X-macro fields (the WS3 appends did not move the count; 156 after the 261121_0002 SEC-M1 removal)");
-        TEST_CHECK(i18n_src.find("static_assert(kLocalizedStringsFieldCount == 156,") !=
+        TEST_CHECK(i18n_hpp.find("X(menu_back_translation)") == std::string::npos &&
+                       i18n_tables.find("X(menu_back_translation)") == std::string::npos,
+                   "WS3 i18n: the new fields are NOT X-macro fields (the WS3 appends did not move the count; 149 after the 270101 W1R-3A removal)");
+        TEST_CHECK(i18n_hpp.find("static_assert(kLocalizedStringsFieldCount == 149,") !=
                        std::string::npos,
-                   "WS3 i18n: kLocalizedStringsFieldCount is pinned at 156 (157 before the 261121_0002 SEC-M1 removal)");
+                   "WS3 i18n: kLocalizedStringsFieldCount is pinned at 149 (156 before the 270101 W1R-3A removal of the 7 dead X-macro fields)");
     }
 
     I18n::SetLocale(initial); // suite-state hygiene
@@ -500,7 +486,7 @@ void TestWs3BackTranslationTray() {
 // ---------------------------------------------------------------------------
 // (e) fix round 2 (G-2, SEC-F02): the reasoning_effort READ clamp
 // ---------------------------------------------------------------------------
-// ParseOpenAiBlock has no header declaration (config.cpp-local), so this pin
+// ParseOpenAiBlock has no header declaration (config_storage.cpp-local), so this pin
 // drives the REAL parser through the public AppConfig::FromJsonString seam —
 // the same seam LoadFromFile reaches — and reads config.cpp as text for the
 // clamp itself. Legitimate tokens are <= 8 chars; a hand-edited (hostile)
@@ -556,9 +542,9 @@ void TestWs3OpenAiReasoningEffortReadClamp() {
     }
 
     // Structural pin on the clamp site itself.
-    const std::string config_cpp = Ws3ReadSrc("src/config.cpp");
+    const std::string config_cpp = Ws3ReadSrc("src/config_storage.cpp");
     if (config_cpp.empty()) {
-        std::cout << "[SKIP] src/config.cpp not resolvable; G-2 structural pin skipped."
+        std::cout << "[SKIP] src/config_storage.cpp not resolvable; G-2 structural pin skipped."
                   << std::endl;
     } else {
         TEST_CHECK(config_cpp.find("kMaxOpenAiReasoningEffortConfigChars = 64") !=

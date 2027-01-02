@@ -52,6 +52,21 @@ std::string LoadRepoSrcFile(const wchar_t* rel) {
     return out;
 }
 
+bool DiagCallContains(const std::string& source, const std::string& needle) {
+    std::size_t pos = 0;
+    while ((pos = source.find("DIAG_", pos)) != std::string::npos) {
+        const std::size_t args = source.find('(', pos + 5);
+        if (args == std::string::npos) return true;
+        const std::size_t end = source.find(");", args + 1);
+        if (end == std::string::npos) return true;
+        if (source.substr(pos, end - pos).find(needle) != std::string::npos) {
+            return true;
+        }
+        pos = end + 2;
+    }
+    return false;
+}
+
 WORD ReadWordLocal(const BYTE* p, size_t off) {
     return static_cast<WORD>(p[off] | (static_cast<WORD>(p[off + 1]) << 8));
 }
@@ -529,6 +544,40 @@ void TestTelemetryClassification() {
     } else {
         std::cout << "[FAIL] telemetry classifiers: "
                   << (g_failed_count - failures_before) << " check(s) failed." << std::endl;
+    }
+}
+
+// 270101 W1R-DRIFT-15: compiled shared-token request header -----------------
+void TestTelemetryTokenHeader() {
+    std::cout << "[RUN] Testing telemetry shared-token request header..."
+              << std::endl;
+    const int failures_before = g_failed_count;
+    const std::wstring base_headers =
+        L"Content-Type: application/json\r\nAccept: application/json\r\n";
+    const std::wstring token(EMEBALA_TELEMETRY_TOKEN);
+    const std::wstring headers = BuildTelemetryRequestHeaders(EMEBALA_TELEMETRY_TOKEN);
+
+    if (token.empty()) {
+        TEST_CHECK(headers == base_headers,
+                   "270101 W1R-DRIFT-15: an empty compiled token omits the header");
+    } else {
+        const std::wstring expected =
+            base_headers + L"x-emebala-token: " + token + L"\r\n";
+        TEST_CHECK(headers == expected,
+                   "270101 W1R-DRIFT-15: the header carries exactly the compiled token");
+    }
+    TEST_CHECK(BuildTelemetryRequestHeaders(L"") == base_headers,
+               "270101 W1R-DRIFT-15: an empty token argument omits the header");
+    TEST_CHECK(BuildTelemetryRequestHeaders(nullptr) == base_headers,
+               "270101 W1R-DRIFT-15: a null token argument omits the header");
+
+    if (g_failed_count == failures_before) {
+        std::cout << "[PASS] telemetry shared-token request header completed."
+                  << std::endl;
+    } else {
+        std::cout << "[FAIL] telemetry shared-token request header: "
+                  << (g_failed_count - failures_before) << " check(s) failed."
+                  << std::endl;
     }
 }
 
@@ -1206,13 +1255,13 @@ void TestTelemetryI18n() {
     volatile int enum_count = static_cast<int>(StringId::EnumCount);
     volatile int sentinel_id = static_cast<int>(StringId::LanguageSearchNoMatch);
     // 261230: the tail grew to the five 261230 ids; the two prompt-reference
-    // ids then closed it, so EnumCount is 493.
-    TEST_CHECK(enum_count == 493,
-               "telemetry i18n: EnumCount is 493 (435 + the 2 FIX-1 F1 supporter-notice ids + "
+    // ids then closed it, so EnumCount is 450.
+    TEST_CHECK(enum_count == 450,
+               "telemetry i18n: EnumCount is 450 (435 + the 2 FIX-1 F1 supporter-notice ids + "
                "the 38 trailing 261226/261227/261229 ids + the 1 261229_0003 R1 PromptEmptyNotice id "
                "+ the 5 261230 ids + the 2 261230 prompt-reference ids)");
-    TEST_CHECK(enum_count - 281 == sentinel_id,
-               "telemetry i18n: P5 sentinel re-derives to EnumCount - 281");
+    TEST_CHECK(enum_count - 249 == sentinel_id,
+               "telemetry i18n: P5 sentinel re-derives to EnumCount - 249");
 
     const UiLocale before = I18n::GetCurrentLocale();
     I18n::SetLocale(UiLocale::Korean);
@@ -1506,8 +1555,8 @@ void TestTelemetryHubSection() {
                "hub tab4: all six telemetry controls map to Tab 4");
     volatile int hub_page_controls = static_cast<int>(sh::kHubPageControlCount);
     volatile int hub_item_count = static_cast<int>(sh::kHubItemCount);
-    TEST_CHECK(hub_page_controls == 96 && hub_item_count == 99,
-               "hub tab4: telemetry rows raised the counts to 96 page controls / 99 items");
+    TEST_CHECK(hub_page_controls == 95 && hub_item_count == 98,
+               "hub tab4: 270101 W1R settles the counts at 95 page controls / 98 items");
 
     // Radio order (remediation P2-12): Don't Share FIRST, Share second.
     {
@@ -1649,6 +1698,7 @@ void TestTelemetrySourcePins() {
     const int failures_before = g_failed_count;
 
     const std::string client_cpp = telemetry_test_detail::LoadRepoSrcFile(L"src\\telemetry_client.cpp");
+    const std::string payload_cpp = telemetry_test_detail::LoadRepoSrcFile(L"src\\telemetry_payload.cpp");
     const std::string payload_hpp = telemetry_test_detail::LoadRepoSrcFile(L"src\\telemetry_payload.hpp");
     const std::string main_cpp = telemetry_test_detail::LoadRepoSrcFile(L"src\\main.cpp");
     const std::string hub_cpp =
@@ -1658,9 +1708,9 @@ void TestTelemetrySourcePins() {
     const std::string worker_js = telemetry_test_detail::LoadRepoSrcFile(L"telemetry\\worker.js");
     const std::string wrangler_toml =
         telemetry_test_detail::LoadRepoSrcFile(L"telemetry\\wrangler.toml");
-    TEST_CHECK(!client_cpp.empty() && !payload_hpp.empty() && !main_cpp.empty() &&
-                   !hub_cpp.empty() && !dialog_cpp.empty() && !worker_js.empty() &&
-                   !wrangler_toml.empty(),
+    TEST_CHECK(!client_cpp.empty() && !payload_cpp.empty() && !payload_hpp.empty() &&
+               !main_cpp.empty() && !hub_cpp.empty() && !dialog_cpp.empty() &&
+               !worker_js.empty() && !wrangler_toml.empty(),
                "telemetry pins: all telemetry sources resolve");
 
     // WinHTTP hardening (blueprint §0.3.8 / §4.4).
@@ -1678,6 +1728,34 @@ void TestTelemetrySourcePins() {
     TEST_CHECK(client_cpp.find("L\"Authorization") == std::string::npos &&
                    client_cpp.find("\"Authorization:") == std::string::npos,
                "telemetry client: no Authorization header anywhere");
+
+    // 270101 W1R-DRIFT-15: the production transport uses the same tested header
+    // builder, and no diagnostic call can print the header name or token macro.
+    const std::size_t token_headers =
+        client_cpp.find("BuildTelemetryRequestHeaders(EMEBALA_TELEMETRY_TOKEN)");
+    const std::size_t add_headers = client_cpp.find("::WinHttpAddRequestHeaders(");
+    const std::size_t headers_arg = client_cpp.find("headers.c_str()", add_headers);
+    const std::size_t send_request = client_cpp.find("::WinHttpSendRequest(");
+    TEST_CHECK(token_headers != std::string::npos &&
+                   add_headers != std::string::npos &&
+                   headers_arg != std::string::npos &&
+                   send_request != std::string::npos &&
+                   token_headers < add_headers && add_headers < headers_arg &&
+                   headers_arg < send_request,
+               "270101 W1R-DRIFT-15: real PostPing adds the built token header before send");
+    TEST_CHECK(payload_cpp.find("L\"x-emebala-token: \"") != std::string::npos &&
+                   payload_cpp.find("if (token != nullptr && token[0] != L'\\0')") !=
+                       std::string::npos,
+               "270101 W1R-DRIFT-15: the header builder omits an empty token");
+    TEST_CHECK(!telemetry_test_detail::DiagCallContains(client_cpp, "EMEBALA_TELEMETRY_TOKEN") &&
+                   !telemetry_test_detail::DiagCallContains(client_cpp, "x-emebala-token") &&
+                   !telemetry_test_detail::DiagCallContains(client_cpp, "token") &&
+                   !telemetry_test_detail::DiagCallContains(client_cpp, "headers") &&
+                   !telemetry_test_detail::DiagCallContains(payload_cpp, "EMEBALA_TELEMETRY_TOKEN") &&
+                   !telemetry_test_detail::DiagCallContains(payload_cpp, "x-emebala-token") &&
+                   !telemetry_test_detail::DiagCallContains(payload_cpp, "token") &&
+                   !telemetry_test_detail::DiagCallContains(payload_cpp, "headers"),
+               "270101 W1R-DRIFT-15: DIAG calls never contain the token header or value");
     TEST_CHECK(client_cpp.find("WinHttpSetTimeouts(session, 500, 1500, 1000, 2000)") !=
                    std::string::npos,
                "telemetry client: phase timeouts sum to the <= 5 s budget");
@@ -1756,8 +1834,12 @@ void TestTelemetrySourcePins() {
                        main_cpp.find("RecordTelemetrySendSuccess(config, captured_date)") !=
                            std::string::npos,
                    "main: attempt cap stamped before the send; last-sent only from the 2xx callback");
-        TEST_CHECK(main_cpp.find("kMsgTelemetryStateChanged") != std::string::npos &&
-                       main_cpp.find("emebalachat::RefreshLiveTelemetrySection();") !=
+        // 270101 WAVE-D Phase 3: the completion arm is ControllerWndProc's, in
+        // src/app_controller.cpp.
+        std::string ctrl_cpp;
+        const bool ctrl_read = ReadAppControllerSrc(ctrl_cpp);
+        TEST_CHECK(ctrl_read && ctrl_cpp.find("kMsgTelemetryStateChanged") != std::string::npos &&
+                       ctrl_cpp.find("emebalachat::RefreshLiveTelemetrySection();") !=
                            std::string::npos,
                    "main: completion posts kMsgTelemetryStateChanged -> RefreshLiveTelemetrySection");
         TEST_CHECK(main_cpp.find("TelemetryService::Instance().Shutdown();") != std::string::npos &&
@@ -1855,6 +1937,7 @@ void RunTelemetrySuite() {
     TestTelemetryCmakeWiring();
     TestTelemetryPayloadBuilder();
     TestTelemetryClassification();
+    TestTelemetryTokenHeader();
     TestTelemetryConsentStateMachine();
     TestTelemetryCountingTransport();
     TestTelemetryConfigKeys();

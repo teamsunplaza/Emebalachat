@@ -28,6 +28,7 @@
 // network, no WinHTTP, and the real %LOCALAPPDATA% store is never touched.
 // ---------------------------------------------------------------------------
 
+#include "test_harness.hpp"
 #include "../src/config.hpp"
 #include "../src/engine_client_policy_sync.hpp"
 #include "../src/openai_compatible_client.hpp"
@@ -40,42 +41,8 @@
 
 namespace {
 
-int CountOccurrences(const std::string& haystack, const std::string& needle) {
-    int n = 0;
-    for (std::size_t at = haystack.find(needle); at != std::string::npos;
-         at = haystack.find(needle, at + needle.size())) {
-        ++n;
-    }
-    return n;
-}
-
-// True when `needle` occurs in `haystack` AFTER `after` (both must be found).
-bool OccursAfter(const std::string& haystack, const std::string& needle,
-                 const std::string& after) {
-    const std::size_t after_at = haystack.find(after);
-    if (after_at == std::string::npos) {
-        return false;
-    }
-    return haystack.find(needle, after_at) != std::string::npos;
-}
-
-std::string UniqueTempDir(const char* tag) {
-    std::error_code ec;
-    const auto base = std::filesystem::temp_directory_path(ec);
-    if (ec) {
-        return {};
-    }
-    for (int attempt = 0; attempt < 64; ++attempt) {
-        const auto candidate =
-            base / ("emebala_main_runtime_" + std::string(tag) + "_" +
-                    std::to_string(::GetCurrentProcessId()) + "_" +
-                    std::to_string(attempt));
-        if (std::filesystem::create_directories(candidate, ec)) {
-            return candidate.string();
-        }
-    }
-    return {};
-}
+// CountOccurrences / OccursAfter / UniqueTempDir moved to tests/test_harness.hpp
+// (Wave-C) so the hub suites and this suite share one definition.
 
 bool WriteTextFile(const std::string& path, const std::string& text) {
     std::ofstream out(path, std::ios::binary | std::ios::trunc);
@@ -139,12 +106,37 @@ void TestMainRuntimeWiring() {
                                     "config.openai.temperature = config.openai_temperature;") == 1,
                    "261128 main-runtime bridge A: the temperature member is copied into the "
                    "runtime struct exactly once (startup handoff)");
+        // 270101 WAVE-D: the engine is constructed in wWinMain and the bridge
+        // copy + the router push run inside the ConfigureEngineFromConfig section
+        // that construction is immediately handed to. The three-way order
+        // (construct -> copy -> push) therefore reads as: the section call
+        // follows the construction, and inside the section body the copy
+        // precedes the SetOpenAiConfig push.
         const bool ordered = OccursAfter(
-            main_src, "config.openai.send_temperature = config.openai_send_temperature;",
+            main_src, "ConfigureEngineFromConfig(config, engine);",
             "emebalachat::TranslationManager engine(engine_type, resolved_model_path);");
         TEST_CHECK(ordered,
                    "261128 main-runtime bridge A: the copy runs after the engine is constructed "
                    "and before its SetOpenAiConfig push");
+        {
+            const std::size_t cfg_def =
+                main_src.find("static void ConfigureEngineFromConfig(");
+            const std::size_t cfg_end =
+                main_src.find("static void CreateControllerWindow(", cfg_def);
+            const std::string cfg_body =
+                (cfg_def != std::string::npos && cfg_end != std::string::npos &&
+                 cfg_end > cfg_def)
+                    ? main_src.substr(cfg_def, cfg_end - cfg_def)
+                    : std::string();
+            const std::size_t copy_at = cfg_body.find(
+                "config.openai.send_temperature = config.openai_send_temperature;");
+            const std::size_t push_at = cfg_body.find("engine.SetOpenAiConfig(config.openai);");
+            TEST_CHECK(copy_at != std::string::npos && push_at != std::string::npos &&
+                           copy_at < push_at,
+                       "261128 main-runtime bridge A: the bridge copy lives inside the "
+                       "engine-config section the constructed engine is handed to, ahead of "
+                       "its SetOpenAiConfig push");
+        }
         TEST_CHECK(OccursAfter(main_src, "engine.SetOpenAiConfig(config.openai);",
                                "config.openai.temperature = config.openai_temperature;"),
                    "261128 main-runtime bridge A: the bridge feeds the very next SetOpenAiConfig "

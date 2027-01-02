@@ -58,14 +58,14 @@ namespace emebalachat {
 // the engine_core library it consumes. The Chat exe links Emebalachat_core
 // only (CMake T5) and carries no llama symbol.
 //
-// TruncateHeadTailWindow's definition deliberately STAYS in this file
-// (Emebalachat_core): its real consumer is the SHARED ENGINE repo's
-// engine_core/translation_common.cpp per-chunk head+tail shrink
-// (translation_common.cpp, the TruncateHeadTailWindow(cur, target_len/2)
-// call inside the chunk loop), which resolves this header through the
-// Emebalachat_core include dir. Keeping the definition here means the Chat
-// exe gains NO engine_core link edge. BuildPrompt/LocalPairReliable stay in
-// config.cpp per translation_common.hpp's own header contract.
+// 270102 Wave E4-B (E-4.4): TruncateHeadTailWindow's definition moved to the
+// engine repo's Emebala_common (src/text_window.cpp); its real consumer, the
+// SHARED ENGINE repo's engine_core/translation_common.cpp per-chunk head+tail
+// shrink (the TruncateHeadTailWindow(cur, target_len/2) call inside the chunk
+// loop), now includes src/text_window.hpp directly. The Chat engine.hpp
+// re-exports that header, so the Chat exe still gains NO engine_core link edge
+// and no call site changed. BuildPrompt moved to the same Emebala_common
+// (src/language_core.cpp); LocalPairReliable stays in config.cpp.
 
 // 261121_0002 (T3, design-pick.md "Plumbing — Manager"): the LOCAL leg's
 // predicted chunk-plan unit budget. This MUST equal the engine repo's
@@ -255,51 +255,6 @@ private:
     std::thread worker_;
 };
 } // namespace
-
-// REQ-R01 (Batch D1): pure, model-independent head+tail sliding-window truncation.
-// Keeps the first and last `keep_per_side` UTF-16 code units joined by "\n...\n"
-// (U+2026 ellipsis). Cut points are adjusted so a UTF-16 surrogate pair is never
-// split - a lone surrogate would corrupt the UTF-8 conversion and the tokenizer.
-// Returns the text unchanged when it already fits (text.size() <= 2*keep_per_side).
-// Unit-testable without any model; retained verbatim (REQ-R01) because the shared
-// engine repo's engine_core per-chunk budget shrink drives it via a token-count
-// binary search (the chat-side cloud path no longer truncates: v0.10.9 chunks the
-// full text through SplitTextIntoTranslationChunks).
-std::wstring TruncateHeadTailWindow(std::wstring_view text, size_t keep_per_side) {
-    if (text.empty()) {
-        return {};
-    }
-    if (text.size() <= 2 * keep_per_side) {
-        return std::wstring(text);
-    }
-
-    // UTF-16 surrogate ranges (wchar_t is UTF-16 on Windows).
-    auto is_high_surrogate = [](wchar_t c) { return c >= 0xD800 && c <= 0xDBFF; };
-    auto is_low_surrogate = [](wchar_t c) { return c >= 0xDC00 && c <= 0xDFFF; };
-
-    size_t head = keep_per_side;
-    // If the last retained head unit is a HIGH surrogate, its low partner falls
-    // into the cut region - drop the high surrogate instead of emitting a lone one.
-    if (head > 0 && is_high_surrogate(text[head - 1])) {
-        --head;
-    }
-
-    size_t tail_start = text.size() - keep_per_side;
-    // If the first retained tail unit is a LOW surrogate, its high partner was
-    // cut away - shift the tail start inward past the orphaned low surrogate.
-    // keep_per_side == 0 (degenerate: both sides empty) must not index text[size()].
-    if (keep_per_side > 0 && is_low_surrogate(text[tail_start])) {
-        ++tail_start;
-    }
-
-    static const std::wstring kEllipsisMarker = L"\n\u2026\n";
-    std::wstring out;
-    out.reserve(head + kEllipsisMarker.size() + (text.size() - tail_start));
-    out.append(text, 0, head);
-    out.append(kEllipsisMarker);
-    out.append(text, tail_start, text.size() - tail_start);
-    return out;
-}
 
 // I3 fix: the constructor no longer performs its own config.json disk load.
 // Previously it created a shadow AppConfig and re-read the file, so every start

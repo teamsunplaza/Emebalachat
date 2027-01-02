@@ -27,6 +27,8 @@
 #include "../src/account_store.hpp"
 #include "../src/account_constants.hpp"
 #include "../src/ui/settings_hub_window.hpp"
+#include "../src/engine_client_policy_sync.hpp" // 270101 W1R-DRIFT08: root override seam
+#include <optional> // 270101 W1R-DRIFT08: std::nullopt reset
 
 namespace emebalachat {
 // 261231_P2 FIX-038 test seam (defined in src/config.cpp, header is not in
@@ -212,11 +214,11 @@ void Test261231Phase2Config() {
         // Source pin: the carrier lives in an in-object private member (no new
         // header member; config.hpp is outside this unit's write set).
         const std::string cfg_cpp =
-            phase2_config_test::ReadSource(L"src\\config.cpp");
+            phase2_config_test::ReadSource(L"src\\config_storage.cpp");
         TEST_CHECK(!cfg_cpp.empty() &&
                        cfg_cpp.find("EncodeUnknownKeyCarrier") != std::string::npos &&
                        cfg_cpp.find("CaptureUnknownKeyCarrier") != std::string::npos,
-                   "FIX-050: the carrier encode/capture helpers exist in config.cpp");
+                   "FIX-050: the carrier encode/capture helpers exist in config_storage.cpp");
     }
 
     // ---- FIX-050 review defect 1: comment-aware span cutter + validation ----
@@ -266,7 +268,7 @@ void Test261231Phase2Config() {
 
         // (c) Source pins: comment-aware scanner + validator + skip.
         const std::string cfg_cpp =
-            phase2_config_test::ReadSource(L"src\\config.cpp");
+            phase2_config_test::ReadSource(L"src\\config_storage.cpp");
         TEST_CHECK(!cfg_cpp.empty() &&
                        cfg_cpp.find("ValidateBalancedJsonValue") != std::string::npos &&
                        cfg_cpp.find("ValidateBalancedJsonValue(out) ? out : std::string()") !=
@@ -344,30 +346,27 @@ void Test261231Phase2Config() {
 
         // (d) behavioral: the hub refusal keeps the dialog open with the
         //     SettingsSaveFailed caption when the registry write fails.
-        //     The apply's pre-write sampling-policy sync resolves its store via
-        //     LOCALAPPDATA, so the env var is redirected to a temp dir for this
-        //     leg (never touching the live policy store) and restored after.
+        //     270101 W1R-DRIFT08: the apply's pre-write sampling-policy sync
+        //     resolves its default-store root through
+        //     SHGetKnownFolderPath(FOLDERID_LocalAppData) first (a LOCALAPPDATA
+        //     env redirect no longer moves the store), so the store root is
+        //     pinned to a temp dir through the module's test-only override seam
+        //     for this leg (never touching the live policy store); the RAII
+        //     guard resets production resolution on every exit path.
         namespace fs = std::filesystem;
         std::error_code env_ec;
         const fs::path pol_dir =
             fs::temp_directory_path(env_ec) / L"emebala_p2_cfg_policy";
         fs::remove_all(pol_dir, env_ec);
         fs::create_directories(pol_dir, env_ec);
-        std::wstring prev_lad;
-        {
-            wchar_t* value = nullptr;
-            std::size_t len = 0;
-            if (::_wdupenv_s(&value, &len, L"LOCALAPPDATA") == 0 &&
-                value != nullptr && value[0] != L'\0') {
-                prev_lad = value;
+        struct PolicyRootReset {
+            ~PolicyRootReset() {
+                emebalachat::engine_client_policy_sync::SetLocalAppDataRootOverrideForTest(
+                    std::nullopt);
             }
-            if (value != nullptr) std::free(value);
-        }
-        {
-            std::wstring env = L"LOCALAPPDATA=";
-            env += pol_dir.wstring();
-            ::_wputenv(env.c_str());
-        }
+        } policy_root_reset;
+        emebalachat::engine_client_policy_sync::SetLocalAppDataRootOverrideForTest(
+            std::optional<std::wstring>(pol_dir.wstring()));
         const HubActions saved_actions = GetHubActions();
         HubActions seam;
         seam.apply_extra = [](const sh::HubExtraSettings&) {};
@@ -396,11 +395,7 @@ void Test261231Phase2Config() {
         }
         SetStartWithWindowsWriteFailureForTest(false);
         SetHubActions(saved_actions);
-        {
-            std::wstring restore = L"LOCALAPPDATA=";
-            if (!prev_lad.empty()) restore += prev_lad;
-            ::_wputenv(restore.c_str());
-        }
+        // policy_root_reset restores the production store root at block exit.
         fs::remove_all(pol_dir, env_ec);
 
         // Source pin: the hub calls the checked setter and routes the failure.
@@ -512,7 +507,7 @@ void Test261231Phase2Config() {
                        "FIX-054: the linked target's content was not loaded");
         }
         const std::string cfg_cpp =
-            phase2_config_test::ReadSource(L"src\\config.cpp");
+            phase2_config_test::ReadSource(L"src\\config_storage.cpp");
         TEST_CHECK(!cfg_cpp.empty() &&
                        cfg_cpp.find("ReadConfigFileReparseSafe") != std::string::npos &&
                        cfg_cpp.find("FILE_FLAG_OPEN_REPARSE_POINT") != std::string::npos &&
@@ -667,8 +662,15 @@ void Test261231Phase2Config() {
                    "FIX-060: the RTL seam is true under Arabic");
         I18n::SetLocale(saved);
 
-        const std::string hub_cpp =
+        std::string hub_cpp =
             phase2_config_test::ReadSource(L"src\\ui\\settings_hub_window.cpp");
+        // 270101 W1R Wave E2-H: the RTL mirror pins target the paint module
+        // that moved to settings_hub_paint.cpp; append it to the hub reader.
+        const std::string hub_paint_src =
+            phase2_config_test::ReadSource(L"src\\ui\\settings_hub_paint.cpp");
+        TEST_CHECK(!hub_paint_src.empty(),
+                   "270101 E2-H: settings_hub_paint.cpp resolves for the RTL pins");
+        hub_cpp += hub_paint_src;
         TEST_CHECK(!hub_cpp.empty() &&
                        hub_cpp.find("HubMirrorRectInSpan(chip, rc.left, rc.right)") !=
                            std::string::npos &&

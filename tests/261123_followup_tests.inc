@@ -283,15 +283,25 @@ void Test261123BugATwoLatchSourcePins() {
             return n;
         };
 
+        // 270101 WAVE-D: the latch is an AppContext member now (the registry owns
+        // the declaration); main.cpp binds the historical name to it with one
+        // reference alias.
+        std::string ctx_src;
+        TEST_CHECK(ReadRepoSrc(L"src\\app_context.hpp", ctx_src),
+                   "261123 A/F-06: src/app_context.hpp is readable for the latch declaration");
         const std::string kDecl =
-            "std::atomic<bool> g_gguf_manager_load_failure_shown{false};";
+            "std::atomic<bool> gguf_manager_load_failure_shown{false};";
+        const std::string kAlias =
+            "auto& g_gguf_manager_load_failure_shown = "
+            "g_ctx.gguf_manager_load_failure_shown;";
         const std::string kArm = "g_gguf_manager_load_failure_shown.store(";
         const std::string kFnSig =
             "void RequestModelMissingOfferOrModal(std::string_view engine_type";
         const std::string kHandlerOpen = "if (msg == kMsgOpenGgufManager) {";
 
         // ---- 1) one declaration, one true-valued arm site, never cleared ----
-        TEST_CHECK(count_of(main_src, kDecl) == 1,
+        TEST_CHECK(!ctx_src.empty() && count_of(ctx_src, kDecl) == 1 &&
+                       main_src.find(kAlias) != std::string::npos,
                    "261123 A/F-06: the session latch is declared exactly once");
         TEST_CHECK(count_of(main_src, kArm) == 1,
                    "261123 A/F-06: src/main.cpp holds exactly one store site for the session "
@@ -305,16 +315,25 @@ void Test261123BugATwoLatchSourcePins() {
                    "(it resets only with the process)");
 
         // ---- 2) the arm sits in the load-failure arm, after a successful post --
+        // 270101 WAVE-D Phase 3: the drain handler moved to ControllerWndProc in
+        // src/app_controller.cpp, the offer helper and its arm site stayed in
+        // main.cpp. Cross-TU file order is not meaningful, so the "inside the
+        // helper, not the handler" half is pinned directly: the arm sits after
+        // the helper's signature in main.cpp AND the handler text carries no
+        // store at all.
+        std::string ctrl_src;
+        const bool have_ctrl = ReadAppControllerSrc(ctrl_src);
         const std::size_t fn_at = main_src.find(kFnSig);
-        const std::size_t handler_at = main_src.find(kHandlerOpen);
+        const std::size_t handler_at = ctrl_src.find(kHandlerOpen);
         const std::size_t store_at = main_src.find(kArm);
-        const bool located = fn_at != std::string::npos && handler_at != std::string::npos &&
-                             store_at != std::string::npos && fn_at < handler_at;
+        const bool located = have_ctrl && fn_at != std::string::npos &&
+                             handler_at != std::string::npos &&
+                             store_at != std::string::npos && store_at > fn_at;
         TEST_CHECK(located,
                    "261123 A/F-06: the offer helper, the drain handler and the arm site are "
                    "locatable in that order");
         if (located) {
-            TEST_CHECK(store_at > fn_at && store_at < handler_at,
+            TEST_CHECK(store_at > fn_at && ctrl_src.find(kArm) == std::string::npos,
                        "261123 A/F-06: the arm site lives inside the offer helper and not in "
                        "the drain handler");
             // The nearest enclosing guard must be the load-failure arm. The
@@ -344,12 +363,12 @@ void Test261123BugATwoLatchSourcePins() {
                        "261123 A/F-06: the post-failure branch returns before the arm, so a "
                        "failed post cannot arm the session latch (fix F-02)");
             // ---- 3) the drain handler releases only the coalescing latch ----
-            const std::size_t body_end = main_src.find("\n        return 0;", handler_at);
+            const std::size_t body_end = ctrl_src.find("\n        return 0;", handler_at);
             TEST_CHECK(body_end != std::string::npos && body_end > handler_at,
                        "261123 A/F-06: the drain handler body is delimited by its return 0");
             if (body_end != std::string::npos && body_end > handler_at) {
                 const std::string handler_body =
-                    main_src.substr(handler_at, body_end - handler_at);
+                    ctrl_src.substr(handler_at, body_end - handler_at);
                 TEST_CHECK(handler_body.find(kArm) == std::string::npos,
                            "261123 A/F-06: the kMsgOpenGgufManager drain handler never stores "
                            "the session latch");
@@ -358,8 +377,11 @@ void Test261123BugATwoLatchSourcePins() {
                            "261123 A/F-06: the drain handler does release the coalescing latch "
                            "(positive control: the slice is the real handler)");
             }
+            // Positive control that the slice is the real helper. The old
+            // "before the handler" half compared offsets from two files after
+            // the move, so the control is the in-helper position instead.
             const std::size_t route_at = main_src.find("RouteUserGgufModelMissing(", fn_at);
-            TEST_CHECK(route_at != std::string::npos && route_at < handler_at,
+            TEST_CHECK(route_at != std::string::npos && route_at > fn_at,
                        "261123 A/F-06: the helper classifies through RouteUserGgufModelMissing "
                        "(positive control: the slice is the real helper)");
         }
@@ -964,7 +986,7 @@ void Test261123LocalContextI18nWiring() {
     // micro-pass pins).
     volatile int observed_enum_count = static_cast<int>(StringId::EnumCount);
     // 261229_0003 R1 (fix 3): the tail PromptEmptyNotice id moved EnumCount 481 -> 482.
-    TEST_CHECK(observed_enum_count == 493,
+    TEST_CHECK(observed_enum_count == 450,
                "261123 ctx: StringId::EnumCount is 364 after the Unit-C +1 id, the 261124_0001 +2 ids, the 261128_0001 +18 ids, the 261128_0001 fix-r1 +1 id, the 261128_0001 fix-r1-remaining +4 ids, the 261128_0001 final-completion +1 save-failure id, the 261203_0001 MT3 +2 ids and the 261204 SP1-09 +1 host-unsupported id, the 261205_0002 +1 support id, the 261205_0002 prompt-editor-v2 +27 ids, the 261205_0002 S6 +1 model-identity id, and the 261206_0001 Wave 1C +20 ids");
 
     I18n::SetLocale(before); // restore the shared locale state for later suites

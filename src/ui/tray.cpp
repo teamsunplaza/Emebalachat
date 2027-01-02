@@ -3,11 +3,11 @@
 #include "ui/theme.hpp"
 #include "ui/window_chrome.hpp" // 261128_0001: native dark tray menu (ordinal 135/136, gated)
 #include "ui/dpi.hpp" // 261227 2G: ui::WindowDpi for the taskbar-DPI icon sizing
-#include "../diag_logger.hpp"
+#include "diag_logger.hpp"  // 270102 E4-A: canonical Emebala_common header
 #include "asset_loader.hpp"
 #include "../config.hpp"
 #include "../i18n.hpp"
-#include "../unicode_utils.hpp"
+#include "unicode_utils.hpp"  // 270102 E4-A: canonical Emebala_common header
 #include "language_search_palette.hpp" // 261116_0003 P6: the deferred picker open + ghost predicate
 // 261116_0003 P9b-3 U4a: the badge fold composes from the manager dialog's OWN
 // public landmarks (kBadgeSupportedPrefix / kBadgeUnsupportedPrefix /
@@ -38,7 +38,8 @@ enum TrayMenuId : UINT {
     ID_TRAY_ENGINE_USER_GGUF = 2013,
     ID_TRAY_BROWSE_GGUF = 2014,
     ID_TRAY_MANAGE_GGUF = 2015,
-    ID_TRAY_ENGINE_LOAD_SETTINGS = 2016,
+    // 270101 W1R-3C: ID_TRAY_ENGINE_LOAD_SETTINGS (2016) removed — no menu
+    // builder ever inserted it (the REQ-060 row died with the T1-IA hub merge).
     ID_TRAY_OPENAI_SETTINGS = 2017,
     ID_TRAY_SETTINGS_HUB = 2018,
     ID_TRAY_SWAP = 2020,
@@ -63,7 +64,9 @@ enum TrayMenuId : UINT {
 static_assert(ID_TRAY_UILANG_SEARCH == ID_TRAY_UILANG_AUTO + 1 &&
                   ID_TRAY_UILANG_SEARCH + 1 <= SystemTray::kCmdThemeFluent,
               "tray UI-language rows must be contiguous and stay below the theme band");
-static_assert(ID_TRAY_OPENAI_SETTINGS > ID_TRAY_ENGINE_LOAD_SETTINGS &&
+// 270101 W1R-3C: the V10F window assert no longer names the removed
+// ID_TRAY_ENGINE_LOAD_SETTINGS (2016); MANAGE_GGUF (2015) anchors the floor.
+static_assert(ID_TRAY_OPENAI_SETTINGS > ID_TRAY_MANAGE_GGUF &&
                   ID_TRAY_SETTINGS_HUB > ID_TRAY_OPENAI_SETTINGS &&
                   ID_TRAY_SETTINGS_HUB < ID_TRAY_SWAP,
               "the V10F rows must fill the free 2017..2019 window");
@@ -289,7 +292,8 @@ TrayCommand FixedTrayCommand(UINT id) {
         case ID_TRAY_ENGINE_OPENAI: command.kind = TrayCommand::Kind::SelectEngine; command.engine_index = 2; break;
         case ID_TRAY_ENGINE_USER_GGUF: command.kind = TrayCommand::Kind::SelectEngine; command.engine_index = 3; break;
         case ID_TRAY_MANAGE_GGUF: command.kind = TrayCommand::Kind::OpenGgufManager; break;
-        case ID_TRAY_ENGINE_LOAD_SETTINGS: command.kind = TrayCommand::Kind::OpenEngineLoadSettings; break;
+        // 270101 W1R-3C: the ID_TRAY_ENGINE_LOAD_SETTINGS -> OpenEngineLoadSettings
+        // case removed (id 2016 was never appended by any menu builder).
         case ID_TRAY_OPENAI_SETTINGS: command.kind = TrayCommand::Kind::OpenOpenAiSettings; break;
         case ID_TRAY_SETTINGS_HUB: command.kind = TrayCommand::Kind::OpenSettingsHub; break;
         case ID_TRAY_SWAP: command.kind = TrayCommand::Kind::SwapType; break;
@@ -818,8 +822,16 @@ void SystemTray::OnNotificationAreaDpiChanged() {
 // itself, so the chain reaches DefWindowProc unchanged. Removed in Destroy().
 LRESULT CALLBACK SystemTray::OwnerDpiSubclassProc(HWND hwnd, UINT msg,
                                                   WPARAM wParam, LPARAM lParam,
-                                                  UINT_PTR /*uIdSubclass*/,
+                                                  UINT_PTR uIdSubclass,
                                                   DWORD_PTR dwRefData) {
+    // 270101 W1R-F16: ComCtl32's SetWindowSubclass contract requires the proc
+    // to remove itself on WM_NCDESTROY (mirrors dialog_chrome_kit.hpp's
+    // RootCleanupProc). Without it, an owner destroyed before SystemTray::
+    // Destroy() leaks the subclass entry; Destroy()'s own removal then no-ops
+    // on the already-destroyed window.
+    if (msg == WM_NCDESTROY) {
+        ::RemoveWindowSubclass(hwnd, OwnerDpiSubclassProc, uIdSubclass);
+    }
     if (msg == WM_DPICHANGED) {
         LRESULT chained = ::DefSubclassProc(hwnd, msg, wParam, lParam);
         if (auto* self = reinterpret_cast<SystemTray*>(dwRefData)) {
@@ -2237,9 +2249,8 @@ void SystemTray::ShowContextMenu() {
                 DIAG_F("UI/Tray/001: PostMessage gguf-manager open failed (GLE %lu)\n", ::GetLastError());
             }
             break;
-        case TrayCommand::Kind::OpenEngineLoadSettings:
-            if (callbacks_.on_open_engine_load_settings) callbacks_.on_open_engine_load_settings();
-            break;
+        // 270101 W1R-3C: the OpenEngineLoadSettings dispatch case removed with
+        // the Kind (no row could ever resolve to it).
         case TrayCommand::Kind::OpenOpenAiSettings:
             if (callbacks_.on_open_openai_settings) callbacks_.on_open_openai_settings();
             else if (callbacks_.on_select_engine) callbacks_.on_select_engine(2);

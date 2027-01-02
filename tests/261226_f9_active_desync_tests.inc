@@ -258,13 +258,18 @@ void TestStartupHookFailureUiState() {
                "F9 startup failure: hook source is readable");
     TEST_CHECK(ReadRepoSrc(L"src\\main.cpp", main_src),
                "F9 startup failure: main source is readable");
+    // 270101 WAVE-D Phase 3: the hook-lifecycle timers are ControllerWndProc's,
+    // now in src/app_controller.cpp.
+    std::string ctrl_src;
+    TEST_CHECK(ReadAppControllerSrc(ctrl_src),
+               "F9 startup failure: controller source is readable");
     TEST_CHECK(hook_src.find("PublishEffectiveState()") != std::string::npos,
                "F9 startup failure: Start/Stop publish derived effective state");
     TEST_CHECK(main_src.find("hook.IsActive() ? 1 : 0") == std::string::npos,
                "F9 startup failure: startup diagnostics use effective health");
-    TEST_CHECK(main_src.find("ShouldHookWatchdogReinstall(") != std::string::npos,
+    TEST_CHECK(ctrl_src.find("ShouldHookWatchdogReinstall(") != std::string::npos,
                "F9 startup failure: production watchdog uses the pinned pure gate");
-    TEST_CHECK(main_src.find("MAIN/HookLifecycle/005: keyboard callback spike") !=
+    TEST_CHECK(ctrl_src.find("MAIN/HookLifecycle/005: keyboard callback spike") !=
                    std::string::npos,
                "F9 startup failure: callback spikes have a distinct shape-only log");
     const size_t tooltip_decl = main_src.find("emebalachat::TooltipWindow tooltip;");

@@ -1029,10 +1029,18 @@ const
 // orphan context closers, so the shipped orchestrator + worker binaries are
 // rebuilt and the revision bumps to .r22. The stamp disambiguates this engine
 // from every 0.10.12 .r21 rebuild in the field.
-// 261226_0001 (v0.10.14): the shared engine binaries are UNCHANGED (no
-// engine-repo edits this release), so ENGINE_REVISION stays ".r22"; only the
-// AppVersion half of ENGINE_BUNDLED_VERSION moves (0.10.13.r22 -> 0.10.14.r22).
-#define ENGINE_REVISION ".r22"
+// 261226_0001 (v0.10.14): the shared engine binaries were UNCHANGED in that
+// wave (no engine-repo edits), so the revision stayed ".r22"; only the
+// AppVersion half of ENGINE_BUNDLED_VERSION moved (0.10.13.r22 -> 0.10.14.r22).
+// 270101 W1R-DRIFT-03 (v0.10.14 re-spin): the engine repo gained the
+// custom_prompt_v1 job field and the Phase-2 pipe fixes after r22, so the
+// shipped orchestrator + worker binaries change and the revision bumps to
+// ".r23". This is a same-AppVersion advance (0.10.14.r22 -> 0.10.14.r23);
+// CompareVersionText digit-sums each dotted segment, so the fourth segment
+// compares 22 < 23 and a recorded 0.10.14.r22 reads as strictly older - the
+// owned-slot rule replaces the stale store pair, and every 0.10.13.r22 stamp
+// is older still.
+#define ENGINE_REVISION ".r23"
   ENGINE_BUNDLED_VERSION = '{#SetupSetting("AppVersion")}{#ENGINE_REVISION}';
 
   // REQ-006/M6 (engine-host v2, plan §V2-8.1/§V2-8.2, design 235200 §3.3/§6):
@@ -2389,7 +2397,11 @@ begin
 
   // ewWaitUntilTerminated blocks until PowerShell has fully exited, so the
   // files are closed and complete when we return - no sleep needed.
-  if not ExecAsOriginalUser('powershell.exe', PsCmd, '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+  // 270101 W1R-SEC-03: absolute PowerShell under {sys}; a bare image name
+  // resolves against the user's CWD/PATH first (Downloads, a share) and would
+  // run a planted binary.
+  if not ExecAsOriginalUser(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+                            PsCmd, '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
   begin
     Log('INSTALLER/ResolveUserLocalAppData/001: ExecAsOriginalUser failed to launch powershell.');
     Exit;
@@ -2447,6 +2459,16 @@ begin
   end;
 
   // ---- value round-trip: the elevated side reads the USER's %TEMP% --------
+  // 270101 W1R-SEC-01: the shape gate above ran before the pointer round-trip
+  // and an original-user PowerShell exit, so a profile owner could swap the
+  // value path's parent for a junction in that window and aim the elevated
+  // read. Re-check the chain HERE, immediately before the last elevated file
+  // operations on the value path; a link aborts the exchange fail-closed.
+  if ContainsReparsePoint(ValueFile) then
+  begin
+    Log('INSTALLER/ResolveUserLocalAppData/026: exchange value path turned into a reparse point after the shape gate; aborting the elevated read (270101 W1R-SEC-01).');
+    Exit;
+  end;
   if not FileExists(ValueFile) then
   begin
     Log('INSTALLER/ResolveUserLocalAppData/012: exchange value file not found at the pointer target.');
@@ -2497,11 +2519,21 @@ begin
   // reason as the pointer above - an inner double quote would close the outer
   // -Command "..." argument and a spaced profile path would fail (BUG CLASS
   // documented above PsSingleQuote).
+  // 270101 W1R-SEC-01: the exchange VALUE file is removed HERE, at the end of
+  // this original-user script, and never by the elevated caller afterwards: a
+  // user-writable %TEMP% path must not be an elevated delete target (the
+  // check/use window of the old elevated DeleteFile(ValueFile) was the P0
+  // finding). The removal is non-fatal for both outcomes (terminating error
+  // swallowed by the empty catch); any residue keeps its per-run guid name and
+  // is pre-cleaned by call 1 of the next run, never re-read.
   PsCmd := '-NoProfile -NonInteractive -Command "' +
     'try { $x = (Get-Content -LiteralPath ' + PsSingleQuote(VerifyFile) + ' -Encoding UTF8 -TotalCount 1 -ErrorAction Stop) } catch { exit 1 }; ' +
     '$t = [Environment]::GetFolderPath(''LocalApplicationData''); ' +
-    'if (([string]$x).Trim() -eq ([string]$t).Trim()) { exit 0 } else { exit 1 }"';
-  if not ExecAsOriginalUser('powershell.exe', PsCmd, '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+    '$ok = (([string]$x).Trim() -eq ([string]$t).Trim()); ' +
+    'try { Remove-Item -LiteralPath ' + PsSingleQuote(ValueFile) + ' -Force -ErrorAction Stop } catch { }; ' +
+    'if ($ok) { exit 0 } else { exit 1 }"';
+  if not ExecAsOriginalUser(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+                            PsCmd, '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
   begin
     Log('INSTALLER/ResolveUserLocalAppData/019: ExecAsOriginalUser failed to launch the authenticity-check powershell.');
     Exit;
@@ -2514,16 +2546,20 @@ begin
 
   // ---- accepted: publish + best-effort cleanup ---------------------------
   UserLocalAppDataPath := Value;
-  // Post-cleanup is log-only (R4 only mandates aborting on PRE-delete
-  // residue): the {tmp} files die with this run's temp dir anyway, and a
-  // leftover value file in the user's own %TEMP% is pre-cleaned by call 1
-  // of the next run and is never re-read (per-run guid name).
-  if FileExists(ValueFile) then
-    if not DeleteFile(ValueFile) then
-      Log('INSTALLER/ResolveUserLocalAppData/021: WARNING could not delete the exchange value file: ' + ValueFile);
+  // 270101 W1R-SEC-01: no elevated delete of the value file (call 2 above owns
+  // it). The two {tmp} files stay elevated-owned cleanup, and each delete is
+  // preceded by a link re-check at the instant of use - the pointer dir is
+  // group-writable by design, so a link planted after the earlier check must
+  // never reach an elevated file operation. Cleanup stays log-only (R4 only
+  // mandates aborting on PRE-delete residue; the {tmp} files die with this
+  // run's temp dir anyway).
   if FileExists(PointerFile) then
-    if not DeleteFile(PointerFile) then
+  begin
+    if ContainsReparsePoint(PointerFile) then
+      Log('INSTALLER/ResolveUserLocalAppData/021: WARNING exchange pointer turned into a reparse point before cleanup; the elevated delete is skipped (270101 W1R-SEC-01).')
+    else if not DeleteFile(PointerFile) then
       Log('INSTALLER/ResolveUserLocalAppData/022: WARNING could not delete the exchange pointer: ' + PointerFile);
+  end;
   if FileExists(VerifyFile) then
     if not DeleteFile(VerifyFile) then
       Log('INSTALLER/ResolveUserLocalAppData/023: WARNING could not delete the verify file: ' + VerifyFile);
@@ -2533,8 +2569,9 @@ end;
 // The reparse-point helpers (GetFileAttributesW / ContainsReparsePoint /
 // SubtreeReparsePoint / StoreChainRefused and the R2-1 store guards) moved
 // ABOVE ResolveUserLocalAppData in the R2 round: the exchange value path is
-// now validated (R2-3) before any elevated read/delete, and Pascal Script has
-// no forward declarations. See the block above the A1 resolution header.
+// now validated (R2-3) and re-checked (270101 W1R-SEC-01) before any elevated
+// read, and Pascal Script has no forward declarations. See the block above the
+// A1 resolution header.
 
 // IsValidUserLocalAppData - sanity gate on the retrieved path (Listener
 // L1143-1159): blocks session-0/SERVICE contexts and malformed paths.
@@ -4486,10 +4523,14 @@ begin
       Exit;
     end;
   end;
-  Params := '/c tasklist /FI "IMAGENAME eq ' + ImageName + '" /NH > "' +
-            ProbePath + '" 2>&1';
-  if not Exec(ExpandConstant('{sys}\cmd.exe'), Params, '', SW_HIDE,
-              ewWaitUntilTerminated, ResultCode) then
+  // 270101 W1R-SEC-03: absolute tasklist under an absolute cmd.exe, with {sys}
+  // as the working directory. cmd resolves a bare 'tasklist' against its CWD
+  // and %PATH% before System32, which is an elevated binary-planting vector.
+  // The double leading quote is the documented cmd /c form for a quoted image.
+  Params := '/c ""' + ExpandConstant('{sys}\tasklist.exe') + '" /FI "IMAGENAME eq ' +
+            ImageName + '" /NH > "' + ProbePath + '" 2>&1"';
+  if not Exec(ExpandConstant('{sys}\cmd.exe'), Params, ExpandConstant('{sys}'),
+              SW_HIDE, ewWaitUntilTerminated, ResultCode) then
   begin
     Log('261108_0002 (WS4) G6: WARNING process probe could not launch; skipping the wait for ' +
         ImageName + '.');
@@ -7427,6 +7468,142 @@ begin
 end;
 
 // ------------------------------------------------------------------------
+// RemoveUserDataTree / RemoveUserTreeNoFollow - 270101 W1R-SEC-01
+// (P0, CWE-367 / CWE-59): the old code checked DirTreeHasReparsePoint BEFORE the
+// blocking SuppressibleMsgBox and then ran an elevated tree-wide delete after
+// it, so a standard-user process could plant a junction INSIDE the dialog
+// window and redirect an administrator-privileged recursive delete out of the
+// profile.
+//
+// The report's preferred remedy (delegate to ExecAsOriginalUser so the delete
+// runs without the admin token) is NOT implementable here: Inno documents
+// "This function is not supported at uninstall time"
+// (jrsoftware.org/ishelp/topic_isxfunc_execasoriginaluser.htm), and the [Run]
+// runasoriginaluser flag carries the same restriction. The elevated recursive
+// delete is therefore REPLACED by an explicit walk that has no tree-following
+// primitive at all:
+//   * the chain + descendant guard re-runs HERE, i.e. after the prompt, so the
+//     dialog window of the old check/use is closed (fail-closed refusal);
+//   * every directory level is walked with FindFirst/FindNext, which report the
+//     ENTRY's own attributes and never resolve a link;
+//   * an entry carrying FILE_ATTRIBUTE_REPARSE_POINT is skipped and logged, so
+//     no junction/symlink target is ever entered;
+//   * the only mutating calls are DeleteFile(<leaf>) and RemoveDir(<dir>): both
+//     act on the leaf entry itself (RemoveDirectory deletes the junction, not
+//     its target), so no operation can be redirected into a foreign tree;
+//   * success needs the directory actually gone (log-only otherwise, matching
+//     the fail-closed direction of the rest of this cleanup).
+// Leaf-level recheck (270101 W1R-SEC-01 R-01, accepted mitigation): the
+// attributes a level enumerated are re-read with FindFirstFileW for the entry
+// itself immediately before EVERY mutating call, and for each level before its
+// own RemoveDir, so a swap inside the enumeration-to-call interval is refused:
+//   (a) a reparse point that appeared after the listing is preserved, logged;
+//   (b) a file/directory type flip (the swap signature) is preserved, logged;
+//   (c) an entry that is gone or unreadable is skipped fail-closed.
+// This narrows the race to the Win32 check-to-call interval of ONE entry. For a
+// file leaf that residual cannot redirect an elevated delete: DeleteFile on a
+// file symlink deletes the LINK, and a junction leaf makes DeleteFile fail. The
+// remaining residual is a directory-reparse swap of an ANCESTOR between a
+// level's chain check and the individual deletes inside that level; it is
+// accepted and recorded here (single-entry named operations only, no tree-wide
+// primitive, and the swap must land inside an active walk).
+// Bounded: one extra FindFirstFileW per entry, recursion depth = tree depth.
+// ------------------------------------------------------------------------
+
+// LeafEntryStillPlain - the recheck itself. FindFirst on the exact path
+// (FindFirstFileW, no wildcard) reports the ENTRY's own attributes afresh.
+// A leaf name carrying '*' or '?' is refused outright: FindFirstFileW would
+// glob it and the answer would describe a different entry.
+function LeafEntryStillPlain(const Path: String; const WasDirectory: Boolean): Boolean;
+var
+  FindRec: TFindRec;
+  IsLink, IsDir: Boolean;
+begin
+  Result := False;
+  if (Pos('*', Path) > 0) or (Pos('?', Path) > 0) then Exit;
+  if not FindFirst(Path, FindRec) then Exit;
+  IsLink := (FindRec.Attributes and FILE_ATTRIBUTE_REPARSE_POINT) <> 0;
+  IsDir := (FindRec.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0;
+  FindClose(FindRec);
+  if IsLink then Exit;
+  if IsDir <> WasDirectory then Exit;
+  Result := True;
+end;
+
+function RemoveUserTreeNoFollow(const Dir: String): Boolean;
+var
+  FindRec: TFindRec;
+  Child: String;
+begin
+  Result := False;
+  if not DirExists(Dir) then Exit;
+  // Re-derived from the chain at every level: an ancestor swapped for a
+  // junction is refused before the first delete inside it.
+  if ContainsReparsePoint(Dir) then
+  begin
+    Log('INSTALLER/RemoveUserTreeNoFollow/001: reparse point in the chain to ' + Dir + '; the subtree is preserved (270101 W1R-SEC-01).');
+    Exit;
+  end;
+  if FindFirst(Dir + '\*', FindRec) then
+  begin
+    try
+      repeat
+        if (FindRec.Name <> '.') and (FindRec.Name <> '..') then
+        begin
+          Child := Dir + '\' + FindRec.Name;
+          if (FindRec.Attributes and FILE_ATTRIBUTE_REPARSE_POINT) <> 0 then
+            Log('INSTALLER/RemoveUserTreeNoFollow/002: link preserved, never followed: ' + Child)
+          else if (FindRec.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0 then
+          begin
+            // R-01: re-read the entry right before the descent (a link or a
+            // file/directory flip in the interval is preserved).
+            if LeafEntryStillPlain(Child, True) then
+              RemoveUserTreeNoFollow(Child)
+            else
+              Log('INSTALLER/RemoveUserTreeNoFollow/005: entry changed before the descent; preserved: ' + Child);
+          end
+          else if not LeafEntryStillPlain(Child, False) then
+            Log('INSTALLER/RemoveUserTreeNoFollow/005: entry changed before the delete; preserved: ' + Child)
+          else if not DeleteFile(Child) then
+            Log('INSTALLER/RemoveUserTreeNoFollow/003: WARNING could not delete: ' + Child);
+        end;
+      until not FindNext(FindRec);
+    finally
+      FindClose(FindRec);
+    end;
+  end;
+  // R-01: the level's own directory entry is re-read before RemoveDir too.
+  if not LeafEntryStillPlain(Dir, True) then
+  begin
+    Log('INSTALLER/RemoveUserTreeNoFollow/006: directory changed before removal; preserved: ' + Dir);
+    Exit;
+  end;
+  Result := RemoveDir(Dir);
+  if not Result then
+    Log('INSTALLER/RemoveUserTreeNoFollow/004: WARNING directory not removed (not empty, link preserved, or in use): ' + Dir);
+end;
+
+function RemoveUserDataTree(const Dir: String): Boolean;
+begin
+  Result := False;
+  if not DirExists(Dir) then
+  begin
+    Result := True;
+    Exit;
+  end;
+  if SubtreeReparsePoint(ExpandConstant('{localappdata}'), '\Emebalachat') or
+     DirTreeHasReparsePoint(Dir) then
+  begin
+    Log('INSTALLER/RemoveUserDataTree/001: reparse point appeared at the user-data path or any descendant after the prompt; the cleanup is refused and the directory is left untouched (270101 W1R-SEC-01): ' + Dir);
+    Exit;
+  end;
+  RemoveUserTreeNoFollow(Dir);
+  Result := not DirExists(Dir);
+  if not Result then
+    Log('INSTALLER/RemoveUserDataTree/002: the user-data tree is still present after the link-safe walk (270101 W1R-SEC-01): ' + Dir);
+end;
+
+// ------------------------------------------------------------------------
 // CurUninstallStepChanged - Clean up auto-start registry entry on uninstall
 // ------------------------------------------------------------------------
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
@@ -7491,23 +7668,34 @@ begin
     begin
       // R3 (261029_0001, round-3 F-R3-01): the profile owner can pre-plant a
       // junction at this exact path with no privilege (it is inside their own
-      // profile), which would turn this elevated recursive delete into an
+      // profile), which would turn an elevated recursive delete into an
       // arbitrary-tree delete. Refuse up front - before the prompt, so the user
       // is never asked a question whose answer would be ignored - and keep the
       // log honest about why nothing was removed.
       // 261108_0002 (FIX-R4, round-2 MED-3): the round-3 guard tested only the
       // chain down to `\Emebalachat`; a junction planted at ANY DESCENDANT
-      // (e.g. settings) would be walked by DelTree. DirTreeHasReparsePoint
-      // refuses on any descendant link, so the delete is skipped entirely
-      // (fail-closed: the user's data is preserved, the log says why).
+      // (e.g. settings) would be walked by the recursive delete.
+      // DirTreeHasReparsePoint refuses on any descendant link, so the delete is
+      // skipped entirely (fail-closed: the user's data is preserved, the log
+      // says why).
+      // 270101 W1R-SEC-01: the confirmed removal no longer uses the tree-wide
+      // DelTree. RemoveUserDataTree re-runs BOTH guards after the prompt
+      // (closing the dialog window of the old check/use) and then walks the
+      // tree entry by entry, skipping any reparse point. The up-front guard is
+      // kept so this prompt is never shown for a tree the walk must refuse.
       if SubtreeReparsePoint(ExpandConstant('{localappdata}'), '\Emebalachat') or
          DirTreeHasReparsePoint(LocalAppData) then
-        Log('INSTALLER/CurUninstallStepChanged/001: reparse point at the user-data path or any descendant; the elevated cleanup is refused and the directory is left untouched (261029_0001 R3 F-R3-01 / 261108_0002 FIX-R4 MED-3): ' + LocalAppData)
+      begin
+        Log('INSTALLER/CurUninstallStepChanged/001: reparse point at the user-data path or any descendant; the elevated cleanup is refused and the directory is left untouched (261029_0001 R3 F-R3-01 / 261108_0002 FIX-R4 MED-3): ' + LocalAppData);
+        Log('INSTALLER/CurUninstallStepChanged/002: 270101 W1R-SEC-01: the link-safe walk re-checks this after the prompt, so this refusal holds for the confirmed removal too.');
+      end
       else if SuppressibleMsgBox(CustomMessage('UninstallCleanupPrompt'),
                             mbConfirmation, MB_YESNO, IDNO) = IDYES then
       begin
-        DelTree(LocalAppData, True, True, True);
-        Log('User data directory removed: ' + LocalAppData);
+        if RemoveUserDataTree(LocalAppData) then
+          Log('User data directory removed: ' + LocalAppData)
+        else
+          Log('INSTALLER/CurUninstallStepChanged/003: the user-data directory is left in place (see the RemoveUserDataTree log line); 270101 W1R-SEC-01: ' + LocalAppData);
       end
       else
         Log('User chose to keep settings at: ' + LocalAppData);

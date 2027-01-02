@@ -43,6 +43,12 @@
 // consumer keeps resolving the names unchanged.
 #include "engine_core/engine_core_helpers.hpp"
 
+// 270102 Wave E4-B (E-4.4): TruncateHeadTailWindow moved out of engine.cpp
+// into the engine repo's Emebala_common (src/text_window.{hpp,cpp}). Re-exported
+// here so every existing chat call site and source pin keeps resolving the
+// same name; the chat exe still gains NO engine_core link edge.
+#include "text_window.hpp"
+
 // REQ-043 (M6 T5, plan §V2-8.6): the direct llama.h dependency is RETIRED
 // with the embedded engine. llama.h/HAVE_LLAMA_CPP still reach consumers
 // through the re-exported engine_core header below (its own guarded
@@ -60,17 +66,10 @@
 
 namespace emebalachat {
 
-// REQ-R01: pure, model-independent head+tail sliding-window truncation of source
-// text. Returns `text` unchanged when it already fits (2 * keep_per_side >= size).
-// Otherwise keeps the first and last `keep_per_side` UTF-16 code units joined by
-// "\n…\n". Cut points are shifted inward so a UTF-16 surrogate pair is never
-// split (a lone surrogate would corrupt the UTF-8 conversion and the tokenizer).
-// Exposed for unit testing; the engine drives it via a token-count binary search.
-// REQ-043 (M6 T1): the DEFINITION stays in engine.cpp (Emebalachat_core) —
-// the real caller is the shared engine repo's engine_core/translation_common.cpp
-// per-chunk head+tail shrink (resolved through the Emebalachat_core include dir),
-// so moving it into engine_core would pin the post-T5 Chat exe to engine_core.
-std::wstring TruncateHeadTailWindow(std::wstring_view text, size_t keep_per_side);
+// 270102 Wave E4-B (E-4.4): TruncateHeadTailWindow's declaration and definition
+// moved to the engine repo's Emebala_common (src/text_window.{hpp,cpp}); the
+// header is re-exported above so every existing call site and source pin keeps
+// resolving the same name unchanged. Nothing is declared here any more.
 
 // 261205_0002 S6 (Option A model identity): the Chat-side presentation
 // boundary for the served-model identity. enginehost::BuiltinModelDisplayName

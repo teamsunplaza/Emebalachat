@@ -28,12 +28,19 @@
 
   requestedExecutionLevel stays asInvoker: the app requires no elevation
   (privacy-first, operates no services; matches the linker default this
-  resource replaces). No longPathAware / activeCodePage additions: out of
-  scope for this unit and untested against the RC/UI pipeline.
+  resource replaces).
+
+  4. longPathAware (270101, wave1-readiness Dimension-7 MINOR): opt into
+     Win32 long paths (>260 chars) for the app process so user .gguf models
+     and config/engine paths under deep OneDrive/user trees resolve without
+     MAX_PATH truncation. Merged via the 2016 WindowsSettings namespace next
+     to the existing PerMonitorV2 declaration; ignored by pre-1607 systems.
+
+  assemblyIdentity version tracks the CMake project(VERSION) (0.10.14 -> 0.10.14.0).
 -->
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
   <assemblyIdentity
-      version="1.0.0.0"
+      version="0.10.14.0"
       processorArchitecture="*"
       name="Emebalachat"
       type="win32"/>
@@ -72,6 +79,8 @@
     <windowsSettings>
       <dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">PerMonitorV2,PerMonitor</dpiAwareness>
       <dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true/pm</dpiAware>
+      <!-- 270101 (wave1-readiness Dimension-7 MINOR): Win32 long-path opt-in. -->
+      <longPathAware xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">true</longPathAware>
     </windowsSettings>
   </application>
 </assembly>

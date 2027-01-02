@@ -50,9 +50,9 @@ public:
     AuthHttpTransport& operator=(const AuthHttpTransport&) = delete;
 
     // Sends one request to an absolute path on the configured API host.
-    // `method` is "GET" / "POST" / "PUT" (the live route table needs all
-    // three: POST for /api/auth/*, GET+PUT for /api/users/me/preferences,
-    // GET for /api/users/me). Never throws.
+    // `method` is "GET" / "POST" (the live route table: POST for /api/auth/*,
+    // GET for /api/users/me; 270101 W1R-3C dropped the PUT preferences write).
+    // Never throws.
     virtual AuthTransportResponse Send(const char* method, const char* path,
                                        std::string_view body,
                                        const HttpTimeouts& timeouts,
@@ -130,8 +130,7 @@ struct AuthResult {
 bool ParseSessionJson(std::string_view body, AuthSessionData& out);
 // {user:{...}} for GET /api/users/me.
 bool ParseUserJson(std::string_view body, AuthUserInfo& out);
-// {news: bool} for GET/PUT /api/users/me/preferences (strict bool, D1 path).
-bool ParsePreferencesJson(std::string_view body, bool& news_out);
+// 270101 W1R-3C: ParsePreferencesJson removed with the dead preferences slice.
 // {"error": "...", "error_code": "..."} — extracts error_code only.
 std::string ParseErrorCodeJson(std::string_view body);
 
@@ -159,9 +158,9 @@ public:
 
     // Bearer-authenticated reads/writes.
     AuthResult GetMe(const std::string& bearer, AuthUserInfo& out);
-    AuthResult GetPreferences(const std::string& bearer, bool& news_out);
-    AuthResult PutPreferences(const std::string& bearer, bool news,
-                              bool& news_out);
+    // 270101 W1R-3C: GetPreferences/PutPreferences removed — the
+    // account_news_optin slice had zero production callers (RequestSetPreferences
+    // was the only PutPreferences consumer and never fired).
 
     // 261230 (account differentiation): POST /api/auth/portal-link with the
     // session Bearer; parses the "url" field of a 2xx body into url_out
@@ -201,7 +200,7 @@ std::string BuildGoogleExchangeBody(const std::string& code,
 std::string BuildRefreshBody(const std::string& refresh_token);
 std::string BuildLogoutBody(const std::string& refresh_token);
 std::string BuildEmailBody(const char* key, const std::string& email);
-std::string BuildPreferencesBody(bool news);
+// 270101 W1R-3C: BuildPreferencesBody removed with the dead preferences slice.
 // RFC 8259 string escaping for the JSON bodies we assemble.
 std::string JsonEscape(std::string_view s);
 

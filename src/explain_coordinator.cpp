@@ -438,7 +438,11 @@ bool ContainsSecretShapeScan(std::wstring_view text) {
                 break;
             case L'a': case L'A':
                 // AIza... Google API key / AKIA... AWS access key / amqp:// creds
-                if (c == L'A') {
+                // 270101 W1R-SEC-08: enter on L'a' TOO — the normalized pass
+                // lowercases before scanning, so an uppercase-only guard made
+                // the AIza/AKIA branches dead code there (the 261226_0001
+                // case-insensitive matchers below never ran on lowercase).
+                if (c == L'A' || c == L'a') {
                     // 261226_0001 remediation (security seat 1): case-insensitive
                     // so the normalized lowercase pass still matches.
                     if (MatchesAsciiNoCase(text, i, L"AIza") && HasRunOf(text, i + 4, 20)) return true;

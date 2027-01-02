@@ -92,12 +92,12 @@ void TestFix1SupporterTrialLogin() {
     }
 
     // ---- (b) account_auth_enabled DEFAULT TRUE (the F1 flip) --------------
+    // 270101 W1R-3C: the account_news_optin default check removed with the
+    // dead key.
     {
         AppConfig fresh;
         TEST_CHECK(fresh.GetSnapshot().account_auth_enabled,
                    "F1: a fresh AppConfig defaults account_auth_enabled to TRUE");
-        TEST_CHECK(!fresh.GetSnapshot().account_news_optin,
-                   "F1: account_news_optin keeps its default FALSE");
 
         AppConfig absent;
         TEST_CHECK(absent.FromJsonString("{}") &&
@@ -252,7 +252,10 @@ void TestFix1SupporterTrialLogin() {
     // ---- (f) flag gating + Google button (no change expected) -------------
     {
         const std::string main_src = f1::ReadSrc(L"src\\main.cpp");
-        TEST_CHECK(main_src.find("g_account_auth_flag && g_account_auth_flag()") !=
+        // 270101 WAVE-D Phase 3: the dialog-open gate is ControllerWndProc's,
+        // so the pinned text may sit in either GUI-entry TU.
+        const std::string gui_src = ReadGuiEntryText();
+        TEST_CHECK(gui_src.find("g_account_auth_flag && g_account_auth_flag()") !=
                        std::string::npos,
                    "F1: the one dialog-open handler still gates on the (now default-ON) "
                    "readiness flag");
@@ -366,7 +369,7 @@ void TestFix1ExplainConsentCard() {
 
         // Neutral consent wording (the old line asserted engine incapability,
         // which is false on the OpenAI route).
-        const std::string i18n_src = f1::ReadSrc(L"src\\i18n.cpp");
+        const std::string i18n_src = f1::ReadSrc(L"src\\i18n_tables.cpp");
         TEST_CHECK(i18n_src.find("Explain sends the selected text to {p}. Continue?") !=
                        std::string::npos,
                    "F2: the EN consent prompt is neutral");

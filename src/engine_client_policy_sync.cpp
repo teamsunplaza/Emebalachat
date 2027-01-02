@@ -17,11 +17,15 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <mutex>    // 270101 W1R-DRIFT08: guards the test-only root override
+#include <optional> // 270101 W1R-DRIFT08: SetLocalAppDataRootOverrideForTest
 #include <string_view>
 #include <system_error>
 #include <vector>
 
 #include <windows.h>
+#include <shlobj.h> // 270101 W1R-DRIFT08: SHGetKnownFolderPath (FOLDERID_LocalAppData)
+#include <objbase.h> // 270101 W1R-DRIFT08: CoTaskMemFree for the known-folder PWSTR
 
 #include "diag_logger.hpp"
 #include "engine_host_json_util.hpp" // REQ-043 frozen JSON primitives (reused)
@@ -337,21 +341,93 @@ PolicyReadOutcome ReadPolicyDocumentCapped(const std::filesystem::path& policy_p
     }
 }
 
+// ---- 270101 W1R-DRIFT08: LocalAppData root resolution ---------------------
+
+// Test-only override (see the header): engaged = the root is used verbatim,
+// bypassing both the known-folder lookup and the environment fallback. Empty
+// optional = production resolution.
+std::mutex g_localappdata_override_mu;
+std::optional<std::wstring> g_localappdata_override;
+
+// Resolves the LocalAppData root the default store lives under. Known folder
+// FIRST (the same FOLDERID_LocalAppData source config.cpp AppConfig
+// ::GetLocalAppDataConfigPath and engine.cpp use), so config.json, the logs
+// and this policy store can never split across two directories when the
+// LOCALAPPDATA environment variable is absent or overridden. The environment
+// variable is the FALLBACK for the rare case the known-folder call itself
+// fails. Returns an empty string when nothing resolved (the caller fails
+// closed). Never throws.
+std::wstring ResolveLocalAppDataRoot() {
+    {
+        std::lock_guard<std::mutex> lk(g_localappdata_override_mu);
+        if (g_localappdata_override.has_value()) return *g_localappdata_override;
+    }
+    PWSTR known = nullptr;
+    if (SUCCEEDED(::SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &known)) &&
+        known != nullptr) {
+        std::wstring out(known);
+        ::CoTaskMemFree(known);
+        if (!out.empty()) return out;
+    }
+    std::wstring root;
+    std::size_t len = 0;
+    if (_wgetenv_s(&len, nullptr, 0, L"LOCALAPPDATA") == 0 && len > 1) {
+        std::wstring v(len, L'\0');
+        if (_wgetenv_s(&len, &v[0], len, L"LOCALAPPDATA") == 0) {
+            while (!v.empty() && v.back() == L'\0') v.pop_back();
+            root = std::move(v);
+        }
+    }
+    return root;
+}
+
+// 270101 W1R-F07: only LINK-type reparse points are hostile here. OneDrive /
+// Cloud Files placeholders (IO_REPARSE_TAG_CLOUD*), NTFS dedup
+// (IO_REPARSE_TAG_DEDUP), ProjFS (IO_REPARSE_TAG_PROJFS) and container tags
+// all set FILE_ATTRIBUTE_REPARSE_POINT on ordinary synced folders, so a bare
+// attribute test refused every store under them. The tag is read from
+// WIN32_FIND_DATAW::dwReserved0 (FindFirstFileW reports the link itself, not
+// its target).
+bool ReparseTagIsLink(DWORD tag) {
+    return tag == IO_REPARSE_TAG_SYMLINK || tag == IO_REPARSE_TAG_MOUNT_POINT;
+}
+
 } // namespace
+
+void SetLocalAppDataRootOverrideForTest(std::optional<std::wstring> root) {
+    std::lock_guard<std::mutex> lk(g_localappdata_override_mu);
+    g_localappdata_override = std::move(root);
+}
 
 std::wstring PolicyGateMutexName(const std::filesystem::path& policy_path) {
     return L"Local\\Emebala.EngineClientPolicy." + Hex16(NormalizedPathHash(policy_path));
 }
 
 bool PathChainHasReparsePoint(const std::filesystem::path& path) {
-    std::error_code ec;
+    // 270101 W1R-F07: GetFileAttributesW runs directly on every component. The
+    // old std::filesystem::exists() gate FOLLOWED symlinks, so a dangling or
+    // unreadable link looked like "no such file" and skipped the attribute
+    // test entirely. GetFileAttributesW reports the attributes of the link
+    // itself, so a dangling symlink still surfaces FILE_ATTRIBUTE_REPARSE_POINT.
+    // INVALID_FILE_ATTRIBUTES means the component does not exist (or is
+    // inaccessible): there is no link object at that component, so the walk
+    // continues to its parent.
     std::filesystem::path cur = path;
     for (;;) {
-        if (std::filesystem::exists(cur, ec) && !ec) {
-            const DWORD attrs = ::GetFileAttributesW(cur.c_str());
-            if (attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_REPARSE_POINT)) {
-                return true;
+        const DWORD attrs = ::GetFileAttributesW(cur.c_str());
+        if (attrs != INVALID_FILE_ATTRIBUTES &&
+            (attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+            WIN32_FIND_DATAW fd = {};
+            const HANDLE h = ::FindFirstFileW(cur.c_str(), &fd);
+            if (h == INVALID_HANDLE_VALUE) {
+                return true; // reparse component whose tag cannot be read: fail closed
             }
+            const DWORD tag = fd.dwReserved0;
+            ::FindClose(h);
+            if (ReparseTagIsLink(tag)) {
+                return true; // symlink or junction / volume mount point
+            }
+            // Non-link reparse tag (cloud, dedup, projfs, ...): accepted.
         }
         if (!cur.has_parent_path() || cur.parent_path() == cur) break;
         cur = cur.parent_path();
@@ -976,7 +1052,10 @@ SyncResult SyncChatSampling(const std::filesystem::path& policy_path,
 }
 
 SyncResult SyncChatSamplingToDefaultStore(const SamplingSyncInput& input) {
-    // R1-16: the default store is %LOCALAPPDATA%-scoped. When the variable is
+    // R1-16: the default store is LocalAppData-scoped. 270101 W1R-DRIFT08: the
+    // root resolves through SHGetKnownFolderPath(FOLDERID_LocalAppData) first,
+    // with the LOCALAPPDATA environment variable as the fallback when that
+    // known-folder call fails (ResolveLocalAppDataRoot above). When the root is
     // absent, empty, whitespace-only or not fully qualified, there IS no
     // family-shared store this writer may touch — it fails closed to IoError
     // WITHOUT any filesystem access. The pre-fix literal
@@ -986,15 +1065,9 @@ SyncResult SyncChatSamplingToDefaultStore(const SamplingSyncInput& input) {
     // engine host never reads there, and left the real store untouched while
     // reporting Ok/Created.
     SyncResult result;
-    std::wstring root;
-    std::size_t len = 0;
-    if (_wgetenv_s(&len, nullptr, 0, L"LOCALAPPDATA") == 0 && len > 1) {
-        std::wstring v(len, L'\0');
-        if (_wgetenv_s(&len, &v[0], len, L"LOCALAPPDATA") == 0) {
-            while (!v.empty() && v.back() == L'\0') v.pop_back();
-            root = std::move(v);
-        }
-    }
+    // 270101 W1R-DRIFT08: known folder first, LOCALAPPDATA env only as the
+    // fallback when the known-folder call fails (see ResolveLocalAppDataRoot).
+    const std::wstring root = ResolveLocalAppDataRoot();
     bool whitespace_only = !root.empty();
     for (const wchar_t ch : root) {
         if (ch != L' ' && !(ch >= 0x09 && ch <= 0x0D)) {

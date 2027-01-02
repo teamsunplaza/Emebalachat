@@ -1,89 +1,24 @@
 #pragma once
 
+// ---------------------------------------------------------------------------
+// smart_bypass — the app-side language detection and translation decision
+// layer (DetectLanguage / ShouldTranslate / ShouldExplain + URL/linguistic
+// helpers).
+//
+// 270102 Wave E4-A (v0.10.14, wave-e-i18n-common-architecture.md option B1,
+// E-4.2): the config-free script predicates moved to the canonical
+// Emebala_common module in the engine repo (script_predicates.hpp/.cpp). This
+// header re-exports them for every existing call site; the app keeps only the
+// detection/decision logic, and the engine core includes script_predicates.hpp
+// directly instead of this header. No predicate is defined twice.
+// ---------------------------------------------------------------------------
+
+#include "script_predicates.hpp"
+
 #include <string>
 #include <string_view>
 
 namespace emebalachat {
-
-// Returns true if text contains any Korean characters (Hangul syllables, Jamo, Compatibility Jamo).
-bool ContainsKorean(std::wstring_view text);
-
-// Returns true if text contains Japanese Hiragana or Katakana.
-bool ContainsKana(std::wstring_view text);
-
-// Returns true if text contains Hanzi / CJK Ideographs.
-bool ContainsHanzi(std::wstring_view text);
-
-// Returns true if text contains Cyrillic characters (Russian, Ukrainian).
-bool ContainsCyrillic(std::wstring_view text);
-
-// Returns true if text contains Arabic script characters (U+0600-U+06FF,
-// U+0750-U+077F, U+08A0-U+08FF). Hebrew script is NOT Arabic: it has its own
-// predicate below since G-4 (REQ-040, user-approved 2026-09-07).
-bool ContainsArabic(std::wstring_view text);
-
-// Returns true if text contains Hebrew script characters (U+0590-U+05FF).
-// G-4 extension of the smart-bypass detection; the range constant is shared
-// with bidi_utils' first-strong scanner (src/bidi_utils.hpp) so the
-// translation trigger and the REQ-038 render heuristic cannot drift.
-bool ContainsHebrew(std::wstring_view text);
-
-// Returns true if text contains Thai script characters.
-bool ContainsThai(std::wstring_view text);
-
-// Returns true if text contains Vietnamese-SPECIFIC codepoints only (F1,
-// session 260908_0003: Latin Extended Additional tone marks 0x1EA0-0x1EF9
-// plus O-horn/U-horn/A-breve/D-stroke. Shared Latin-1 accented letters and
-// U-tilde - Portuguese orthography too - are NOT Vietnamese markers anymore).
-bool ContainsVietnamese(std::wstring_view text);
-
-// Returns true if text contains Latin-SCRIPT letters (accents included). A
-// script-family classifier, not a language assertion (F1).
-bool ContainsLatin(std::wstring_view text);
-
-bool ContainsDevanagari(std::wstring_view text);
-bool ContainsBengali(std::wstring_view text);
-bool ContainsKhmer(std::wstring_view text);
-bool ContainsLao(std::wstring_view text);
-bool ContainsMyanmar(std::wstring_view text);
-bool ContainsGreek(std::wstring_view text);
-
-// 261116_0003 P1 (language-menu redesign): the 4 new script predicates for the
-// 9 Hy-MT2 official targets (gu/te/mr/ta/bo/kk/mn/ug/yue). Engine_core's
-// TextScriptClasses (translation_common.cpp) calls these through the shared
-// support library, and win32_input.hpp's ScriptMaskOfText mirrors them; the
-// parity is pinned by tests/ws2_capture_tests.inc.
-bool ContainsTamil(std::wstring_view text);
-bool ContainsTelugu(std::wstring_view text);
-bool ContainsGujarati(std::wstring_view text);
-bool ContainsTibetan(std::wstring_view text);
-
-// 261116_0003 P3 (language-menu redesign, plan §5 P3 / D2): the 8 new script
-// predicates for the tranche-B cloud languages (hy/ka/si/ml/kn/pa/or/am/ti
-// plus the reuse-script rows). Same three-copy parity chain as the P1 set:
-// engine_core's TextScriptClasses -> these predicates -> win32_input.hpp's
-// ScriptMaskOfText (pinned by tests/ws2_capture_tests.inc).
-bool ContainsArmenian(std::wstring_view text);
-bool ContainsGeorgian(std::wstring_view text);
-bool ContainsSinhala(std::wstring_view text);
-bool ContainsMalayalam(std::wstring_view text);
-bool ContainsKannada(std::wstring_view text);
-bool ContainsGurmukhi(std::wstring_view text);
-bool ContainsOdia(std::wstring_view text);
-bool ContainsEthiopic(std::wstring_view text);
-
-// 261203_0001 U2d (MT3 phase D): Traditional Mongolian (mn-Mong) — the one
-// script the U2a/U2b MN-MONG row appended WITHOUT any text predicate. The
-// range is the Mongolian block U+1800-U+18AF, LETTERS AND MARKS ONLY: the
-// block's punctuation (U+1800-U+180A), its Cf vowel separator U+180E and its
-// digits U+1810-U+1819 are excluded for the same reason IsArabicCodePoint
-// excludes Arabic-Indic digits and punctuation (a date plus one Latin word
-// must not read as Mongolian-script text). The four Mongolian Free Variation
-// Selectors (U+180B-U+180D, U+180F; combining marks that only ever follow a
-// Mongolian letter) stay inside the predicate. Same three-copy parity chain as
-// the P1/P3 sets: engine_core's TextScriptClasses -> these predicates ->
-// win32_input.hpp's ScriptMaskOfText.
-bool ContainsMongolian(std::wstring_view text);
 
 // 261111_0001 U6 (v0.10.7, R2-02/R2-04 prompt-label governance): the ONE
 // accessor every engine-prompt source label must come from. DetectLanguage

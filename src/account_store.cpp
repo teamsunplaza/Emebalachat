@@ -7,6 +7,8 @@
 #include "account_store.hpp"
 
 #include <windows.h>
+#include <shlobj.h> // 270101 W1R-DRIFT08: SHGetKnownFolderPath (FOLDERID_LocalAppData)
+#include <objbase.h> // 270101 W1R-DRIFT08: CoTaskMemFree for the known-folder PWSTR
 #include <wincrypt.h>
 #include <aclapi.h>
 #include <accctrl.h>
@@ -365,12 +367,31 @@ std::string SerializeEnvelope(const std::string& payload_b64,
 // ---- path / mutex ---------------------------------------------------------
 
 std::filesystem::path SessionFilePath() {
-    wchar_t buf[MAX_PATH + 1] = {};
-    const DWORD n = ::GetEnvironmentVariableW(L"LOCALAPPDATA", buf, MAX_PATH);
-    if (n > 0 && n < MAX_PATH) {
-        return std::filesystem::path(buf) / kSessionFileRelPath;
+    // 270101 W1R-DRIFT08: resolve through the FOLDERID_LocalAppData known
+    // folder FIRST — the same source config.cpp / engine.cpp use — so
+    // config.json and this session envelope can never split across two
+    // directories when the LOCALAPPDATA environment variable is absent or
+    // overridden. The environment variable is only the fallback for the rare
+    // case the known-folder call itself fails (the pre-fix code read the
+    // variable directly).
+    std::wstring local;
+    PWSTR known = nullptr;
+    if (SUCCEEDED(::SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &known)) &&
+        known != nullptr) {
+        if (known[0] != L'\0') local = known;
+        ::CoTaskMemFree(known);
     }
-    // LOCALAPPDATA missing (service/session edge): fail closed to a path
+    if (local.empty()) {
+        wchar_t buf[MAX_PATH + 1] = {};
+        const DWORD n = ::GetEnvironmentVariableW(L"LOCALAPPDATA", buf, MAX_PATH);
+        if (n > 0 && n < MAX_PATH) {
+            local.assign(buf, n);
+        }
+    }
+    if (!local.empty()) {
+        return std::filesystem::path(local) / kSessionFileRelPath;
+    }
+    // LocalAppData unresolvable (service/session edge): fail closed to a path
     // this interactive app can never write, so the store reads Missing and
     // the account stays Guest instead of landing somewhere shared.
     return std::filesystem::path(L"\\\\?\\NONLOCAL_EMEBALA_NO_STORE\\") /

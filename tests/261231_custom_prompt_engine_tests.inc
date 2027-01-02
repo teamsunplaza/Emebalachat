@@ -865,14 +865,16 @@ void Test261231CustomPromptEngine() {
         // Source pins: the loader, the serializer, the snapshot copy and the
         // live reader all agree on the exact key.
         std::string cfg_cpp;
+        std::string cfg_storage_cpp;
         std::string cfg_hpp;
         const bool have_cpp = CpReadRepoFile(L"src\\config.cpp", cfg_cpp);
+        const bool have_storage = CpReadRepoFile(L"src\\config_storage.cpp", cfg_storage_cpp);
         const bool have_hpp = CpReadRepoFile(L"src\\config.hpp", cfg_hpp);
-        TEST_CHECK(have_cpp && have_hpp, "A5.4: config sources resolve");
-        if (have_cpp && have_hpp) {
-            TEST_CHECK(CpCount(cfg_cpp,
+        TEST_CHECK(have_cpp && have_storage && have_hpp, "A5.4: config sources resolve");
+        if (have_cpp && have_storage && have_hpp) {
+            TEST_CHECK(CpCount(cfg_storage_cpp,
                                "custom_prompt_to_engine_enabled = (v == \"true\");") == 1 &&
-                           CpCount(cfg_cpp,
+                           CpCount(cfg_storage_cpp,
                                    "ss << \"  \\\"custom_prompt_to_engine_enabled\\\": \"") == 1 &&
                            CpCount(cfg_cpp,
                                    "s.custom_prompt_to_engine_enabled = "
@@ -880,8 +882,7 @@ void Test261231CustomPromptEngine() {
                            CpCount(cfg_cpp,
                                    "void AppConfig::SetCustomPromptToEngineEnabled(bool enabled) {") ==
                                1,
-                       "A5.4: config.cpp carries the parser, the always-serialized key, the "
-                       "snapshot copy and the locked verb");
+                       "A5.4: storage carries the parser and always-serialized key; config.cpp carries the snapshot copy and locked verb");
             TEST_CHECK(CpCount(cfg_hpp, "bool custom_prompt_to_engine_enabled = true;") == 2 &&
                            CpCount(cfg_hpp, "void SetCustomPromptToEngineEnabled(bool enabled);") ==
                                1,
@@ -1120,8 +1121,8 @@ void Test261231CustomPromptEngine() {
                        ko.find(L"사용자 메시지") != std::wstring::npos,
                    "A6: the KO note names the system-role slot and the user-message slot");
         const volatile int enum_count = static_cast<int>(emebalachat::StringId::EnumCount);
-        TEST_CHECK(static_cast<int>(enum_count) == 493,
-                   "A6: StringId::EnumCount stays 493 (no new UI string ids)");
+        TEST_CHECK(static_cast<int>(enum_count) == 450,
+                   "A6: StringId::EnumCount stays 450 (no new UI string ids)");
     }
 
     std::cout << "261231 A5/A6 custom-prompt checks: " << (g_test_count - checks_before)

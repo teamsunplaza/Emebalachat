@@ -211,7 +211,7 @@ struct Req048R2LstrMirror {
     // 261230: the four account-gate tail ids: 483 -> 490; the two
     // prompt-reference ids (SystemPromptLocalReferenceNote,
     // PromptReferenceSourceSlot): 490 -> 492.
-    const wchar_t* f[493];
+    const wchar_t* f[450];
 };
 
 } // namespace req048_r2d_detail
@@ -225,11 +225,11 @@ void TestReq048R2GgufManager() {
     static_assert(sizeof(req048_r2d_detail::Req048R2LstrMirror) % sizeof(const wchar_t*) == 0,
                   "REQ-048 R2-D: Req048R2LstrMirror must be an array of uniform pointers");
     constexpr std::size_t kR2dFieldCount =
-        sizeof(req048_r2d_detail::Req048R2LstrMirror) / sizeof(const wchar_t*); // == 493
+        sizeof(req048_r2d_detail::Req048R2LstrMirror) / sizeof(const wchar_t*); // == 450 (270101 W1R-3A: 493 - 43 dead ids)
     // 261227 FR-5: the message below said "field count is 364"; the
     // asserted value was 467 before the 3 261227 5B ids and 470 before the
     // 261229 SystemPromptLoadDefault string.
-    static_assert(kR2dFieldCount == 493,
+    static_assert(kR2dFieldCount == 450,
                   "REQ-048 R2-D/REQ-050/REQ-051/UC/MD/REQ-060/v0.10.5-theme/261108_0002-WS3/261111_0001-U6/261116_0003-P5/261116_0003-P6a/261116_0003-P7/261116_0003-P9b-1/261116_0003-P9b3U5/261116_0003-P9c1b/261121_0001-U-C/261121_0002/261122_0001-BU2/261122_0002-P2/261122_0002-P3/261122_0002-P3MP/261123_0001/261123_0001-Ctx/261124_0001/261128_0001-sampling-i18n/261128_0001-fix-r1/261128_0001-fix-r1-remaining/261204-SP1-09/261206_0001-Wave1C/261229-W1: LocalizedStrings field count is 471 "
                   "(78 + 17 + 2 + 2 + 8 + 2 + 1 + 25 + 9 + 13 + 4 theme + 5 back-translation + 4 v0.10.9 U-C reasoning/back-trans section strings + 3 user-model + 2 language-picker + 1 P6a menu-search row + 1 P7 count phrase + 23 P9b-1 user-language strings + 1 P9b-3 U5 picker AUTO chip string + 2 P9c-1b OpenAI declaration checklist strings - 1 dead 261121_0002 SEC-M1 translate_truncated_notice string + 5 261121_0002 progress/cancel strings + 6 261122_0001-BU2 OpenAI profile strings + 8 261122_0002 Phase-2 translation-card editor strings + 7 261122_0002 Phase-3 settings-window redesign strings + 19 261122_0002 Phase-3 micro-pass strings + 1 261123_0001 user-model load-failure hint string + 1 261123_0001 Unit-C local-context checkbox string + 2 261124_0001 model-load-failed strings + 18 261128_0001 sampling-i18n strings + the 1 261128_0001 fix-r1 hotkey section-header string + the 4 261128_0001 fix-r1-remaining strings + the 1 261128_0001 final-completion save-failure string + the 1 261204 SP1-09 host-unsupported string + the 1 261205_0002 support string + the 27 261205_0002 prompt-editor-v2 strings + the 1 261205_0002 S6 model-identity string + the 20 261206_0001 Wave 1C strings) - update the i18n.cpp X-macro, "
                   "all 89 locale tables, AND this mirror");
@@ -240,10 +240,10 @@ void TestReq048R2GgufManager() {
     // 261227 FR-5: both failure descriptions below said "364"; they now
     // report the live 470 (conditions unchanged).
     // 261229_0003 R1 (fix 3): the tail PromptEmptyNotice field/id: 481 -> 482.
-    TEST_CHECK(observed_field_count == 493,
-               "REQ-048 R2-D/REQ-050/REQ-051 (a): LocalizedStrings field count is 492");
-    TEST_CHECK(observed_enum_count == 493,
-               "REQ-048 R2-D/REQ-050/REQ-051 (a): StringId::EnumCount is 493 (struct fields == "
+    TEST_CHECK(observed_field_count == 450,
+               "REQ-048 R2-D/REQ-050/REQ-051 (a): LocalizedStrings field count is 450");
+    TEST_CHECK(observed_enum_count == 450,
+               "REQ-048 R2-D/REQ-050/REQ-051 (a): StringId::EnumCount is 450 (struct fields == "
                "switch cases, through the REQ-060 load-mode/policy block, the v0.10.5 theme "
                "strings, the 261108_0002 WS3 back-translation ids, the 4 261121_0001 v0.10.9 "
                "U-C reasoning/back-trans section ids, the 261111_0001 U6 user-model ids, "
@@ -595,10 +595,9 @@ void TestReq048R2GgufManager() {
         // menu-build-time local the resolver just derived (no cached member).
         TEST_CHECK(src.find("if (!view.user_model_stem.empty())") != std::string::npos,
                    "REQ-050 (e) 3-1: the user-gguf append is gated on a registered model");
-        TEST_CHECK(src.find("if (pref == 3)") == std::string::npos &&
-                   src.find("StringId::MenuEngineUserGgufEmpty") == std::string::npos,
-                   "REQ-050 (e) 3-2: the stem suffix is no longer gated on pref==3 and the "
-                   "'(미등록)' placeholder is gone with the always-append entry");
+        TEST_CHECK(src.find("if (pref == 3)") == std::string::npos,
+                   "REQ-050 (e) 3-2: the stem suffix is no longer gated on pref==3 (the "
+                   "'(미등록)' placeholder id is gone since 270101 W1R-3A)");
         // Ordering: the registration guard opens before the separator join,
         // which precedes the ID_TRAY_ENGINE_USER_GGUF append: the entry is
         // built INSIDE the guard (frozen radio ID, conditional append). Fix
@@ -625,8 +624,11 @@ void TestReq048R2GgufManager() {
         std::ifstream in(main_cpp, std::ios::binary);
         const std::string src((std::istreambuf_iterator<char>(in)),
                               std::istreambuf_iterator<char>());
-        TEST_CHECK(src.find("kMsgOpenGgufManager = WM_APP + 0x501") != std::string::npos,
-                   "REQ-048 R2-D (e): main.cpp defines kMsgOpenGgufManager = WM_APP + 0x501");
+        // 270101 WAVE-D Phase 3: the id band moved to src/app_controller.hpp.
+        std::string ctrl_hpp;
+        const bool ctrl_read = ReadRepoSrc(L"src\\app_controller.hpp", ctrl_hpp);
+        TEST_CHECK(ctrl_read && ctrl_hpp.find("kMsgOpenGgufManager = WM_APP + 0x501") != std::string::npos,
+                   "REQ-048 R2-D (e): app_controller.hpp defines kMsgOpenGgufManager = WM_APP + 0x501");
         TEST_CHECK(src.find("g_open_gguf_model_manager") != std::string::npos,
                    "REQ-048 R2-D (e): main.cpp publishes the open+refresh coordinator");
         TEST_CHECK(src.find("ShowGgufModelManagerDialog") != std::string::npos,

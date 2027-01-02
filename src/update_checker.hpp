@@ -63,6 +63,7 @@
 #include <cstdio>
 #include <cstring>
 #include <cwchar>
+#include <filesystem>
 #include <functional>
 #include <limits>
 #include <memory>
@@ -502,11 +503,14 @@ inline PinnedDigestVerdict VerifyReleaseAgainstPinnedMap(
     return PinnedDigestVerdict::Unpinned; // tag newer than the table
 }
 
-// REQ-UC: the download target %TEMP%\Emebalachat_Update_<ver>.exe. The tag is
-// sanitized to [A-Za-z0-9._-] (leading 'v' kept; path separators and every
-// other character dropped), so the built path can never escape the temp dir
-// no matter what a hostile release tag says. Falls back to "update" when
+// REQ-UC: the legacy download target %TEMP%\Emebalachat_Update_<ver>.exe. The
+// tag is sanitized to [A-Za-z0-9._-] (leading 'v' kept; path separators and
+// every other character dropped), so the built path can never escape the temp
+// dir no matter what a hostile release tag says. Falls back to "update" when
 // nothing safe remains.
+// 270101 W1R-SEC10: the installer no longer stages here — AboutWindow uses
+// BuildUpdateInstallerPath (per-user updates dir + random leaf suffix,
+// CREATE_NEW). This builder stays as the pure legacy seam its pins cover.
 inline std::wstring BuildDownloadTargetPath(std::wstring_view temp_dir, std::string_view version_tag) {
     std::wstring ver;
     if (!version_tag.empty() && (version_tag.front() == 'v' || version_tag.front() == 'V')) {
@@ -524,6 +528,104 @@ inline std::wstring BuildDownloadTargetPath(std::wstring_view temp_dir, std::str
     out += L"Emebalachat_Update_";
     out += ver;
     out += L".exe";
+    return out;
+}
+
+// 270101 W1R-SEC10: the random leaf suffix is exactly 16 lowercase hex chars
+// (64 bits from the system CSPRNG). Anything else fails closed: no predictable
+// leaf is ever produced silently.
+inline bool IsLowerHex16(std::string_view s) {
+    if (s.size() != 16) return false;
+    for (const char c : s) {
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
+    }
+    return true;
+}
+
+// 270101 W1R-SEC10 (CWE-377 / CWE-367): the update installer leaf under the
+// per-user updates directory:
+//   <staging_dir>\Emebalachat_Update_<sanitized tag>_<16 hex nonce>.exe
+// The random suffix makes the name unpredictable, so a pre-planted file at a
+// fixed %TEMP% name can neither hijack nor block the download. Tag
+// sanitization matches BuildDownloadTargetPath. Empty on an empty directory or
+// a malformed nonce (fail closed).
+inline std::wstring BuildUpdateInstallerPath(std::wstring_view staging_dir,
+                                             std::string_view version_tag,
+                                             std::string_view nonce_hex) {
+    if (staging_dir.empty() || !IsLowerHex16(nonce_hex)) return std::wstring();
+    std::string_view tag = version_tag;
+    if (!tag.empty() && (tag.front() == 'v' || tag.front() == 'V')) tag.remove_prefix(1);
+    std::wstring ver;
+    for (const char c : tag) {
+        const unsigned char uc = static_cast<unsigned char>(c);
+        if (std::isalnum(uc) || c == '.' || c == '_' || c == '-') {
+            ver += static_cast<wchar_t>(uc);
+        }
+    }
+    if (ver.empty()) ver = L"update";
+    std::wstring out(staging_dir);
+    if (out.back() != L'\\' && out.back() != L'/') out += L'\\';
+    out += L"Emebalachat_Update_";
+    out += ver;
+    out += L"_";
+    for (const char c : nonce_hex) out += static_cast<wchar_t>(c);
+    out += L".exe";
+    return out;
+}
+
+// 270101 W1R-SEC10: rotates the random suffix of a leaf built by
+// BuildUpdateInstallerPath (the bounded CREATE_NEW collision retry). Returns an
+// empty string when `path` does not carry the exact ..._<16 hex>.exe shape or
+// the new nonce is malformed (fail closed: a foreign name is never rewritten).
+inline std::wstring RotateUpdateInstallerNonce(std::wstring_view path,
+                                               std::string_view nonce_hex) {
+    if (!IsLowerHex16(nonce_hex)) return std::wstring();
+    constexpr std::wstring_view kSuffix = L".exe";
+    if (path.size() <= kSuffix.size() + 17) return std::wstring(); // "_" + 16 + ".exe"
+    if (path.substr(path.size() - kSuffix.size()) != kSuffix) return std::wstring();
+    const std::wstring_view stem = path.substr(0, path.size() - kSuffix.size());
+    if (stem[stem.size() - 17] != L'_') return std::wstring();
+    const std::wstring_view old_nonce = stem.substr(stem.size() - 16);
+    for (const wchar_t c : old_nonce) {
+        if (!((c >= L'0' && c <= L'9') || (c >= L'a' && c <= L'f'))) return std::wstring();
+    }
+    std::wstring out(stem.substr(0, stem.size() - 16));
+    for (const char c : nonce_hex) out += static_cast<wchar_t>(c);
+    out += L".exe";
+    return out;
+}
+
+// 270101 W1R-R05: the bounded staging-dir sweep deletes ONLY plain files whose
+// leaf name is one this module's builder can produce:
+//   Emebalachat_Update_<sanitized tag>_<16 lowercase hex>.exe
+// The exact own prefix is checked on the FILE NAME (never a path), the ".exe"
+// suffix is required, and the trailing "_" + 16-hex nonce must parse — so a
+// user file that merely shares the prefix ("Emebalachat_Update_notes.txt", the
+// legacy nonce-less name, or an uppercase suffix) is never a sweep target.
+inline bool IsOwnUpdateStagingLeafName(std::wstring_view name) {
+    constexpr std::wstring_view kPrefix = L"Emebalachat_Update_";
+    if (name.size() <= kPrefix.size() || name.substr(0, kPrefix.size()) != kPrefix) {
+        return false;
+    }
+    return !RotateUpdateInstallerNonce(name, "0000000000000000").empty();
+}
+
+// 270101 W1R-SEC10: 64 bits from the system CSPRNG as 16 lowercase hex chars.
+// Empty on failure: the caller refuses the download rather than falling back to
+// a predictable name.
+inline std::string GenerateUpdateLeafNonce() {
+    unsigned char bytes[8] = {};
+    if (::BCryptGenRandom(nullptr, bytes, static_cast<ULONG>(sizeof(bytes)),
+                          BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0) {
+        return std::string();
+    }
+    static constexpr char kHex[] = "0123456789abcdef";
+    std::string out;
+    out.reserve(16);
+    for (const unsigned char b : bytes) {
+        out += kHex[b >> 4];
+        out += kHex[b & 0x0F];
+    }
     return out;
 }
 
@@ -695,10 +797,14 @@ public:
     DownloadAbortSlot& operator=(const DownloadAbortSlot&) = delete;
 
     // Publishes a freshly created handle. FALSE when the kind's slot is already
-    // occupied (an overlapping transfer): the caller then owns its own close.
+    // occupied (an overlapping transfer) OR the slot was aborted (270101
+    // W1R-F10: the abort latch refuses every later handle, so a hop opened
+    // after an AbortCurrent() call can never run un-abortable): the caller then
+    // owns its own close.
     bool Publish(Kind kind, HINTERNET h) {
         if (h == nullptr) return false;
         std::lock_guard<std::mutex> lk(mu_);
+        if (aborted_) return false;
         HINTERNET& slot = (kind == Kind::Connect) ? connect_ : request_;
         if (slot != nullptr) return false;
         slot = h;
@@ -721,28 +827,33 @@ public:
         return true;
     }
 
-    // The OWNER-side abort: takes both handles and the sticky flag under the
-    // mutex, then closes outside it. TRUE when a handle was closed (a transfer
-    // was in flight); a call while idle is a no-op.
+    // The OWNER-side abort: latches the sticky aborted_ flag UNCONDITIONALLY —
+    // 270101 W1R-F10: an abort landing between redirect hops (nothing
+    // published) must still poison every later Publish() and be observed by
+    // the worker's WasAborted() checks instead of being lost, which is the
+    // one-shot cancel-watcher race across 302 hops — then takes both handles
+    // under the mutex and closes them outside it. TRUE when a handle was
+    // closed (a transfer was in flight); a call while idle latches the flag
+    // and returns false.
     bool AbortCurrent() {
         HINTERNET request = nullptr;
         HINTERNET connect = nullptr;
         {
             std::lock_guard<std::mutex> lk(mu_);
+            aborted_ = true;
             request = request_;
             connect = connect_;
-            if (request == nullptr && connect == nullptr) return false;
             request_ = nullptr;
             connect_ = nullptr;
-            aborted_ = true;
         }
         if (request != nullptr) ::WinHttpCloseHandle(request);
         if (connect != nullptr) ::WinHttpCloseHandle(connect);
-        return true;
+        return request != nullptr || connect != nullptr;
     }
 
-    // Sticky per transfer: set by AbortCurrent, reset by ResetAborted() at the
-    // start of a transfer. Read by the worker's failure mapping.
+    // Sticky per transfer: set by AbortCurrent (UNCONDITIONALLY, even when
+    // nothing is published — 270101 W1R-F10), reset by ResetAborted() at the
+    // start of a transfer. Read by the worker's failure mapping and Publish().
     bool WasAborted() const {
         std::lock_guard<std::mutex> lk(mu_);
         return aborted_;
@@ -771,7 +882,14 @@ private:
 // whether the name is unique to this run.
 enum class DownloadCreateMode {
     TruncateExisting, // CREATE_ALWAYS: the update path's %TEMP% installer
-    ExclusiveCreate   // CREATE_NEW | OPEN_REPARSE_POINT + handle attribute check
+    ExclusiveCreate,  // CREATE_NEW | OPEN_REPARSE_POINT + handle attribute check
+    // 270101 W1R-SEC10: the update installer's randomized staging leaf. Same
+    // fail-closed CREATE_NEW | OPEN_REPARSE_POINT reservation as
+    // ExclusiveCreate; on a name collision (ERROR_FILE_EXISTS /
+    // ERROR_ALREADY_EXISTS) the leaf's random suffix is rotated and CREATE_NEW
+    // is retried (bounded). The leaf actually created is reported through
+    // DownloadOptions::effective_path_out.
+    ExclusiveRandomLeaf
 };
 
 struct DownloadOptions {
@@ -793,6 +911,11 @@ struct DownloadOptions {
     // existing caller byte-identical (CREATE_ALWAYS); the model downloader
     // opts into ExclusiveCreate for its run-scoped staging leaf.
     DownloadCreateMode create_mode = DownloadCreateMode::TruncateExisting;
+    // 270101 W1R-SEC10: receives the leaf that was actually created (the
+    // update installer's ExclusiveRandomLeaf rotates the random suffix after a
+    // CREATE_NEW collision). Written on the worker thread before
+    // DownloadUpdate returns Ok; nullptr = ignore.
+    std::wstring* effective_path_out = nullptr;
 };
 
 } // namespace updatelogic
@@ -853,6 +976,114 @@ inline bool PinRedirectPolicyNever(HINTERNET session) {
                               &policy, sizeof(policy)) != FALSE;
 }
 
+// 270101 W1R-SEC10 (CWE-327 / CWE-400): the uniform WinHTTP session hardening
+// the other clients carry (google_translate.cpp, openai_compatible_client.cpp,
+// auth_client.cpp, telemetry_client.cpp): a TLS 1.2 | 1.3 floor (on pre-TLS1.3
+// builds ERROR_INVALID_PARAMETER falls back to TLS 1.2 only; every other
+// failure fails closed) and a 64 KiB response-header cap. `site` only flavors
+// the shape-only diagnostic. The caller closes the session on false.
+inline bool HardenWinHttpSession(HINTERNET session, const char* site) {
+    DWORD protocols = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2;
+#ifdef WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3
+    protocols |= WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3;
+#else
+    protocols |= 0x00002000u; // TLS 1.3 flag value on older SDK headers
+#endif
+    if (!::WinHttpSetOption(session, WINHTTP_OPTION_SECURE_PROTOCOLS, &protocols,
+                            sizeof(protocols))) {
+        const DWORD tls_err = ::GetLastError();
+        if (tls_err == ERROR_INVALID_PARAMETER) {
+            DWORD tls12_only = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2;
+            if (!::WinHttpSetOption(session, WINHTTP_OPTION_SECURE_PROTOCOLS,
+                                    &tls12_only, sizeof(tls12_only))) {
+                DIAG_F("UPDATE/%s/010: TLS 1.2 floor could not be set (err=%lu); failing closed\n",
+                       site, ::GetLastError());
+                return false;
+            }
+        } else {
+            DIAG_F("UPDATE/%s/011: WINHTTP_OPTION_SECURE_PROTOCOLS failed (err=%lu); failing closed\n",
+                   site, tls_err);
+            return false;
+        }
+    }
+    DWORD max_header_bytes = 64u * 1024u;
+    if (!::WinHttpSetOption(session, WINHTTP_OPTION_MAX_RESPONSE_HEADER_SIZE,
+                            &max_header_bytes, sizeof(max_header_bytes))) {
+        DIAG_F("UPDATE/%s/012: WINHTTP_OPTION_MAX_RESPONSE_HEADER_SIZE failed (err=%lu); failing closed\n",
+               site, ::GetLastError());
+        return false;
+    }
+    return true;
+}
+
+// 270101 W1R-F04: coalescing interval for worker->GUI progress wake-ups. The
+// download loop reports every chunk; posting one message per chunk floods the
+// GUI thread's posted-message queue (USERPostMessageLimit = 10,000) and can
+// drop the terminal wake-up with ERROR_NOT_ENOUGH_QUOTA.
+inline constexpr ULONGLONG kProgressPostMinIntervalMs = 50;
+
+// 270101 W1R-F04: deliver a worker->GUI TERMINAL wake-up (done / closed) that
+// must never be silently dropped. Retries ONLY ERROR_NOT_ENOUGH_QUOTA (1816,
+// a full posted-message queue) with a short bounded backoff (20 x 50 ms);
+// any other failure (window gone) returns false immediately.
+inline bool PostTerminalMessageWithRetry(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    constexpr int kMaxRetries = 20;
+    constexpr DWORD kRetryBackoffMs = 50;
+    for (int attempt = 0; attempt <= kMaxRetries; ++attempt) {
+        if (::PostMessageW(hwnd, msg, wp, lp) != FALSE) return true;
+        if (::GetLastError() != ERROR_NOT_ENOUGH_QUOTA) return false;
+        if (attempt < kMaxRetries) ::Sleep(kRetryBackoffMs);
+    }
+    return false;
+}
+
+// 270101 W1R-R05: bounded best-effort sweep of the update installer staging
+// directory (the ExclusiveRandomLeaf parent). Nothing else ever purges
+// %LOCALAPPDATA%\Emebalachat\updates, so each new installer download first
+// removes earlier runs' leaves. Rules:
+//   * only a direct child whose FILE name is an own leaf
+//     (Emebalachat_Update_<ver>_<16hex>.exe, IsOwnUpdateStagingLeafName);
+//   * directories, symlinks / reparse points and anything unreadable are never
+//     touched (symlink_status + is_regular_file);
+//   * the leaf this transfer is about to create (keep_leaf_path) is never
+//     deleted, even when a file of that name already exists;
+//   * at most kUpdateStagingSweepMaxEntries directory entries are inspected;
+//   * fail-silent: every filesystem call uses the error_code overloads, no
+//     exception escapes, and a failed enumeration simply sweeps nothing.
+inline constexpr int kUpdateStagingSweepMaxEntries = 32;
+
+inline void SweepStaleUpdateLeaves(const std::wstring& keep_leaf_path) {
+    namespace fs = std::filesystem;
+    const fs::path keep(keep_leaf_path);
+    const fs::path dir = keep.parent_path();
+    if (dir.empty()) return;
+    std::error_code ec;
+    fs::directory_iterator it(dir, ec);
+    if (ec) return;
+    const fs::directory_iterator end;
+    int seen = 0;
+    int removed = 0;
+    while (it != end && seen < kUpdateStagingSweepMaxEntries) {
+        const fs::directory_entry& entry = *it;
+        ++seen;
+        std::error_code status_ec;
+        const fs::file_status status = entry.symlink_status(status_ec);
+        if (!status_ec && fs::is_regular_file(status)) {
+            const std::wstring name = entry.path().filename().native();
+            if (updatelogic::IsOwnUpdateStagingLeafName(name) && entry.path() != keep) {
+                std::error_code rm_ec;
+                if (fs::remove(entry.path(), rm_ec) && !rm_ec) ++removed;
+            }
+        }
+        it.increment(ec);
+        if (ec) break;
+    }
+    if (removed > 0) {
+        DIAG_F("UPDATE/Download/011: swept %d stale installer leaf/leaves from the staging dir\n",
+               removed);
+    }
+}
+
 // REQ-UC: WinHTTP GET returning the status code + (2xx) body. Follows up to
 // 5 redirects EXPLICITLY (the session policy is pinned to never-follow):
 // Location is read from 301/302/303/307/308, re-targeted only when the new
@@ -876,6 +1107,12 @@ inline bool HttpGetWithStatus(const std::wstring& host, const std::wstring& path
                                            WINHTTP_NO_PROXY_NAME,
                                            WINHTTP_NO_PROXY_BYPASS, 0);
         if (!hSession) return false;
+        // 270101 W1R-SEC10: TLS 1.2|1.3 floor + 64 KiB response-header cap on
+        // every session this header opens, fail-closed before any request.
+        if (!HardenWinHttpSession(hSession, "HttpGet")) {
+            ::WinHttpCloseHandle(hSession);
+            return false;
+        }
         // REQ-UC: the 12 s spec budget, split 3/3/3/3 across the phases.
         ::WinHttpSetTimeouts(hSession, 3000, 3000, 3000, 3000);
         // V10F-R1 (F-16): a session that cannot be pinned to never-follow is
@@ -1202,6 +1439,15 @@ inline UpdateDownloadStatus DownloadUpdate(
         return UpdateDownloadStatus::Failed;
     }
 
+    // 270101 W1R-R05: bounded best-effort sweep of the update installer staging
+    // dir BEFORE this transfer's leaf exists (so the keep-set is automatic) and
+    // before any network/file work. Only the randomized installer mode is
+    // swept; the model downloader's run-scoped leaves live in the models dir
+    // and have their own sweep (SweepStaleStagingLeaves in model_downloader.cpp).
+    if (options.create_mode == updatelogic::DownloadCreateMode::ExclusiveRandomLeaf) {
+        update_detail::SweepStaleUpdateLeaves(dest_path);
+    }
+
     // Output file: on destruction, close + delete UNLESS keep_file was set
     // (only the verified Ok path keeps it; HashMismatch deletes explicitly).
     // SEC Finding 8 note: if the process dies mid-download the worker thread is
@@ -1209,7 +1455,11 @@ inline UpdateDownloadStatus DownloadUpdate(
     // is never executed (launch requires full download + verified hash) and
     // the next attempt's CREATE_ALWAYS truncates it. The M1R2-05 exclusive
     // mode instead relies on the run-scoped name: a fresh run never reuses the
-    // dead run's leaf, so the orphan is swept by the caller's own-prefix pass.
+    // dead run's leaf. The MODEL downloader's run-scoped leaves are swept by
+    // its own SweepStaleStagingLeaves pass (model_downloader.cpp); the update
+    // installer's randomized leaves are swept by the bounded own-prefix pass at
+    // this function's entry (270101 W1R-R05, SweepStaleUpdateLeaves) — there
+    // is no other cleanup pass.
     struct OutFile {
         HANDLE h = INVALID_HANDLE_VALUE;
         std::wstring path;
@@ -1221,18 +1471,46 @@ inline UpdateDownloadStatus DownloadUpdate(
     } out;
     out.path = dest_path;
     // M1R2-05 (261203_0001 fix round 2, qwen security F3): the disposition is
-    // the caller's choice. TruncateExisting keeps the update path byte-for-byte
-    // (a stale %TEMP% installer from a crashed attempt is truncated and
-    // reused). ExclusiveCreate is the run-scoped staging mode: the leaf is
-    // reserved, never reopened, and the handle opens the leaf itself rather
-    // than following anything planted at the name, so a pre-created symlink or
+    // the caller's choice. TruncateExisting keeps the legacy path byte-for-byte
+    // (a stale installer from a crashed attempt is truncated and reused).
+    // ExclusiveCreate is the run-scoped staging mode: the leaf is reserved,
+    // never reopened, and the handle opens the leaf itself rather than
+    // following anything planted at the name, so a pre-created symlink or
     // junction can neither redirect the write nor be truncated through.
-    const bool exclusive = options.create_mode == updatelogic::DownloadCreateMode::ExclusiveCreate;
+    // 270101 W1R-SEC10: ExclusiveRandomLeaf is the update installer's
+    // randomized leaf (same CREATE_NEW | OPEN_REPARSE_POINT reservation, with a
+    // bounded suffix rotation on a name collision below).
+    const bool exclusive =
+        options.create_mode != updatelogic::DownloadCreateMode::TruncateExisting;
+    const bool random_leaf =
+        options.create_mode == updatelogic::DownloadCreateMode::ExclusiveRandomLeaf;
     out.h = ::CreateFileW(dest_path.c_str(), GENERIC_WRITE, 0, nullptr,
                           exclusive ? CREATE_NEW : CREATE_ALWAYS,
                           exclusive ? (FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT)
                                     : FILE_ATTRIBUTE_NORMAL,
                           nullptr);
+    if (out.h == INVALID_HANDLE_VALUE && random_leaf) {
+        // 270101 W1R-SEC10: a CREATE_NEW collision (a pre-planted leaf at the
+        // random name) rotates the random suffix and retries CREATE_NEW,
+        // bounded to 6 fresh leaves; any other error fails closed below.
+        DWORD create_err = ::GetLastError();
+        for (int attempt = 0;
+             attempt < 6 && (create_err == ERROR_FILE_EXISTS ||
+                             create_err == ERROR_ALREADY_EXISTS);
+             ++attempt) {
+            const std::string rotated_nonce = updatelogic::GenerateUpdateLeafNonce();
+            const std::wstring rotated =
+                updatelogic::RotateUpdateInstallerNonce(dest_path, rotated_nonce);
+            if (rotated.empty()) break;
+            out.path = rotated;
+            out.h = ::CreateFileW(rotated.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+                                  FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT,
+                                  nullptr);
+            if (out.h != INVALID_HANDLE_VALUE) break;
+            create_err = ::GetLastError();
+        }
+        if (out.h == INVALID_HANDLE_VALUE) ::SetLastError(create_err);
+    }
     if (out.h == INVALID_HANDLE_VALUE) {
         // M1R2-05: a failed EXCLUSIVE create means something this run did not
         // create occupies the staging name (a plant or a sibling's artifact),
@@ -1242,6 +1520,8 @@ inline UpdateDownloadStatus DownloadUpdate(
                dest_path.c_str(), ::GetLastError());
         return UpdateDownloadStatus::Failed;
     }
+    // 270101 W1R-SEC10: from here on `out.path` is the leaf actually created
+    // (the randomized mode may have rotated the suffix on a collision).
     if (exclusive) {
         // Defence in depth (mirrors the registry/config atomic writers): with
         // OPEN_REPARSE_POINT the handle names the leaf, so an attribute read
@@ -1277,6 +1557,13 @@ inline UpdateDownloadStatus DownloadUpdate(
                                             WINHTTP_NO_PROXY_NAME,
                                             WINHTTP_NO_PROXY_BYPASS, 0);
         if (!hSession) return UpdateDownloadStatus::Failed;
+        // 270101 W1R-SEC10: TLS 1.2|1.3 floor + 64 KiB response-header cap
+        // (fail-closed; the BUG-10 failure mapping keeps an abort-race
+        // failure as Cancelled).
+        if (!update_detail::HardenWinHttpSession(hSession, "Download")) {
+            ::WinHttpCloseHandle(hSession);
+            return fail_status();
+        }
         // Big-file budget: generous per-phase caps so a slow link is not killed
         // mid-stream; user cancel still aborts promptly between chunks, and the
         // abort slot closes the socket for the stalled case (V10F, see below).
@@ -1331,6 +1618,14 @@ inline UpdateDownloadStatus DownloadUpdate(
         connect_guard.published = (options.abort != nullptr)
                                       ? options.abort->Publish(connect_guard.kind, hConnect)
                                       : false;
+        // 270101 W1R-F10: an abort that landed between the loop-top check and
+        // this Publish is refused by the latch; fail now as Cancelled instead
+        // of running an un-abortable hop (the guard closes the unpublished
+        // handle).
+        if (options.abort != nullptr && !connect_guard.published &&
+            options.abort->WasAborted()) {
+            return fail_status();
+        }
 
         HINTERNET hRequest = ::WinHttpOpenRequest(hConnect, L"GET", cur_path.c_str(),
                                                   nullptr, WINHTTP_NO_REFERER,
@@ -1344,6 +1639,11 @@ inline UpdateDownloadStatus DownloadUpdate(
         request_guard.published = (options.abort != nullptr)
                                       ? options.abort->Publish(request_guard.kind, hRequest)
                                       : false;
+        // 270101 W1R-F10: same latch refusal as the connect Publish above.
+        if (options.abort != nullptr && !request_guard.published &&
+            options.abort->WasAborted()) {
+            return fail_status();
+        }
 
         if (!::WinHttpSendRequest(hRequest, WINHTTP_NO_ADDITIONAL_HEADERS, 0,
                                   WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
@@ -1433,7 +1733,7 @@ inline UpdateDownloadStatus DownloadUpdate(
                 }
                 DWORD written = 0;
                 if (!::WriteFile(out.h, buf.data(), read, &written, nullptr) || written != read) {
-                    DIAG_F("UPDATE/Download/004: short write to '%ls'\n", dest_path.c_str());
+                    DIAG_F("UPDATE/Download/004: short write to '%ls'\n", out.path.c_str());
                     return UpdateDownloadStatus::Failed;
                 }
                 avail -= read;
@@ -1466,17 +1766,20 @@ inline UpdateDownloadStatus DownloadUpdate(
 
     std::string actual;
     if (options.phase_cb) options.phase_cb(updatelogic::DownloadPhase::Verifying);
-    if (!ComputeFileSha256Hex(dest_path, actual)) {
-        ::DeleteFileW(dest_path.c_str());
+    // 270101 W1R-SEC10: verify/delete/report the leaf actually created (the
+    // randomized mode may have rotated the suffix on a CREATE_NEW collision).
+    if (!ComputeFileSha256Hex(out.path, actual)) {
+        ::DeleteFileW(out.path.c_str());
         return UpdateDownloadStatus::Failed;
     }
     if (!expected_sha256 || actual != *expected_sha256) {
         DIAG_F("UPDATE/Download/005: SHA-256 verification failed (expected %s, got %s); file deleted\n",
                expected_sha256 ? expected_sha256->c_str() : "(no hash line in release notes)",
                actual.c_str());
-        ::DeleteFileW(dest_path.c_str());
+        ::DeleteFileW(out.path.c_str());
         return UpdateDownloadStatus::HashMismatch;
     }
+    if (options.effective_path_out != nullptr) *options.effective_path_out = out.path;
     return UpdateDownloadStatus::Ok;
 }
 

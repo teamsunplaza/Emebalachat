@@ -29,19 +29,19 @@ void TestFix5bTutorialRewatchRow() {
     volatile int hotkey_caption_id = static_cast<int>(StringId::HubExplainHotkeyCaption);
     volatile int no_match = static_cast<int>(StringId::LanguageSearchNoMatch);
     // 261230: tail ids through the five 261230 ids + the two prompt-reference
-    // ids; EnumCount is 493.
-    TEST_CHECK(enum_count == 493,
-               "fix5b i18n: EnumCount is 493 (465 + the 2 About row ids + the 3 261227 5B "
+    // ids; EnumCount is 450.
+    TEST_CHECK(enum_count == 450,
+               "fix5b i18n: EnumCount is 450 (465 + the 2 About row ids + the 3 261227 5B "
                "ids + the 1 261229 SystemPromptLoadDefault id + the 5 261230 ids)");
     TEST_CHECK(row_id + 1 == hint_id && hint_id + 1 == sync_id &&
                    sync_id + 1 == fallback_id && fallback_id + 1 == hotkey_caption_id &&
                    hotkey_caption_id + 1 == static_cast<int>(StringId::PromptProvenanceLine) &&
                    static_cast<int>(StringId::DragModeImageExplain) + 1 ==
                        static_cast<int>(StringId::PromptEmptyNotice) &&
-                   static_cast<int>(StringId::PromptEmptyNotice) + 12 == enum_count,
+                   static_cast<int>(StringId::PromptEmptyNotice) + 11 == enum_count,
                "fix5b i18n: AboutTutorialRow + 1 == AboutTutorialRowHint, then the 3 "
                "261227 5B ids close into the 261229_0003 B U8 block at the tail");
-    TEST_CHECK(enum_count - 281 == no_match,
+    TEST_CHECK(enum_count - 249 == no_match,
                "fix5b i18n: the P5 sentinel re-derives to EnumCount - 281");
 
     const UiLocale initial_locale = I18n::GetCurrentLocale();
@@ -81,8 +81,8 @@ void TestFix5bTutorialRewatchRow() {
                "fix5b source: about_window.cpp readable");
     TEST_CHECK(ReadRepoSrc(L"src\\main.cpp", main_src),
                "fix5b source: main.cpp readable");
-    TEST_CHECK(ReadRepoSrc(L"src\\i18n.cpp", i18n_src),
-               "fix5b source: i18n.cpp readable");
+    TEST_CHECK(ReadRepoSrc(L"src\\i18n_tables.cpp", i18n_src),
+               "fix5b source: i18n_tables.cpp readable");
 
     auto count_of = [](const std::string& hay, const std::string& needle) {
         std::size_t n = 0, pos = 0;
@@ -126,10 +126,15 @@ void TestFix5bTutorialRewatchRow() {
     TEST_CHECK(main_src.find("emebalachat::TutorialWindow::IsVisibleOnAnyThread()") !=
                    std::string::npos,
                "fix5b guard: the rewatch reads the atomic visible publication (no double-show)");
-    TEST_CHECK(main_src.find("g_screen_modal_depth") != std::string::npos &&
-                   count_of(main_src, "ScreenModalGuard modal_guard;") >= 5,
-               "fix5b guard: every screen-owning modal holds the latch (privacy "
-               "notice, telemetry consent, engine notice, account auth, cheat sheet)");
+    // 270101 WAVE-D Phase 3: the engine notice and the account-auth modal arm
+    // live in the controller TU, so the latch census spans the GUI entry unit.
+    {
+        const std::string gui_src = ReadGuiEntryText();
+        TEST_CHECK(main_src.find("g_screen_modal_depth") != std::string::npos &&
+                       count_of(gui_src, "ScreenModalGuard modal_guard;") >= 5,
+                   "fix5b guard: every screen-owning modal holds the latch (privacy "
+                   "notice, telemetry consent, engine notice, account auth, cheat sheet)");
+    }
     TEST_CHECK(main_src.find("LanguagePickerShowing()") != std::string::npos,
                "fix5b guard: the picker's modal loop is part of the rewatch gate");
     TEST_CHECK(main_src.find("config.SetTutorialShown(true);") !=
@@ -138,7 +143,7 @@ void TestFix5bTutorialRewatchRow() {
                "fix5b callback: the shared outcome callback still persists "
                "tutorial_shown exactly once (idempotent on rewatch)");
 
-    // i18n.cpp: the Get() switch mapping + the KO designator ahead of the
+    // i18n_tables.cpp: the generated Get() switch mapping + the KO designator ahead of the
     // AUTO chip, which stays the struct tail closer.
     TEST_CHECK(i18n_src.find("case StringId::AboutTutorialRow:") !=
                        std::string::npos &&

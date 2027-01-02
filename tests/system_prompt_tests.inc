@@ -206,7 +206,10 @@ void TestSystemPromptPresetConfigCore() {
     repaired.FromJsonString(invalid_cases[8].json);
     TEST_CHECK(repaired.SetSystemPromptPreset(0, SystemPromptPresetEntry{"fixed", "kept"}),
                "SP-PRESET: explicit slot repair succeeds");
-    TEST_CHECK(!repaired.HasInvalidSystemPromptPresets() && repaired.SaveToFile(),
+    // 270101 W1R-F1: explicit temp output path. The zero-arg SaveToFile()
+    // resolves the real %LOCALAPPDATA% config and clobbered the user config.
+    TEST_CHECK(!repaired.HasInvalidSystemPromptPresets() &&
+                   repaired.SaveToFile(dir / "sp-preset-repaired.json"),
                "SP-PRESET: repairing the invalid slot re-enables SaveToFile");
     AppConfig cleared;
     cleared.FromJsonString(invalid_cases[12].json);
@@ -216,7 +219,9 @@ void TestSystemPromptPresetConfigCore() {
     TEST_CHECK(cleared.ClearSystemPromptPreset(0) && cleared.ClearSystemPromptPreset(1) &&
                    cleared.ClearSystemPromptPreset(2),
                "SP-PRESET: the explicit slot clears repair the malformed container");
-    TEST_CHECK(!cleared.HasInvalidSystemPromptPresets() && cleared.SaveToFile() &&
+    // 270101 W1R-F1: explicit temp output path (see above).
+    TEST_CHECK(!cleared.HasInvalidSystemPromptPresets() &&
+                   cleared.SaveToFile(dir / "sp-preset-cleared.json") &&
                    cleared.ToJsonString().find("\"system_prompt_presets\": []") != std::string::npos,
                "SP-PRESET: clear-all repairs even a four-entry malformed bank");
 
@@ -303,7 +308,9 @@ void TestSystemPromptPresetConfigCore() {
                    unrelated_invalid.SetSystemPromptPreset(
                        2, SystemPromptPresetEntry{"c", "repaired"}) &&
                    unrelated_invalid.HasInvalidSystemPromptPresets() &&
-                   !unrelated_invalid.SaveToFile(),
+                   // 270101 W1R-F1: explicit temp path; refusal is asserted
+                   // before any write, so this must never reach the real config.
+                   !unrelated_invalid.SaveToFile(dir / "sp-preset-unrelated.json"),
                "SP-PRESET R1-02: repairing one slot does not bypass a different invalid slot");
     AppConfig refused_absent;
     TEST_CHECK(!refused_absent.SetSystemPromptPreset(
@@ -657,7 +664,9 @@ void TestSystemPromptConfigCore() {
         bad_profile.mode = SystemPromptMode::Invalid;
         repaired.SetOpenAiProfiles({OpenAiProfile{}});
         repaired.openai_profiles[0].prompt = bad_profile;
-        TEST_CHECK(repaired.HasInvalidSystemPrompts() && !repaired.SaveToFile(),
+        // 270101 W1R-F1: explicit temp path (refusal is asserted, no write).
+        TEST_CHECK(repaired.HasInvalidSystemPrompts() &&
+                       !repaired.SaveToFile(dir / "sp-profile-invalid.json"),
                    "SP1-06: an invalid profile scope independently blocks saves");
         repaired.SetOpenAiProfiles({});
         TEST_CHECK(!repaired.HasInvalidSystemPrompts(),

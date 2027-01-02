@@ -84,9 +84,9 @@ void TestWave3Contracts() {
                       sh::HubSectionCardsForTab(4) == 3 && sh::HubSectionCardsForTab(5) == 3 &&
                       sh::HubSectionCardsForTab(6) == 0 && sh::HubSectionCardsForTab(-1) == 0,
                   "261227 3C: HubSectionCardsForTab stays 3/2/3/2/3/3 for tabs 0..5");
-    static_assert(sh::kHubPageControlCount == static_cast<std::size_t>(96) &&
-                      sh::kHubItemCount == 99,
-                  "261227 3C: the section cards add zero page controls / template items");
+    static_assert(sh::kHubPageControlCount == static_cast<std::size_t>(95) &&
+                      sh::kHubItemCount == 98,
+                  "270101 W1R: the section cards add zero page controls / template items");
     static_assert(
         static_cast<int>(hc::HubBannerKind::kNone) == 0 &&
             static_cast<int>(hc::HubBannerKind::kDanger) == 1 &&
@@ -112,8 +112,8 @@ void TestWave3Contracts() {
                "261227 3C behavior 3B: HubSectionCardsForTab returns 3/2/3/2/3/3 and sums to 16");
     int runtime_cards = sh::kHubSectionCardCount;
     std::size_t runtime_page_controls = sh::kHubPageControlCount;
-    TEST_CHECK(runtime_cards == 16 && runtime_page_controls == static_cast<std::size_t>(96),
-               "261227 3C behavior 3B: 16 cards over the 96 page controls");
+    TEST_CHECK(runtime_cards == 16 && runtime_page_controls == static_cast<std::size_t>(95),
+               "270101 W1R: 16 cards over the 95 page controls");
 
     // 261230: the Mica Alt opt-in is REMOVED (CEO directive, opaque hub).
     // HubMicaAltEligible no longer exists; the compile itself proves the gate
@@ -126,6 +126,22 @@ void TestWave3Contracts() {
                    ReadSource(L"src/ui/settings_hub_window.cpp", hub_cpp) &&
                    ReadSource(L"src/ui/window_chrome.hpp", window_chrome_hpp),
                "261227 3C pin: Wave 3 sources are readable");
+    // 270101 W1R Wave E1-H: the prompt editor moved to its own TU; the hub
+    // reader concatenates [settings_hub_window.cpp,
+    // settings_hub_prompt_editor.cpp] so these pins keep the pre-split
+    // file's linear order and proof strength.
+    std::string hub_prompt_editor_cpp;
+    TEST_CHECK(
+        ReadSource(L"src/ui/settings_hub_prompt_editor.cpp", hub_prompt_editor_cpp),
+        "270101 E1-H: settings_hub_prompt_editor.cpp resolves for the hub pins");
+    hub_cpp += hub_prompt_editor_cpp;
+    // 270101 W1R Wave E2-H: the hub paint module moved out of the shell into
+    // settings_hub_paint.cpp; concatenate it so the card/paint pins keep the
+    // pre-split file's proof strength.
+    std::string hub_paint_cpp;
+    TEST_CHECK(ReadSource(L"src/ui/settings_hub_paint.cpp", hub_paint_cpp),
+               "270101 E2-H: settings_hub_paint.cpp resolves for the hub pins");
+    hub_cpp += hub_paint_cpp;
 
     // ---- 3A: semantic banner kinds + cached brush provider ------------------
     if (!chrome_hpp.empty()) {

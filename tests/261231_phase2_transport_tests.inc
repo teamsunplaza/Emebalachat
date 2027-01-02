@@ -4,7 +4,7 @@
 // (model-verify DIAG path removal) and FIX-040 (whitespace identity contract).
 // Staged as an .inc next to the runner; entry point:
 // Test261231Phase2Transport().
-#include "../src/model_verify_sample.hpp"
+#include "model_verify_sample.hpp"  // 270102 E4-A: canonical Emebala_common header
 #include "../src/openai_compatible_client.hpp"
 #include "../src/update_checker.hpp"
 
@@ -141,7 +141,9 @@ void Test261231Phase2Transport() {
             bool expected;
         };
         const Row rows[] = {
-            // Loopback and link-local: consented http stays reachable.
+            // Loopback: consented http stays reachable (270101 W1R-SEC-07
+            // dropped the link-local carve-out: link-local is on-the-wire L2
+            // traffic and 169.254.169.254 is cloud IMDS).
             {"127.0.0.1:8080", true},
             {"127.0.0.1:1", true},
             {"http://127.0.0.1:8080/v1", true},
@@ -153,12 +155,14 @@ void Test261231Phase2Transport() {
             {"[::1]:11434", true},
             {"http://[::1]:11434/v1", true},
             {"http://[::1]/v1", true},
-            {"169.254.10.20:8080", true},
-            {"http://169.254.169.254/latest", true},
-            {"http://[fe80::1]:8080/v1", true},
-            {"[fe80::1%12]:8080", true},
             {"http://[::ffff:127.0.0.1]:8080/v1", true},
-            {"[::ffff:169.254.1.1]", true},
+            // Link-local (169.254.0.0/16 incl. cloud IMDS, fe80::/10) and the
+            // v4-mapped link-local form: REFUSED since 270101 W1R-SEC-07.
+            {"169.254.10.20:8080", false},
+            {"http://169.254.169.254/latest", false},
+            {"http://[fe80::1]:8080/v1", false},
+            {"[fe80::1%12]:8080", false},
+            {"[::ffff:169.254.1.1]", false},
             // Everything else: refused (fail closed).
             {"192.168.1.5:8080", false},
             {"http://192.168.1.5:8080/v1", false},
@@ -258,13 +262,17 @@ void Test261231Phase2Transport() {
                        client_cpp.find("OPENAI/ChatCompletion/017") != std::string::npos &&
                        client_cpp.find("OPENAI/ExplainCompletion/017") != std::string::npos,
                    "FIX-033: all three request gates carry the loopback refusal DIAG");
-        TEST_CHECK(phase2_transport_test::CountOf(client_cpp, "!IsLoopbackOrLinkLocal(cfg.base_url)") == 3,
-                   "FIX-033: each gate refuses through the one IsLoopbackOrLinkLocal predicate");
+        TEST_CHECK(phase2_transport_test::CountOf(
+                       client_cpp, "OpenAiPlaintextConsentVerdict(cfg.base_url)") == 3,
+                   "R-03: each gate refuses through the one resolution-aware verdict "
+                   "(pure class check + NAME GetAddrInfoW proof)");
         TEST_CHECK(phase2_transport_test::CountOf(
                        client_cpp, "OpenAiUrlSecurity::Http && !cfg.http_consent_given") == 3,
                    "FIX-033: the BUG-07 boolean gates stay exactly three (additive arm)");
-        TEST_CHECK(client_cpp.find("OpenAiHttpConsentRefusalReason(cfg.base_url)") != std::string::npos,
-                   "FIX-033: the refusal DIAG carries the settings-row reason token");
+        TEST_CHECK(client_cpp.find("const char* const refuse = OpenAiPlaintextConsentVerdict("
+                                   "cfg.base_url);") != std::string::npos &&
+                       client_cpp.find("(reason=%s)") != std::string::npos,
+                   "R-03: the refusal DIAG carries the verdict reason token");
         TEST_CHECK(client_hpp.find("inline bool IsLoopbackOrLinkLocal(std::string_view origin)") !=
                        std::string::npos &&
                        client_hpp.find("OpenAiHttpConsentRefusalReason(") != std::string::npos,

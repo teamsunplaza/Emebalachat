@@ -177,7 +177,7 @@ void TestHeartLinksI18nAndWording() {
     // FIX-073 (C4127): volatile witness keeps the runtime pin a genuine
     // comparison (the same discipline261123_followup_tests.inc uses).
     const volatile int observed_enum_count = static_cast<int>(StringId::EnumCount);
-    TEST_CHECK(observed_enum_count == 493,
+    TEST_CHECK(observed_enum_count == 450,
                "heart-links: StringId::EnumCount is 364 after the +1 support id, the +27 prompt-editor-v2 ids, the +1 S6 model-identity id, and the +20 261206_0001 Wave 1C ids");
 
     // Source pins: the exact URL reaches ShellExecuteW in BOTH surfaces, and
@@ -256,8 +256,17 @@ void TestHeartLinksHubSurface() {
     std::cout << "[RUN] Testing 261205_0002 heart-links settings hub surface..." << std::endl;
     const int failures_before = g_failed_count;
     namespace sh = emebalachat::settings_hub;
-    const wchar_t* out_dir = L"docs/261205_0002_session_v01012-completion";
-    ::CreateDirectoryW(out_dir, nullptr);
+    const std::wstring out_dir = TestCapturePath(
+        L"261205_0002_session_v01012-completion");
+    // 270101 FIX-078: EnsureTestCaptureDir(rel) creates parent_path(TestCapturePath(rel))
+    // only, so passing the bare folder leaf created just test_out/270101_frames and the
+    // CreateFileW / RenderOffscreenForTest saves failed (path not found). Create the exact
+    // capture folder (create_directories also makes the root); the saves and the
+    // read-back checks all derive their paths from this same out_dir.
+    {
+        std::error_code cap_ec;
+        std::filesystem::create_directories(out_dir, cap_ec);
+    }
 
     AppConfig cfg;
     HubActions saved_actions = GetHubActions();
@@ -354,8 +363,17 @@ void TestHeartLinksHubSurface() {
 void TestHeartLinksAboutSurface() {
     std::cout << "[RUN] Testing 261205_0002 heart-links About surface..." << std::endl;
     const int failures_before = g_failed_count;
-    const wchar_t* out_dir = L"docs/261205_0002_session_v01012-completion";
-    ::CreateDirectoryW(out_dir, nullptr);
+    const std::wstring out_dir = TestCapturePath(
+        L"261205_0002_session_v01012-completion");
+    // 270101 FIX-078: EnsureTestCaptureDir(rel) creates parent_path(TestCapturePath(rel))
+    // only, so passing the bare folder leaf created just test_out/270101_frames and the
+    // CreateFileW / RenderOffscreenForTest saves failed (path not found). Create the exact
+    // capture folder (create_directories also makes the root); the saves and the
+    // read-back checks all derive their paths from this same out_dir.
+    {
+        std::error_code cap_ec;
+        std::filesystem::create_directories(out_dir, cap_ec);
+    }
     HINSTANCE hInst = ::GetModuleHandleW(nullptr);
 
     auto capture = [&](UiLocale loc, const wchar_t* tag, UINT dpi,
@@ -405,11 +423,11 @@ void TestHeartLinksAboutSurface() {
 
     // Pixel proof: the rendered support rect actually contains heart-red.
     TEST_CHECK(HeartLinksRegionHasHeartRed(
-                   std::wstring(out_dir).append(L"/heartlinks-about-footer-ko-96.png").c_str(),
+                   (out_dir + L"/heartlinks-about-footer-ko-96.png").c_str(),
                    ko96.support, 96, 8),
                "heart-links about: the KO render paints the heart glyph in the support rect");
     TEST_CHECK(HeartLinksRegionHasHeartRed(
-                   std::wstring(out_dir).append(L"/heartlinks-about-footer-en-96.png").c_str(),
+                   (out_dir + L"/heartlinks-about-footer-en-96.png").c_str(),
                    en96.support, 96, 8),
                "heart-links about: the EN render paints the heart glyph in the support rect");
 

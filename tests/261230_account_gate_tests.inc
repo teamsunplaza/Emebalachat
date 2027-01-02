@@ -95,6 +95,9 @@ void TestAccount261230FeatureGate() {
 
     const std::string main_src = GateLoadSource(L"src\\main.cpp");
     TEST_CHECK(!main_src.empty(), "261230 gate: main.cpp resolves");
+    // 270101 WAVE-D Phase 3: the WM_HOTKEY and account-state arms are
+    // ControllerWndProc's now (src/app_controller.cpp).
+    const std::string ctrl_src = GateLoadSource(L"src\\app_controller.cpp");
     if (!main_src.empty()) {
         std::size_t gate_hits = 0;
         for (std::size_t p = main_src.find("FeaturesGateOpen");
@@ -105,7 +108,7 @@ void TestAccount261230FeatureGate() {
         TEST_CHECK(gate_hits >= 2,
                    "261230 gate: main.cpp gates the explain WM_HOTKEY arm "
                    "AND the back-translate callback wrapper");
-        TEST_CHECK(main_src.find(
+        TEST_CHECK(ctrl_src.find(
                           "if (!account::AccountManager::Instance()"
                           ".FeaturesGateOpen())") !=
                            std::string::npos,
@@ -136,7 +139,9 @@ void TestAccount261230FeatureGate() {
                        tray_gate < tray_flip,
                    "261230 gate: the tray back-translation toggle is a no-op "
                    "while the gate is closed");
-        TEST_CHECK(main_src.find("kMsgAccountStateChanged") != std::string::npos &&
+        // 270101 WAVE-D Phase 3: the wake-up arm is the controller TU's; the
+        // three surface refreshes still run in main.cpp's locale-change body.
+        TEST_CHECK(ctrl_src.find("kMsgAccountStateChanged") != std::string::npos &&
                        main_src.find("drag_icon.SetExplainAllowed(") != std::string::npos &&
                        main_src.find("tooltip.SetExplainEnabled(") != std::string::npos &&
                        main_src.find("tray.SetBackTranslationAllowed(") != std::string::npos,
@@ -186,11 +191,10 @@ void TestAccount261230FeatureGate() {
         TEST_CHECK(hub_src.find("explain_on_drag_gate_open") != std::string::npos,
                    "261230 gate: Apply preserves the Explain-on-drag value "
                    "while its checkbox is disabled");
-        TEST_CHECK(hub_src.find("kIdAccountReaderNotice)) {\n"
-                                "        ::ShowWindow(c, SW_HIDE); // 261230") !=
-                           std::string::npos,
-                   "261230 gate: the Reader notice is unconditionally "
-                   "hidden (never SW_SHOWn) in the account refresh");
+        // 270101 W1R-DEADCTL: the Reader notice row is REMOVED from the hub
+        // (not merely hidden) - the portal button took its place in 261230.
+        TEST_CHECK(hub_src.find("kIdAccountReaderNotice") == std::string::npos,
+                   "270101 W1R: the dead Reader-notice control leaves no hub reference");
     }
 
     // ---- runtime truth table ----------------------------------------------
@@ -248,22 +252,18 @@ void TestAccount261230FeatureGate() {
     TEST_CHECK(I18n::Get(StringId::AccountPortalBtn) == L"계정 관리 페이지…" &&
                    I18n::Get(StringId::AccountPortalOpenFailed) ==
                        L"계정 페이지를 열지 못했습니다. 잠시 후 다시 시도해 주세요." &&
-                   I18n::Get(StringId::FeatureLoginRequiredHint) ==
-                       L"로그인하면 사용할 수 있습니다." &&
                    I18n::Get(StringId::AccountSupporterTabHint).find(L"공용 지원 계정") !=
                        std::wstring::npos,
-               "261230 gate: the four new ids are authored in Korean");
+               "261230 gate: the three remaining new ids are authored in Korean");
     I18n::SetLocale(UiLocale::English);
     TEST_CHECK(I18n::Get(StringId::AccountPortalBtn) ==
                        L"Manage account page…" &&
                    I18n::Get(StringId::AccountPortalOpenFailed) ==
                        L"Could not open the account page. "
                        L"Please try again in a moment." &&
-                   I18n::Get(StringId::FeatureLoginRequiredHint) ==
-                       L"Sign in to use this feature." &&
                    I18n::Get(StringId::AccountSupporterTabHint).find(
                        L"shared support account") != std::wstring::npos,
-               "261230 gate: the four new ids are authored in English");
+               "261230 gate: the three remaining new ids are authored in English");
     I18n::SetLocale(before);
 
     if (g_failed_count == failures_before) {
@@ -475,9 +475,9 @@ void TestAccount261230HubGateUi() {
     // Count pins live here too (the sweep files carry the historical pins).
     volatile int page_controls = static_cast<int>(sh::kHubPageControlCount);
     volatile int item_count = static_cast<int>(sh::kHubItemCount);
-    TEST_CHECK(page_controls == 96 && item_count == 99,
-               "261230 hub: 96 page controls / 99 template items after the "
-               "portal button + signed-out hint");
+    TEST_CHECK(page_controls == 95 && item_count == 98,
+               "270101 W1R: 95 page controls / 98 template items after the dead "
+               "Reader-notice row is removed");
 
     AppConfig cfg; // account_auth_enabled defaults to true
     HubRuntimeState runtime;
@@ -528,8 +528,10 @@ void TestAccount261230HubGateUi() {
                "261230 hub: the portal button stays hidden for a guest");
     TEST_CHECK(visible_bit(hub, sh::kIdAccountGuestHint),
                "261230 hub: the signed-out hint shows for a flag-ON guest");
-    TEST_CHECK(!visible_bit(hub, sh::kIdAccountReaderNotice),
-               "261230 hub: the Reader notice is never shown on Tab 4");
+    // 270101 W1R-DEADCTL: the Reader-notice row no longer exists in the
+    // template at all (GetDlgItem answers null), so it can never be shown.
+    TEST_CHECK(::GetDlgItem(hub, 4904) == nullptr,
+               "270101 W1R: the Reader notice id (4904) creates no control");
     TEST_CHECK(!enabled_bit(hub, sh::kIdBackTranslation),
                "261230 hub: kIdBackTranslation is DISABLED while the gate "
                "is closed (flag ON + guest)");

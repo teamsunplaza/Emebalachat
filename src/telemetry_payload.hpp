@@ -65,6 +65,11 @@ inline constexpr unsigned short kTelemetryEndpointPort = 443;
 inline constexpr std::size_t kTelemetryMaxPayloadBytes = 1024;
 inline constexpr std::size_t kTelemetryMaxResponseBytes = 4096;
 
+// 270101 W1R-DRIFT-15: fixed request headers for the production transport.
+// A null or empty token omits x-emebala-token; the compiled token is supplied
+// by PostPing through EMEBALA_TELEMETRY_TOKEN. Pure and shared with tests.
+std::wstring BuildTelemetryRequestHeaders(const wchar_t* token);
+
 // Public links named by the consent modal (§4.5). Exact-match gated before
 // any ShellExecuteW (the about-window external-link pattern).
 inline constexpr const char* kTelemetrySourceUrl =

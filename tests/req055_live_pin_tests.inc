@@ -223,11 +223,11 @@ void TestReq055LiveUserModelPin() {
         std::ifstream in(setup_iss, std::ios::binary);
         const std::string src((std::istreambuf_iterator<char>(in)),
                               std::istreambuf_iterator<char>());
-        TEST_CHECK(src.find("#define ENGINE_REVISION \".r22\"") != std::string::npos,
-                   "REQ-059: ENGINE_REVISION pinned to .r22 (v0.10.13 trailing context "
-                   "output-boundary fix: the engine binaries are rebuilt with orphan "
-                   "context-closer stripping - the pin must track the CURRENT revision "
-                   "or a same-version rebuild keeps a stale store copy");
+        TEST_CHECK(src.find("#define ENGINE_REVISION \".r23\"") != std::string::npos,
+                   "REQ-059: ENGINE_REVISION pinned to .r23 (270101 W1R-DRIFT-03: "
+                   "custom_prompt_v1 + Phase-2 pipe fixes shipped after .r22 - the pin "
+                   "must track the CURRENT revision or a same-version rebuild keeps a "
+                   "stale store copy");
     }
 
     if (g_failed_count == failures_before) {

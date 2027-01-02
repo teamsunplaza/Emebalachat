@@ -13,8 +13,9 @@ namespace eb = emebalachat;
 namespace spui = system_prompt_ui_tests;
 
 void EnsureWave5CaptureDir() {
-    ::CreateDirectoryW(L"docs", nullptr);
-    ::CreateDirectoryW(L"docs/261229_0002_session_openai-explain-settings", nullptr);
+    EnsureTestCaptureDir(L"261229_0002_session_openai-explain-settings");
+    ::CreateDirectoryW(TestCapturePath(L"261229_0002_session_openai-explain-settings").c_str(),
+                       nullptr);
 }
 
 // Part A2 pin: render the hub prompt editor in BOTH edit states (non-Custom =
@@ -49,7 +50,7 @@ void TestPromptEditorPixelDiagnosis() {
               << (wr.bottom - wr.top) << " px; client " << cr.right << "x" << cr.bottom
               << " px" << std::endl;
 
-    spui::Sp3aSavePng(dlg, L"docs/261229_0002_session_openai-explain-settings/prompt-editor-after.png");
+    spui::Sp3aSavePng(dlg, TestCapturePath(L"261229_0002_session_openai-explain-settings/prompt-editor-after.png"));
     const spui::Sp3aRgbSample locked =
         spui::Sp3aSampleChildPixels(dlg, sh::kIdPromptEdit);
     std::cout << "[W5] edit read-only-lock sample: r=" << locked.r << " g="
@@ -120,7 +121,7 @@ void TestOpenAiSettingsAfterCapture() {
                   << map_rc.right << "x" << map_rc.bottom << " px; client "
                   << cr.right << "x" << cr.bottom << " px" << std::endl;
         TEST_CHECK(spui::Sp3aSavePng(
-                       dlg, L"docs/261229_0002_session_openai-explain-settings/openai-settings-after.png"),
+                       dlg, TestCapturePath(L"261229_0002_session_openai-explain-settings/openai-settings-after.png")),
                    "261229_0002: OpenAI settings after-capture rendered offscreen");
         eb::CloseOpenAiSettingsDialogForTest();
     }

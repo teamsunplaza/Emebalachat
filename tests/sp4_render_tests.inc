@@ -241,12 +241,13 @@ void TestSp4Render() {
 
         // Rung 2 (the completion retry) keeps its frozen shape: no system
         // payload anywhere inside BuildCompletionPrompt's body. The builder
-        // lives in the CHAT repo's config.cpp (the support library the engine
-        // compiles against) — ResolveRepoFile resolves the chat repo first.
+        // moved to the engine repo's src/language_core.cpp (270102 Wave E4-B,
+        // E-4.3); ResolveRepoFile still resolves the chat repo first, so a
+        // chat copy reappearing would flip this read.
         std::string chat_config_src;
         const bool have_completion_src =
-            Sp4bReadRepoFile(L"src\\config.cpp", chat_config_src);
-        TEST_CHECK(have_completion_src, "SP-4b: the chat config.cpp resolves for the rung-2 pin");
+            Sp4bReadRepoFile(L"src\\language_core.cpp", chat_config_src);
+        TEST_CHECK(have_completion_src, "SP-4b: language_core.cpp resolves for the rung-2 pin");
         if (have_completion_src) {
             std::size_t b = 0;
             std::size_t e = 0;

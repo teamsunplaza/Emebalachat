@@ -943,9 +943,16 @@ void TestP6UiLanguagePicker() {
                    "P6-U5 (D): main.cpp is readable for the controller-dispatch pins");
 
         // ---- (a) the seam: declared, assigned, cleared ---------------------
-        TEST_CHECK(main_src.find(
-                       "std::function<void(std::string_view)> g_apply_ui_language;") !=
-                       std::string::npos,
+        // 270101 WAVE-D: the declaration is the AppContext member (the registry
+        // owns it); the two language seams stay adjacent members, which is the
+        // "declared beside g_apply_language_change" contract.
+        const std::string ctx_src = read_repo_text(L"src\\app_context.hpp");
+        const std::size_t lang_seam = ctx_src.find("apply_language_change;");
+        const std::size_t ui_seam = ctx_src.find(
+            "std::function<void(std::string_view)> apply_ui_language;");
+        TEST_CHECK(!ctx_src.empty() && lang_seam != std::string::npos &&
+                       ui_seam != std::string::npos && ui_seam > lang_seam &&
+                       ui_seam - lang_seam < 400,
                    "P6-U5 (D): g_apply_ui_language is declared beside g_apply_language_change");
         TEST_CHECK(main_src.find("emebalachat::g_apply_ui_language = "
                                  "trayCallbacks.on_select_ui_language;") != std::string::npos,
@@ -956,9 +963,15 @@ void TestP6UiLanguagePicker() {
                    "P6-U5 (D): the seam is cleared at shutdown with the other coordinators");
 
         // ---- (b) the arm window (the P6c windowing idiom, re-derived) -------
-        const std::size_t arm_at = main_src.find("if (msg == kMsgOpenLanguagePalette) {");
+        // 270101 WAVE-D Phase 3: the arm lives in ControllerWndProc, now in
+        // src/app_controller.cpp; the handler order inside it is unchanged.
+        std::string ctrl_src;
+        const bool ctrl_read = ReadAppControllerSrc(ctrl_src);
+        TEST_CHECK(ctrl_read,
+                   "P6-U5 (D): app_controller.cpp is readable for the arm pins");
+        const std::size_t arm_at = ctrl_src.find("if (msg == kMsgOpenLanguagePalette) {");
         const std::string arm_window =
-            arm_at == std::string::npos ? std::string() : main_src.substr(arm_at, 16384);
+            arm_at == std::string::npos ? std::string() : ctrl_src.substr(arm_at, 16384);
         const std::size_t next_arm = arm_window.find("\n    if (msg == ", 8);
         const std::string arm_body =
             next_arm == std::string::npos ? arm_window : arm_window.substr(0, next_arm);

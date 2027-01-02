@@ -413,9 +413,9 @@ void TestSettingsHubVisibility() {
                 in_table = true;
             }
         }
-        TEST_CHECK(!in_table && sh::kHubPageControlCount == 96 &&
-                       sh::kHubItemCount == 99,
-                   "261129 u2 + SP-3a + 261205_0002 heart-links + Wave 3 Unit F + Wave 2.5 + 261227 FR-2b: hosts stay out of page controls (96/99)");
+        TEST_CHECK(!in_table && sh::kHubPageControlCount == 95 &&
+                       sh::kHubItemCount == 98,
+                   "261129 u2 + SP-3a + 261205_0002 heart-links + Wave 3 Unit F + Wave 2.5 + 270101 W1R: hosts stay out of page controls (95/98)");
         TEST_CHECK(sh::HubControlTab(sh::kIdPageHostGeneral) == -1 &&
                        sh::HubControlTab(sh::kIdPageHostAdvanced) == -1,
                    "261129 u2: hosts are chrome to HubControlTab (-1)");
@@ -460,6 +460,13 @@ void TestSettingsHubVisibility() {
         std::string hub_cpp;
         TEST_CHECK(ReadRepoSrc(L"src\\ui\\settings_hub_window.cpp", hub_cpp),
                    "261129 u2: settings_hub_window.cpp resolves for the pins");
+        // 270101 W1R Wave E2-H: the decoration/guard pins below target the
+        // paint module that moved to settings_hub_paint.cpp; append it to the
+        // hub reader so they keep their pre-split proof strength.
+        std::string hub_paint_src;
+        TEST_CHECK(ReadRepoSrc(L"src\\ui\\settings_hub_paint.cpp", hub_paint_src),
+                   "270101 E2-H: settings_hub_paint.cpp resolves for the pins");
+        hub_cpp += hub_paint_src;
         if (!hub_cpp.empty()) {
             const std::string show_page =
                 RegionBetween(hub_cpp, "void ShowPage(", "\n}\n");
@@ -556,6 +563,22 @@ void TestSettingsHubVisibility() {
         TEST_CHECK(ReadRepoSrc(L"src\\ui\\settings_hub_window.cpp", hub_cpp),
                    "261203_0001: settings_hub_window.cpp resolves for the "
                    "host-paint pins");
+        // 270101 W1R Wave E1-H: the prompt editor moved to its own TU; the hub
+        // reader concatenates [settings_hub_window.cpp,
+        // settings_hub_prompt_editor.cpp] so these pins keep the pre-split
+        // file's linear order and proof strength.
+        std::string hub_prompt_editor_src;
+        TEST_CHECK(
+            ReadRepoSrc(L"src\\ui\\settings_hub_prompt_editor.cpp", hub_prompt_editor_src),
+            "270101 E1-H: settings_hub_prompt_editor.cpp resolves for the host-paint pins");
+        hub_cpp += hub_prompt_editor_src;
+        // 270101 W1R Wave E2-H: the page-host paint pass moved into
+        // settings_hub_paint.cpp; concatenate it after the prompt editor so
+        // the host-paint pins keep the pre-split proof strength.
+        std::string hub_paint_src;
+        TEST_CHECK(ReadRepoSrc(L"src\\ui\\settings_hub_paint.cpp", hub_paint_src),
+                   "270101 E2-H: settings_hub_paint.cpp resolves for the host-paint pins");
+        hub_cpp += hub_paint_src;
         if (!hub_cpp.empty()) {
             const std::string host_body = RegionBetween(
                 hub_cpp, "LRESULT CALLBACK HubPageHostSubclass(",
@@ -697,11 +720,11 @@ void TestSettingsHubVisibility() {
         // pin precedent (req051 / model_download tests).
         // 261227 FR-5: message counts refreshed to the live 97/94 pins;
         // the asserted condition is unchanged.
-        static_assert(sh::kHubPageControlCount == 96 &&
-                          sh::kHubItemCount == 99 &&
+        static_assert(sh::kHubPageControlCount == 95 &&
+                          sh::kHubItemCount == 98 &&
                           sh::kIdPageHostGeneral == 4878 &&
                           sh::kIdPageHostAdvanced == 4881,
-                      "261203_0001 SP-3a + 261205_0002 heart-links + 261226_0001 Wave 3 Unit F + 261227 FR-5: cdit 99 / page controls 96 and host ids 4878..4881");
+                      "261203_0001 SP-3a + 261205_0002 heart-links + 261226_0001 Wave 3 Unit F + 270101 W1R: cdit 98 / page controls 95 and host ids 4878..4881");
     }
 
     // ---- the real hidden hub ---------------------------------------------
@@ -821,9 +844,10 @@ void TestSettingsHubVisibility() {
                 // SignOut above: the Reader notice is NEVER shown, the
                 // portal button needs flag + signed-in, and the signed-out
                 // hint needs flag + guest.
-                if (id == sh::kIdAccountReaderNotice) {
-                    expected = false;
-                } else if (id == sh::kIdAccountPortalBtn) {
+                // 270101 W1R-DEADCTL: the Reader-notice row is removed from the
+                // template, so only the portal button (flag + signed-in) and the
+                // signed-out hint (flag + guest) need a live-bit correction.
+                if (id == sh::kIdAccountPortalBtn) {
                     const bool flag_on =
                         cfg.GetSnapshot().account_auth_enabled;
                     const bool signed_in =
@@ -862,10 +886,10 @@ void TestSettingsHubVisibility() {
                           << " unknown=" << unknown
                           << " first=" << first_bad << std::endl;
             }
-            TEST_CHECK(direct == 106 && mismatch == 0 && unknown == 0,
-                       "261226 Wave 2.5 T1 #1 + 261230: every direct child's own "
+            TEST_CHECK(direct == 105 && mismatch == 0 && unknown == 0,
+                       "261226 Wave 2.5 T1 #1 + 270101 W1R: every direct child's own "
                        "WS_VISIBLE bit matches HubChildVisibleOnTab on the showing "
-                       "tab (hosts included; 106 = 96 page controls + 6 hosts + "
+                       "tab (hosts included; 105 = 95 page controls + 6 hosts + "
                        "tab + OK + Cancel + heart)");
         }
 
@@ -1181,8 +1205,13 @@ void TestSettingsHubVisibility() {
     // post-fix autosend ~538, band ~41k.
     {
         std::string hub_src;
+        // 270101 W1R Wave E2-H: CreatePageHosts moved to settings_hub_paint.cpp.
+        std::string hub_paint_src;
         TEST_CHECK(ReadRepoSrc(L"src\\ui\\settings_hub_window.cpp", hub_src) &&
-                       hub_src.find("261201_0001 (settings-live-paint)") !=
+                       ReadRepoSrc(L"src\\ui\\settings_hub_paint.cpp", hub_paint_src),
+                   "261201_0001: hub shell + paint sources are readable");
+        hub_src += hub_paint_src;
+        TEST_CHECK(hub_src.find("261201_0001 (settings-live-paint)") !=
                            std::string::npos &&
                        hub_src.find("SS_NOPREFIX | WS_CHILD | WS_CLIPSIBLINGS") !=
                            std::string::npos,
@@ -1763,6 +1792,11 @@ void TestSettingsHubVisibility() {
         {
             std::string hub_cpp;
             ReadRepoSrc(L"src\\ui\\settings_hub_window.cpp", hub_cpp);
+            // 270101 W1R Wave E2-H: the host subclass + decoration painter
+            // moved to settings_hub_paint.cpp; append it to the hub reader.
+            std::string hub_paint_src;
+            ReadRepoSrc(L"src\\ui\\settings_hub_paint.cpp", hub_paint_src);
+            hub_cpp += hub_paint_src;
             const std::string host_body = RegionBetween(
                 hub_cpp, "LRESULT CALLBACK HubPageHostSubclass(",
                 "\nvoid InvalidateHubDecorationHost(");

@@ -375,6 +375,7 @@ void TestExplainPopoverNarrowFooterFit() {
 void TestExplainPopoverFrameCapture() {
     std::cout << "[RUN] Testing Explain popover frame capture (test_out PNGs)..." << std::endl;
     const int failures_before = g_failed_count;
+    EnsureTestCaptureDir(L"test_out/f3b_popover");
     const UiLocale saved_locale = I18n::GetCurrentLocale();
     I18n::SetLocale(UiLocale::Korean);
 
@@ -391,7 +392,7 @@ void TestExplainPopoverFrameCapture() {
             static_cast<int>(popover.ShadowPadDipForTest()), dpi) * 2;
 
         auto capture = [&](ExplainShowPayload payload, int card_w_dip, int card_h_dip,
-                           const wchar_t* path) -> bool {
+                           const std::wstring& path) -> bool {
             const unsigned req = static_cast<unsigned>(payload.state);
             (void)req;
             popover.PostShow(std::move(payload));
@@ -444,7 +445,7 @@ void TestExplainPopoverFrameCapture() {
                 ::FillRect(mem, &fill, cb);
                 ::DeleteObject(cb);
             }
-            const bool ok = fix4_popover_tests::SavePng(path, bits, w_px, h_px);
+            const bool ok = fix4_popover_tests::SavePng(path.c_str(), bits, w_px, h_px);
             ::SelectObject(mem, old);
             ::DeleteObject(dib);
             ::DeleteDC(mem);
@@ -475,7 +476,7 @@ void TestExplainPopoverFrameCapture() {
             L"- CDN\xC2B7\xCE90\xC2DC - \xAC00\xAE4C\xC6B4 \xC5E3\xC9C0 \xC11C\xBC84\xAC00 "
             L"\xC9C0\xC5F0\xC744 \xD06C\xAC8C \xC904\xC5EC \xC90D\xB2C8\xB2E4.";
         const bool saved_complete = capture(std::move(complete), 460, 380,
-                                            L"test_out\\f3b_popover_complete.png");
+                                            TestCapturePath(L"test_out/f3b_popover_complete.png"));
         TEST_CHECK(saved_complete, "F3b frame: complete frame saved to test_out\\f3b_popover_complete.png");
         const ExplainPopoverLayout complete_layout = popover.LayoutForTest();
         TEST_CHECK(complete_layout.width_dip == 460.0f && complete_layout.height_dip == 380.0f &&
@@ -498,7 +499,7 @@ void TestExplainPopoverFrameCapture() {
             L"\xC2DC\xAC04\xC785\xB2C8\xB2E4. \xC655\xBCF5 \xC2DC\xAC04(RTT)\xACFC \xC11C\xBC84 "
             L"\xCC98\xB9AC \xC2DC\xAC04\xC774 \xD568\xAED8 \xD3EC\xD568";
         const bool saved_streaming = capture(std::move(streaming), 460, 380,
-                                             L"test_out\\f3b_popover_streaming.png");
+                                             TestCapturePath(L"test_out/f3b_popover_streaming.png"));
         TEST_CHECK(saved_streaming, "F3b frame: streaming frame saved to test_out\\f3b_popover_streaming.png");
         TEST_CHECK(popover.StateForTest() == ExplainPopoverState::Streaming &&
                        popover.FooterPlanForTest().show_status &&
@@ -516,7 +517,7 @@ void TestExplainPopoverFrameCapture() {
             L"\xC694\xCCAD\xC774 \xC11C\xBC84\xC5D0 \xB2FF\xACE0 **\xCCAB \xBC14\xC774\xD2B8**\xAC00 "
             L"\xB3CC\xC544\xC624\xAE30\xAE4C\xC9C0\xC758 \xC2DC\xAC04\xC785\xB2C8\xB2E4.";
         const bool saved_narrow = capture(std::move(narrow), 340, 240,
-                                          L"test_out\\f3b_popover_narrow.png");
+                                          TestCapturePath(L"test_out/f3b_popover_narrow.png"));
         TEST_CHECK(saved_narrow, "F3b frame: narrow frame saved to test_out\\f3b_popover_narrow.png");
         const ExplainPopoverLayout narrow_layout = popover.LayoutForTest();
         TEST_CHECK(narrow_layout.width_dip == 340.0f && narrow_layout.height_dip == 240.0f &&
@@ -537,7 +538,7 @@ void TestExplainPopoverFrameCapture() {
         narrow_stream.engine_label = L"Hy-MT3 1.8B";
         narrow_stream.initial_body = L"\xC9C0\xC5F0 \xC2DC\xAC04\xC774\xB780";
         const bool saved_narrow_stream = capture(std::move(narrow_stream), 340, 240,
-                                                 L"test_out\\f3b_popover_narrow_streaming.png");
+                                                 TestCapturePath(L"test_out/f3b_popover_narrow_streaming.png"));
         TEST_CHECK(saved_narrow_stream,
                    "F3b frame: narrow streaming + strip frame saved to test_out\\f3b_popover_narrow_streaming.png");
         const ExplainPopoverLayout ns_layout = popover.LayoutForTest();
@@ -548,12 +549,12 @@ void TestExplainPopoverFrameCapture() {
                    "F3b frame: the live narrow streaming + strip quote is 49 DIP and the body keeps 41 DIP");
 
         // File existence + non-trivial size.
-        const wchar_t* files[] = {
-            L"test_out\\f3b_popover_complete.png", L"test_out\\f3b_popover_streaming.png",
-            L"test_out\\f3b_popover_narrow.png", L"test_out\\f3b_popover_narrow_streaming.png"};
-        for (const wchar_t* file : files) {
+        const std::wstring files[] = {
+            TestCapturePath(L"test_out/f3b_popover_complete.png"), TestCapturePath(L"test_out/f3b_popover_streaming.png"),
+            TestCapturePath(L"test_out/f3b_popover_narrow.png"), TestCapturePath(L"test_out/f3b_popover_narrow_streaming.png")};
+        for (const std::wstring& file : files) {
             WIN32_FILE_ATTRIBUTE_DATA fad = {};
-            const bool exists = ::GetFileAttributesExW(file, GetFileExInfoStandard, &fad) != FALSE;
+            const bool exists = ::GetFileAttributesExW(file.c_str(), GetFileExInfoStandard, &fad) != FALSE;
             TEST_CHECK(exists && fad.nFileSizeLow > 2000,
                        "F3b frame: the captured PNG exists and is non-trivial");
         }

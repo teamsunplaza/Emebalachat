@@ -365,6 +365,13 @@ void TestSettingsHubThemeSafety() {
         std::string hub_cpp;
         TEST_CHECK(ReadRepoSrc(L"src\\ui\\settings_hub_window.cpp", hub_cpp),
                    "261129 u3: settings_hub_window.cpp resolves for the pins");
+        // 270101 W1R Wave E2-H: the chrome/restyle/brush pins below target
+        // the paint module that moved to settings_hub_paint.cpp; append it to
+        // the hub reader so they keep their pre-split proof strength.
+        std::string hub_paint_src;
+        TEST_CHECK(ReadRepoSrc(L"src\\ui\\settings_hub_paint.cpp", hub_paint_src),
+                   "270101 E2-H: settings_hub_paint.cpp resolves for the pins");
+        hub_cpp += hub_paint_src;
         if (!hub_cpp.empty()) {
             const std::string init = RegionBetween(
                 hub_cpp, "case WM_INITDIALOG:", "case WM_NOTIFY:");
@@ -1402,12 +1409,18 @@ void TestSettingsHubThemeSafety() {
 
     // ---- #9b. 261229 One Surface source pins (no per-label fill survives) ---
     {
-        std::string hub_cpp, chrome_hpp;
+        std::string hub_cpp, hub_paint_src, chrome_hpp;
         const bool have =
             ReadRepoSrc(L"src\\ui\\settings_hub_window.cpp", hub_cpp) &&
             ReadRepoSrc(L"src\\ui\\settings_hub_chrome.hpp", chrome_hpp);
         TEST_CHECK(have,
                    "261229 One Surface source pins: sources are readable");
+        // 270101 W1R Wave E2-H: the One Surface paint pins target the paint
+        // module that moved to settings_hub_paint.cpp; append it to the hub
+        // reader (same pre-split proof strength).
+        TEST_CHECK(ReadRepoSrc(L"src\\ui\\settings_hub_paint.cpp", hub_paint_src),
+                   "270101 E2-H: settings_hub_paint.cpp resolves for the pins");
+        hub_cpp += hub_paint_src;
         if (have) {
             TEST_CHECK(hub_cpp.find(
                            "HubDarkBrushes().SetColors(HubGdiColor(t.surface_canvas),") !=

@@ -40,9 +40,13 @@ void TestSystemPromptUiCore() {
         ResolveRepoFile(L"src\\main.cpp");
     const std::filesystem::path hub_cpp =
         ResolveRepoFile(L"src\\ui\\settings_hub_window.cpp");
+    const std::filesystem::path hub_prompt_editor_cpp =
+        ResolveRepoFile(L"src\\ui\\settings_hub_prompt_editor.cpp");
     const std::filesystem::path hub_hpp =
         ResolveRepoFile(L"src\\ui\\settings_hub_window.hpp");
     if (!main_cpp.empty() && !hub_cpp.empty() && !hub_hpp.empty()) {
+        TEST_CHECK(!hub_prompt_editor_cpp.empty(),
+                   "270101 E1-H: settings_hub_prompt_editor.cpp resolves");
         auto read_source = [](const std::filesystem::path& path) {
             std::ifstream in(path, std::ios::binary);
             return std::string((std::istreambuf_iterator<char>(in)),
@@ -58,7 +62,12 @@ void TestSystemPromptUiCore() {
             return count;
         };
         const std::string main_src = read_source(main_cpp);
-        const std::string hub_src = read_source(hub_cpp);
+        // 270101 W1R Wave E1-H: the prompt editor moved to its own TU; the hub
+        // reader concatenates [settings_hub_window.cpp,
+        // settings_hub_prompt_editor.cpp] so these pins keep the pre-split
+        // file's linear order and proof strength.
+        const std::string hub_src =
+            read_source(hub_cpp) + read_source(hub_prompt_editor_cpp);
         const std::string hdr_src = read_source(hub_hpp);
         TEST_CHECK(count_definitions(main_src) == 0 &&
                        count_definitions(hub_src) == 1,
@@ -256,15 +265,29 @@ void TestSystemPromptUiCore() {
         // RUNTIME row the user actually sees (PromptLayout's place_right for
         // the hub edit) so the authored bytes and the live layout can never
         // drift apart again: the display stays capped at [160..240] DIP.
-        const std::string hub_src =
+        // 270101 W1R-LAYOUT: the row's Y is now the reclaimed-height offset
+        // (228 + dy); the authored HEIGHT is unchanged (220 DIP), so the
+        // anti-regression intent (never the old 516-DIP monster) survives and
+        // gains an explicit 300-DIP ceiling.
+        std::string hub_src =
             LoadSource(ResolveRepoFile(L"src/ui/settings_hub_window.cpp").c_str());
-        const std::string needle = "place_right(kIdPromptEdit, 0, 228, content_w, 220)";
+        // 270101 W1R Wave E1-H: the prompt editor moved to its own TU; the hub
+        // reader concatenates [settings_hub_window.cpp,
+        // settings_hub_prompt_editor.cpp] so these pins keep the pre-split
+        // file's linear order and proof strength.
+        const std::string hub_prompt_editor_src = LoadSource(
+            ResolveRepoFile(L"src/ui/settings_hub_prompt_editor.cpp").c_str());
+        TEST_CHECK(!hub_prompt_editor_src.empty(),
+                   "270101 E1-H: settings_hub_prompt_editor.cpp resolves");
+        hub_src += hub_prompt_editor_src;
+        const std::string needle =
+            "place_right(kIdPromptEdit, 0, 228 + dy, content_w, 220)";
         const std::size_t pos = hub_src.find(needle);
-        int runtime_edit_h = pos == std::string::npos ? -1 : 220;
+        const int runtime_edit_h = pos == std::string::npos ? -1 : 220;
         TEST_CHECK(pos != std::string::npos && runtime_edit_h >= 160 &&
-                       runtime_edit_h <= 240,
-                   "261229 W7: PromptLayout caps the hub prompt edit at "
-                   "[160..240] DIP (internal scroll, was 516)");
+                       runtime_edit_h <= 240 && runtime_edit_h <= 300,
+                   "261229 W7 + 270101 W1R: PromptLayout caps the hub prompt edit at "
+                   "[160..240] DIP and never above 300 (internal scroll, was 516)");
     }
 
     // FIX-073 (C4127): volatile witness keeps the char-cap pin runtime-
@@ -331,8 +354,17 @@ void TestSystemPromptUiCore() {
     // second tab — the retired renderers must stay gone (the summary-line
     // contract they used to carry is pinned at the PromptSummaryText site).
     {
-        const std::string hub_src = LoadSource(
+        std::string hub_src = LoadSource(
             ResolveRepoFile(L"src/ui/settings_hub_window.cpp").c_str());
+        // 270101 W1R Wave E1-H: the prompt editor moved to its own TU; the hub
+        // reader concatenates [settings_hub_window.cpp,
+        // settings_hub_prompt_editor.cpp] so these pins keep the pre-split
+        // file's linear order and proof strength.
+        const std::string hub_prompt_editor_src = LoadSource(
+            ResolveRepoFile(L"src/ui/settings_hub_prompt_editor.cpp").c_str());
+        TEST_CHECK(!hub_prompt_editor_src.empty(),
+                   "270101 E1-H: settings_hub_prompt_editor.cpp resolves");
+        hub_src += hub_prompt_editor_src;
         const std::string hub_hdr = LoadSource(
             ResolveRepoFile(L"src/ui/settings_hub_window.hpp").c_str());
         TEST_CHECK(hub_src.find("SystemPromptEffectivePanelText(") == std::string::npos &&
@@ -370,8 +402,17 @@ void TestSystemPromptUiCore() {
     // it, so this block now asserts the single-surface summary contract at
     // source level instead of calling the retired helper.
     {
-        const std::string hub_src = LoadSource(
+        std::string hub_src = LoadSource(
             ResolveRepoFile(L"src/ui/settings_hub_window.cpp").c_str());
+        // 270101 W1R Wave E1-H: the prompt editor moved to its own TU; the hub
+        // reader concatenates [settings_hub_window.cpp,
+        // settings_hub_prompt_editor.cpp] so these pins keep the pre-split
+        // file's linear order and proof strength.
+        const std::string hub_prompt_editor_src = LoadSource(
+            ResolveRepoFile(L"src/ui/settings_hub_prompt_editor.cpp").c_str());
+        TEST_CHECK(!hub_prompt_editor_src.empty(),
+                   "270101 E1-H: settings_hub_prompt_editor.cpp resolves");
+        hub_src += hub_prompt_editor_src;
         TEST_CHECK(hub_src.find("std::wstring PromptSummaryText(") != std::string::npos,
                    "SP-3a/261229: the core-backed effective summary survives on the single "
                    "surface (PromptSummaryText)");
@@ -487,7 +528,7 @@ static std::wstring SpComboItemText(HWND dlg, int id, int index) {
     return out;
 }
 
-static bool Sp3aSavePng(HWND dlg, const wchar_t* path) {
+static bool Sp3aSavePng(HWND dlg, const std::wstring& path) {
     RECT rc{};
     ::GetClientRect(dlg, &rc);
     HDC screen = ::GetDC(nullptr);
@@ -520,7 +561,7 @@ static bool Sp3aSavePng(HWND dlg, const wchar_t* path) {
     bi.biPlanes = 1;
     bi.biBitCount = 32;
     bi.biCompression = BI_RGB;
-    HANDLE file = ::CreateFileW(path, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+    HANDLE file = ::CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
                                FILE_ATTRIBUTE_NORMAL, nullptr);
     DWORD written = 0;
     const bool ok = file != INVALID_HANDLE_VALUE &&
@@ -617,7 +658,7 @@ void TestSystemPromptEditorMessages() {
     I18n::SetLocale(UiLocale::Korean);
     // 261229_0003 B U3/U4: applied-first preview on BOTH prompt families.
     {
-        ::CreateDirectoryW(L"docs/261229_0003_session_settings-ux-b", nullptr);
+        EnsureTestCaptureDir(L"docs/261229_0003_session_settings-ux-b/prompt-inherit-preview.png");
         AppConfig applied_cfg;
         applied_cfg.engine_type = "local";
         applied_cfg.type_source_language = "KO";
@@ -657,7 +698,7 @@ void TestSystemPromptEditorMessages() {
                            Sp3aText(applied, kPromptRouteLine).find(L"local") != std::wstring::npos &&
                            Sp3aText(applied, kPromptRouteLine).find(L"Hy-MT3") != std::wstring::npos,
                        "261229_0003 B U3: provenance names the winning scope/mode and the route line names engine/model");
-            TEST_CHECK(Sp3aSavePng(applied, L"docs/261229_0003_session_settings-ux-b/prompt-translation-inherit-preview.png"),
+            TEST_CHECK(Sp3aSavePng(applied, TestCapturePath(L"docs/261229_0003_session_settings-ux-b/prompt-translation-inherit-preview.png")),
                        "261229_0003 B U3: translation Inherit preview captured offscreen");
             ::SendMessageW(applied, WM_COMMAND, MAKEWPARAM(kPromptEditAsCustom, BN_CLICKED), 0);
             // 261229_0003 R1 (fix 7): the tautological IsWindowEnabled assertion
@@ -675,7 +716,7 @@ void TestSystemPromptEditorMessages() {
                            (::GetWindowLongW(::GetDlgItem(applied, sh::kIdPromptEdit), GWL_STYLE) & ES_READONLY) != 0 &&
                            Sp3aText(applied, kPromptProvenance).find(I18n::Get(StringId::PromptFamilyExplain)) != std::wstring::npos,
                        "261229_0003 B U4: Explain Inherit opens with the built-in instruction filled and read-only");
-            TEST_CHECK(Sp3aSavePng(applied, L"docs/261229_0003_session_settings-ux-b/prompt-explain-inherit-preview.png"),
+            TEST_CHECK(Sp3aSavePng(applied, TestCapturePath(L"docs/261229_0003_session_settings-ux-b/prompt-explain-inherit-preview.png")),
                        "261229_0003 B U4: Explain Inherit preview captured offscreen");
             ::SendMessageW(applied, WM_COMMAND, MAKEWPARAM(kPromptEditAsCustom, BN_CLICKED), 0);
             // 261229_0003 R1 (fix 7): the tautological IsWindowEnabled assertion
@@ -724,27 +765,25 @@ void TestSystemPromptEditorMessages() {
                            r1_visible(r1_counter) && !r1_visible(r1_unlock),
                        "261229_0003 R1 fix 1: the Korean Explain Custom counter reads "
                        "the UTF-16 unit count (5), not the UTF-8 byte count (15)");
-            SpSelectMode(r1, 2); // Explain Empty
-            // 261230 C: the empty preview now renders the dim PromptEmptyNotice
-            // line INSIDE the read-only box (the blank box was the defect); the
-            // provenance body carries only scope + mode (the PromptEmptyNotice
-            // suffix was removed - the in-box notice already names the empty
-            // state and the suffix overflowed the 20px static).
-            TEST_CHECK(Sp3aBigText(r1, sh::kIdPromptEdit) ==
-                           I18n::Get(StringId::PromptEmptyNotice) &&
-                           Sp3aText(r1, kPromptProvenance).find(
-                               I18n::Get(StringId::PromptEmptyNotice)) == std::wstring::npos &&
-                           !r1_visible(r1_counter) && r1_visible(r1_unlock),
-                       "261229_0003 R1 fix 3 / 261230 C: Explain Empty shows the dim "
-                       "PromptEmptyNotice line inside the box (provenance carries no "
-                       "notice suffix)");
+            // 270101 W1R-EXPLAIN2: Explain has exactly two states. The old bar
+            // offered Inherit/Custom/Empty/Builtin and the apply path silently
+            // rewrote Inherit and Empty to Builtin; index 2 (Empty) and index 3
+            // (Builtin) now both resolve to the ONE built-in state, and the box
+            // shows the built-in instruction instead of the empty notice.
             const std::wstring r1_builtin = sh::ToUtf16(BuildExplainSystemPrompt(
                 ExplainPromptMode::Plain, ExplainPromptDetail::Standard, "English"));
-            SpSelectMode(r1, 3); // Explain Builtin
+            SpSelectMode(r1, 0); // Explain Built-in
+            TEST_CHECK(Sp3aBigText(r1, sh::kIdPromptEdit) == r1_builtin &&
+                           Sp3aText(r1, kPromptProvenance).find(
+                               I18n::Get(StringId::SystemPromptModeEmpty)) == std::wstring::npos &&
+                           !r1_visible(r1_counter) && r1_visible(r1_unlock),
+                       "270101 W1R: Explain Built-in previews the built-in instruction "
+                       "(no Empty mode exists on this surface)");
+            SpSelectMode(r1, 3); // index 3 collapses onto Built-in
             TEST_CHECK(Sp3aBigText(r1, sh::kIdPromptEdit) == r1_builtin &&
                            !r1_visible(r1_counter) && r1_visible(r1_unlock),
-                       "261229_0003 R1 fix 2: the Builtin preview hides the counter and "
-                       "shows the unlock button");
+                       "261229_0003 R1 fix 2 + 270101 W1R: the Builtin index still hides "
+                       "the counter and shows the unlock button");
             ::SendMessageW(r1, WM_COMMAND, MAKEWPARAM(sh::kIdPromptFamily, BN_CLICKED), 0);
             SpSelectMode(r1, 2); // Translation Empty
             // 261230 (BUILT-IN REFERENCE): translation Empty is the Common
@@ -783,7 +822,7 @@ void TestSystemPromptEditorMessages() {
         HWND entry = GetDlgItem(hub, sh::settings_hub::kIdSystemPromptEditor);
         TEST_CHECK(entry && (::GetWindowLongW(entry, GWL_STYLE) & WS_VISIBLE),
                    "SP-3a: Advanced shows the system-prompt entry");
-        TEST_CHECK(Sp3aSavePng(hub, L"docs/261203_0001_session_bugfix-v01012/sp3a-hub-advanced-ko.png"),
+        TEST_CHECK(Sp3aSavePng(hub, TestCapturePath(L"docs/261203_0001_session_bugfix-v01012/sp3a-hub-advanced-ko.png")),
                    "SP-3a: Advanced hub rendered offscreen");
         ::SendMessageW(hub, WM_COMMAND, MAKEWPARAM(sh::settings_hub::kIdSystemPromptEditor, BN_CLICKED),
                        reinterpret_cast<LPARAM>(entry));
@@ -795,7 +834,7 @@ void TestSystemPromptEditorMessages() {
                    "SP-3a: editor launched from Advanced is hidden");
         if (editor) {
             ::SetParent(editor, nullptr);
-            TEST_CHECK(Sp3aSavePng(editor, L"docs/261203_0001_session_bugfix-v01012/sp3a-editor-apply-ko.png"),
+            TEST_CHECK(Sp3aSavePng(editor, TestCapturePath(L"docs/261203_0001_session_bugfix-v01012/sp3a-editor-apply-ko.png")),
                        "SP-3a: custom editor state rendered offscreen");
             sh::CloseSystemPromptEditorForTest();
         }
@@ -808,7 +847,7 @@ void TestSystemPromptEditorMessages() {
     english_cfg.openai_prompt.text = "Translate {source} to {target}.";
     HWND english = sh::CreateSystemPromptEditorForTest(english_cfg,
         sh::SystemPromptEditorActions{}, sh::SystemPromptScope::kOpenAi, nullptr);
-    TEST_CHECK(english && Sp3aSavePng(english, L"docs/261203_0001_session_bugfix-v01012/sp3a-editor-en.png"),
+    TEST_CHECK(english && Sp3aSavePng(english, TestCapturePath(L"docs/261203_0001_session_bugfix-v01012/sp3a-editor-en.png")),
                "SP-3a: English editor rendered offscreen");
     sh::CloseSystemPromptEditorForTest();
 
@@ -839,8 +878,8 @@ void TestSystemPromptEditorMessages() {
                "SP-3a: plaintext warning and placeholder hint are present");
     TEST_CHECK(::GetDlgItem(dlg, sh::kIdPromptEdit) != nullptr &&
                    ::GetDlgItem(dlg, sh::kIdPromptScope) != nullptr &&
-                   Sp3aSavePng(dlg, L"docs/261203_0001_session_bugfix-v01012/sp3a-editor-ko.png") &&
-                   ::GetFileAttributesW(L"docs/261203_0001_session_bugfix-v01012/sp3a-editor-ko.png") != INVALID_FILE_ATTRIBUTES,
+                   Sp3aSavePng(dlg, TestCapturePath(L"docs/261203_0001_session_bugfix-v01012/sp3a-editor-ko.png")) &&
+                   ::GetFileAttributesW(TestCapturePath(L"docs/261203_0001_session_bugfix-v01012/sp3a-editor-ko.png").c_str()) != INVALID_FILE_ATTRIBUTES,
                    "SP-3a: Korean editor rendered to offscreen PNG");
 
     SpSelectMode(dlg, 1);
@@ -935,8 +974,8 @@ void TestSystemPromptEditorMessages() {
                            ::IsWindowEnabled(::GetDlgItem(f1, sh::kIdPromptEdit)) != FALSE,
                        "SP-3a F1: Custom survives a scope round trip with empty text "
                        "(still no pre-apply fold)");
-            TEST_CHECK(Sp3aSavePng(f1, L"docs/261203_0001_session_bugfix-v01012/"
-                                       L"sp3a-f1-custom-empty-ko.png"),
+            TEST_CHECK(Sp3aSavePng(f1, TestCapturePath(L"docs/261203_0001_session_bugfix-v01012/"
+                                       L"sp3a-f1-custom-empty-ko.png")),
                        "SP-3a F1: the Custom-on-empty state rendered offscreen "
                        "(message-only render proof)");
             // The explicit apply is the ONE fold point.
@@ -991,8 +1030,8 @@ void TestSystemPromptEditorMessages() {
                            reinterpret_cast<LPARAM>(sh::ToUtf16(ko4000).c_str()));
             TEST_CHECK(Sp3aText(f2, sh::kIdPromptCounter) == Sp3aCounter(L"4000"),
                        "SP-3a F2: a full Korean prompt counts 4000 / 4000 in UTF-16 units");
-            TEST_CHECK(Sp3aSavePng(f2, L"docs/261203_0001_session_bugfix-v01012/"
-                                      L"sp3a-f2-korean-4000-ko.png"),
+            TEST_CHECK(Sp3aSavePng(f2, TestCapturePath(L"docs/261203_0001_session_bugfix-v01012/"
+                                      L"sp3a-f2-korean-4000-ko.png")),
                        "SP-3a F2: the accepted Korean 4000-unit state rendered offscreen "
                        "(message-only render proof)");
             ::SendMessageW(f2, WM_COMMAND, MAKEWPARAM(sh::kIdPromptApply, BN_CLICKED), 0);
@@ -1105,8 +1144,8 @@ void TestSystemPromptEditorMessages() {
                        ::GetDlgItem(invalid, sh::kIdPromptEffective) == nullptr,
                        "SP round2 R2: Invalid shows the dedicated repair wording on the "
                        "single surface");
-            TEST_CHECK(Sp3aSavePng(invalid, L"docs/261203_0001_session_bugfix-v01012/"
-                                          L"sp-r2-invalid-ko.png"),
+            TEST_CHECK(Sp3aSavePng(invalid, TestCapturePath(L"docs/261203_0001_session_bugfix-v01012/"
+                                          L"sp-r2-invalid-ko.png")),
                        "SP round2 R2: the Invalid state rendered offscreen");
 
             SpSelectScope(invalid, 1);
@@ -1206,8 +1245,8 @@ void TestSystemPromptEditorMessages() {
             TEST_CHECK(Sp3aChildrenFit(v2),
                        "S4/261229 W3: every visible child fits the single surface at the "
                        "current DPI");
-            TEST_CHECK(Sp3aSavePng(v2, L"docs/261205_0002_session_v01012-completion/"
-                                       L"spv2-editor-ko-96.png"),
+            TEST_CHECK(Sp3aSavePng(v2, TestCapturePath(L"docs/261205_0002_session_v01012-completion/"
+                                       L"spv2-editor-ko-96.png")),
                        "S4: the Korean first-open editor rendered offscreen");
             TEST_CHECK(Sp3aText(v2, sh::kIdPromptDraftMarker).empty(),
                        "S4: the unsaved-draft marker is silent on a clean first open");
@@ -1441,8 +1480,8 @@ void TestSystemPromptEditorMessages() {
             v2 = sh::CreateSystemPromptEditorForTest(v2_cfg, v2_actions,
                                                      sh::SystemPromptScope::kOpenAi);
             TEST_CHECK(v2 != nullptr && Sp3aChildrenFit(v2) &&
-                           Sp3aSavePng(v2, L"docs/261205_0002_session_v01012-completion/"
-                                           L"spv2-editor-en-96.png"),
+                           Sp3aSavePng(v2, TestCapturePath(L"docs/261205_0002_session_v01012-completion/"
+                                           L"spv2-editor-en-96.png")),
                        "S4: the English first-open editor rendered offscreen");
             sh::CloseSystemPromptEditorForTest();
             I18n::SetLocale(UiLocale::Korean);
@@ -1472,8 +1511,8 @@ void TestSystemPromptEditorMessages() {
                        "S7: Save-current persists the bank slot and never changes the active scope");
             TEST_CHECK(::IsWindowEnabled(::GetDlgItem(v2, sh::kIdPromptPresetLoad)),
                        "S7: Load enables once the slot has text");
-            TEST_CHECK(Sp3aSavePng(v2, L"docs/261205_0002_session_v01012-completion/"
-                                       L"spv2-presets-ko-96.png"),
+            TEST_CHECK(Sp3aSavePng(v2, TestCapturePath(L"docs/261205_0002_session_v01012-completion/"
+                                       L"spv2-presets-ko-96.png")),
                        "S7: the populated preset bank rendered offscreen");
             // Provenance (pure helper on an explicit draft + the live control).
             {
@@ -1644,8 +1683,8 @@ void TestSystemPromptEditorMessages() {
                        "S7 R1-02: the malformed container is visible on the real hidden editor");
             if (repair) {
                 TEST_CHECK(Sp3aChildrenFit(repair) &&
-                               Sp3aSavePng(repair, L"docs/261205_0002_session_v01012-completion/"
-                                                   L"sp-r1-02-malformed-container-ko.png"),
+                               Sp3aSavePng(repair, TestCapturePath(L"docs/261205_0002_session_v01012-completion/"
+                                                   L"sp-r1-02-malformed-container-ko.png")),
                            "S7 R1-02: the malformed preset bank rendered offscreen within the dialog");
                 const bool actions_visible =
                     (::GetWindowLongW(::GetDlgItem(repair, sh::kIdPromptPresetCombo), GWL_STYLE) & WS_VISIBLE) != 0 &&
@@ -1727,8 +1766,8 @@ void TestSystemPromptEditorMessages() {
                                Sp3aText(repair, sh::kIdPromptStatus) ==
                                    v2_token(StringId::SystemPromptPresetCleared, L"{n}", L"1"),
                            "S7 R1-02: the real dialog Clear repairs the container without deleting other valid slots");
-                TEST_CHECK(Sp3aSavePng(repair, L"docs/261205_0002_session_v01012-completion/"
-                                           L"sp-r1-02-repaired-clear-ko.png"),
+                TEST_CHECK(Sp3aSavePng(repair, TestCapturePath(L"docs/261205_0002_session_v01012-completion/"
+                                           L"sp-r1-02-repaired-clear-ko.png")),
                            "S7 R1-02: the repaired Clear result rendered offscreen");
             }
             sh::CloseSystemPromptEditorForTest();
@@ -1902,8 +1941,13 @@ void TestSystemPromptEditorMessages() {
                 const std::wstring before_apply =
                     Sp3aBigText(v2_hub, sh::settings_hub::kIdSystemPromptStatus);
                 sh::OpenSystemPromptEditorForTest(v2_hub);
+                // 270101 W1R-F1: inject a save seam. With empty actions the
+                // Apply falls through to st.config->SaveToFile() and clobbers
+                // the real user config in %LOCALAPPDATA%.
+                sh::SystemPromptEditorActions seam_actions;
+                seam_actions.save_config = [](AppConfig&) { return true; };
                 HWND editor = sh::CreateSystemPromptEditorForTest(
-                    v2_cfg, sh::SystemPromptEditorActions{},
+                    v2_cfg, seam_actions,
                     sh::SystemPromptScope::kCommon);
                 if (editor) {
                     SpSelectScope(editor, 1);
@@ -2032,8 +2076,17 @@ void TestSystemPromptEditorMessages() {
                 // Explain -> empty branch (the family split has no runtime driver
                 // in this fixture, so the contract is pinned at source level).
                 {
-                    const std::string hub_src = LoadSource(
+                    std::string hub_src = LoadSource(
                         ResolveRepoFile(L"src/ui/settings_hub_window.cpp").c_str());
+                    // 270101 W1R Wave E1-H: the prompt editor moved to its own TU; the hub
+                    // reader concatenates [settings_hub_window.cpp,
+                    // settings_hub_prompt_editor.cpp] so these pins keep the pre-split
+                    // file's linear order and proof strength.
+                    const std::string hub_prompt_editor_src = LoadSource(
+                        ResolveRepoFile(L"src/ui/settings_hub_prompt_editor.cpp").c_str());
+                    TEST_CHECK(!hub_prompt_editor_src.empty(),
+                               "270101 E1-H: settings_hub_prompt_editor.cpp resolves");
+                    hub_src += hub_prompt_editor_src;
                     TEST_CHECK(hub_src.find("if (PromptIsExplain(st)) return {};") !=
                                    std::string::npos,
                                "261229: the [Load default] resolver returns nothing for the "
@@ -2355,8 +2408,7 @@ void TestSystemPromptEditorMessages() {
             return ctrl != nullptr &&
                    (::GetWindowLongW(ctrl, GWL_STYLE) & ES_READONLY) != 0;
         };
-        ::CreateDirectoryW(L"docs", nullptr);
-        ::CreateDirectoryW(L"docs/261230_prompt-truth", nullptr);
+        EnsureTestCaptureDir(L"docs/261230_prompt-truth/hub-common-empty-notice-ko.png");
 
         // (A)+(C): all four scopes, Inherit with no custom text anywhere.
         struct InheritCase { sh::SystemPromptScope scope; bool openai_builtin_sent; };
@@ -2411,8 +2463,8 @@ void TestSystemPromptEditorMessages() {
                 }
             }
             if (c.scope == sh::SystemPromptScope::kCommon) {
-                TEST_CHECK(Sp3aSavePng(inherit_dlg, L"docs/261230_prompt-truth/"
-                                            L"hub-common-empty-notice-ko.png"),
+                TEST_CHECK(Sp3aSavePng(inherit_dlg, TestCapturePath(L"docs/261230_prompt-truth/"
+                                            L"hub-common-empty-notice-ko.png")),
                            "261230 C: the empty-notice editor captured offscreen");
             }
             sh::CloseSystemPromptEditorForTest();
@@ -2514,8 +2566,8 @@ void TestSystemPromptEditorMessages() {
                                    std::wstring::npos,
                            "261230 D: an Inherit profile box shows the built-in OpenAI preview "
                            "its route truly sends (was a blank box) with the built-in summary");
-                TEST_CHECK(Sp3aSavePng(profile_dlg, L"docs/261230_prompt-truth/"
-                                                    L"profile-inherit-preview-ko.png"),
+                TEST_CHECK(Sp3aSavePng(profile_dlg, TestCapturePath(L"docs/261230_prompt-truth/"
+                                                    L"profile-inherit-preview-ko.png")),
                            "261230 D: the profile Inherit preview captured offscreen");
                 // The hub's Edit-as-Custom twin: choosing Custom adopts the preview.
                 HWND pcombo = ::GetDlgItem(profile_dlg, sh::kIdSpModeCombo);
@@ -2660,10 +2712,21 @@ void TestSystemPromptEditorMessages() {
         {
             const std::filesystem::path prompt_cpp =
                 ResolveRepoFile(L"src\\ui\\settings_hub_window.cpp");
+            const std::filesystem::path prompt_editor_cpp =
+                ResolveRepoFile(L"src\\ui\\settings_hub_prompt_editor.cpp");
             if (!prompt_cpp.empty()) {
+                TEST_CHECK(!prompt_editor_cpp.empty(),
+                           "270101 E1-H: settings_hub_prompt_editor.cpp resolves");
                 std::ifstream in(prompt_cpp, std::ios::binary);
-                const std::string src((std::istreambuf_iterator<char>(in)),
-                                      std::istreambuf_iterator<char>());
+                std::string src((std::istreambuf_iterator<char>(in)),
+                                std::istreambuf_iterator<char>());
+                // 270101 W1R Wave E1-H: the prompt editor moved to its own TU; the hub
+                // reader concatenates [settings_hub_window.cpp,
+                // settings_hub_prompt_editor.cpp] so these pins keep the pre-split
+                // file's linear order and proof strength.
+                std::ifstream editor_in(prompt_editor_cpp, std::ios::binary);
+                src += std::string((std::istreambuf_iterator<char>(editor_in)),
+                                   std::istreambuf_iterator<char>());
                 const std::size_t helper = src.find(
                     "std::wstring PromptBuiltinReferenceText(const PromptDialogState& st)");
                 const std::size_t helper_end = helper == std::string::npos

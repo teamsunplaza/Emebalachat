@@ -156,19 +156,24 @@ void TestP1U5TrayPaletteGuards() {
                    "P1-U5 (3): the latch captures the RAW source code (AUTO reads as empty)");
     }
     if (!main_src.empty()) {
+        // 270101 WAVE-D Phase 3: the tray-toggle arms are ControllerWndProc's
+        // (src/app_controller.cpp); presence pairs may sit in either TU.
+        std::string ctrl_src;
+        const bool ctrl_read = ReadAppControllerSrc(ctrl_src);
+        const std::string gui_src = ReadGuiEntryText();
         // BUG-02: the single click routes through the debounce machine and
         // arms kTimerTrayToggle; the toggle itself stays in the WM_TIMER arm.
-        const std::size_t up_pos = main_src.find("TrayToggleEvent::kLeftButtonUp");
+        const std::size_t up_pos = ctrl_src.find("TrayToggleEvent::kLeftButtonUp");
         // 261226_0001 T1-IA: the arm is capped at min(GetDoubleClickTime(), 300ms).
-        const std::size_t arm_pos = main_src.find("TrayToggleArmMs(::GetDoubleClickTime())");
+        const std::size_t arm_pos = ctrl_src.find("TrayToggleArmMs(::GetDoubleClickTime())");
         TEST_CHECK(up_pos != std::string::npos && arm_pos != std::string::npos &&
                        up_pos < arm_pos,
                    "P1-U5 (3) BUG-02: WM_LBUTTONUP arms the debounce timer via the state machine");
-        TEST_CHECK(main_src.find("TrayToggleEvent::kTimerExpired") != std::string::npos,
+        TEST_CHECK(ctrl_read && ctrl_src.find("TrayToggleEvent::kTimerExpired") != std::string::npos,
                    "P1-U5 (3) BUG-02: the timer expiry still performs the toggle");
-        TEST_CHECK(main_src.find("g_pTray->ToggleBadgeVisibility()") !=
+        TEST_CHECK(gui_src.find("g_pTray->ToggleBadgeVisibility()") !=
                        std::string::npos &&
-                       main_src.find("trayCallbacks.on_toggle_badge = [&]()") !=
+                       gui_src.find("trayCallbacks.on_toggle_badge = [&]()") !=
                            std::string::npos,
                    "P1-U5 (3) BUG-02 zero-loss: double-click routes through the shared persisted badge toggle");
 
@@ -227,7 +232,14 @@ void TestP1U5TrayPaletteGuards() {
                 ? std::string::npos
                 : main_src.find("worker.RequestCancelTranslation();", eng_cancel);
         const std::size_t tray_destroy = main_src.find("tray.Destroy();");
-        const std::size_t exit_save = main_src.rfind("config.SaveToFile();");
+        // 270101 WAVE-D: the shutdown sequence is the RunShutdown section
+        // function now, so a whole-file rfind lands on the runtime coordinator's
+        // later writes. RISK-01's site is the persist that runs right after the
+        // tray icon is retired - the first save at or past tray.Destroy().
+        const std::size_t exit_save =
+            (tray_destroy == std::string::npos)
+                ? std::string::npos
+                : main_src.find("config.SaveToFile();", tray_destroy);
         const std::size_t drag_join = main_src.find("drag_translate_worker.Join()");
         TEST_CHECK(eng_cancel != std::string::npos && worker_cancel != std::string::npos &&
                        eng_cancel < worker_cancel,

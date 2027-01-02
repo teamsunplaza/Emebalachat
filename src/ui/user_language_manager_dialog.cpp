@@ -5,8 +5,8 @@
 
 #include "user_language_manager_dialog.hpp"
 
-#include "../diag_logger.hpp"
-#include "../unicode_utils.hpp"
+#include "diag_logger.hpp"  // 270102 E4-A: canonical Emebala_common header
+#include "unicode_utils.hpp"  // 270102 E4-A: canonical Emebala_common header
 #include "settings_hub_window.hpp"   // V10F UX-4: PlanUserLanguageRemoval (shared guard)
 #include "user_language_dialog.hpp"  // V10F UX-4: the [추가…] entry point main.cpp uses
 #include "theme.hpp"                 // 261128_0001 (remaining-dialog chrome): active theme tokens

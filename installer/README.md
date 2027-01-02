@@ -94,9 +94,8 @@ This directory contains the Inno Setup script and assets for building the Emebal
 
 ## Current v0.10.14 verification status
 
-The final fix-program full NONLIVE suite measured **23,241 checks, 0 failures**, CTest
-**5/5**, and independent acceptance probes **134/134** (session 261226_0001,
-2026-12-26). CT14 trailing-orphan-context measured **79 checks, 0 failures**
+The current v0.10.14 full NONLIVE suite measures **26,4xx+ checks, 0 failures** (environment-conditional; Failures: 0 is the invariant), CTest
+**5/5**, and independent acceptance probes **134/134**. CT14 trailing-orphan-context measured **79 checks, 0 failures**
 in NONLIVE mode. The earlier installed-live CT14 run measured **85 checks,
 0 failures**, including 6 live-only checks, but covered the older installed
 worker. Counts are environment-conditional; failures must always be 0.
@@ -197,9 +196,10 @@ output\Emebalachat_Setup_0.10.14.exe
    explains the decision. A running host is stopped best-effort (`taskkill`)
    only on the replace path so its exe is not locked. The bundled engine
    identity is `ENGINE_BUNDLED_VERSION` = `AppVersion` + `ENGINE_REVISION`
-   (currently `0.10.14.r22`; the revision advances whenever the engine
-   binaries change inside one app version, here for the trailing-context
-   and long-repetition output-gate fixes).
+   (currently `0.10.14.r23`; the revision advances whenever the engine
+   binaries change inside one app version — `.r22` covered the
+   trailing-context and long-repetition output-gate fixes, `.r23` adds the
+   `custom_prompt_v1` engine capability and the Phase-2 pipe/close fixes).
 5. Downloads the AI translation model `Hy-MT3-1.8B-Q8_0.gguf` (file size 1,908,528,448 bytes;
    the wizard UI rounds it to "about 2 GB" and declares `ExtraDiskSpaceRequired`
    = 2.1 GB) from a revision-pinned Hugging Face URL into the **shared common store**
@@ -357,9 +357,10 @@ ISL files.
 > Note: installer UI languages are separate from the 107 in-app translation
 > targets (102 with Hy-MT3, or the original 38 when legacy Hy-MT2 is retained)
 > and the 89 UI locales the app carries string tables for (since 0.10.8; see
-> the root README). 70 of the 304 `StringId` fields, including the
-> host-unsupported notice added in v0.10.12 and the strings added for 0.10.10+
-> surfaces (settings hub,
-> tooltip/editor actions, model-load notices, cheat-sheet gestures), still
-> hold English text in the 87 locales other than Korean and English pending
-> the follow-up translation pass, so a translated UI can mix the two.
+> the root README). `StringId`'s `EnumCount` in `src/i18n.hpp` is **450** (43
+> never-wired IDs removed 270101 W1R-3A): each of the 87 locales other than
+> Korean and English carries **267** designated initializers, and the
+> remaining **183** fields inherit the
+> struct's English trailing defaults (the documented English-draft policy),
+> so a non-Korean UI can mix translated and English labels until the
+> follow-up translation pass.

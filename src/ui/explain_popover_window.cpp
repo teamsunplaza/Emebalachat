@@ -1,7 +1,8 @@
 #include "explain_popover_window.hpp"
+#include "accessibility_bridge.hpp" // 270101 WAVE-B: overlay UIA text element
 
 #include "../bidi_utils.hpp"
-#include "../diag_logger.hpp"
+#include "diag_logger.hpp"  // 270102 E4-A: canonical Emebala_common header
 #include "../explain_coordinator.hpp" // ExplainScrubWString (6-seat remediation item 16)
 #include "../win32_input.hpp"
 #include "dpi.hpp"
@@ -1049,6 +1050,11 @@ bool ExplainPopoverWindow::Create(HINSTANCE hInstance) {
         nullptr, nullptr, hInstance_, this);
     if (!hwnd_) return false;
 
+    // 270101 WAVE-B: expose the explanation/notice body to UIA.
+    ui::a11y::InstallTextElement(hwnd_, [this]() -> std::wstring {
+        return body_text_;
+    });
+
     dpi_ = ui::WindowDpi(hwnd_);
     // 261227 2E (audit §2.2 P1-10): the window is the card PLUS the 2 x 6 DIP
     // software shadow halo on Windows 10 (spec §6); on Windows 11 the DWM
@@ -1735,6 +1741,7 @@ void ExplainPopoverWindow::SetBodyRichText(const std::wstring& text) {
     if (state_ == ExplainPopoverState::Streaming) {
         PositionCaret();
     }
+    ui::a11y::NotifyTextChanged(hwnd_);
 }
 
 // Restricted markdown applied through explicit CHARFORMAT2W spans over the
@@ -3524,10 +3531,14 @@ LRESULT CALLBACK ExplainPopoverWindow::WndProc(HWND hwnd, UINT msg, WPARAM wPara
         return ::DefWindowProcW(hwnd, msg, wParam, lParam);
     }
     if (!pThis) {
+        if (msg == WM_NCDESTROY) ui::a11y::Remove(hwnd);
         return ::DefWindowProcW(hwnd, msg, wParam, lParam);
     }
 
     switch (msg) {
+        case WM_GETOBJECT:
+            return ui::a11y::OnGetObject(hwnd, wParam, lParam);
+
         case kMsgExplainShow:
             pThis->DrainShow();
             return 0;
@@ -3809,6 +3820,10 @@ LRESULT CALLBACK ExplainPopoverWindow::WndProc(HWND hwnd, UINT msg, WPARAM wPara
         case WM_CLOSE:
             pThis->CloseSelf();
             return 0;
+
+        case WM_NCDESTROY:
+            ui::a11y::Remove(hwnd);
+            return ::DefWindowProcW(hwnd, msg, wParam, lParam);
 
         default:
             break;

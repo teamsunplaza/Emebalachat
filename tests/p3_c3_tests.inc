@@ -143,8 +143,8 @@ void TestP3C3TabStripAndPageMapping() {
     // FIX-073 (C4127): volatile witness keeps the page-control count pin
     // runtime-evaluated inside TEST_CHECK's `if`.
     const volatile auto hub_page_controls = settings_hub::kHubPageControlCount;
-    TEST_CHECK(hub_page_controls == 96,
-               "P3-C3 + SP-3a + Wave 3 Unit F + Wave 2.5 + 261230: kHubPageControlIds carries exactly 96 page controls");
+    TEST_CHECK(hub_page_controls == 95,
+               "P3-C3 + SP-3a + Wave 3 Unit F + Wave 2.5 + 270101 W1R: kHubPageControlIds carries exactly 95 page controls");
     bool all_mapped = true;
     for (std::size_t i = 0; i < settings_hub::kHubPageControlCount; ++i) {
         if (settings_hub::HubControlTab(settings_hub::kHubPageControlIds[i]) < 0) {
@@ -546,9 +546,9 @@ void TestP3C3TemplateShapes() {
                    "P3-C3 UX-2: the hub dialog style carries WS_VISIBLE");
         const unsigned int cdit = static_cast<unsigned int>(hub_bytes[8]) |
                                   (static_cast<unsigned int>(hub_bytes[9]) << 8);
-        TEST_CHECK(cdit == settings_hub::kHubItemCount && cdit == 99,
-                   "P3-C3 + SP-3a + 261205_0002 heart-links + Wave 3 Unit F + Wave 2.5 + 261230: the hub template emits exactly 99 items "
-                   "(96 page controls + OK + Cancel + heart)");
+        TEST_CHECK(cdit == settings_hub::kHubItemCount && cdit == 98,
+                   "P3-C3 + SP-3a + 261205_0002 heart-links + Wave 3 Unit F + Wave 2.5 + 270101 W1R: the hub template emits exactly 98 items "
+                   "(95 page controls + OK + Cancel + heart)");
     }
 
     // The manager dialog: the UX-4 CRUD pair is a RUNTIME row, so the template

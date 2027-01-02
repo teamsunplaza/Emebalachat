@@ -360,13 +360,9 @@ TelemetryTransportResponse WinHttpTelemetryTransport::PostPing(
     if (body_in.size() > kTelemetryMaxPayloadBytes) return out;
 
     const std::wstring user_agent = L"EmebalaChat/" + std::wstring(kAppVersionW);
-    // Cookies, redirects and authentication are disabled AT THE SESSION LEVEL
-    // (defense in depth over the per-option fail-closed settings below).
-    const DWORD open_flags = WINHTTP_DISABLE_COOKIES | WINHTTP_DISABLE_REDIRECTS |
-                             WINHTTP_DISABLE_AUTHENTICATION;
     const HINTERNET session = ::WinHttpOpen(
         user_agent.c_str(), WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME,
-        WINHTTP_NO_PROXY_BYPASS, open_flags);
+        WINHTTP_NO_PROXY_BYPASS, 0);
     if (session == nullptr) {
         DIAG_F("TELEMETRY/Transport/000: WinHttpOpen failed (err=%lu)\n",
                ::GetLastError());
@@ -451,13 +447,25 @@ TelemetryTransportResponse WinHttpTelemetryTransport::PostPing(
         WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE);
     if (request_raw == nullptr) return out;
     ScopedTelemetryRequest request(request_raw);
+
+    // 270101 W1R-F-03: WINHTTP_DISABLE_* are request options, not WinHttpOpen flags.
+    DWORD disable_features = WINHTTP_DISABLE_COOKIES | WINHTTP_DISABLE_REDIRECTS |
+                             WINHTTP_DISABLE_AUTHENTICATION;
+    if (!::WinHttpSetOption(request.get(), WINHTTP_OPTION_DISABLE_FEATURE,
+                            &disable_features, sizeof(disable_features))) {
+        DIAG_F("TELEMETRY/Transport/007: DISABLE_FEATURE failed (err=%lu); "
+               "refusing to send (fail-closed)\n",
+               ::GetLastError());
+        return out;
+    }
     if (aborted()) return out;
 
-    // Fixed headers: content type + accept only. No cookies, no Authorization.
-    static constexpr wchar_t kHeaders[] =
-        L"Content-Type: application/json\r\nAccept: application/json\r\n";
+    // Fixed headers: content type + accept, plus the compiled bot-deterrent
+    // token when non-empty. No cookies, no Authorization.
+    const std::wstring headers =
+        BuildTelemetryRequestHeaders(EMEBALA_TELEMETRY_TOKEN);
     if (!::WinHttpAddRequestHeaders(
-            request.get(), kHeaders, static_cast<DWORD>(-1),
+            request.get(), headers.c_str(), static_cast<DWORD>(headers.size()),
             WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE)) {
         return out;
     }

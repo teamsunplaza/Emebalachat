@@ -18,55 +18,13 @@
 // (base_url / model / DPAPI key blob / integrity digest / http consent).
 #include "openai_compatible_client.hpp"
 
+// 270102 Wave E4-B (E-4.3): the generic language registry, the code/name
+// lookup/normalization ladder and the prompt-building family now live in the
+// engine repo's Emebala_common (src/language_core.hpp). Re-exported here so
+// every existing config.hpp consumer keeps resolving the same names.
+#include "language_core.hpp"
+
 namespace emebalachat {
-
-// Represents a supported translation language with ISO code and localized names.
-struct LanguageInfo {
-    std::string code;           // e.g. "AUTO", "KO", "EN", "VI", "ZH-CN"
-    std::string name_en;        // e.g. "Auto Detect", "Korean", "English", "Vietnamese"
-    std::string name_native;    // e.g. "자동 감지", "한국어", "English", "Tiếng Việt"
-    std::string display_short;  // e.g. "AUTO", "KO", "EN", "VI", "ZH-CN"
-    // P4 Batch B-2 (design §3 B-2 note, §2-Q5 verdict A): canonical BCP-47 tag
-    // fed to DWrite CreateTextFormat(localeName) so MapCharacters picks
-    // script-appropriate fallback fonts (Myanmar Text, Leelawadee UI, Nirmala
-    // UI...). "AUTO" carries the "en" pivot tag (auto-detected content is
-    // overwhelmingly Latin; an empty localeName would freeze the fallback on
-    // the user default locale instead). Deliberately distinct from B-3's
-    // LocaleMapping.bcp47_full: that table is UiLocale-keyed (UI chrome),
-    // this field is translation-language-keyed (content). Two owners, two
-    // purposes — cross-reference prevents drift. Non-empty for all 108 rows (261203_0001 U7a)
-    // (pinned by TestReq038B2RegistryBcp47). const char* per the design's
-    // B-2 row: static-literal storage, no allocation, copy-safe.
-    const char* bcp47;          // e.g. "en", "ko", "zh-CN", "ar", "fil", "my"
-
-    // 261116_0003 P2 (language-menu redesign, plan §4 / decision D7): the
-    // per-engine capability bits this row is offerable under. Static data
-    // column following the bcp47 precedent (constexpr bit constants, no
-    // allocation). kLangHyMt2 keeps its frozen bit value and marks the built-in
-    // local model's maximum official 102-target set (Hy-MT3 card, 261203_0001
-    // U7a). A retained Hy-MT2 is narrowed to its official 38 rows by the served-
-    // model snapshot below; this static bit stays the upper bound for both.
-    // MT3 zh-TR maps to ZH-TW, nb to NO, kk-Cyrl to KK and mn-Cyrl to MN;
-    // KK/MN are the Cyrillic variants, while appended KK-ARAB/MN-MONG are
-    // the publisher Arabic Kazakh / Traditional Mongolian forms. kLangGoogle marks rows Google's published table serves
-    // (cloud.google.com/translate/docs/languages, fetched 2026-11-16): BO
-    // (Tibetan) is absent from that table and therefore carries NO Google
-    // bit. kLangOpenAi / kLangUserGguf mark rows the free-form prompt engines
-    // can be OFFERED (research-report §4a/4b: both inject language names
-    // free-form, so every registry row is offerable; actual support per model
-    // is judged by the P9 capability probe, NOT by this mask). AUTO carries
-    // all four bits by design: it is a source-only marker, never an
-    // engine-filterable translation target.
-    std::uint32_t engine_mask;
-};
-
-// 261116_0003 P2: the per-engine capability bits for LanguageInfo::engine_mask
-// (values frozen; new engines append new bits).
-inline constexpr std::uint32_t kLangHyMt2    = 1u << 0; // built-in local official set (102)
-inline constexpr std::uint32_t kLangHyMt3    = kLangHyMt2; // 261203_0001 U7a family alias
-inline constexpr std::uint32_t kLangGoogle   = 1u << 1; // Google Translate cloud
-inline constexpr std::uint32_t kLangOpenAi   = 1u << 2; // OpenAI-compatible cloud
-inline constexpr std::uint32_t kLangUserGguf = 1u << 3; // user-registered .gguf model
 
 // 261116_0003 P2: which engine's offerable set a registry view filters by.
 // Deliberately config-local (NOT src/engine.hpp's EngineType): the registry
@@ -516,12 +474,6 @@ LanguageMenuView BuildLanguageMenuView(LanguageEngine engine,
                                       bool include_auto,
                                       const std::vector<UserLanguage>& user_languages);
 
-// Returns the full list of 108 language entries (AUTO + 107 targets).
-const std::vector<LanguageInfo>& GetSupportedLanguages();
-
-// Returns the list of 107 target languages (excluding AUTO).
-const std::vector<LanguageInfo>& GetTargetLanguages();
-
 // 261116_0003 P2 (plan §4): an engine-filtered VIEW into the global registry
 // (never a copy). The returned vector holds pointers at the static
 // kAllLanguages rows, stable for the process lifetime (the registry is const
@@ -851,15 +803,6 @@ std::string MakeUniqueOpenAiProfileName(const std::vector<OpenAiProfile>& existi
 std::size_t PlanOpenAiProfileUpsert(const std::vector<OpenAiProfile>& existing,
                                     const OpenAiConfig& candidate_identity);
 
-// Looks up a language by its code (case-insensitive, e.g. "ko", "KO", "ZH-CN").
-const LanguageInfo* FindLanguageByCode(std::string_view code);
-
-// Looks up a language by English or native name (case-insensitive).
-const LanguageInfo* FindLanguageByName(std::string_view name);
-
-// Resolves a code or name into a canonical uppercase language code (e.g. "korean" -> "KO").
-std::string NormalizeLanguageCode(std::string_view code_or_name);
-
 // Resolves the effective target language when the EFFECTIVE source equals the
 // configured target (src==tgt is meaningless for translation output).
 // F2 (session 260908_0003, verify 220310 §4 option (b)): the collision pivot
@@ -1075,77 +1018,6 @@ LanguageSyncPlan PlanLanguageSync(LanguageContext ctx,
 bool ShouldPinDragTarget(bool is_drag, bool plan_valid, bool target_requested,
                          std::string_view current_target,
                          std::string_view planned_target);
-
-// R6 Phase 4 (B2, architect plan §4.1 item 1+2) + Task 1 (session 260910_0004) + Condition C (Tencent 100% Official Full SFT template):
-// Formats translation prompt for the built-in Hy-MT family. 261203_0001 U5:
-// MT3 keeps the frozen hymt2-official body/ref and all existing language logic.
-//
-// target_lang / source_lang accept ANY form (ISO code, English name, or native
-// name). The language name INJECTED into the instruction is form-matched to the
-// template: the Chinese branch (将以下…) uses the native name
-// (LanguageInfo::name_native, e.g. 简体中文) — an English name inside the
-// localized instruction put the prompt out-of-distribution for non-EN targets
-// (plan B2-H1: JA→ZH degraded to English output) — while the English branch
-// ("Translate the following … text into …. Note that you should only output the translated result without any additional explanation:\n\n") uses the English name
-// (LanguageInfo::name_en, e.g. Korean). Native names in the English template
-// caused code-switching ("into 한국어" / "into Deutsch") and degraded the small
-// local model's translation quality (Task 1). Unresolvable tokens (e.g. the
-// bare word "Chinese", which is not a table entry) are injected raw,
-// preserving the historical behavior.
-//
-// source_lang (optional): when it resolves to a real language (non-AUTO), the
-// prompt names it in the same per-branch form (Chinese branch: 将以下日本語文本
-// 翻译为简体中文，注意只需要输出翻译后的结果，不要额外解释：\n\n; English branch: "Translate the following Japanese text
-// into …. Note that you should only output the translated result without any additional explanation:\n\n"). AUTO / empty / unresolvable sources add NO source token, producing
-// byte-identical prompts to the historical behavior (plan §4.2
-// backward-compatibility requirement).
-// REQ-CP T4 (session 260928_0001, design §8 + §9 row 6 + tech-gate A2): the
-// worker-side prompt TEMPLATE REGISTRY. A template is a compiled-in instruction
-// body selected by `prompt_template_ref` and rendered with the SAME
-// {source}/{target}/{text} substitution BuildPrompt already does. Refs are a
-// CLOSED enum-like set; unknown refs and the empty ref fall back FAIL-CLOSED to
-// kPromptTemplateHymt2Official (the existing Tencent 100% Official Full SFT
-// form), so a bogus or absent ref can never select a free-text / unsanctioned
-// prompt. This keeps free user text out of the policy file and off the wire
-// (design §6): only the ref travels, never the body.
-//
-// The three refs (verbatim from design §8):
-//   * kPromptTemplateHymt2Official     — existing behavior, byte-identical,
-//                                        incl. the AUTO/unresolvable degenerate
-//                                        forms; ALSO the universal fallback.
-//   * kPromptTemplateSubtitleRealtime  — design §8.2 (EmebalaListener): short
-//                                        subtitle lines, anti-completion,
-//                                        anti-embellishment, pass-through on
-//                                        gibberish.
-//   * kPromptTemplateLiteraryFlow      — design §8.3 (EmebalaReader slot
-//                                        default): long-form on-screen reading.
-//
-// template_ref (optional, default {} = ""): selects the template. Per tech-gate
-// amendment A2 the ref applies to the rung-1 chat form (BuildPrompt) ONLY; the
-// rung-2 completion retry (BuildCompletionPrompt) is template-independent and
-// keeps its single pinned form for ALL templates, preserving the REQ-059
-// byte-identity golden pins.
-inline constexpr const char* kPromptTemplateHymt2Official    = "hymt2-official";
-inline constexpr const char* kPromptTemplateSubtitleRealtime = "subtitle-realtime-v1";
-inline constexpr const char* kPromptTemplateLiteraryFlow     = "literary-flow-v1";
-
-std::string BuildPrompt(std::string_view source_text,
-                        std::string_view target_lang,
-                        std::string_view source_lang = {},
-                        std::string_view template_ref = {});
-
-// REQ-059: the completion-form prompt (rung 2 of the fixed user-model
-// ladder) for GGUF models whose chat template is trivial — the model
-// family's official completion shape. Mirrors BuildPrompt's language
-// resolution (ResolvePromptLanguage, name_en on both sides, AUTO/raw-token
-// fallbacks) but emits two pinned forms:
-//   resolved source: "Translate this from <src_en> to <tgt_en>:\n<src_en>: <text>\n<tgt_en>:"
-//   AUTO / absent / unresolvable source: "Translate into <tgt_en>:\n<text>\n<tgt_en>:"
-// The instruction language is always English (no Chinese branch — this form
-// exists for Gemma-style third-party models, not the built-in Hy-MT SFT template).
-std::string BuildCompletionPrompt(std::string_view source_text,
-                                  std::string_view target_lang,
-                                  std::string_view source_lang = {});
 
 // R6 Phase 4 (B2, architect plan §4.1 item 3): supported-pair policy for the
 // LOCAL built-in engine, revived as a REAL capability gate by 261116_0003 P2
@@ -1774,11 +1646,6 @@ struct AppConfig {
     // Setting false restores the full zero-surface gate (no network, no
     // loopback listener, no auth dialog).
     bool account_auth_enabled = true;
-    // 261226_0001 Wave 3 Unit F (decisions.md D5): optional Family-news
-    // opt-in, persisted now, default false (server default verified OFF).
-    // The Hub Tab 4 UI for this toggle is Wave 4b's; the key ships additive
-    // and absent-safe here.
-    bool account_news_optin = false;
     // 261226_0001 Wave 4a Unit G (T4a telemetry, blueprint §4.2 + decisions.md
     // 2026-12-26 D1): the anonymous usage-stats consent keys. ALL SIX are
     // additive and absent-key-safe. telemetry_consent is a string token, NEVER
@@ -1914,13 +1781,12 @@ struct AppConfig {
         // the gate passes only when it matches the live canonical origin.
         std::string explain_image_consent_origin;
         std::string explain_system_prompt;
-        // 261226_0001 Wave 3 Unit F: the account readiness flag + the Family
-        // news opt-in, copied under mutex_ like the rest (the Hub Tab 4
-        // section and every entry-point gate read them here). The flag's
-        // default follows the AppConfig member (true since v0.10.14 FIX-1 F1);
-        // GetSnapshot always overwrites it from the loaded member.
+        // 261226_0001 Wave 3 Unit F: the account readiness flag, copied under
+        // mutex_ like the rest (the Hub Tab 4 section and every entry-point
+        // gate read it here). The flag's default follows the AppConfig member
+        // (true since v0.10.14 FIX-1 F1); GetSnapshot always overwrites it
+        // from the loaded member.
         bool account_auth_enabled = true;
-        bool account_news_optin = false;
         // 261226_0001 Wave 4a Unit G: the telemetry consent keys, copied under
         // mutex_ like the rest. The Hub re-seeds the radios from the runtime
         // gate (R2-16 parity), but the persisted mirrors and the last-sent
@@ -2175,9 +2041,8 @@ struct AppConfig {
     void SetExplainSystemPrompt(std::string text);
     std::string GetExplainSystemPrompt() const;
     // 261226_0001 Wave 3 Unit F: locked verbs for the additive account keys
-    // (readers use GetSnapshot().account_auth_enabled / account_news_optin).
+    // (readers use GetSnapshot().account_auth_enabled).
     void SetAccountAuthEnabled(bool enabled);
-    void SetAccountNewsOptin(bool optin);
     // 261226_0001 Wave 4a Unit G (T4a telemetry): locked verbs for the six
     // additive telemetry keys (same F-02/I4 discipline as the account verbs:
     // the same mutex_ ToJsonStringLocked()/SaveToFile() hold, so a GUI write

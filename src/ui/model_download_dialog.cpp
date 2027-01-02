@@ -2,7 +2,7 @@
 
 #include "../i18n.hpp"
 #include "../model_downloader.hpp"
-#include "../unicode_utils.hpp"
+#include "unicode_utils.hpp"  // 270102 E4-A: canonical Emebala_common header
 #include "../update_checker.hpp"
 #include "dwrite_helpers.hpp" // IsPointInRect not needed; included for house parity
 #include "dialog_chrome_kit.hpp" // 261227 4C: shared control chrome and smooth progress
@@ -15,6 +15,7 @@
 #include <atomic>
 #include <cmath>
 #include <deque>
+#include <exception> // 270101 W1R-F-18: std::exception in the worker-spawn catch arm
 #include <filesystem>
 #include <string>
 #include <thread>
@@ -762,28 +763,82 @@ INT_PTR CALLBACK ModelDownloadProc(HWND dlg, UINT msg, WPARAM wParam, LPARAM lPa
                                   L"   -- MB/s   ETA --:--").c_str());
                 st->cancel.store(false);
                 HWND dlg_copy = dlg;
-                st->worker = std::thread([st, dlg_copy]() {
-                    const modeldownloader::FetchOutcome out =
-                        modeldownloader::FetchAndInstallModel(
-                            [dlg_copy](std::uint64_t received, std::uint64_t total) {
-                                const int percent = total > 0
-                                    ? static_cast<int>(received * 100 / total)
-                                    : 0;
-                                ::PostMessageW(dlg_copy, kMdMsgProgress, percent,
-                                               static_cast<LPARAM>(received));
-                            },
-                            st->cancel,
-                            [dlg_copy](modeldownloader::FetchPhase phase) {
-                                const StringId id =
-                                    phase == modeldownloader::FetchPhase::Verifying
-                                        ? StringId::ModelDlVerifying
-                                        : StringId::ModelDlPlacing;
-                                ::PostMessageW(dlg_copy, kMdMsgPhase,
-                                               static_cast<WPARAM>(id), 0);
-                            });
-                    ::PostMessageW(dlg_copy, kMdMsgDone,
-                                   static_cast<WPARAM>(out), 0);
-                });
+                try {
+                    st->worker = std::thread([st, dlg_copy]() {
+                        // 270101 W1R-F04: coalesce progress wake-ups to at most one
+                        // post per kProgressPostMinIntervalMs. The fetch callback
+                        // fires once per chunk; an unthrottled post flood fills the
+                        // GUI thread's posted-message queue and can drop the
+                        // terminal kMdMsgDone post (ERROR_NOT_ENOUGH_QUOTA).
+                        ULONGLONG last_progress_post_tick = 0;
+                        bool have_progress_post = false;
+                        bool saw_progress = false;
+                        int last_percent = 0;
+                        std::uint64_t last_received = 0;
+                        const modeldownloader::FetchOutcome out =
+                            modeldownloader::FetchAndInstallModel(
+                                [dlg_copy, &last_progress_post_tick, &have_progress_post,
+                                 &saw_progress, &last_percent, &last_received](
+                                    std::uint64_t received, std::uint64_t total) {
+                                    const int percent = total > 0
+                                        ? static_cast<int>(received * 100 / total)
+                                        : 0;
+                                    saw_progress = true;
+                                    last_percent = percent;
+                                    last_received = received;
+                                    const ULONGLONG now = ::GetTickCount64();
+                                    if (have_progress_post &&
+                                        now - last_progress_post_tick <
+                                            update_detail::kProgressPostMinIntervalMs) {
+                                        return;
+                                    }
+                                    have_progress_post = true;
+                                    last_progress_post_tick = now;
+                                    ::PostMessageW(dlg_copy, kMdMsgProgress, percent,
+                                                   static_cast<LPARAM>(received));
+                                },
+                                st->cancel,
+                                [dlg_copy](modeldownloader::FetchPhase phase) {
+                                    const StringId id =
+                                        phase == modeldownloader::FetchPhase::Verifying
+                                            ? StringId::ModelDlVerifying
+                                            : StringId::ModelDlPlacing;
+                                    ::PostMessageW(dlg_copy, kMdMsgPhase,
+                                                   static_cast<WPARAM>(id), 0);
+                                });
+                        // 270101 W1R-F04: force one final progress update so the
+                        // bar shows the terminal position before the done wake-up.
+                        // The done post is the worker's LAST act and is retried on
+                        // a saturated queue instead of being silently dropped.
+                        if (saw_progress) {
+                            ::PostMessageW(dlg_copy, kMdMsgProgress, last_percent,
+                                           static_cast<LPARAM>(last_received));
+                        }
+                        update_detail::PostTerminalMessageWithRetry(
+                            dlg_copy, kMdMsgDone, static_cast<WPARAM>(out), 0);
+                    });
+                } catch (const std::exception& e) {
+                    // 270101 W1R-F-18: fail soft - the worker thread was never
+                    // created; the exception must never cross the DialogProc
+                    // boundary. Land in the Result phase with the existing
+                    // failure body (Retry / Later), the same surface a
+                    // mid-download failure shows; no worker is joinable.
+                    DIAG_F("UI/MdDownload/001: worker thread spawn failed (%s); showing the failed result\n",
+                           e.what());
+                    st->worker_running = false;
+                    st->outcome = modeldownloader::FetchOutcome::Failed;
+                    st->hash_failed = false;
+                    st->verifying = false;
+                    st->completing = false;
+                    st->complete = false;
+                    ::KillTimer(dlg, kMdCompletionTimer);
+                    st->phase = MdPhase::Result;
+                    MdSetBody(dlg, I18n::Get(StringId::ModelDlFailed));
+                    ::SetWindowTextW(::GetDlgItem(dlg, IDC_MD_STATUS), L"");
+                    MdApplyVisibility(dlg, MdPhase::Result, false, false);
+                    ::InvalidateRect(dlg, nullptr, TRUE);
+                    return TRUE;
+                }
                 st->worker_running = true;
                 return TRUE;
             }

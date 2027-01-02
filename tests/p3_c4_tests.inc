@@ -757,10 +757,13 @@ void TestP3C4ArabicScriptRanges() {
                "P3-C4 FUP-09: digits + letters is still RTL via the letters");
 
     // ---- source: the exact exclusion set is written down -----------------
+    // 270102 E4-A: the predicate moved verbatim into the engine repo's
+    // canonical script_predicates.hpp (ResolveRepoFile resolves it through the
+    // engine-root fallback after the chat-first base misses).
     std::string sb;
-    P3C4ReadSrc(L"src\\smart_bypass.cpp", sb);
+    P3C4ReadSrc(L"src\\script_predicates.hpp", sb);
     if (sb.empty()) {
-        std::cout << "[SKIP] src/smart_bypass.cpp not resolvable; P3-C4 FUP-09 "
+        std::cout << "[SKIP] src/script_predicates.hpp not resolvable; P3-C4 FUP-09 "
                      "source pins skipped." << std::endl;
     } else {
         const std::string predicate =

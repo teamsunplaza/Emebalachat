@@ -1,8 +1,9 @@
 #include "badge.hpp"
+#include "accessibility_bridge.hpp" // 270101 WAVE-B: overlay UIA text element
 #include "diag_logger.hpp"
 #include "asset_loader.hpp"
 #include "../i18n.hpp"
-#include "../unicode_utils.hpp"
+#include "unicode_utils.hpp"  // 270102 E4-A: canonical Emebala_common header
 #include "../bidi_utils.hpp"   // 261128_0001: DirectionForLocale gate for label tracking
 #include "dpi.hpp"
 #include "../translation_progress.hpp"  // 261121_0002 (T4): ShowChunkProgress gate
@@ -166,6 +167,53 @@ bool FloatingBadge::Create(HINSTANCE hInstance, std::wstring_view src_code, std:
         return false;
     }
 
+    // 270101 WAVE-B: expose the current language pair and status to UIA.
+    ui::a11y::InstallTextElement(hwnd_, [this]() -> std::wstring {
+        BadgeStatus status;
+        std::wstring src_code;
+        std::wstring tgt_code;
+        std::size_t progress_index;
+        std::size_t progress_total;
+        bool cancelling;
+        {
+            std::lock_guard<std::mutex> lock(data_mutex_);
+            status = status_;
+            src_code = src_code_;
+            tgt_code = tgt_code_;
+            progress_index = progress_index_;
+            progress_total = progress_total_;
+            cancelling = cancelling_;
+        }
+        std::wstring status_text;
+        switch (status) {
+            case BadgeStatus::Active:
+                status_text = I18n::Get(StringId::BadgeActive);
+                break;
+            case BadgeStatus::Translating:
+                if (cancelling) {
+                    status_text = I18n::Get(StringId::BadgeCancelling);
+                } else if (progress_index == 0 && emebalachat::ShowChunkProgress(progress_total)) {
+                    status_text = I18n::Get(StringId::BadgeTranslatingChunks);
+                    BadgeReplaceAll(status_text, L"{n}", std::to_wstring(progress_total));
+                } else if (emebalachat::ShowChunkProgress(progress_total)) {
+                    status_text = BadgeFillProgressTokens(
+                        I18n::Get(StringId::BadgeTranslatingProgress),
+                        progress_index, progress_total);
+                } else {
+                    status_text = I18n::Get(StringId::BadgeTranslating);
+                }
+                break;
+            case BadgeStatus::Disabled:
+            default:
+                status_text = I18n::Get(StringId::BadgePaused);
+                break;
+        }
+        if (src_code == L"AUTO" || src_code == L"Auto" || src_code == L"Auto Detect") {
+            src_code = I18n::Get(StringId::AutoDetect);
+        }
+        return src_code + L" \u2192 " + tgt_code + L", " + status_text;
+    });
+
     // Initialize Direct2D & DirectWrite (REQ-R15: the DIB + render-target
     // binding happens once, after the target exists, below - ReallocateBuffer
     // both allocates the physical-pixel buffer and binds + DPI-sets the target)
@@ -301,6 +349,7 @@ void FloatingBadge::SetEffectiveActive(bool effective_active) {
         // 261227 2A: a pause cancels a running feedback beat; a resume that
         // lands back on Translating restarts the overlay clock.
         OnStatusChangedGui();
+        ui::a11y::NotifyTextChanged(hwnd_);
         Render();
         ResetIdleTimer();
     } else {
@@ -333,6 +382,7 @@ void FloatingBadge::BeginTranslating() {
         // running (audit §3.3-A row 5) and restarts the orbital clock.
         CancelFeedback();
         OnStatusChangedGui();
+        ui::a11y::NotifyTextChanged(hwnd_);
         Render();
         ResetIdleTimer();
     } else {
@@ -353,6 +403,7 @@ void FloatingBadge::EndTranslating() {
     DWORD winThreadId = ::GetWindowThreadProcessId(hwnd_, nullptr);
     if (::GetCurrentThreadId() == winThreadId) {
         OnStatusChangedGui(); // 261227 2A: leaves Translating -> overlay stops
+        ui::a11y::NotifyTextChanged(hwnd_);
         Render();
         ResetIdleTimer();
     } else {
@@ -386,6 +437,7 @@ void FloatingBadge::SetProgress(std::size_t index, std::size_t total) {
             status_ = EffectiveBadgeStatus(effective_active_, translating_count_);
         }
         Render();
+        ui::a11y::NotifyTextChanged(hwnd_);
         ResetIdleTimer(); // progress must never fade
     } else {
         ::PostMessageW(hwnd_, WM_BADGE_SET_PROGRESS, payload, 0);
@@ -414,6 +466,7 @@ void FloatingBadge::SetCancellingThreadSafe(bool cancelling) {
             status_ = EffectiveBadgeStatus(effective_active_, translating_count_);
         }
         Render();
+        ui::a11y::NotifyTextChanged(hwnd_);
         ResetIdleTimer(); // the cancelling label must never fade either
     } else {
         ::PostMessageW(hwnd_, WM_BADGE_SET_CANCELLING, cancelling ? 1 : 0, 0);
@@ -422,9 +475,9 @@ void FloatingBadge::SetCancellingThreadSafe(bool cancelling) {
 
 void FloatingBadge::SetLanguages(std::wstring_view src_code, std::wstring_view tgt_code) {
     if (!hwnd_) return;
-    // 260905 diagnostics: language label change (old→new visible across
-    // successive lines; wstrings here are short ASCII-ish codes).
-    DIAG_LOG("UI", "badge_langs \"%s\" -> \"%s\"", ToUtf8(src_code).c_str(), ToUtf8(tgt_code).c_str());
+    // 270101 WAVE-B: language changes stay shape-only; accessible names go to UIA.
+    DIAG_LOG("UI", "badge_langs src_len=%zu tgt_len=%zu",
+             src_code.size(), tgt_code.size());
     DWORD winThreadId = ::GetWindowThreadProcessId(hwnd_, nullptr);
     {
         std::lock_guard<std::mutex> lock(data_mutex_);
@@ -434,6 +487,7 @@ void FloatingBadge::SetLanguages(std::wstring_view src_code, std::wstring_view t
     }
     if (::GetCurrentThreadId() == winThreadId) {
         Render();
+        ui::a11y::NotifyTextChanged(hwnd_);
     } else {
         ::PostMessageW(hwnd_, WM_BADGE_SET_LANGS, 0, 0);
     }
@@ -2181,7 +2235,10 @@ void FloatingBadge::SyncFormatLocale() {
             code_format_ = swapped;
         }
     }
-    if (primary_ok) format_locale_tag_ = tag;
+    if (primary_ok) {
+        format_locale_tag_ = tag;
+        ui::a11y::NotifyTextChanged(hwnd_);
+    }
 }
 
 void FloatingBadge::EnsureOverlayGeometries() {
@@ -2424,10 +2481,14 @@ LRESULT CALLBACK FloatingBadge::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
     }
 
     if (!self) {
+        if (msg == WM_NCDESTROY) ui::a11y::Remove(hwnd);
         return ::DefWindowProcW(hwnd, msg, wParam, lParam);
     }
 
     switch (msg) {
+        case WM_GETOBJECT:
+            return ui::a11y::OnGetObject(hwnd, wParam, lParam);
+
         case WM_LBUTTONDOWN: {
             self->is_mouse_down_ = true;
             self->is_dragging_ = false;
@@ -2642,12 +2703,14 @@ LRESULT CALLBACK FloatingBadge::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
             // on the Translating/pause edges and restart the orbital clock.
             self->OnStatusChangedGui();
             self->Render();
+            ui::a11y::NotifyTextChanged(hwnd);
             self->ResetIdleTimer();
             return 0;
         }
 
         case WM_BADGE_SET_LANGS: {
             self->Render();
+            ui::a11y::NotifyTextChanged(hwnd);
             return 0;
         }
 
@@ -2687,6 +2750,7 @@ LRESULT CALLBACK FloatingBadge::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
                 self->current_alpha_ = kFullAlpha;
             }
             self->Render();
+            ui::a11y::NotifyTextChanged(hwnd);
             self->ResetIdleTimer();
             return 0;
         }
@@ -2710,6 +2774,7 @@ LRESULT CALLBACK FloatingBadge::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
                 }
             }
             self->Render();
+            ui::a11y::NotifyTextChanged(hwnd);
             self->ResetIdleTimer();
             return 0;
         }
@@ -2806,6 +2871,7 @@ LRESULT CALLBACK FloatingBadge::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
         }
 
         case WM_NCDESTROY: {
+            ui::a11y::Remove(hwnd);
             ::SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
             return ::DefWindowProcW(hwnd, msg, wParam, lParam);
         }

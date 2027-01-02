@@ -148,13 +148,13 @@ void Test261230ScreenRegionCapture() {
         emebalachat::StringId::PromptEmptyNotice);
     volatile int no_match = static_cast<int>(
         emebalachat::StringId::LanguageSearchNoMatch);
-    TEST_CHECK(enum_count == 493,
-               "261230: StringId::EnumCount is 493 after the four account-gate ids, the "
+    TEST_CHECK(enum_count == 450,
+               "261230: StringId::EnumCount is 450 after the four account-gate ids, the "
                "three vision-trust ids and the two prompt-reference ids");
-    TEST_CHECK(prompt_empty + 1 == screen_offer && screen_offer + 11 == enum_count,
+    TEST_CHECK(prompt_empty + 1 == screen_offer && screen_offer + 10 == enum_count,
                "261230: the screen-offer id stays next to PromptEmptyNotice and the four "
                "account-gate, three vision-trust and two prompt-reference ids close the tail");
-    TEST_CHECK(enum_count - 281 == no_match,
+    TEST_CHECK(enum_count - 249 == no_match,
                "261230: the P5 sentinel re-derives to EnumCount - 281");
 
     // ---- (g) production ordering pins (source scans) ----------------------

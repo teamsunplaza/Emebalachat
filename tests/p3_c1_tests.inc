@@ -284,16 +284,18 @@ void TestP3C1TraySlimSourcePins() {
     };
 
     // --- the additive command ids: the free 2017..2018 window, never a
-    //     renumber of the frozen engine (2010..2016) or control (2020+)
-    //     bands; 261209_0001 U1: recent rows issue through the shared typed
-    //     table instead of the retired 2870..2885 band.
+    //     renumber of the frozen engine (2010..2015; 2016 retired by
+    //     270101 W1R-3C) or control (2020+) bands; 261209_0001 U1: recent rows
+    //     issue through the shared typed table instead of the retired
+    //     2870..2885 band.
     TEST_CHECK(tray_cpp.find("ID_TRAY_OPENAI_SETTINGS = 2017") != std::string::npos &&
                    tray_cpp.find("ID_TRAY_SETTINGS_HUB = 2018") != std::string::npos,
                "P3-C1 pin: the two additive rows own 2017/2018 (the free window)");
-    TEST_CHECK(tray_cpp.find("ID_TRAY_OPENAI_SETTINGS > ID_TRAY_ENGINE_LOAD_SETTINGS") !=
+    TEST_CHECK(tray_cpp.find("ID_TRAY_OPENAI_SETTINGS > ID_TRAY_MANAGE_GGUF") !=
                        std::string::npos &&
                    tray_cpp.find("ID_TRAY_SETTINGS_HUB < ID_TRAY_SWAP") != std::string::npos,
-               "P3-C1 pin: the band asserts pin the rows into the 2017..2019 window");
+               "P3-C1 pin: the band asserts pin the rows into the 2017..2019 window "
+               "(270101 W1R-3C: the 2016 anchor is retired with the load-settings row)");
     TEST_CHECK(tray_cpp.find("append_dynamic(hTypingGroup, MF_STRING, recent,") != std::string::npos &&
                    tray_cpp.find("TrayRecentLangCommand") == std::string::npos,
                "P3-C1 pin: recent rows use typed issuance, not arithmetic commands");    // --- the header contract: the two wave-B seams + the MRU helpers.
@@ -415,7 +417,9 @@ void TestP3C1TraySlimSourcePins() {
         "ID_TRAY_STATUS = 2001",  "ID_TRAY_ENGINE_GOOGLE = 2010",
         "ID_TRAY_ENGINE_LOCAL = 2011", "ID_TRAY_ENGINE_OPENAI = 2012",
         "ID_TRAY_ENGINE_USER_GGUF = 2013", "ID_TRAY_BROWSE_GGUF = 2014",
-        "ID_TRAY_MANAGE_GGUF = 2015", "ID_TRAY_ENGINE_LOAD_SETTINGS = 2016",
+        "ID_TRAY_MANAGE_GGUF = 2015",
+        // 270101 W1R-3C: "ID_TRAY_ENGINE_LOAD_SETTINGS = 2016" retired from
+        // the legacy set with the unreachable load-settings row.
         "ID_TRAY_SWAP = 2020", "ID_TRAY_AUTOSEND = 2030",
         "ID_TRAY_BACK_TRANSLATE = 2035", "ID_TRAY_SOUND = 2040",
         "ID_TRAY_BADGE = 2050", "ID_TRAY_START_WITH_WINDOWS = 2055",

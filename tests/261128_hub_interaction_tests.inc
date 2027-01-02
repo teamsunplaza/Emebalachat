@@ -42,6 +42,17 @@ void TestHubInteraction() {
 
     namespace sh = emebalachat::settings_hub;
 
+    // 270101 Wave-C: the domain executables run the UI suites without the
+    // other domains' suites in between, so any locale a neighbor suite left
+    // behind is now visible here. Pin the locale this suite's string
+    // assertions assume (Korean) and restore the shared state at the end.
+    const emebalachat::UiLocale locale_before = emebalachat::I18n::GetCurrentLocale();
+    emebalachat::I18n::SetLocale(emebalachat::UiLocale::Korean);
+    struct HubInteractionLocaleRestore {
+        emebalachat::UiLocale prev;
+        ~HubInteractionLocaleRestore() { emebalachat::I18n::SetLocale(prev); }
+    } hub_interaction_locale_restore{locale_before};
+
     // ---- 1. The modifier-vk predicate -------------------------------------
     TEST_CHECK(sh::HubHotkeyIsModifierVk(VK_CONTROL) &&
                    sh::HubHotkeyIsModifierVk(VK_LCONTROL) &&
@@ -201,6 +212,24 @@ void TestHubInteraction() {
     {
         std::string hub_cpp;
         ReadRepoSrc(L"src\\ui\\settings_hub_window.cpp", hub_cpp);
+        // 270101 W1R Wave E1-H: the prompt editor moved to its own TU; the hub
+        // reader concatenates [settings_hub_window.cpp,
+        // settings_hub_prompt_editor.cpp] so these pins keep the pre-split
+        // file's linear order and proof strength.
+        std::string hub_prompt_editor_src;
+        TEST_CHECK(ReadRepoSrc(L"src\\ui\\settings_hub_prompt_editor.cpp",
+                               hub_prompt_editor_src),
+                   "270101 E1-H: settings_hub_prompt_editor.cpp resolves for the pins");
+        hub_cpp += hub_prompt_editor_src;
+        // 270101 W1R Wave E2-H: the paint module moved out of the shell into
+        // settings_hub_paint.cpp; the hub reader concatenates
+        // [settings_hub_window.cpp, settings_hub_prompt_editor.cpp,
+        // settings_hub_paint.cpp] so the paint pins keep the pre-split file's
+        // proof strength.
+        std::string hub_paint_src;
+        TEST_CHECK(ReadRepoSrc(L"src\\ui\\settings_hub_paint.cpp", hub_paint_src),
+                   "270101 E2-H: settings_hub_paint.cpp resolves for the pins");
+        hub_cpp += hub_paint_src;
         TEST_CHECK(!hub_cpp.empty(),
                    "261128 hub-i: settings_hub_window.cpp resolves for the pins");
         if (!hub_cpp.empty()) {
@@ -402,8 +431,8 @@ void TestHubInteraction() {
         // runtime-evaluated inside TEST_CHECK's `if`.
         const volatile auto hub_item_count = sh::kHubItemCount;
         TEST_CHECK(hub_item_count == sh::kHubPageControlCount + 3 &&
-                       hub_item_count == 99,
-                   "261128 hub-i + SP-3a + 261205_0002 heart-links + Wave 3 Unit F + Wave 2.5: 99 items = 96 page controls + OK + Cancel + heart");
+                       hub_item_count == 98,
+                   "261128 hub-i + 270101 W1R: 98 items = 95 page controls + OK + Cancel + heart");
     }
 
     if (g_failed_count == failures_before) {

@@ -70,7 +70,23 @@ void TestSettingsTrayChrome() {
 
     namespace chrome = emebalachat::ui::chrome;
 
-    const std::string hub = ReadRepoText(L"src\\ui\\settings_hub_window.cpp");
+    std::string hub = ReadRepoText(L"src\\ui\\settings_hub_window.cpp");
+    // 270101 W1R Wave E1-H: the prompt editor moved to its own TU; the hub
+    // reader concatenates [settings_hub_window.cpp,
+    // settings_hub_prompt_editor.cpp] so these pins keep the pre-split
+    // file's linear order and proof strength.
+    const std::string hub_prompt_editor =
+        ReadRepoText(L"src\\ui\\settings_hub_prompt_editor.cpp");
+    TEST_CHECK(!hub_prompt_editor.empty(),
+               "270101 E1-H: settings_hub_prompt_editor.cpp resolves for the hub pins");
+    hub += hub_prompt_editor;
+    // 270101 W1R Wave E2-H: the hub paint module moved out of the shell into
+    // settings_hub_paint.cpp; concatenate it so the chrome/holder pins follow
+    // the moved text (pre-split proof strength).
+    const std::string hub_paint = ReadRepoText(L"src\\ui\\settings_hub_paint.cpp");
+    TEST_CHECK(!hub_paint.empty(),
+               "270101 E2-H: settings_hub_paint.cpp resolves for the hub pins");
+    hub += hub_paint;
     const std::string tray = ReadRepoText(L"src\\ui\\tray.cpp");
     TEST_CHECK(!hub.empty(),
                "261128 stc: settings_hub_window.cpp resolves via ResolveRepoFile");

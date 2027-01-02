@@ -266,8 +266,18 @@ void TestP2ADownloadAbortSlot() {
                "BUG-10: WinHttpOpen session handles available for the slot harness");
     if (h1 != nullptr && h2 != nullptr) {
         updatelogic::DownloadAbortSlot slot;
+        // 270101 W1R-F10: AbortCurrent() latches aborted_ even when nothing is
+        // published (an abort landing between 302 redirect hops), so Publish()
+        // refuses every later handle instead of losing the cancel.
         TEST_CHECK(!slot.WasAborted() && !slot.AbortCurrent(),
-                   "BUG-10: an idle slot reports no abort and AbortCurrent is a no-op");
+                   "BUG-10: an idle slot reports no abort and AbortCurrent closes nothing");
+        TEST_CHECK(slot.WasAborted(),
+                   "270101 W1R-F10: an idle AbortCurrent still latches the sticky abort flag");
+        TEST_CHECK(!slot.Publish(updatelogic::DownloadAbortSlot::Kind::Connect, h1),
+                   "270101 W1R-F10: Publish refuses a new handle after the abort latch");
+        slot.ResetAborted();
+        TEST_CHECK(!slot.WasAborted(),
+                   "270101 W1R-F10: ResetAborted scopes the latch to one transfer");
         TEST_CHECK(slot.Publish(updatelogic::DownloadAbortSlot::Kind::Connect, h1),
                    "BUG-10: Publish takes an empty slot");
         TEST_CHECK(!slot.Publish(updatelogic::DownloadAbortSlot::Kind::Connect, h2),
@@ -500,12 +510,15 @@ void TestP2AStructuralPins() {
             // The cancel -> close bridge: a cancel-flag-only caller (the model
             // dialog) must still get the prompt socket close, so the pairing
             // lives in this TU, not at the dialog.
-            TEST_CHECK(cpp.find("abort_slot.AbortCurrent(); // no-op when nothing is in flight") !=
+            TEST_CHECK(cpp.find("abort_slot.AbortCurrent();") !=
+                               std::string::npos &&
+                           cpp.find("270101 W1R-F10: AbortCurrent() latches the abort even when") !=
                                std::string::npos &&
                            cpp.find("struct CancelWatcherJoin {") != std::string::npos &&
                            cpp.find("if (thread.joinable()) thread.join();") != std::string::npos,
                        "BUG-10 pin: the in-TU watcher bridges the cancel flag to the slot close "
-                       "and is joined on every exit path");
+                       "and is joined on every exit path (270101 W1R-F10: the close latches "
+                       "across redirect hops)");
             // R1-24 (N4) pin: the truthful bound note survives the fix (the
             // receive timeout is still the outer bound when nobody cancels).
             TEST_CHECK(cpp.find("30 s receive timeout") != std::string::npos,

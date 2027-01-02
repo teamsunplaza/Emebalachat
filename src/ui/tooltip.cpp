@@ -1,4 +1,5 @@
 #include "tooltip.hpp"
+#include "accessibility_bridge.hpp" // 270101 WAVE-B: overlay UIA text element
 #include "ui/theme.hpp"
 // 261227 2B (design animation audit §3.3-B): overlay choreography foundations.
 #include "ui/anim_scheduler.hpp"
@@ -12,7 +13,7 @@
 #include "dwrite_helpers.hpp"  // REF-3.7 (session 260910_0006 T6): shared IsPointInRect / CloneFormatWithLocale
 #include "../config.hpp"
 #include "../i18n.hpp"
-#include "../unicode_utils.hpp"
+#include "unicode_utils.hpp"  // 270102 E4-A: canonical Emebala_common header
 #include "../win32_input.hpp"
 #include "../bidi_utils.hpp"  // P4 Batch B-2: IsRtlLanguageCode / DirectionForLocale
 #include "language_search_palette.hpp" // 261116_0003 P6b: the deferred picker open + ghost predicate
@@ -547,6 +548,11 @@ bool TooltipWindow::Create(HINSTANCE hInstance) {
     if (!hwnd_) {
         return false;
     }
+
+    // 270101 WAVE-B: the accessible name follows the visible reading body.
+    ui::a11y::InstallTextElement(hwnd_, [this]() -> std::wstring {
+        return is_backtrans_mode_ ? backtrans_text_ : translated_text_;
+    });
 
     // Direct2D & DirectWrite Factories
     if (FAILED(::D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, &d2d_factory_))) {
@@ -1540,6 +1546,7 @@ void TooltipWindow::ShowTranslation(
     card_visibility_.PublishShow();
     ::SetWindowPos(hwnd_, nullptr, 0, 0, 0, 0,
                    SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOMOVE | SWP_NOSIZE);
+    ui::a11y::NotifyTextChanged(hwnd_);
 }
 
 void TooltipWindow::ShowMessage(int x, int y, std::wstring_view header, std::wstring_view body,
@@ -1690,6 +1697,7 @@ void TooltipWindow::ShowMessage(int x, int y, std::wstring_view header, std::wst
     card_visibility_.PublishShow();
     ::SetWindowPos(hwnd_, nullptr, 0, 0, 0, 0,
                    SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOMOVE | SWP_NOSIZE);
+    ui::a11y::NotifyTextChanged(hwnd_);
 
     ::KillTimer(hwnd_, kTimerMessageAutohide);
     // V10F-R1 F-06: the caller's per-notice budget (kMessageAutohideMs for
@@ -2050,6 +2058,7 @@ void TooltipWindow::LayoutChunkPreviewCard() {
     card_visibility_.PublishShow();
     ::SetWindowPos(hwnd_, nullptr, 0, 0, 0, 0,
                    SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOMOVE | SWP_NOSIZE);
+    ui::a11y::NotifyTextChanged(hwnd_);
 }
 
 // ---- V10F L3-B: the live preview card ------------------------------------
@@ -2966,6 +2975,7 @@ void TooltipWindow::ShowBackTranslation(const std::wstring& original_text,
     card_visibility_.PublishShow();
     ::SetWindowPos(hwnd_, nullptr, 0, 0, 0, 0,
                    SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOMOVE | SWP_NOSIZE);
+    ui::a11y::NotifyTextChanged(hwnd_);
 
     // Auto-dismiss: the ADAPTIVE window measured for this card (4500..12000 ms,
     // defect 3-5c), paused on hover - PlanBackTransTimer owns the decision and
@@ -5102,6 +5112,7 @@ LRESULT CALLBACK TooltipWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
     }
 
     if (!pThis) {
+        if (msg == WM_NCDESTROY) ui::a11y::Remove(hwnd);
         return ::DefWindowProcW(hwnd, msg, wParam, lParam);
     }
 
@@ -5117,6 +5128,9 @@ LRESULT CALLBACK TooltipWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
     }
 
     switch (msg) {
+        case WM_GETOBJECT:
+            return ui::a11y::OnGetObject(hwnd, wParam, lParam);
+
         // ---- REQ-R10 (audit §3.4) marshaled render requests ----
         // These run on the GUI thread that owns the D2D target. SEC-ADJ
         // (Blocker-5 class shatter fix): wParam/LPARAM are IGNORED entirely —
@@ -6657,6 +6671,10 @@ LRESULT CALLBACK TooltipWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
             }
             break;
         }
+
+        case WM_NCDESTROY:
+            ui::a11y::Remove(hwnd);
+            return 0;
 
         case WM_DESTROY:
             return 0;

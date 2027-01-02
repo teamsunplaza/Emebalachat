@@ -123,9 +123,10 @@ void TestBt8InstallerModelBundling() {
                    "({common appdata} = C:\\ProgramData) for the model store");
         // Original-user resolution machinery present (mirrors the Listener
         // file-exchange pattern the v2-A1 amendment mandates).
-        TEST_CHECK(iss.find("ExecAsOriginalUser('powershell.exe'") != std::string::npos,
+        TEST_CHECK(iss.find("ExecAsOriginalUser(ExpandConstant('{sys}\\WindowsPowerShell\\v1.0\\powershell.exe')") != std::string::npos,
                    "pin (A1): original-user LocalAppData resolved via the "
-                   "ExecAsOriginalUser powershell file-exchange (Listener pattern)");
+                   "ExecAsOriginalUser powershell file-exchange (Listener pattern); "
+                   "270101 W1R-SEC-03: absolute System32-relative powershell path");
         TEST_CHECK(iss.find("PATH_EXCHANGE_DIR = 'Emebalachat_install'") != std::string::npos,
                    "pin (A1): product-specific exchange staging dir present");
         TEST_CHECK(iss.find("function IsValidUserLocalAppData") != std::string::npos,
@@ -699,14 +700,14 @@ void TestBt8InstallerModelBundling() {
         TEST_CHECK(iss.find("Source: \"..\\LICENSE\"; DestDir: \"{app}\";") != std::string::npos,
                    "pin (MT3/7): the app MIT LICENSE entry is untouched");
 
-        // (8) Version/revision: 0.10.14 + .r22 with the rule-A-2 rationale.
+        // (8) Version/revision: 0.10.14 + .r23 (270101 W1R-DRIFT-03).
         TEST_CHECK(iss.find("AppVersion=0.10.14") != std::string::npos &&
                        iss.find("OutputBaseFilename=Emebalachat_Setup_0.10.14") !=
                            std::string::npos,
                    "pin (MT3/8): AppVersion/OutputBaseFilename are 0.10.14");
-        TEST_CHECK(iss.find("#define ENGINE_REVISION \".r22\"") != std::string::npos,
-                   "pin (MT3/8): ENGINE_REVISION is .r22 (the engine binaries are rebuilt "
-                   "with the trailing context output-boundary fix, rule A-2 must replace the store copy)");
+        TEST_CHECK(iss.find("#define ENGINE_REVISION \".r23\"") != std::string::npos,
+                   "pin (MT3/8): ENGINE_REVISION is .r23 (custom_prompt_v1 + Phase-2 pipe "
+                   "fixes shipped after .r22; rule A-2 must replace the store copy)");
 
         // (9) The 11-language ModelUpgrade message family exists for every
         //     F1-policy language (the consent/choice families' coverage rule).

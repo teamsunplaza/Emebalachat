@@ -1,18 +1,29 @@
 # 261231_P2 FIX-074: the missing CI pipeline.
+# 270101 FIX-077 (wave1-build-test Finding 2/4 + wave1-readiness Dimension-9):
+#   * one test execution path (ctest) - the duplicate `run_tests.exe` step is
+#     gone now that the runner honours the CTest [tag] filters
+#     (tests/run_tests.cpp kRunnerSuiteTags);
+#   * every action pinned to an immutable commit SHA, and the shared engine
+#     checkout pinned to an exact commit;
+#   * check_model_sha_sync.py wired into the gates step;
+#   * FetchContent (llama.cpp) source cache keyed by the engine pin.
+# 270102 Wave E3 E-3.4: the i18n generated-table drift gate
+# (tools/generate_i18n_tables.py --check) and its permanent 27-case drift
+# self-test (--self-test) are wired into the gates step.
 #
 # Windows-only by construction (raw Win32, MSVC, Direct2D, low-level hooks).
 # The job proves three things on every push/PR:
 #   1. the chat app + the shared engine repo configure, compile and link,
-#   2. run_tests.exe reports zero failures and ctest passes,
-#   3. all four installer gates stay green.
+#   2. ctest passes (CoreTests full run + the tagged translate_pool /
+#      vram_gate / installer subsets + crash_isolation),
+#   3. the headless installer/model gates stay green.
 #
 # CPU-only leg: the windows-latest runner has neither the CUDA toolkit nor the
 # Vulkan SDK, so llama.cpp builds its CPU backend and the engine exes are
 # slower but functional. That is deliberate - the goal is a correctness gate,
 # not a GPU build. ENABLE_LLAMA_FETCH=ON makes the configure fetch pinned
-# llama.cpp (tag v1.0.0), so the first run of a cache-less runner downloads
-# the sources again; the job is therefore also on a weekly schedule and manual
-# dispatch so a heavy run never has to block a small pull request.
+# llama.cpp (tag v1.0.0); the job is therefore also on a weekly schedule and
+# manual dispatch so a heavy run never has to block a small pull request.
 name: build-test
 
 on:
@@ -45,24 +56,49 @@ jobs:
       EMEBALA_ENGINE_DIR: ${{ github.workspace }}/Emebala_engine
 
     steps:
+      # Pinned to the commit the mutable v4 tag resolves to (v4.4.0) so a
+      # compromised/retagged action cannot run with the job token.
       - name: Checkout Emebalachat
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # actions/checkout v4 (v4.4.0)
 
       # The engine repo is public, so the job token can clone it without a
       # separate secret. path: puts it INSIDE the workspace (checkout refuses
       # targets outside it); EMEBALA_ENGINE_DIR above points at that copy.
+      # ref: PINNED to the engine commit the current release ships against.
+      # IMPORTANT: this pin MUST be bumped together with every Emebala_engine
+      # release (the full SHA d1692e5c06bc2b1bda8627a47792758392b57088 is the
+      # engine HEAD `d1692e5` at the time of writing); a floating branch re-
+      # introduces the supply-chain / bisect drift wave1-readiness flagged.
       - name: Checkout shared engine repo
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # actions/checkout v4 (v4.4.0)
         with:
           repository: teamsunplaza/Emebala_engine
+          ref: d1692e5c06bc2b1bda8627a47792758392b57088
           path: Emebala_engine
 
       # Pulls the MSVC x64 developer environment (vcvars equivalent) into the
-      # job's environment for every later step.
+      # job's environment for every later step. Pinned to the commit the
+      # mutable v1 tag resolves to (v1.13.0).
       - name: Set up MSVC (x64)
-        uses: ilammy/msvc-dev-cmd@v1
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # ilammy/msvc-dev-cmd v1 (v1.13.0)
         with:
           arch: x64
+
+      # FetchContent cache: Emebala_engine/CMakeLists.txt holds the llama.cpp
+      # GIT_TAG pin (b1b770d90d94cad9e9ea5b993bdbc383a522fb28, v1.0.0), so
+      # hashing that file invalidates the cache exactly when the pin (or the
+      # fetch recipe) changes. build/_deps holds llama_cpp-src + its subbuild
+      # stamps, which use the stable ${{ github.workspace }} absolute path.
+      # If a restored cache ever conflicts with a FetchContent recipe change,
+      # bump the `v1` suffix in the key (or delete the cache in the Actions
+      # UI). This is best-effort: a miss just re-downloads llama.cpp.
+      - name: Cache FetchContent (llama.cpp)
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # actions/cache v4 (v4.3.0)
+        with:
+          path: build/_deps
+          key: ${{ runner.os }}-fetchcontent-v1-${{ hashFiles('Emebala_engine/CMakeLists.txt') }}
+          restore-keys: |
+            ${{ runner.os }}-fetchcontent-v1-
 
       - name: Configure
         shell: cmd
@@ -76,21 +112,50 @@ jobs:
         shell: cmd
         run: cmake --build build --config Release
 
+      # ONE test execution path: ctest runs CoreTests (the full run_tests.exe
+      # with no [tag] filter), the tagged translate_pool / vram_gate /
+      # installer subsets (each now runs only its kRunnerSuiteTags rows) and
+      # crash_isolation. Before the tag filter existed this step ran the whole
+      # 25k-check suite 4 times, and the old separate `run_tests.exe` step
+      # made it 5 - the 240-minute timeout cause (FIX-075).
+      #
+      # Wave-C (270101): CMakeLists.txt additionally registers the four
+      # modular per-domain executables - tests_core_domain, tests_engine_domain,
+      # tests_ui_domain, tests_net_domain - plus the tagged domain entries
+      # translate_pool_domain / vram_gate_domain (engine exe) and
+      # installer_domain (net exe). Because the domain TUs are independent,
+      # the integrator can flip this step to `ctest --test-dir build -j %N%`
+      # (parallel domains) once the domain exes are verified green; the
+      # serial invocation below keeps every entry covered until then.
+      #
       # Failures: 0 is the acceptance invariant; the Total Checks count is
       # environment-conditional (console attachment, clipboard staging).
-      - name: Unit tests
-        shell: cmd
-        run: .\build\run_tests.exe
-
-      # CoreTests + the engine pool, VRAM gate, installer and crash-isolation
-      # suites registered by the engine repo.
       - name: CTest
         shell: cmd
-        run: ctest --test-dir build --output-on-failure
+        # 270101 Wave-C: domain executables run in parallel; the clipboard-using
+        # entries carry the emebala_clipboard RESOURCE_LOCK (RUN_SERIAL for the
+        # full-runner CoreTests), so -j is safe.
+        run: ctest --test-dir build -j 4 --output-on-failure
 
       # Mandatory pre-installer gates (AGENTS.md "Installer gates"). The
       # display-text probe is included: it compiles a throwaway Inno wizard,
       # which the runner can do because Inno Setup 6 ships preinstalled.
+      #
+      # check_model_sha_sync.py (270101 FIX-077, wave1-build-test Finding 4):
+      # the model SHA-256 identity is pinned in three sources (engine repo +
+      # chat repo + setup.iss); this gate fails when they drift apart. Pure
+      # text comparison, no release artifacts needed.
+      #
+      # NOT wired in CI, deliberately:
+      #   * tools/check_listener_bundle.py - depends on the gitignored
+      #     release-machine staging `installer/bundled/engine/` (Listener ASR
+      #     pair + CUDA runtime DLLs), which is never committed and does not
+      #     exist on a fresh CI runner.
+      #   * tools/check_release_notes.py - release-only: needs the built
+      #     installer artifact under installer/output/ plus the release-notes
+      #     body (or the live GitHub release), none of which exist in a
+      #     build-test run. It runs in the release procedure instead
+      #     (docs/RELEASE-CHECKLIST.md section 3).
       - name: Installer encoding gate
         run: python tools/check_installer_encoding.py
 
@@ -102,3 +167,17 @@ jobs:
 
       - name: MT3 installer state gate
         run: python tools/check_installer_mt3_state.py
+
+      - name: Model SHA-256 sync gate
+        run: python tools/check_model_sha_sync.py
+
+      # Wave E3 E-3.4 (270102): i18n generated-table gates. i18n/strings.json is
+      # the source of truth; src/i18n_tables.cpp must be byte-identical to the
+      # deterministic generator output (--check), and the 27 schema/enum/map/
+      # count drift cases must pass against private temp copies (--self-test).
+      # Stdlib only, no build artifacts required.
+      - name: i18n tables drift gate
+        run: python tools/generate_i18n_tables.py --check
+
+      - name: i18n generator self-test
+        run: python tools/generate_i18n_tables.py --self-test

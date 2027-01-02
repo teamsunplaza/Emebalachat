@@ -310,13 +310,16 @@ enum : WORD {
     // 261226_0001 Wave 3 Unit F (T3-Auth, blueprint §3.4.7): the Tab 4
     // Account section controls. 4889 stays reserved for Wave 2's
     // kIdExplainOnDrag, 4890/4891 stay the page hosts, so the account block
-    // starts at 4900 (4892..4899 remain a deliberate gap). The telemetry /
-    // news rows are Wave 4a/4b's reserved space and are NOT built here.
+    // starts at 4900 (4892..4899 remain a deliberate gap).
+    // 270101 W1R-DRIFT14: the telemetry and news controls are defined in this
+    // same block, immediately below the account group.
     kIdAccountSection = 4900,
     kIdAccountStatus,
     kIdAccountSignIn,
     kIdAccountSignOut,
-    kIdAccountReaderNotice,
+    // 270101 W1R-DEADCTL: the 4904 Reader-notice row is GONE - the 261230
+    // portal button replaced it and the row was hidden unconditionally ever
+    // since (dead control, Wave-1 architecture §4.2.1).
 
     // 261226_0001 Wave 4a Unit G (T4a telemetry, blueprint §4.5): the Tab 4
     // anonymous usage-stats section. Appended at the free band tail after the
@@ -349,7 +352,7 @@ inline constexpr short kHubHeightDlu = 320;
 inline constexpr RECT kHubTabStripDlu{8, 6, 452, 30};
 // The page content band every page lays its rows into (x 8..452, y 36..292).
 inline constexpr RECT kHubPageBandDlu{8, 36, 452, 292};
-// Current: 94 page controls plus [확인] + [취소] + the support button.
+// Current: 95 page controls plus [확인] + [취소] + the support button.
 // 261128_0001 hub-functional: General lost the cloud-fallback row (-1), Engines
 // gained the active-engine pair + the moved switch (+3), Advanced gained the
 // sampling section (+6): 57 -> 65. 261128_0001 hub-interaction: General gained
@@ -375,7 +378,10 @@ inline constexpr RECT kHubPageBandDlu{8, 36, 452, 292};
 // 261230 (account differentiation) adds TWO Tab 4 account rows (the portal
 // button + the signed-out hint): 94 -> 96 page controls, 97 -> 99 template
 // items (the item == page controls + OK + Cancel + heart invariant holds).
-inline constexpr WORD kHubItemCount = 99;
+// 270101 W1R-DEADCTL removes the permanently hidden Reader-notice row (the
+// portal button took its place): 96 -> 95 page controls, 99 -> 98 template
+// items.
+inline constexpr WORD kHubItemCount = 98;
 
 // Every page control (261226_0001 T1-IA: grouped in the SIX-tab strip order).
 // The ShowPage loop walks THIS table, so a control added to the template but
@@ -408,14 +414,13 @@ inline constexpr WORD kHubPageControlIds[] = {
     // wrapped privacy notice, followed by the existing prompt editor/status.
     kIdExplainSection, kIdExplainOnDrag, kIdExplainAllowOpenAiFallback,
     kIdExplainPrivacyNotice, kIdSystemPromptEditor, kIdSystemPromptStatus,
-    // Tab 4 Account & Privacy (10): the two diagnostic-log gates + the content
+    // Tab 4 Account & Privacy (9): the two diagnostic-log gates + the content
     // warning, then the Wave 3 Unit F account section (section group, status
-    // line, sign-in / sign-out entries, Reader helper notice) plus the 261230
-    // portal button + signed-out hint. The telemetry and news rows remain
-    // Wave 4a/4b reserved space.
+    // line, sign-in / sign-out entries) plus the 261230 portal button +
+    // signed-out hint. The telemetry rows follow in their own group below.
     kIdDiagLogEnabled, kIdDiagLogContent, kIdDiagContentWarning,
     kIdAccountSection, kIdAccountStatus, kIdAccountSignIn, kIdAccountSignOut,
-    kIdAccountReaderNotice, kIdAccountPortalBtn, kIdAccountGuestHint,
+    kIdAccountPortalBtn, kIdAccountGuestHint,
     // Tab 4 telemetry (6, 261226_0001 Wave 4a Unit G): section group, the two
     // consent radios, description, preview button, and the last-sent row.
     kIdTelemetrySection, kIdTelemetryShare, kIdTelemetryDontShare,
@@ -455,7 +460,7 @@ constexpr int HubControlTab(WORD id) {
                id == kIdSystemPromptEditor || id == kIdSystemPromptStatus) ? 3
            : (id >= kIdHotkeyExplainLabel && id <= kIdHotkeyExplainMsg) ? 0
            : (id >= kIdDiagLogEnabled && id <= kIdDiagContentWarning) ? 4
-           : (id >= kIdAccountSection && id <= kIdAccountReaderNotice) ? 4
+           : (id >= kIdAccountSection && id <= kIdAccountSignOut) ? 4
            : (id >= kIdTelemetrySection && id <= kIdTelemetryLastSent) ? 4
            // 261230: the account portal button + signed-out hint ride Tab 4
            // too (appended after the telemetry band; see the id comment).
@@ -485,9 +490,10 @@ constexpr int HubHotkeySlot(WORD id) {
                                       : -1;
 }
 
-// REQ-060's combo mapping, carried here so the hub and the still-live
-// engine_host_settings_window cannot disagree: index 0 = "load when used"
-// (warmup false, the engine default), index 1 = preload.
+// REQ-060's combo mapping, carried here so the hub and the retired
+// engine_host_settings_window shim (261226_0001 T1-IA; its single surviving
+// control is the hub's kIdWarmupCombo) cannot disagree: index 0 = "load when
+// used" (warmup false, the engine default), index 1 = preload.
 constexpr int HubWarmupComboIndex(bool warmup) { return warmup ? 1 : 0; }
 constexpr bool HubComboIndexWarmup(int index) { return index == 1; }
 
@@ -2143,7 +2149,7 @@ bool TrySystemPromptEditorIsDialogMessage(MSG& msg);
 void CloseSystemPromptEditorForTest();
 
 // ---- 261226_0001 D3 (blueprint §6 Tier-3 defect 4): ONE system-prompt editor --
-// The unified editor (SystemPromptDialogProc, settings_hub_window.cpp) renders
+// The unified editor (SystemPromptDialogProc, settings_hub_prompt_editor.cpp) renders
 // the hub's four AppConfig scopes OR one injected per-profile scope. This
 // request is the profile surface's input; the OpenAI settings window's
 // SP-3b entry points build it from OpenAiProfilePromptContext and keep their

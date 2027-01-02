@@ -118,12 +118,18 @@
 //     (config.cpp): temperature [0,2], top_p (0,1], top_k [0,1000],
 //     rep_pen [1,2]; non-finite rejected. No default sampling behavior change:
 //     this writer stores exactly the caller-passed values.
-//   * DEFAULT-STORE RESOLUTION FAILS CLOSED (R1-16): with LOCALAPPDATA absent,
-//     empty, whitespace-only or not fully qualified, SyncChatSamplingTo-
-//     DefaultStore returns IoError WITHOUT touching the filesystem. It never
-//     falls back to a literal "%LOCALAPPDATA%\..." path, which std::filesystem
-//     would happily create under the process CWD (writing a policy the engine
-//     host never reads, and planting a junk tree).
+//   * DEFAULT-STORE RESOLUTION FAILS CLOSED (R1-16): with the LocalAppData root
+//     absent, empty, whitespace-only or not fully qualified,
+//     SyncChatSamplingToDefaultStore returns IoError WITHOUT touching the
+//     filesystem. It never falls back to a literal "%LOCALAPPDATA%\..." path,
+//     which std::filesystem would happily create under the process CWD (writing
+//     a policy the engine host never reads, and planting a junk tree).
+//     270101 W1R-DRIFT08: the root is resolved through
+//     SHGetKnownFolderPath(FOLDERID_LocalAppData) FIRST (the same known-folder
+//     source config.cpp / engine.cpp use, so config.json and this store can
+//     never split across two directories under an environment override); the
+//     LOCALAPPDATA environment variable is read ONLY as the fallback when the
+//     known-folder call itself fails.
 //
 // Privacy: the file carries ids/numbers only and this module never logs
 // content — DIAG lines are shape-only (status/reason codes).
@@ -141,6 +147,7 @@
 // ---------------------------------------------------------------------------
 
 #include <filesystem>
+#include <optional>
 #include <string>
 
 namespace emebalachat {
@@ -213,12 +220,23 @@ struct SyncResult {
 SyncResult SyncChatSampling(const std::filesystem::path& policy_path,
                             const SamplingSyncInput& input);
 
-// Production entry: %LOCALAPPDATA%\Emebala\Common\engine_client_policy.json
-// (same constant root the installer seeds and the engine host reads).
-// LOCALAPPDATA absent/empty/not-absolute fails closed to IoError WITHOUT any
-// filesystem access (R1-16 — no literal "%LOCALAPPDATA%" tree is ever created
-// under the CWD).
+// Production entry: <LocalAppData>\Emebala\Common\engine_client_policy.json
+// (same constant root the installer seeds and the engine host reads). The root
+// comes from SHGetKnownFolderPath(FOLDERID_LocalAppData); the LOCALAPPDATA
+// environment variable is only the fallback when that call fails
+// (270101 W1R-DRIFT08). A root that is absent/empty/not-absolute fails closed
+// to IoError WITHOUT any filesystem access (R1-16 — no literal
+// "%LOCALAPPDATA%" tree is ever created under the CWD).
 SyncResult SyncChatSamplingToDefaultStore(const SamplingSyncInput& input);
+
+// 270101 W1R-DRIFT08: test-only override of the LocalAppData root that
+// SyncChatSamplingToDefaultStore resolves through. When a value is engaged,
+// it is used VERBATIM as the root (bypassing the known-folder lookup and the
+// environment fallback), so the R1-16 fail-closed matrix (empty / whitespace /
+// relative / literal) stays drivable headlessly after the known-folder move.
+// std::nullopt restores production resolution. Never engaged in production
+// code.
+void SetLocalAppDataRootOverrideForTest(std::optional<std::wstring> root);
 
 // Atomic whole-file write (unpredictable tmp sibling created with CREATE_NEW +
 // FILE_FLAG_OPEN_REPARSE_POINT, MoveFileExW + backoff retry + rename fallback,
@@ -249,9 +267,16 @@ bool WriteFileAtomic(const std::filesystem::path& target, std::string_view conte
 PostWriteVerify VerifySamplingPersisted(const std::filesystem::path& policy_path,
                                         const SamplingSyncInput& input);
 
-// True when any EXISTING component of `path` (the file itself or an ancestor)
-// carries FILE_ATTRIBUTE_REPARSE_POINT. The installer refuses to seed through
-// a planted junction (setup.iss R2-1); the live writer applies the same rule.
+// True when any component of `path` (the file itself or an ancestor) is a
+// LINK-type reparse point: IO_REPARSE_TAG_SYMLINK or IO_REPARSE_TAG_MOUNT_POINT
+// (270101 W1R-F07). The installer refuses to seed through a planted junction
+// (setup.iss R2-1); the live writer applies the same rule. Every component is
+// queried with GetFileAttributesW directly — a dangling or unreadable symlink
+// still reports FILE_ATTRIBUTE_REPARSE_POINT, so it is detected — and the tag
+// is read from WIN32_FIND_DATAW::dwReserved0: non-link tags (OneDrive /
+// Cloud Files placeholders IO_REPARSE_TAG_CLOUD*, IO_REPARSE_TAG_DEDUP,
+// IO_REPARSE_TAG_PROJFS, ...) are ACCEPTED so a synced profile folder is not
+// refused. A reparse component whose tag cannot be read fails closed.
 bool PathChainHasReparsePoint(const std::filesystem::path& path);
 
 // ---- R1-17: the cross-process read-merge-write gate -----------------------

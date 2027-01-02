@@ -436,6 +436,16 @@ void MouseHook::DelayedClickWorkerLoop(std::stop_token st) {
     }
 }
 
+// 270101 W1R-F02: signed vertical wheel delta out of MSLLHOOKSTRUCT::mouseData.
+// In a WH_MOUSE_LL callback wParam is the MESSAGE ID (WM_MOUSEWHEEL = 0x020A),
+// not the message's WPARAM, so applying GET_WHEEL_DELTA_WPARAM to wParam read
+// HIWORD of the id and always produced 0. The delta lives in the HIGH word of
+// mouseData (the LOW word carries X-button flags); sign-extend the 16-bit
+// value. Shared with the unit suite so the extraction has one definition.
+int SignedWheelDeltaFromLowLevelMouseData(DWORD mouse_data) {
+    return static_cast<int>(static_cast<short>(HIWORD(mouse_data)));
+}
+
 LRESULT CALLBACK MouseHook::LowLevelMouseProc(int nCode, WPARAM wParam, LPARAM lParam) {
     if (nCode != HC_ACTION || !s_instance) {
         return ::CallNextHookEx(nullptr, nCode, wParam, lParam);
@@ -468,9 +478,15 @@ LRESULT CALLBACK MouseHook::LowLevelMouseProc(int nCode, WPARAM wParam, LPARAM l
     // the underlying app's own wheel handling. The callback contract is
     // PostMessage-cheap (see main.cpp wiring).
     if (wParam == WM_MOUSEWHEEL) {
+        // 270101 W1R-F02: in WH_MOUSE_LL, wParam is the MESSAGE ID (WM_MOUSEWHEEL
+        // = 0x020A), not a WM_MOUSEWHEEL WPARAM; the former wheel-delta macro
+        // applied to wParam read HIWORD(0x020A) -> a constant 0, so every
+        // forwarded notch was delta 0 and tooltip wheel scrolling was a
+        // permanent no-op. Per MSLLHOOKSTRUCT, the signed wheel delta lives in
+        // the high-order word of ms->mouseData (GET_WHEEL_DELTA_WPARAM of it).
         if (s_instance->mouse_wheel_cb_) {
-            s_instance->mouse_wheel_cb_(ms->pt.x, ms->pt.y,
-                                        static_cast<int>(GET_WHEEL_DELTA_WPARAM(wParam)));
+            s_instance->mouse_wheel_cb_(
+                ms->pt.x, ms->pt.y, SignedWheelDeltaFromLowLevelMouseData(ms->mouseData));
         }
         return ::CallNextHookEx(nullptr, nCode, wParam, lParam);
     }

@@ -887,7 +887,10 @@ void TestBt9InstallerUpgradeSafety() {
 
     // ---- 261108_0002 (FIX-R4, MED-3): the DelTree guard covers descendants ---
     if (!iss.empty()) {
-        const size_t deltree = iss.find("DelTree(LocalAppData");
+        // 270101 W1R-SEC-01: elevated DelTree was replaced by the link-safe
+        // RemoveUserDataTree walk (reparse entries are preserved, never
+        // followed), and the descendant guard is re-checked after the prompt.
+        const size_t deltree = iss.find("RemoveUserDataTree(LocalAppData");
         const size_t desc_guard = iss.find("DirTreeHasReparsePoint(LocalAppData)");
         TEST_CHECK(deltree != std::string::npos && desc_guard != std::string::npos &&
                        desc_guard < deltree,

@@ -9,6 +9,7 @@
 #include <shellapi.h> // 261230: ShellExecuteW for the portal URL (worker thread)
 
 #include <cstdio>
+#include <exception>
 #include <utility>
 
 #include "account_constants.hpp"
@@ -170,8 +171,20 @@ std::uint64_t AccountManager::JwtExpirySeconds(const std::string& jwt) {
 // look-alike host (api.emebala.org.evil.example/...), a downgraded scheme
 // (http://...) or an off-host absolute URL all fail closed.
 bool AccountManager::PortalUrlAllowed(std::string_view url) {
+    // 270101 W1R-SEC-11: bound the shell-open input and reject every byte that
+    // can terminate or alter a browser command line, plus non-ASCII bytes.
+    if (url.size() > 2048) return false;
     const std::string_view prefix(kPortalUrlPrefix);
-    return url.size() > prefix.size() && url.compare(0, prefix.size(), prefix) == 0;
+    if (url.size() <= prefix.size() || url.compare(0, prefix.size(), prefix) != 0) {
+        return false;
+    }
+    for (const unsigned char c : url) {
+        if (c <= 0x20 || c >= 0x7F || c == '"' || c == '\'' || c == '<' ||
+            c == '>' || c == '\\' || c == '`') {
+            return false;
+        }
+    }
+    return true;
 }
 
 AccountOpResult AccountManager::MapAuthResult(const AuthResult& r,
@@ -278,19 +291,24 @@ void AccountManager::Enqueue(std::function<void()> fn) {
 
 void AccountManager::WorkerLoop() {
     for (;;) {
+        // 270101 W1R-F-05: shutdown wins before an empty-queue wait or dequeue.
+        if (stopping_.load(std::memory_order_acquire)) return;
         std::function<void()> task;
         {
             std::unique_lock<std::mutex> lock(queue_mu_);
             queue_cv_.wait(lock,
                            [this] { return stopping_ || !queue_.empty(); });
-            if (queue_.empty()) {
-                if (stopping_) return;
-                continue;
-            }
+            if (stopping_.load(std::memory_order_acquire)) return;
+            if (queue_.empty()) continue;
             task = std::move(queue_.front());
             queue_.pop_front();
         }
-        task();
+        if (stopping_.load(std::memory_order_acquire)) return;
+        try {
+            task();
+        } catch (const std::exception&) {
+            DIAG_F("AUTH/Manager/002: worker task threw std::exception\n");
+        }
     }
 }
 
@@ -303,7 +321,7 @@ void AccountManager::Start(bool enabled) {
     {
         std::lock_guard<std::mutex> lock(mu_);
         if (stopping_) return;
-        enabled_ = enabled;
+        enabled_.store(enabled, std::memory_order_release);
         if (!enabled_) {
             // Flag OFF: no file read, no worker, no network — zero surface.
             return;
@@ -346,16 +364,16 @@ void AccountManager::Shutdown() {
     // queue_mu_ — the waiter evaluates the CV predicate while holding that
     // same mutex, so a notify issued outside it could still land between the
     // predicate check and the actual block (classic lost wakeup) and join()
-    // would hang forever. Sequence: cancel flag first (unblocks a loopback
-    // recv), then {queue_mu_: store stopping_ + notify_all}, then join under
-    // mu_ so a racing Enqueue::EnsureWorkerLocked can never spawn a second
-    // thread after the join (it sees stopping_ and refuses).
+    // would hang forever. 270101 W1R-F-05: queued work is dropped, and the
+    // in-flight WinHTTP request is aborted before joining the worker.
     google_cancel_.store(true, std::memory_order_release); // unblock loopback
     {
         std::lock_guard<std::mutex> lock(queue_mu_);
         stopping_.store(true, std::memory_order_release);
+        queue_.clear();
         queue_cv_.notify_all();
     }
+    WinHttpAuthTransport::AbortCurrent();
     {
         std::lock_guard<std::mutex> lock(mu_);
         if (worker_.joinable()) worker_.join();
@@ -548,22 +566,8 @@ void AccountManager::RequestRefresh() {
     Enqueue([this, gen] { DoRefresh(gen); });
 }
 
-void AccountManager::RequestSetPreferences(bool news) {
-    if (!enabled_) return;
-    std::uint64_t gen = 0;
-    {
-        std::lock_guard<std::mutex> lock(mu_);
-        gen = ++op_gen_;
-    }
-    {
-        std::lock_guard<std::mutex> lock(snap_mu_);
-        snap_.generation = gen;
-        snap_.busy = true;
-        snap_.last_op = AccountOp::SetPreferences;
-        snap_.last_result = AccountOpResult::None;
-    }
-    Enqueue([this, gen, news] { DoSetPreferences(gen, news); });
-}
+// 270101 W1R-3C: RequestSetPreferences/DoSetPreferences removed — the
+// account_news_optin vertical slice had zero production callers.
 
 void AccountManager::RequestAccountPortal() {
     // 261230 (account differentiation): refuse as a pure no-op while the
@@ -944,35 +948,6 @@ void AccountManager::DoResendVerification(std::uint64_t gen,
     CompleteOp(gen, AccountOp::ResendVerification,
                r.ok() ? AccountOpResult::Ok
                       : MapAuthResult(r, AccountOp::ResendVerification));
-}
-
-void AccountManager::DoSetPreferences(std::uint64_t gen, bool news) {
-    std::string bearer;
-    bool signed_in = false;
-    {
-        std::lock_guard<std::mutex> lock(snap_mu_);
-        signed_in = snap_.signed_in;
-        if (signed_in) bearer = session_.token;
-    }
-    // 6-seat remediation #3: CompleteOp locks snap_mu_ itself - calling it
-    // while the guard above was live deadlocked every signed-out request
-    // permanently. The guard is released before any CompleteOp path.
-    if (!signed_in) {
-        CompleteOp(gen, AccountOp::SetPreferences, AccountOpResult::Generic);
-        return;
-    }
-    AuthClient client(CurrentTransport());
-    bool news_out = false;
-    const AuthResult r = client.PutPreferences(bearer, news, news_out);
-    SecureZeroMemory(bearer.data(), bearer.capacity());
-    bearer.clear();
-    if (!r.ok()) {
-        DIAG_F("AUTH/Prefs/001: http=%d transport=%d\n", r.http_status,
-               r.transport_failed ? 1 : 0);
-    }
-    CompleteOp(gen, AccountOp::SetPreferences,
-               r.ok() ? AccountOpResult::Ok
-                      : MapAuthResult(r, AccountOp::SetPreferences));
 }
 
 // 261230 (account differentiation): mint the portal URL and open it.

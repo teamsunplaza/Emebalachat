@@ -1,8 +1,8 @@
 #include "user_language_dialog.hpp"
 
-#include "../diag_logger.hpp"
+#include "diag_logger.hpp"  // 270102 E4-A: canonical Emebala_common header
 #include "../i18n.hpp"
-#include "../unicode_utils.hpp"
+#include "unicode_utils.hpp"  // 270102 E4-A: canonical Emebala_common header
 #include "dialog_chrome_kit.hpp" // 261227 4D: shared secondary-dialog chrome
 #include "dpi.hpp"               // 261227 4D: monitor work-area clamp
 #include "theme.hpp"             // 261128_0001: active theme tokens

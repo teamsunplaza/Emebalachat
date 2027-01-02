@@ -40,19 +40,19 @@ void TestWave5BI18nPins() {
     volatile int hotkey_id = static_cast<int>(StringId::HubExplainHotkeyCaption);
     volatile int no_match = static_cast<int>(StringId::LanguageSearchNoMatch);
     // 261230: the tail grew to the five 261230 ids, then the two
-    // prompt-reference ids; EnumCount is 493 and the
+    // prompt-reference ids; EnumCount is 450 and the
     // P5 sentinel is EnumCount - 281.
-    TEST_CHECK(enum_count == 493,
-               "261227 5B i18n: EnumCount is 493 (467 + the 3 Wave 5 ids + the 1 261229 "
+    TEST_CHECK(enum_count == 450,
+               "261227 5B i18n: EnumCount is 450 (467 + the 3 Wave 5 ids + the 1 261229 "
                "SystemPromptLoadDefault id + the 10 261229_0003 B U8 ids + the 1 "
                "261229_0003 R1 PromptEmptyNotice id + the 5 261230 ids)");
     TEST_CHECK(about_id + 1 == fallback_id && fallback_id + 1 == hotkey_id &&
                    hotkey_id + 1 == static_cast<int>(StringId::PromptProvenanceLine) &&
                    static_cast<int>(StringId::DragModeImageExplain) + 1 ==
                        static_cast<int>(StringId::PromptEmptyNotice) &&
-                   static_cast<int>(StringId::PromptEmptyNotice) + 12 == enum_count,
+                   static_cast<int>(StringId::PromptEmptyNotice) + 11 == enum_count,
                "261227 5B i18n: the 3 ids close into the 261229_0003 B U8 block, which ends at EnumCount");
-    TEST_CHECK(enum_count - 281 == no_match,
+    TEST_CHECK(enum_count - 249 == no_match,
                "261227 5B i18n: the P5 sentinel re-derives to EnumCount - 281");
 
     const UiLocale initial_locale = I18n::GetCurrentLocale();
@@ -85,7 +85,7 @@ void TestWave5BI18nPins() {
     I18n::SetLocale(initial_locale); // suite-state hygiene
 
     std::string i18n_src, about_src, hub_src, hub_hpp;
-    const bool ok = ReadSource(L"src\\i18n.cpp", i18n_src) &&
+    const bool ok = ReadSource(L"src\\i18n_tables.cpp", i18n_src) &&
                     ReadSource(L"src\\ui\\about_window.cpp", about_src) &&
                     ReadSource(L"src\\ui\\settings_hub_window.cpp", hub_src) &&
                     ReadSource(L"src\\ui\\settings_hub_window.hpp", hub_hpp);

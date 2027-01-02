@@ -594,9 +594,18 @@ void TestP9b3UserLanguageWriteSurface() {
                    "PR9-12: the write-surface scan covers the whole src tree");
 
         const std::filesystem::path config_cpp = ResolveRepoFile(L"src\\config.cpp");
+        const std::filesystem::path config_storage = ResolveRepoFile(L"src\\config_storage.cpp");
+        std::string config_domain_src, config_storage_src;
+        const bool config_domain_read =
+            !config_cpp.empty() && read_src(config_cpp, config_domain_src);
+        const bool config_storage_read =
+            !config_storage.empty() && read_src(config_storage, config_storage_src);
+        const bool config_read = config_domain_read && config_storage_read;
         std::string config_src;
-        const bool config_read = !config_cpp.empty() && read_src(config_cpp, config_src);
-        TEST_CHECK(config_read, "PR9-12: src/config.cpp resolves for the structural pin");
+        if (config_read) {
+            config_src = config_domain_src + "\n" + config_storage_src;
+        }
+        TEST_CHECK(config_read, "PR9-12: src/config.cpp + src/config_storage.cpp resolve for the structural pin");
         if (config_read) {
             const std::size_t begin_marker = config_src.find("P9b-3 PR9-12 BEGIN");
             const std::size_t end_marker = config_src.find("P9b-3 PR9-12 END");
@@ -675,7 +684,8 @@ void TestP9b3UserLanguageWriteSurface() {
         std::size_t other_hits = 0;
         std::string other_detail;
         for (const std::filesystem::path& path : files) {
-            if (path.filename() == "config.cpp") {
+            if (path.filename() == "config.cpp" ||
+                path.filename() == "config_storage.cpp") {
                 continue; // covered by the region scan above
             }
             std::string text;
@@ -698,7 +708,7 @@ void TestP9b3UserLanguageWriteSurface() {
             }
         }
         TEST_CHECK(eq(other_hits, 0),
-                   "PR9-12: no file outside src/config.cpp mutates the registry (the UI, "
+                   "PR9-12: no file outside the config domain/storage pair mutates the registry (the UI, "
                    "main.cpp, hook and engine only read it)");
         if (other_hits != 0) {
             std::cerr << "  [write-surface] " << other_detail << std::endl;
@@ -1957,12 +1967,25 @@ void TestP9b3UserLanguageProbeRunner() {
         // back before the loop kills this check. Landmarks: the drain loop's
         // own first line and the service's shutdown drain, which is the LAST
         // DrainOutcomes call in main.cpp (the WndProc publishes it earlier).
+        // 270101 WAVE-D: the ordered shutdown is the RunShutdown section
+        // function now, and ControllerWndProc publishes a DrainOutcomes of its
+        // own, so a whole-file rfind no longer lands on the shutdown site. All
+        // three landmarks are taken inside the RunShutdown text, which is the
+        // slice whose order this sweep comment describes.
+        const std::size_t shutdown_def = main_src.find("static void RunShutdown(");
+        const std::size_t shutdown_end = main_src.find(
+            "static emebalachat::EngineType ResolveStartupEngineType", shutdown_def);
+        const std::string shutdown_body =
+            (shutdown_def != std::string::npos && shutdown_end != std::string::npos &&
+             shutdown_end > shutdown_def)
+                ? main_src.substr(shutdown_def, shutdown_end - shutdown_def)
+                : std::string();
         const std::size_t join_call_pos =
-            main_src.find("probe_service.ShutdownJoinWorkers(");
-        const std::size_t sync_drain_pos = main_src.find(
+            shutdown_body.find("probe_service.ShutdownJoinWorkers(");
+        const std::size_t sync_drain_pos = shutdown_body.find(
             "for (const emebalachat::LanguageSyncRequest& req : "
             "emebalachat::DrainLanguageSyncQueue())");
-        const std::size_t outcome_drain_pos = main_src.rfind("probe_service.DrainOutcomes(");
+        const std::size_t outcome_drain_pos = shutdown_body.rfind("probe_service.DrainOutcomes(");
         TEST_CHECK(sync_drain_pos != std::string::npos && join_call_pos != std::string::npos &&
                        outcome_drain_pos != std::string::npos &&
                        lt(sync_drain_pos, join_call_pos) && lt(join_call_pos, outcome_drain_pos),
@@ -1973,14 +1996,26 @@ void TestP9b3UserLanguageProbeRunner() {
         // the language coordinator, and the coordinator calls
         // MaybeTriggerForPick. Pinning both links keeps (a)-6 from going vacuous
         // unnoticed if either call is ever removed.
+        // 270101 WAVE-D: the coordinator body (ApplyLanguageChange) is defined in
+        // RunUiRuntime, i.e. after RunShutdown in file order, so the old
+        // "trigger before the drain" position proxy no longer holds. The chain is
+        // pinned link by link inside each body instead.
         const bool order_found = sync_drain_pos != std::string::npos &&
                                  join_call_pos != std::string::npos &&
                                  lt(sync_drain_pos, join_call_pos);
         const std::string drain_body =
-            order_found ? main_src.substr(sync_drain_pos, join_call_pos - sync_drain_pos)
+            order_found ? shutdown_body.substr(sync_drain_pos,
+                                               join_call_pos - sync_drain_pos)
                         : std::string();
-        const std::size_t trigger_pos = main_src.find("probe_service.MaybeTriggerForPick(");
-        TEST_CHECK(trigger_pos != std::string::npos && lt(trigger_pos, sync_drain_pos) &&
+        const std::size_t coord_def = main_src.find("auto ApplyLanguageChange =");
+        const std::size_t coord_seam = main_src.find(
+            "emebalachat::g_apply_language_change = ApplyLanguageChange;", coord_def);
+        const bool coordinator_reaches_probe =
+            coord_def != std::string::npos && coord_seam != std::string::npos &&
+            coord_seam > coord_def &&
+            main_src.substr(coord_def, coord_seam - coord_def)
+                    .find("probe_service.MaybeTriggerForPick(") != std::string::npos;
+        TEST_CHECK(order_found && coordinator_reaches_probe &&
                        drain_body.find("emebalachat::g_apply_language_change(") !=
                            std::string::npos,
                    "R15-20 (a): the drained loop drives the coordinator that starts the probe "
@@ -1989,7 +2024,7 @@ void TestP9b3UserLanguageProbeRunner() {
         // (a)-8: the sweep's join -> drain -> retire triangle: retiring before
         // the outcome drain would turn every queued verdict into a discard, so
         // the drain must run first (drain-before-retire is the house rule).
-        const std::size_t retire_pos = main_src.find("probe_service.Retire();");
+        const std::size_t retire_pos = shutdown_body.find("probe_service.Retire();");
         TEST_CHECK(retire_pos != std::string::npos && lt(outcome_drain_pos, retire_pos),
                    "R15-20 (a): the service retires only AFTER the outcome drain (the "
                    "join -> drain -> retire triangle the sweep comment states)");
@@ -3074,10 +3109,18 @@ void TestP9b3UserLanguageBadgeRows() {
                        count_of(tray_sq, "::PostMessageW(hOwner_,WM_APP+0x505,0,0)") == 1,
                    "P9b-3 U4a (c): both dispatch arms DEFER the modal open to the controller "
                    "(the kMsgOpenGgufManager REQ-047 D3 contract)");
-        TEST_CHECK(count_of(main_sq, "kMsgOpenUserLangAdd=WM_APP+0x504;") == 1 &&
-                       count_of(main_sq, "kMsgOpenUserLangManager=WM_APP+0x505;") == 1 &&
-                       main_src.find("if (msg == kMsgOpenUserLangAdd)") != std::string::npos &&
-                       main_src.find("if (msg == kMsgOpenUserLangManager)") !=
+        // 270101 WAVE-D Phase 3: the ids moved to src/app_controller.hpp and the
+        // two arms to ControllerWndProc in src/app_controller.cpp (order inside
+        // the procedure unchanged).
+        std::string ctrl_src, ctrl_hpp;
+        const bool ctrl_read = ReadAppControllerSrc(ctrl_src) &&
+                               ReadRepoSrc(L"src\\app_controller.hpp", ctrl_hpp);
+        const std::string ctrl_hpp_sq = squeeze(ctrl_hpp);
+        TEST_CHECK(ctrl_read &&
+                       count_of(ctrl_hpp_sq, "kMsgOpenUserLangAdd=WM_APP+0x504;") == 1 &&
+                       count_of(ctrl_hpp_sq, "kMsgOpenUserLangManager=WM_APP+0x505;") == 1 &&
+                       ctrl_src.find("if (msg == kMsgOpenUserLangAdd)") != std::string::npos &&
+                       ctrl_src.find("if (msg == kMsgOpenUserLangManager)") !=
                            std::string::npos,
                    "P9b-3 U4a (c): the 0x504/0x505 wake-up band is unique and both "
                    "ControllerWndProc arms exist (0x503 is the palette, 0x600 the probe)");

@@ -9,7 +9,8 @@ fail-silent: an offline / 429 / 5xx / 404 ping changes nothing locally.
 
 - URL: `POST https://telemetry.emebala.org/v1/ping` (compile-time fixed in
   `src/telemetry_payload.hpp`; never configurable at runtime).
-- Request: `Content-Type: application/json` only, and a valid
+- Request: `Content-Type: application/json`, `Accept: application/json`, and
+  `x-emebala-token` when the client was compiled with a non-empty token. A valid
   `Content-Length` header `<= 1024` is REQUIRED before the body is read
   (`413` on a missing / invalid / over-cap length), body <= 1024 bytes.
 - Schema: `schema: 1` exact allowlist (the same builder as the client preview,
@@ -45,18 +46,26 @@ per-client daily write cap is exhausted (with `Retry-After: 3600`). No
   `TELEMETRY_TOKEN` secret binding. When it is set, every `POST /v1/ping` must
   present the matching `x-emebala-token` header; the compare is constant-time
   (`constantTimeEqual`) and a missing/empty/wrong header answers `401` before
-  the body is read. When the binding is ABSENT the Worker accepts the write
-  (the shipped v0.10.14 client does not send the header yet) and flags the
-  `204` response with `x-emebala-auth-warning: TELEMETRY_TOKEN-unbound`.
-  `TELEMETRY_DEBUG=1` in the Worker env is the local-dev bypass. Because the
-  shipped client sends no token header, binding the token WITHOUT shipping a
-  client that sends `x-emebala-token` would 401 every ping; the client-side
-  header is a separate change (telemetry_client.cpp is not modified by this
-  fix). Resolution for now: enforce-only-when-bound + the warning header.
-- **Production MUST bind the token** (`wrangler secret put TELEMETRY_TOKEN`)
-  and ship a client that sends `x-emebala-token`; until both land the token
-  gate is a no-op that only warns. The token is a bot deterrent shipped in the
-  client (not a secret); never log its value.
+  the body is read. The client now sends this header with the compiled default
+  `emebala-chat-telemetry-v1`; a build configured with an empty
+  `-DEMEBALA_TELEMETRY_TOKEN=` omits the header. When the binding is ABSENT the
+  Worker accepts the write for compatibility with older or header-less clients
+  and flags the `204` response with
+  `x-emebala-auth-warning: TELEMETRY_TOKEN-unbound`. `TELEMETRY_DEBUG=1` in the
+  Worker env is the local-dev bypass.
+- **Production deployment contract (270101 W1R, DRIFT-15 closed):** client-side
+  header support is present in this tree. Build and ship the client with the
+  chosen token, then set the Worker's `TELEMETRY_TOKEN` secret binding to the
+  SAME value. Keep both values in sync when rotating: configure the client with
+  `-DEMEBALA_TELEMETRY_TOKEN=<value>` and update the Worker secret to that value
+  in the same release window. The token is a bot deterrent shipped in the
+  client (not a secret); never log its value. Do not bind `TELEMETRY_TOKEN` for
+  a client build whose compiled token is empty, because that build omits the
+  header and would receive `401`.
+- **In-memory write-counter bound (270101 W1R):** `dailyWriteCounts` evicts
+  entries whose date part differs from the current write's UTC date on every
+  write and hard-clears at 10,000 keys, so the isolate cannot grow without
+  bound under distributed traffic.
 - **Per-client daily write cap.** `DAILY_WRITE_CAP_PER_CLIENT = 120` writes
   per `CF-Connecting-IP` per UTC day, counted in-isolate (best-effort; the
   Worker contract forbids KV/D1/R2), counted only after payload validation.
@@ -66,11 +75,11 @@ per-client daily write cap is exhausted (with `Retry-After: 3600`). No
   (1 rule, 10 s period, 10 s block) is a hard activation precondition; the
   Worker cap is an application-level backstop, not a replacement.
 
-Deployment order: (1) bind `TELEMETRY_TOKEN` + deploy the header-sending
-client together, or accept the warning and bind the token before any public
-announcement; (2) enable the WAF rule; (3) run the smoke tests below
-(including `401` on a wrong token once bound, and the warning header absent
-once bound).
+Deployment order (270101 W1R, DRIFT-15): (1) build and ship the client with
+the chosen `EMEBALA_TELEMETRY_TOKEN` (the header-sending client is implemented
+in this tree); (2) set `TELEMETRY_TOKEN` to the same value and deploy the
+Worker; (3) enable the WAF rule; (4) run the smoke tests below, including `401`
+on a wrong token and no `x-emebala-auth-warning` header once bound.
 
 ## Isolation (SEC-05)
 
@@ -108,14 +117,17 @@ once bound).
    replace the commented `account_id` placeholder in `wrangler.toml`.
 2. Create the Analytics Engine dataset binding `TELEMETRY_AE` ->
    `emebala_telemetry` (declared in `wrangler.toml`).
-3. Configure the zone WAF rate-limit rule for `telemetry.emebala.org/v1/ping`
+3. Set the `TELEMETRY_TOKEN` Worker secret to the same value compiled into the
+   client (`wrangler secret put TELEMETRY_TOKEN`). Rotate the client configure
+   value and this secret together.
+4. Configure the zone WAF rate-limit rule for `telemetry.emebala.org/v1/ping`
    within the Free-plan limits above (1 rule, 10 s period, 10 s block). Confirm
    the rule is active in the dashboard.
-4. Dry run: `npx wrangler deploy --dry-run` from this folder; review the bundle
+5. Dry run: `npx wrangler deploy --dry-run` from this folder; review the bundle
    has no KV/D1/R2 bindings.
-5. Deploy: `npx wrangler deploy`. Confirm DNS/TLS for
+6. Deploy: `npx wrangler deploy`. Confirm DNS/TLS for
    `telemetry.emebala.org` resolves to this Worker.
-6. Smoke test (never from a user machine without consent):
+7. Smoke test (never from a user machine without consent):
    - valid schema-1 body -> `204`;
    - body with one extra key -> `400`;
    - `GET /v1/ping` -> `405`;
@@ -126,10 +138,10 @@ once bound).
    - with the binding absent: `204` carries
      `x-emebala-auth-warning: TELEMETRY_TOKEN-unbound` (must be fixed before
      public activation).
-7. Verify one Analytics Engine point appears with only the allowlisted blobs
+8. Verify one Analytics Engine point appears with only the allowlisted blobs
    and doubles (no IP / User-Agent columns).
-8. Observe 24-48 h of traffic: confirm no 5xx/429 storm (the client never
+9. Observe 24-48 h of traffic: confirm no 5xx/429 storm (the client never
    retries in-session and caps at one ping per UTC day per install).
 
-Until steps 1-7 pass, keep the Worker undeployed (`telemetry/` is code only;
-this unit did not deploy anything).
+Complete steps 1-8 before public activation. This unit did not deploy
+anything; `telemetry/` remains code only.

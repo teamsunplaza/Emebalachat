@@ -1,5 +1,5 @@
 #include "smart_bypass.hpp"
-#include "bidi_utils.hpp"
+#include "script_predicates.hpp" // 270102 E4-A: the shared script predicates
 #include "diag_logger.hpp"
 #include "config.hpp"
 #include "unicode_utils.hpp"
@@ -11,663 +11,6 @@
 #include <windows.h>
 
 namespace emebalachat {
-
-namespace {
-
-// REF-3.3 (session 260910_0006 T1): the former file-local DecodeNextCodePoint
-// is replaced by the shared emebalachat::DecodeNextCodePoint in
-// unicode_utils.hpp. Behavioral diff: unpaired surrogates now decode to the
-// 0xFFFF neutral sentinel instead of the raw surrogate value. Observably
-// identical here: no Is*CodePoint range below covers 0xD800-0xDFFF or 0xFFFF,
-// and a built probe confirmed GetStringTypeW(CT_CTYPE1) reports C1_ALPHA=0 for
-// every surrogate unit AND for 0xFFFF, so the IsLinguisticCodePoint fallback
-// rejects both alike. The idx advance semantics match the old decoder exactly.
-
-inline bool IsKoreanCodePoint(uint32_t cp) {
-    return (cp >= 0xAC00 && cp <= 0xD7A3) || // Hangul Syllables: 가..힣
-           (cp >= 0x1100 && cp <= 0x11FF) || // Hangul Jamo
-           (cp >= 0x3130 && cp <= 0x318F) || // Hangul Compatibility Jamo: ㅋㅋㅋ, ㅎㅎ, etc.
-           (cp >= 0xA960 && cp <= 0xA97F) || // Hangul Jamo Extended-A
-           (cp >= 0xD7B0 && cp <= 0xD7FF);   // Hangul Jamo Extended-B
-}
-
-inline bool IsKanaCodePoint(uint32_t cp) {
-    return (cp >= 0x3040 && cp <= 0x309F) || // Hiragana
-           (cp >= 0x30A0 && cp <= 0x30FF) || // Katakana
-           (cp >= 0x31F0 && cp <= 0x31FF);   // Katakana Phonetic Extensions
-}
-
-inline bool IsThaiCodePoint(uint32_t cp) {
-    return (cp >= 0x0E00 && cp <= 0x0E7F);
-}
-
-// V10F (261122_0002 P3-C4, FUP-09 Option A): LETTERS AND MARKS ONLY. This
-// predicate is the "the text is written in Arabic script" signal every caller
-// reads (ContainsArabic -> DetectLanguage's script priority, the ScriptFamily
-// tally, and MatchesTargetScriptCodePoint's target-dominance gate), so it must
-// not claim the block's digits and punctuation: a sample of Arabic-Indic digits
-// plus "hello" would otherwise outweigh the Latin letters and skip the
-// translation as "already Arabic". The excluded sub-ranges mirror
-// bidi_utils.cpp's kDigitsAN AN-class exclusion (0x0660-0x0669 / 0x06F0-0x06F9
-// / 0x07C0-0x07C9 - digits carry no strong direction), widened to the whole
-// digit+punct cluster the audit named:
-//   U+0600-U+060F  number sign / date separators / abbreviation marks
-//   U+061B, U+061F Arabic semicolon, Arabic question mark
-//   U+0660-U+066D  Arabic-Indic digits + the U+066A-U+066D punctuation cluster
-//   U+06F0-U+06F9  Extended Arabic-Indic digits
-// The letters (U+0621-U+063A, U+0641-U+064A, ...) and the combining marks
-// (U+064B-U+065F harakat, U+0670, ...) stay inside the predicate.
-inline bool IsArabicCodePoint(uint32_t cp) {
-    if ((cp >= 0x0600 && cp <= 0x060F) || cp == 0x061B || cp == 0x061F ||
-        (cp >= 0x0660 && cp <= 0x066D) || (cp >= 0x06F0 && cp <= 0x06F9)) {
-        return false;
-    }
-    return (cp >= 0x0600 && cp <= 0x06FF) ||
-           (cp >= 0x0750 && cp <= 0x077F) ||
-           (cp >= 0x08A0 && cp <= 0x08FF);
-}
-
-inline bool IsCyrillicCodePoint(uint32_t cp) {
-    return (cp >= 0x0400 && cp <= 0x04FF) ||
-           (cp >= 0x0500 && cp <= 0x052F);
-}
-
-inline bool IsHanziCodePoint(uint32_t cp) {
-    return (cp >= 0x4E00 && cp <= 0x9FFF) ||
-           (cp >= 0x3400 && cp <= 0x4DBF) ||
-           (cp >= 0xF900 && cp <= 0xFAFF);
-}
-
-inline bool IsDevanagariCodePoint(uint32_t cp) {
-    return (cp >= 0x0900 && cp <= 0x097F);  // Hindi
-}
-inline bool IsBengaliCodePoint(uint32_t cp) {
-    return (cp >= 0x0980 && cp <= 0x09FF);
-}
-inline bool IsKhmerCodePoint(uint32_t cp) {
-    return (cp >= 0x1780 && cp <= 0x17FF);
-}
-inline bool IsLaoCodePoint(uint32_t cp) {
-    return (cp >= 0x0E80 && cp <= 0x0EFF);
-}
-inline bool IsMyanmarCodePoint(uint32_t cp) {
-    return (cp >= 0x1000 && cp <= 0x109F);
-}
-inline bool IsGreekCodePoint(uint32_t cp) {
-    return (cp >= 0x0370 && cp <= 0x03FF);
-}
-
-// 261116_0003 P1: the 4 new script ranges (one basic block each, same
-// single-block style as IsDevanagariCodePoint/IsBengaliCodePoint above).
-inline bool IsTamilCodePoint(uint32_t cp) {
-    return (cp >= 0x0B80 && cp <= 0x0BFF);
-}
-inline bool IsTeluguCodePoint(uint32_t cp) {
-    return (cp >= 0x0C00 && cp <= 0x0C7F);
-}
-inline bool IsGujaratiCodePoint(uint32_t cp) {
-    return (cp >= 0x0A80 && cp <= 0x0AFF);
-}
-inline bool IsTibetanCodePoint(uint32_t cp) {
-    return (cp >= 0x0F00 && cp <= 0x0FFF);
-}
-
-// 261116_0003 P3 (language-menu redesign, plan §5 P3 / D2): the 8 new script
-// ranges for tranche B (one basic block each, the same single-block style;
-// the ranges mirror engine_core's ScriptClass bits 18-25 one for one and
-// win32_input.hpp's kScriptMask* ordinals — ws2_capture_tests.inc pins both).
-inline bool IsArmenianCodePoint(uint32_t cp) {
-    return (cp >= 0x0530 && cp <= 0x058F);
-}
-inline bool IsGeorgianCodePoint(uint32_t cp) {
-    return (cp >= 0x10A0 && cp <= 0x10FF);
-}
-inline bool IsSinhalaCodePoint(uint32_t cp) {
-    return (cp >= 0x0D80 && cp <= 0x0DFF);
-}
-inline bool IsMalayalamCodePoint(uint32_t cp) {
-    return (cp >= 0x0D00 && cp <= 0x0D7F);
-}
-inline bool IsKannadaCodePoint(uint32_t cp) {
-    return (cp >= 0x0C80 && cp <= 0x0CFF);
-}
-inline bool IsGurmukhiCodePoint(uint32_t cp) {
-    return (cp >= 0x0A00 && cp <= 0x0A7F);
-}
-inline bool IsOdiaCodePoint(uint32_t cp) {
-    return (cp >= 0x0B00 && cp <= 0x0B7F);
-}
-inline bool IsEthiopicCodePoint(uint32_t cp) {
-    return (cp >= 0x1200 && cp <= 0x137F);
-}
-
-// 261203_0001 U2d (MT3 phase D): Traditional Mongolian (mn-Mong). The U2a
-// registry append landed the MN-MONG row with a Mongolian script class and a
-// mask bit but NO text predicate anywhere, so the wrong-script gate failed
-// CLOSED for it: a correct Traditional-Mongolian answer carried no detectable
-// target bit and could be rejected as "wrong script", and Mongolian-script
-// INPUT was not even linguistic content (HasLinguisticContent answered false,
-// so ShouldTranslate refused it before any engine call).
-//
-// LETTERS AND MARKS ONLY, the IsArabicCodePoint contract (V10F): the block's
-// punctuation U+1800-U+180A, its Cf vowel separator U+180E and its digits
-// U+1810-U+1819 are EXCLUDED, so a date plus one Mongolian word is not read as
-// pure Mongolian-script text on the strength of its own digits and full stop.
-// The four Mongolian Free Variation Selectors (U+180B-U+180D, U+180F) are
-// combining marks that only ever follow a Mongolian letter, so they stay
-// inside the predicate - the same treatment IsArabicCodePoint gives the
-// harakat. The ceiling is U+18AA, the last ASSIGNED letter/mark of the
-// Mongolian block (U+1800-U+18AF): U+18B0-U+18F5 belongs to Unified Canadian
-// Aboriginal Syllabics Extended and must never count as Mongolian.
-inline bool IsMongolianCodePoint(uint32_t cp) {
-    if (cp >= 0x180B && cp <= 0x180D) return true; // FVS 1-3 (Mn)
-    if (cp == 0x180F) return true;                 // FVS 4 (Mn; U+180E is Cf, excluded)
-    if (cp >= 0x1820 && cp <= 0x18AA) return true; // letters (Lo/Lm 1843) + marks (Mn 1885/1886, 18A9)
-    return false;
-}
-
-// F1 (session 260908_0003, verify 220010 root cause R1): VIETNAMESE-SPECIFIC
-// codepoints only. The previous implementation also accepted the shared
-// Latin-1 accented letters (0x00E0-0x00FD / 0x00C0-0x00DD: a-grave through
-// y-acute etc.) - every one of which is ordinary Portuguese, French, Spanish,
-// Italian or German orthography - and additionally Ũ/ũ (U+0168/U+0169), which
-// Vietnamese uses but Portuguese SHARES (nasal ũ in native Portuguese words).
-// Because ContainsVietnamese is a single-ANY predicate, one shared "a-grave"
-// in "corazon" mislabeled the whole text Vietnamese (probe: 220010 Claim A).
-// Those ranges are REMOVED here; accented Latin without a VI-specific marker
-// is now script-certain but language-ambiguous and classifies as Latin-script
-// AUTO content (see DetectLanguage). The remaining sets below appear ONLY in
-// Vietnamese orthography among the 89 supported languages (261116_0003 P3:
-// 46 -> 89 after tranche A+B; the 43 additions include 21 Latin-script rows -
-// 19 Latin-only plus the dual-script SR/UZ - and none of them writes o-horn/
-// u-horn or the U+1EA0-U+1EF9 tone block, so the exclusivity claim holds):
-//   0x1EA0-0x1EF9  Latin Extended Additional precomposed VI tone marks (a-circumflex-breve, e-grave, o-horn-acute, ...)
-//   U+01A0/U+01A1  O-horn (O with horn), o-horn
-//   U+01AF/U+01B0  U-horn (U with horn), u-horn
-//   U+0102/U+0103  A-breve, a-breve        (Romanian also writes a-breve; kept
-//                                            per the F1 directive - among the
-//                                            89 languages it is listed as a VI
-//                                            marker, and a bare a-breve is far
-//                                            rarer in the field than the VI
-//                                            tone block. Residual Romanian-a-
-//                                            breve misdetection is a KNOWN,
-//                                            ACCEPTED limitation of the Phase-1
-//                                            hybrid; Phase 2 delegates Latin
-//                                            language ID to the model entirely.)
-//   U+0110/U+0111  D-stroke, d-stroke      (same accepted-sharing note as
-//                                            a-breve: Croatian/Slovenian also
-//                                            write d-stroke.)
-//   U+0168/U+0169  U-tilde DELIBERATELY EXCLUDED - shared with Portuguese.
-inline bool IsVietnameseCodePoint(uint32_t cp) {
-    if (cp >= 0x1EA0 && cp <= 0x1EF9) return true; // Latin Extended Additional (tone marks)
-    if (cp == 0x0102 || cp == 0x0103) return true; // A-breve, a-breve
-    if (cp == 0x0110 || cp == 0x0111) return true; // D-stroke, d-stroke
-    if (cp == 0x01A0 || cp == 0x01A1) return true; // O-horn, o-horn
-    if (cp == 0x01AF || cp == 0x01B0) return true; // U-horn, u-horn
-    return false;
-}
-
-// RC-6 (v0.10.5 handoff section 2.7): the Vietnamese predicate is split in
-// two. VI-EXCLUSIVE codepoints (the 1EA0 tone block plus the horns, which no
-// other supported language writes) confirm Vietnamese immediately. The shared
-// A-breve / D-stroke (Romanian / Croatian-Serbian orthography) no longer
-// hijack a whole sentence by themselves: they count only when a VI-exclusive
-// marker OR a Vietnamese stopword coexists, otherwise detection falls through
-// to the Latin-script path (DetectLatinLanguage).
-inline bool IsVietnameseExclusiveCodePoint(uint32_t cp) {
-    return (cp >= 0x1EA0 && cp <= 0x1EF9) || // Latin Extended Additional (tone marks)
-           cp == 0x01A0 || cp == 0x01A1 ||   // O-horn, o-horn
-           cp == 0x01AF || cp == 0x01B0;    // U-horn, u-horn
-}
-
-inline bool IsVietnameseSharedCodePoint(uint32_t cp) {
-    return cp == 0x0102 || cp == 0x0103 ||   // A-breve, a-breve (Romanian shares)
-           cp == 0x0110 || cp == 0x0111;     // D-stroke, d-stroke (Croatian/Serbian share)
-}
-
-// RC-6: high-frequency Vietnamese words used as the corroborating signal for
-// shared-letter-only text. Kept separate from kLatinLangs: Vietnamese is
-// script-detected, not stopword-voted, and this list is only consulted when
-// the text already carries a shared VI letter.
-//
-// R2-G-05 (261111_0001 fix-list round 2): "em" is DELIBERATELY ABSENT. It is
-// ordinary Portuguese (the single most frequent word of the language), so
-// keeping it here let a Portuguese sentence carrying ONE stray VI-exclusive
-// letter corroborate ITSELF into "Vietnamese" - and under a Vietnamese target
-// the TargetScriptDominant + already-target gate then silently skipped a real
-// translation. A single exclusive marker now needs a genuinely VI-only
-// function word from this list (or a second exclusive marker / two shared
-// letters), so the pinned samples are unaffected: "không được" still hits
-// không/được and "Xin chào bạn nhé" still hits bạn.
-const wchar_t* const kVietnameseStopWords[] = {
-    L"không", L"của", L"một", L"và", L"là", L"cho", L"được", L"người",
-    L"những", L"trong", L"có", L"với", L"đã", L"sẽ", L"về", L"từ",
-    L"này", L"khi", L"ra", L"để", L"anh", L"gì", L"sao",
-    L"nào", L"rất", L"thì", L"mà", L"tôi", L"bạn", L"họ", L"chúng",
-    L"vì", L"thế", L"đây", L"ấy", L"ở", L"theo", L"như", L"sau",
-    L"trước", L"cũng", L"lại", L"hơn", L"rồi", L"năm", L"ngày",
-};
-
-// RC-6: does the text carry any Vietnamese stopword? Only consulted AFTER a
-// shared VI letter was found, as the corroborating coexistence signal.
-bool ContainsVietnameseStopWord(std::wstring_view text) {
-    std::wstring token;
-    const auto flush = [&]() -> bool {
-        if (token.empty()) return false;
-        for (size_t i = 0; i < std::size(kVietnameseStopWords); ++i) {
-            if (token == kVietnameseStopWords[i]) {
-                token.clear();
-                return true;
-            }
-        }
-        token.clear();
-        return false;
-    };
-    for (wchar_t c : text) {
-        if (iswalpha(c)) {
-            token += towlower(c);
-        } else if (flush()) {
-            return true;
-        }
-    }
-    return flush();
-}
-
-// R1-C (v0.10.7, 261111_0001 fix-list round 1): single-occurrence variant
-// markers corroborate through high-frequency function words, same role as
-// kVietnameseStopWords above. One marker + one stopword is real morphology;
-// one stray marker inside foreign text is not. Kept small on purpose - every
-// added word is a possible false corroboration for a neighboring language
-// sharing the script (Arabic/Urdu share many loanwords); the 2-occurrence
-// rule stays the primary signal, stopwords only rescue the 1-marker case.
-// Literals are \x-escaped so the encoding gate never sees raw RTL text.
-const wchar_t* const kUrduStopWords[] = {
-    L"\x06C1\x06D2",       // he (hai, "is")
-    L"\x06C1\x06CC\x06BA", // hain ("are")
-    L"\x06A9\x0627",       // ka
-    L"\x06A9\x06CC",       // ki
-    L"\x06A9\x0648",       // ko
-    L"\x0633\x06D2",       // se
-    L"\x0646\x06C1\x06CC\x06BA", // nahin ("not")
-    L"\x0627\x0648\x0631", // aur ("and")
-    L"\x0645\x06CC\x06BA", // mein ("in")
-    L"\x06CC\x06C1",       // yeh ("this")
-};
-
-// R2-G-05 (261111_0001 fix-list round 2): "ham" (\x0647\x0645, "also") is
-// REMOVED. It is also ordinary Arabic, so one stray Persian-exclusive letter
-// inside an Arabic sentence corroborated ITSELF through this word and relabeled
-// the whole text Persian. Every remaining entry is Persian-only among the
-// script-sharing languages (Farsi function words; the Urdu list above covers
-// Urdu).
-const wchar_t* const kPersianStopWords[] = {
-    L"\x0627\x0633\x062A",       // ast ("is")
-    L"\x0627\x06CC\x0646",       // in ("this")
-    L"\x06A9\x0647",             // ke
-    L"\x0631\x0627",             // ra
-    L"\x0628\x0627",             // ba ("with")
-    L"\x0628\x0631\x0627\x06cc", // baraye ("for")
-    L"\x0646\x0647",             // na ("no")
-    L"\x0645\x06CC",             // mi (verbal prefix)
-    L"\x062A\x0627",             // ta ("until")
-    L"\x0686\x0637\x0648\x0631", // chotor ("how") - R1-C: corroborates a lone Persian marker
-};                               //   (e.g. "chotor hasti": one marker + this word -> Persian)
-
-const wchar_t* const kUkrainianStopWords[] = {
-    // R1-C (v0.10.7, 261111_0001): the U+0456 letter (Cyrillic i, also the
-    // word "and") is DELIBERATELY ABSENT. It is both a Ukrainian-exclusive
-    // variant marker AND a stopword, so keeping it here let a lone marker
-    // corroborate ITSELF (ukrainian_marks==1 && ContainsUkrainianStopWord
-    // matched the same letter), defeating the R1-C rule and relabeling Russian
-    // text carrying one stray letter as "Ukrainian". Genuine Ukrainian has 2+
-    // such letters (the count rule) or one of the function words below, so the
-    // single-marker rescue is unaffected.
-    //
-    // R2-G-05 (261111_0001 fix-list round 2): "ta", "ne" and "dlya" are
-    // REMOVED - they are ordinary Russian words (та/не/для), so "Это не для
-    // тебя" plus one stray і corroborated the Ukrainian claim and relabeled
-    // Russian text Ukrainian. Only words Russian does not use remain (або,
-    // але, це, що, його, ць are all Ukrainian-only), which is the whole point
-    // of the corroboration rule: a shared neighbor word is not evidence.
-    L"\x0430\x0431\x043E", // abo (partial)
-    L"\x0430\x043B\x0435", // ale ("but")
-    L"\x0446\x0435",       // tse ("this")
-    L"\x0449\x043E",       // shcho ("that")
-    L"\x0457\x0433\x043E", // yoho ("his")
-    L"\x0446\x044C",       // ts' (particle)
-};
-
-// Shared scanner with ContainsVietnameseStopWord: tokenizes on non-letters
-// and reports whether any word matches the list. The tokenizer is deliberately
-// length-agnostic (it reports one-letter tokens too - the token is non-empty at
-// every boundary), so a future short function word needs no scanner change.
-// (R1-C removed the only single-letter entry, the Cyrillic U+0456 stopword that
-// coincided with its own variant marker.)
-template <size_t N>
-bool ContainsAnyStopWord(std::wstring_view text, const wchar_t* const (&words)[N]) {
-    std::wstring token;
-    const auto flush = [&]() -> bool {
-        if (token.empty()) return false;
-        for (size_t i = 0; i < N; ++i) {
-            if (token == words[i]) {
-                token.clear();
-                return true;
-            }
-        }
-        token.clear();
-        return false;
-    };
-    for (wchar_t c : text) {
-        if (iswalpha(c)) {
-            token += towlower(c);
-        } else if (flush()) {
-            return true;
-        }
-    }
-    return flush();
-}
-
-bool ContainsUrduStopWord(std::wstring_view text) {
-    return ContainsAnyStopWord(text, kUrduStopWords);
-}
-
-bool ContainsPersianStopWord(std::wstring_view text) {
-    return ContainsAnyStopWord(text, kPersianStopWords);
-}
-
-bool ContainsUkrainianStopWord(std::wstring_view text) {
-    return ContainsAnyStopWord(text, kUkrainianStopWords);
-}
-
-
-// Latin SCRIPT letters - a script-family classifier, NOT a language assertion.
-// F1 (session 260908_0003): widened beyond A-Za-z so accented Latin text
-// (Portuguese a-tilde/o-tilde/c-cedilla, French e-acute/e-grave, Spanish
-// a-acute, German u-umlaut, Turkish s-cedilla/g-breve, ...) is deterministically
-// recognized as Latin-script linguistic content. Previously this was masked by
-// the over-broad Vietnamese predicate inside IsLinguisticCodePoint; narrowing
-// that predicate without widening this one would have pushed shared-Latin-1
-// letters onto the locale-dependent GetStringTypeW fallback. Excludes the
-// Latin-1 SYMBOL codepoints multiplication-sign (U+00D7) and division-sign
-// (U+00F7); every other listed range is letters per the Unicode database.
-inline bool IsLatinCodePoint(uint32_t cp) {
-    return (cp >= 'A' && cp <= 'Z') || (cp >= 'a' && cp <= 'z') ||
-           (cp >= 0x00C0 && cp <= 0x00D6) || // Latin-1 letters A-grave .. O-diaeresis
-           (cp >= 0x00D8 && cp <= 0x00F6) || // Latin-1 letters O-stroke .. o-diaeresis
-           (cp >= 0x00F8 && cp <= 0x00FF) || // Latin-1 letters o-stroke .. y-diaeresis
-           (cp >= 0x0100 && cp <= 0x024F) || // Latin Extended-A/B (A-macron .. w-yogh: includes a-breve, d-stroke, uhorn, schwa, s-cedilla, g-breve, i-dotless, l-stroke, r-cedilla ...)
-           (cp >= 0x1E00 && cp <= 0x1EFF);   // Latin Extended Additional (A-dota-below .. y-grave; VI tone marks are the 1EA0-1EF9 subset)
-}
-
-// 261116_0003 P3 fix round 3 (PR3-06): two registry name_native codepoints sit
-// ABOVE this predicate's U+024F ceiling and outside every Is*CodePoint range -
-// U+02BB (ʻ in Oʻzbekcha, UZ) and U+0259 (ə in Azərbaycanca, AZ) - so they tally
-// as ScriptFamily::Other and are simply UNCOUNTED. That is a deliberate
-// fail-safe under-count (never a mis-classification; the R1-1 completeness pin
-// passes on the Latin share of both names); widening this range to the IPA /
-// Spacing Modifier blocks later must keep that direction.
-
-inline bool IsLinguisticCodePoint(uint32_t cp) {
-    if (IsKoreanCodePoint(cp) || IsKanaCodePoint(cp) || IsHanziCodePoint(cp) ||
-        IsThaiCodePoint(cp) || IsArabicCodePoint(cp) || IsCyrillicCodePoint(cp) ||
-        IsVietnameseCodePoint(cp) || IsLatinCodePoint(cp) ||
-        IsDevanagariCodePoint(cp) || IsBengaliCodePoint(cp) ||
-        IsKhmerCodePoint(cp) || IsLaoCodePoint(cp) ||
-        IsMyanmarCodePoint(cp) || IsGreekCodePoint(cp) ||
-        // G-4 (design §2.2.6, user-approved 2026-09-07): Hebrew letters are
-        // explicit linguistic content via the shared bidi_utils predicate,
-        // mirroring the Arabic line above instead of relying on the
-        // GetStringTypeW C1_ALPHA fallback below (locale-dependent).
-        IsHebrewScriptCodePoint(cp) ||
-        // 261116_0003 P2 (CR-02, glm53 F-03 verbatim: "wire explicitly when
-        // P2 registers the languages"): the 4 P1 scripts join the explicit
-        // list every other target script uses (the G-4 Hebrew precedent),
-        // replacing the locale-dependent GetStringTypeW fallback they rode
-        // while unregistered. Fail-safe direction unchanged: the explicit list
-        // can only WIDEN what counts as linguistic content. The fallback it
-        // replaces is locale-dependent (C1_ALPHA answers per the thread's
-        // character-type locale), so the old path did NOT reliably count these
-        // letters; the claim here is containment, not equality (261116_0003 P2
-        // fix round 2, qwen4maxpreview F-05: "only ADD letters the tally
-        // already counted" overclaimed that mechanism).
-        IsTamilCodePoint(cp) || IsTeluguCodePoint(cp) ||
-        IsGujaratiCodePoint(cp) || IsTibetanCodePoint(cp) ||
-        // 261116_0003 P3 (CR-02 pattern, same G-4 Hebrew precedent as the P1
-        // block above): the 8 tranche-B scripts join the explicit list now
-        // that their languages are registry rows. Fail-safe direction
-        // unchanged: the explicit list can only WIDEN what counts as
-        // linguistic content.
-        IsArmenianCodePoint(cp) || IsGeorgianCodePoint(cp) ||
-        IsSinhalaCodePoint(cp) || IsMalayalamCodePoint(cp) ||
-        IsKannadaCodePoint(cp) || IsGurmukhiCodePoint(cp) ||
-        IsOdiaCodePoint(cp) || IsEthiopicCodePoint(cp) ||
-        // 261203_0001 U2d (MT3 phase D, same CR-02 pattern): Traditional
-        // Mongolian joins the explicit list now that MN-MONG is a registry
-        // row. Without it, Mongolian-script input is not linguistic content at
-        // all (the GetStringTypeW fallback below is locale-dependent and the
-        // chat runs under the "C" locale), so HasLinguisticContent answered
-        // false and ShouldTranslate dropped the whole selection silently.
-        IsMongolianCodePoint(cp)) {
-        return true;
-    }
-
-    if (cp <= 0xFFFF) {
-        wchar_t wch = static_cast<wchar_t>(cp);
-        WORD ctype1 = 0;
-        if (::GetStringTypeW(CT_CTYPE1, &wch, 1, &ctype1)) {
-            if (ctype1 & C1_ALPHA) {
-                return true;
-            }
-        }
-    }
-    return false;
-}
-
-// REF-3.1 (session 260910_0006 T1): the former file-local CaseInsensitiveEqual
-// is replaced at every call site by the shared EqualsIgnoreCaseAscii<char>
-// template in unicode_utils.hpp. Equivalent under this project's default "C"
-// CRT locale (no setlocale call exists in src/): std::tolower maps only
-// 'A'-'Z' there, and the +32 fold here covers exactly that set; high bytes
-// pass through both implementations verbatim.
-
-// REF-3.2 (session 260910_0006 T1): single scan driver for the 27 script
-// predicates below (261116_0003 P3: 19 -> 27 after the 8 tranche-B
-// predicates landed). Loop body is character-for-character the old
-// hand-unrolled
-// boilerplate (shared decoder, same idx advance, early-return on first hit).
-template <typename Predicate>
-bool ContainsCodePointMatching(std::wstring_view text, Predicate pred) {
-    size_t idx = 0;
-    while (idx < text.size()) {
-        uint32_t cp = DecodeNextCodePoint(text, idx);
-        if (pred(cp)) {
-            return true;
-        }
-    }
-    return false;
-}
-
-// R1-C (v0.10.7, 261111_0001 fix-list round 1): OCCURRENCE-count twin of the
-// single-ANY scan above, for the sub-language corroboration rules (one
-// exclusive marker amid foreign text is not a language claim; several are).
-template <typename Predicate>
-size_t CountCodePointsMatching(std::wstring_view text, Predicate pred) {
-    size_t count = 0;
-    size_t idx = 0;
-    while (idx < text.size()) {
-        const uint32_t cp = DecodeNextCodePoint(text, idx);
-        if (pred(cp)) {
-            ++count;
-        }
-    }
-    return count;
-}
-
-} // namespace
-
-bool ContainsKorean(std::wstring_view text) {
-    return ContainsCodePointMatching(text, IsKoreanCodePoint);
-}
-
-bool ContainsKana(std::wstring_view text) {
-    return ContainsCodePointMatching(text, IsKanaCodePoint);
-}
-
-bool ContainsHanzi(std::wstring_view text) {
-    return ContainsCodePointMatching(text, IsHanziCodePoint);
-}
-
-bool ContainsCyrillic(std::wstring_view text) {
-    return ContainsCodePointMatching(text, IsCyrillicCodePoint);
-}
-
-bool ContainsArabic(std::wstring_view text) {
-    return ContainsCodePointMatching(text, IsArabicCodePoint);
-}
-
-bool ContainsHebrew(std::wstring_view text) {
-    // G-4 (REQ-040, design §2.2.6, user-approved 2026-09-07): Hebrew-script
-    // detection, same scan pattern as ContainsArabic. The U+0590-U+05FF range
-    // lives in bidi_utils (IsHebrewScriptCodePoint) so the translation
-    // trigger and the REQ-038 first-strong scanner share one source of truth.
-    return ContainsCodePointMatching(text, IsHebrewScriptCodePoint);
-}
-
-bool ContainsThai(std::wstring_view text) {
-    return ContainsCodePointMatching(text, IsThaiCodePoint);
-}
-
-bool ContainsVietnamese(std::wstring_view text) {
-    // RC-6 (v0.10.5 handoff section 2.7): VI-exclusive markers confirm
-    // Vietnamese immediately; the shared A-breve/D-stroke only count with a
-    // VI-exclusive marker or a Vietnamese stopword coexisting. Shared-only
-    // text (Romanian "casă", Croatian "đak") falls through to the Latin path.
-    //
-    // R1-C (v0.10.7, 261111_0001 fix-list round 1): an EXCLUSIVE marker alone
-    // no longer confirms Vietnamese. One U+01A1 inside an otherwise-English
-    // sentence ("... with one mark: ơ") used to flip the whole label to
-    // "Vietnamese" (ContainsVietnamese runs BEFORE DetectLatinLanguage in
-    // LabelForFamilyAndDetectLanguageByScriptPriority), and under a
-    // Vietnamese target TargetScriptDominant + the already-target check
-    // then silently skipped the translation. A sub-language claim now needs
-    // CORROBORATION: at least one exclusive marker AND at least two
-    // shared-language markers (or a Vietnamese stopword). The pinned
-    // "Đừng ăn đó" sample (tests/run_tests.cpp:981) carries 1 exclusive (ừ)
-    // + 3 shared (Đ, ă, đ) and stays Vietnamese; a lone exclusive in
-    // Latin-dominant text falls through to the Latin decision.
-    const size_t exclusive = CountCodePointsMatching(text, IsVietnameseExclusiveCodePoint);
-    if (exclusive == 0) {
-        // No exclusive marker: shared letters alone never claim Vietnamese
-        // (RC-6, unchanged) - but a stopword still corroborates shared
-        // letters exactly as before.
-        if (!ContainsCodePointMatching(text, IsVietnameseSharedCodePoint)) {
-            return false;
-        }
-        return ContainsVietnameseStopWord(text);
-    }
-    if (exclusive >= 2) {
-        // Two independent tone-marked letters are real Vietnamese
-        // morphology ("Xin chào thế giới": ế + ộ); the defect class is a
-        // SINGLE stray marker, not two.
-        return true;
-    }
-    const size_t shared = CountCodePointsMatching(text, IsVietnameseSharedCodePoint);
-    if (shared >= 2) {
-        return true;
-    }
-    // A single exclusive marker needs a second signal: two shared letters
-    // ("Đừng ăn đó": ừ + Đ, ă, đ) or a Vietnamese stopword. A lone marker in
-    // otherwise-foreign text falls through to the Latin decision.
-    return ContainsVietnameseStopWord(text);
-}
-
-bool ContainsLatin(std::wstring_view text) {
-    return ContainsCodePointMatching(text, IsLatinCodePoint);
-}
-
-bool ContainsDevanagari(std::wstring_view text) {
-    return ContainsCodePointMatching(text, IsDevanagariCodePoint);
-}
-
-bool ContainsBengali(std::wstring_view text) {
-    return ContainsCodePointMatching(text, IsBengaliCodePoint);
-}
-
-bool ContainsKhmer(std::wstring_view text) {
-    return ContainsCodePointMatching(text, IsKhmerCodePoint);
-}
-
-bool ContainsLao(std::wstring_view text) {
-    return ContainsCodePointMatching(text, IsLaoCodePoint);
-}
-
-bool ContainsMyanmar(std::wstring_view text) {
-    return ContainsCodePointMatching(text, IsMyanmarCodePoint);
-}
-
-bool ContainsGreek(std::wstring_view text) {
-    return ContainsCodePointMatching(text, IsGreekCodePoint);
-}
-
-bool ContainsTamil(std::wstring_view text) {
-    return ContainsCodePointMatching(text, IsTamilCodePoint);
-}
-
-bool ContainsTelugu(std::wstring_view text) {
-    return ContainsCodePointMatching(text, IsTeluguCodePoint);
-}
-
-bool ContainsGujarati(std::wstring_view text) {
-    return ContainsCodePointMatching(text, IsGujaratiCodePoint);
-}
-
-bool ContainsTibetan(std::wstring_view text) {
-    return ContainsCodePointMatching(text, IsTibetanCodePoint);
-}
-
-// 261116_0003 P3: the 8 tranche-B script predicates (declared in
-// smart_bypass.hpp; engine_core's TextScriptClasses calls these through the
-// shared support library, win32_input.hpp's ScriptMaskOfText mirrors them —
-// the ws2 parity pin compares both sides).
-bool ContainsArmenian(std::wstring_view text) {
-    return ContainsCodePointMatching(text, IsArmenianCodePoint);
-}
-
-bool ContainsGeorgian(std::wstring_view text) {
-    return ContainsCodePointMatching(text, IsGeorgianCodePoint);
-}
-
-bool ContainsSinhala(std::wstring_view text) {
-    return ContainsCodePointMatching(text, IsSinhalaCodePoint);
-}
-
-bool ContainsMalayalam(std::wstring_view text) {
-    return ContainsCodePointMatching(text, IsMalayalamCodePoint);
-}
-
-bool ContainsKannada(std::wstring_view text) {
-    return ContainsCodePointMatching(text, IsKannadaCodePoint);
-}
-
-bool ContainsGurmukhi(std::wstring_view text) {
-    return ContainsCodePointMatching(text, IsGurmukhiCodePoint);
-}
-
-bool ContainsOdia(std::wstring_view text) {
-    return ContainsCodePointMatching(text, IsOdiaCodePoint);
-}
-
-bool ContainsEthiopic(std::wstring_view text) {
-    return ContainsCodePointMatching(text, IsEthiopicCodePoint);
-}
-
-// 261203_0001 U2d (MT3 phase D): the 1 new predicate for the U2a-appended
-// MN-MONG row. Declared in smart_bypass.hpp; engine_core's TextScriptClasses
-// calls it through the shared support library and win32_input.hpp's
-// ScriptMaskOfText mirrors it (the ws2 parity pin compares both sides).
-bool ContainsMongolian(std::wstring_view text) {
-    return ContainsCodePointMatching(text, IsMongolianCodePoint);
-}
 
 bool HasLinguisticContent(std::wstring_view text) {
     return ContainsCodePointMatching(text, IsLinguisticCodePoint);
@@ -731,6 +74,96 @@ bool IsUrl(std::wstring_view text) {
 }
 
 namespace {
+
+// R1-C (v0.10.7, 261111_0001 fix-list round 1): single-occurrence variant
+// markers corroborate through high-frequency function words (the Vietnamese
+// twin list lives in the common script_predicates.cpp). One marker + one
+// stopword is real morphology; one stray marker inside foreign text is not.
+// Kept small on purpose - every added word is a possible false corroboration
+// for a neighboring language sharing the script (Arabic/Urdu share many
+// loanwords); the 2-occurrence rule stays the primary signal, stopwords only
+// rescue the 1-marker case.
+// Literals are \x-escaped so the encoding gate never sees raw RTL text.
+const wchar_t* const kUrduStopWords[] = {
+    L"\x06C1\x06D2",       // he (hai, "is")
+    L"\x06C1\x06CC\x06BA", // hain ("are")
+    L"\x06A9\x0627",       // ka
+    L"\x06A9\x06CC",       // ki
+    L"\x06A9\x0648",       // ko
+    L"\x0633\x06D2",       // se
+    L"\x0646\x06C1\x06CC\x06BA", // nahin ("not")
+    L"\x0627\x0648\x0631", // aur ("and")
+    L"\x0645\x06CC\x06BA", // mein ("in")
+    L"\x06CC\x06C1",       // yeh ("this")
+};
+
+// R2-G-05 (261111_0001 fix-list round 2): "ham" (\x0647\x0645, "also") is
+// REMOVED. It is also ordinary Arabic, so one stray Persian-exclusive letter
+// inside an Arabic sentence corroborated ITSELF through this word and relabeled
+// the whole text Persian. Every remaining entry is Persian-only among the
+// script-sharing languages (Farsi function words; the Urdu list above covers
+// Urdu).
+const wchar_t* const kPersianStopWords[] = {
+    L"\x0627\x0633\x062A",       // ast ("is")
+    L"\x0627\x06CC\x0646",       // in ("this")
+    L"\x06A9\x0647",             // ke
+    L"\x0631\x0627",             // ra
+    L"\x0628\x0627",             // ba ("with")
+    L"\x0628\x0631\x0627\x06cc", // baraye ("for")
+    L"\x0646\x0647",             // na ("no")
+    L"\x0645\x06CC",             // mi (verbal prefix)
+    L"\x062A\x0627",             // ta ("until")
+    L"\x0686\x0637\x0648\x0631", // chotor ("how") - R1-C: corroborates a lone Persian marker
+};                               //   (e.g. "chotor hasti": one marker + this word -> Persian)
+
+const wchar_t* const kUkrainianStopWords[] = {
+    // R1-C (v0.10.7, 261111_0001): the U+0456 letter (Cyrillic i, also the
+    // word "and") is DELIBERATELY ABSENT. It is both a Ukrainian-exclusive
+    // variant marker AND a stopword, so keeping it here let a lone marker
+    // corroborate ITSELF (ukrainian_marks==1 && ContainsUkrainianStopWord
+    // matched the same letter), defeating the R1-C rule and relabeling Russian
+    // text carrying one stray letter as "Ukrainian". Genuine Ukrainian has 2+
+    // such letters (the count rule) or one of the function words below, so the
+    // single-marker rescue is unaffected.
+    //
+    // R2-G-05 (261111_0001 fix-list round 2): "ta", "ne" and "dlya" are
+    // REMOVED - they are ordinary Russian words (та/не/для), so "Это не для
+    // тебя" plus one stray і corroborated the Ukrainian claim and relabeled
+    // Russian text Ukrainian. Only words Russian does not use remain (або,
+    // але, це, що, його, ць are all Ukrainian-only), which is the whole point
+    // of the corroboration rule: a shared neighbor word is not evidence.
+    L"\x0430\x0431\x043E", // abo (partial)
+    L"\x0430\x043B\x0435", // ale ("but")
+    L"\x0446\x0435",       // tse ("this")
+    L"\x0449\x043E",       // shcho ("that")
+    L"\x0457\x0433\x043E", // yoho ("his")
+    L"\x0446\x044C",       // ts' (particle)
+};
+
+// Tokenizes on non-letters and reports whether any word matches the list. The
+// tokenizer is deliberately length-agnostic (it reports one-letter tokens too -
+// the token is non-empty at every boundary), so a future short function word
+// needs no scanner change. (R1-C removed the only single-letter entry, the
+// Cyrillic U+0456 stopword that coincided with its own variant marker.)
+// 270102 Wave E4-B (E4-A review follow-up 4): the loop itself moved to the
+// config-free script_predicates module as ContainsStopWordTokenScan, so this
+// list and the engine-side Vietnamese corroboration list share ONE tokenizer.
+template <size_t N>
+bool ContainsAnyStopWord(std::wstring_view text, const wchar_t* const (&words)[N]) {
+    return ContainsStopWordTokenScan(text, words);
+}
+
+bool ContainsUrduStopWord(std::wstring_view text) {
+    return ContainsAnyStopWord(text, kUrduStopWords);
+}
+
+bool ContainsPersianStopWord(std::wstring_view text) {
+    return ContainsAnyStopWord(text, kPersianStopWords);
+}
+
+bool ContainsUkrainianStopWord(std::wstring_view text) {
+    return ContainsAnyStopWord(text, kUkrainianStopWords);
+}
 
 struct LangStopWords {
     const char* lang_name;      // e.g. "English", "Spanish", etc.
@@ -1180,7 +613,7 @@ ScriptFamily ScriptFamilyOfCodePoint(uint32_t cp) {
     if (IsHanziCodePoint(cp)) return ScriptFamily::Chinese;
     if (IsThaiCodePoint(cp)) return ScriptFamily::Thai;
     if (IsArabicCodePoint(cp)) return ScriptFamily::Arabic;
-    if (IsHebrewScriptCodePoint(cp)) return ScriptFamily::Hebrew;
+    if (IsHebrewCodePoint(cp)) return ScriptFamily::Hebrew;
     if (IsCyrillicCodePoint(cp)) return ScriptFamily::Cyrillic;
     if (IsDevanagariCodePoint(cp)) return ScriptFamily::Devanagari;
     if (IsBengaliCodePoint(cp)) return ScriptFamily::Bengali;
@@ -1578,7 +1011,7 @@ bool MatchesTargetScriptCodePoint(uint32_t cp, std::string_view target_code) {
     if (code == "RU" || code == "UK") return IsCyrillicCodePoint(cp);
     if (code == "TH") return IsThaiCodePoint(cp);
     if (code == "AR" || code == "FA" || code == "UR") return IsArabicCodePoint(cp);
-    if (code == "HE") return IsHebrewScriptCodePoint(cp);
+    if (code == "HE") return IsHebrewCodePoint(cp);
     if (code == "HI") return IsDevanagariCodePoint(cp);
     if (code == "BN") return IsBengaliCodePoint(cp);
     if (code == "KM") return IsKhmerCodePoint(cp);
@@ -1642,7 +1075,7 @@ bool MatchesTargetScriptCodePoint(uint32_t cp, std::string_view target_code) {
         code == "TK" || code == "JV" || code == "SU" || code == "CEB" ||
         code == "WAR" || code == "SO" || code == "MG" || code == "KU")
         return IsLatinCodePoint(cp);
-    if (code == "YI") return IsHebrewScriptCodePoint(cp);
+    if (code == "YI") return IsHebrewCodePoint(cp);
     if (code == "TT" || code == "BA") return IsCyrillicCodePoint(cp);
     if (code == "CKB" || code == "KK-ARAB") return IsArabicCodePoint(cp);
     if (code == "MN-MONG") return IsMongolianCodePoint(cp);

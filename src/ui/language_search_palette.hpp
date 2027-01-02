@@ -717,8 +717,9 @@ struct LanguagePickerResult {
 
 // REQ-047 D3 (plan §4 "Search"): the deferred-open wake-up the P6 tray code
 // posts. Distinct WM_APP band: 0x503 verified unused (main.cpp owns 0x400
-// engine-modal, 0x500 OpenAI settings, 0x501 gguf manager, 0x502 load-settings;
-// tooltip 0x2xx, drag_icon 0x1xx, about 0x3xx, language_sync 0x300).
+// engine-modal, 0x500 OpenAI settings, 0x501 gguf manager; 0x502 is FREE —
+// load-settings retired, 270101 W1R-3C; tooltip 0x2xx, drag_icon 0x1xx,
+// about 0x3xx, language_sync 0x300).
 inline constexpr UINT kMsgOpenLanguagePalette = WM_APP + 0x503;
 
 // Latches one pending open and posts a PURE (0,0) wake-up to `controller`

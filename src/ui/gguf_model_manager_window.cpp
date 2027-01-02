@@ -7,12 +7,12 @@
 
 #include "gguf_model_manager_window.hpp"
 
-#include "../diag_logger.hpp" // REQ-047 D3 §C.4-style control/IO verification logging
+#include "diag_logger.hpp"  // 270102 E4-A: canonical Emebala_common header // REQ-047 D3 §C.4-style control/IO verification logging
 #include "engine_host_json_util.hpp" // REQ-050: IsBareFilename (HF filename gate) — 261111_0001 U7: engine repo header (bare form; resolves via the engine libs' PUBLIC include dirs)
 #include "../gguf_validator.hpp" // 261111_0001 U6: registration-time GGUF header gate (R1 P1-4)
 #include "../i18n.hpp"
 #include "../model_downloader.hpp" // 261128_0001 R1-09: BuildUserGgufModelEntry (balanced profile seed)
-#include "../unicode_utils.hpp"
+#include "unicode_utils.hpp"  // 270102 E4-A: canonical Emebala_common header
 #include "theme.hpp"         // 261128_0001 (core-dialog chrome): active theme tokens
 #include "dialog_chrome_kit.hpp" // 261227 4F: shared secondary-dialog chrome
 #include "dpi.hpp"           // 261227 4F: DPI relayout and work-area clamping
@@ -1870,6 +1870,50 @@ void HfDownloadWorker(HWND dlg, HfAddDialogState* st) {
                 // bootstrap's 15s receive timeout suits small manifests
                 // only): resolve/connect 10s, send 30s, receive 60s.
                 ::WinHttpSetTimeouts(session.get(), 10000, 10000, 30000, 60000);
+                // 270101 W1R-SEC10 (CWE-327 / CWE-400): the uniform WinHTTP
+                // hardening the other clients carry — TLS 1.2 | 1.3 floor
+                // (ERROR_INVALID_PARAMETER on pre-TLS1.3 builds falls back to
+                // TLS 1.2 only; every other failure fails closed) and a 64 KiB
+                // response-header cap. Fail-closed like the redirect pin: a
+                // refused option kills the session.
+                {
+                    DWORD protocols = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2;
+#ifdef WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3
+                    protocols |= WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3;
+#else
+                    protocols |= 0x00002000u; // TLS 1.3 flag value on older SDK headers
+#endif
+                    if (!::WinHttpSetOption(session.get(),
+                                            WINHTTP_OPTION_SECURE_PROTOCOLS,
+                                            &protocols, sizeof(protocols))) {
+                        const DWORD tls_err = ::GetLastError();
+                        if (tls_err == ERROR_INVALID_PARAMETER) {
+                            DWORD tls12_only = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2;
+                            if (!::WinHttpSetOption(session.get(),
+                                                    WINHTTP_OPTION_SECURE_PROTOCOLS,
+                                                    &tls12_only, sizeof(tls12_only))) {
+                                DIAG_F("UI/HfAdd/027: TLS 1.2 floor refused (GLE %lu); failing closed\n",
+                                       ::GetLastError());
+                                session.reset();
+                            }
+                        } else {
+                            DIAG_F("UI/HfAdd/027: WINHTTP_OPTION_SECURE_PROTOCOLS refused (GLE %lu); failing closed\n",
+                                   tls_err);
+                            session.reset();
+                        }
+                    }
+                }
+                if (session) {
+                    DWORD max_header_bytes = 64u * 1024u;
+                    if (!::WinHttpSetOption(session.get(),
+                                            WINHTTP_OPTION_MAX_RESPONSE_HEADER_SIZE,
+                                            &max_header_bytes,
+                                            sizeof(max_header_bytes))) {
+                        DIAG_F("UI/HfAdd/028: WINHTTP_OPTION_MAX_RESPONSE_HEADER_SIZE refused (GLE %lu); failing closed\n",
+                               ::GetLastError());
+                        session.reset();
+                    }
+                }
                 // V10F-R1 F-15: pin the redirect policy to NEVER so a 3xx is
                 // handled ONLY by the explicit allowlisted follower below —
                 // the WinHTTP default (auto-follow up to 5 hops) would bypass

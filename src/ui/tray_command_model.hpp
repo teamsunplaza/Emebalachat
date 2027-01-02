@@ -37,7 +37,8 @@ struct TrayCommand {
         OpenAbout,
         Exit,
         OpenGgufManager,
-        OpenEngineLoadSettings,
+        // 270101 W1R-3C: OpenEngineLoadSettings removed — unreachable (no menu
+        // row ever issued ID_TRAY_ENGINE_LOAD_SETTINGS = 2016).
         OpenOpenAiSettings,
         OpenSettingsHub,
         OpenUserLangAdd,

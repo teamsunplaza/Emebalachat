@@ -9,7 +9,7 @@
 #include "ui/icons.hpp"
 #include "../bidi_utils.hpp"  // DirectionForLocale / TextDirection
 #include "../i18n.hpp"
-#include "../unicode_utils.hpp"
+#include "unicode_utils.hpp"  // 270102 E4-A: canonical Emebala_common header
 #include "../version.hpp"
 
 #include <atomic>
@@ -17,9 +17,13 @@
 #include <cstdio>
 #include <cstdint>
 #include <cwchar>
+#include <exception> // 270101 W1R-F-18: std::exception in the thread-spawn catch arms
+#include <filesystem>
 #include <mutex>
 #include <optional>
 #include <shellapi.h>
+#include <shlobj.h>   // 270101 W1R-SEC10: FOLDERID_LocalAppData for the update staging dir
+#include <objbase.h>  // 270101 W1R-SEC10: CoTaskMemFree (config.cpp/main.cpp include order)
 #include <string>
 #include <string_view>
 #include <thread>
@@ -201,6 +205,31 @@ DownloadAbortSeam WireDownloadAbortSlot(updatelogic::DownloadOptions& opts) {
         seam.request = [slot]() { slot->AbortCurrent(); };
     }
     return seam;
+}
+
+// 270101 W1R-F08/SEC10: the update installer staging directory
+// %LOCALAPPDATA%\Emebalachat\updates. Resolved through the shell known-folder
+// API, which returns a dynamically allocated buffer — there is no fixed
+// MAX_PATH temp buffer to overflow (the pre-fix GetTempPathW(MAX_PATH, temp)
+// treated a too-long %TEMP% as success with an empty buffer and staged the
+// installer into the process CWD). Created on demand; any failure returns
+// false so StartDownload takes its existing quiet error path.
+bool ResolveUpdateStagingDir(std::wstring& out) {
+    out.clear();
+    PWSTR known = nullptr;
+    if (FAILED(::SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &known)) ||
+        known == nullptr) {
+        if (known != nullptr) ::CoTaskMemFree(known);
+        return false;
+    }
+    const std::filesystem::path dir =
+        std::filesystem::path(known) / L"Emebalachat" / L"updates";
+    ::CoTaskMemFree(known);
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    if (ec) return false;
+    out = dir.wstring();
+    return !out.empty();
 }
 
 } // namespace
@@ -1182,16 +1211,26 @@ void AboutWindow::StartUpdateCheck() {
     auto job = std::make_shared<UpdateJob>();
     job_ = job;
     const HWND hwnd = hwnd_;
-    std::thread([hwnd, job]() {
-        UpdateCheckOutcome result = CheckForUpdate(job->cancel);
-        {
-            std::lock_guard<std::mutex> lk(job->m);
-            job->check_status = result.status;
-            job->release = std::move(result.release);
-            job->check_done = true;
-        }
-        ::PostMessageW(hwnd, AboutWindow::kUpdateCheckDoneMessage, 0, 0);
-    }).detach();
+    try {
+        std::thread([hwnd, job]() {
+            UpdateCheckOutcome result = CheckForUpdate(job->cancel);
+            {
+                std::lock_guard<std::mutex> lk(job->m);
+                job->check_status = result.status;
+                job->release = std::move(result.release);
+                job->check_done = true;
+            }
+            ::PostMessageW(hwnd, AboutWindow::kUpdateCheckDoneMessage, 0, 0);
+        }).detach();
+    } catch (const std::exception& e) {
+        // 270101 W1R-F-18: fail soft - the check thread was never created; the
+        // exception must never cross the WndProc boundary. Land in the same
+        // quiet offline retry state a failed check produces.
+        DIAG_F("ABOUT/UpdateCheck/002: check thread spawn failed (%s); quiet offline state\n",
+               e.what());
+        SetZoneState(UpdateZoneState::ErrOffline);
+        return;
+    }
     SetZoneState(UpdateZoneState::Checking);
 }
 
@@ -1223,16 +1262,30 @@ void AboutWindow::HandleUpdateCheckDone() {
     }
 }
 
-// REQ-UC: download the picked asset to %TEMP% + SHA-256 verify (fail-closed
-// against the release-notes hash line). Partial files never survive.
+// REQ-UC: download the picked asset to the per-user staging dir + SHA-256
+// verify (fail-closed against the release-notes hash line).
+// 270101 W1R-F08/SEC10: the pre-fix code called GetTempPathW(MAX_PATH, temp)
+// unchecked (a >= MAX_PATH return left temp empty and staged into the CWD) at
+// the predictable %TEMP%\Emebalachat_Update_<ver>.exe leaf with CREATE_ALWAYS.
+// The installer now stages under %LOCALAPPDATA%\Emebalachat\updates with a
+// random 64-bit leaf suffix, created CREATE_NEW | FILE_FLAG_OPEN_REPARSE_POINT
+// (a collision rotates the suffix inside DownloadUpdate). Earlier runs' own
+// leaves in that dir are swept (bounded, own-leaf names only) at DownloadUpdate
+// entry (270101 W1R-R05).
 void AboutWindow::StartDownload() {
     const updatelogic::ReleaseAsset* asset = PickInstallerAsset(pending_release_);
-    wchar_t temp[MAX_PATH] = {};
-    if (!asset || !::GetTempPathW(MAX_PATH, temp)) {
+    std::wstring staging_dir;
+    const std::string leaf_nonce = updatelogic::GenerateUpdateLeafNonce();
+    if (!asset || leaf_nonce.empty() || !ResolveUpdateStagingDir(staging_dir)) {
         SetZoneState(UpdateZoneState::ErrOffline); // nothing pickable: quiet retry state
         return;
     }
-    const std::wstring dest = updatelogic::BuildDownloadTargetPath(temp, pending_release_.tag);
+    const std::wstring dest = updatelogic::BuildUpdateInstallerPath(
+        staging_dir, pending_release_.tag, leaf_nonce);
+    if (dest.empty()) {
+        SetZoneState(UpdateZoneState::ErrOffline); // malformed staging path: quiet retry
+        return;
+    }
     const std::optional<std::string> expected =
         updatelogic::ExtractSha256FromNotes(pending_release_.body);
     expected_ = expected; // V10F-R1 F-16: retained for the launch-time re-hash
@@ -1249,25 +1302,71 @@ void AboutWindow::StartDownload() {
     // request's shared_ptr capture is what keeps the slot alive for both the
     // GUI cancel path and the worker's SlotHandle guards.
     updatelogic::DownloadOptions opts;
+    // 270101 W1R-SEC10: randomized CREATE_NEW staging leaf + the effective-path
+    // report (a CREATE_NEW collision rotates the leaf suffix inside
+    // DownloadUpdate and writes the leaf actually created here).
+    opts.create_mode = updatelogic::DownloadCreateMode::ExclusiveRandomLeaf;
+    opts.effective_path_out = &job->download_path;
     DownloadAbortSeam abort_seam = WireDownloadAbortSlot(opts);
     job->abort = abort_seam.request;
-    std::thread([hwnd, job, url, dest, expected, advertised_size, opts]() {
-        const UpdateDownloadStatus status = DownloadUpdate(
-            url, dest, advertised_size, expected,
-            [hwnd, job](std::uint64_t received, std::uint64_t total) {
-                job->received.store(received, std::memory_order_relaxed);
-                job->total.store(total, std::memory_order_relaxed);
+    try {
+        std::thread([hwnd, job, url, dest, expected, advertised_size, opts]() {
+            // 270101 W1R-F04: coalesce progress wake-ups to at most one post per
+            // kProgressPostMinIntervalMs (the download callback fires once per
+            // chunk; the flood fills the GUI thread's posted-message queue and can
+            // silently drop the terminal kUpdateDownloadDoneMessage).
+            ULONGLONG last_progress_post_tick = 0;
+            bool have_progress_post = false;
+            bool saw_progress = false;
+            const UpdateDownloadStatus status = DownloadUpdate(
+                url, dest, advertised_size, expected,
+                [hwnd, job, &last_progress_post_tick, &have_progress_post, &saw_progress](
+                    std::uint64_t received, std::uint64_t total) {
+                    job->received.store(received, std::memory_order_relaxed);
+                    job->total.store(total, std::memory_order_relaxed);
+                    saw_progress = true;
+                    const ULONGLONG now = ::GetTickCount64();
+                    if (have_progress_post &&
+                        now - last_progress_post_tick <
+                            update_detail::kProgressPostMinIntervalMs) {
+                        return;
+                    }
+                    have_progress_post = true;
+                    last_progress_post_tick = now;
+                    ::PostMessageW(hwnd, AboutWindow::kUpdateProgressMessage, 0, 0);
+                },
+                job->cancel, opts);
+            // 270101 W1R-F04: force one final progress update before the terminal
+            // wake-up so the zone shows the terminal byte count even when the last
+            // throttled callbacks were skipped.
+            if (saw_progress) {
                 ::PostMessageW(hwnd, AboutWindow::kUpdateProgressMessage, 0, 0);
-            },
-            job->cancel, opts);
-        {
-            std::lock_guard<std::mutex> lk(job->m);
-            job->download_status = status;
-            job->download_path = dest;
-            job->download_done = true;
-        }
-        ::PostMessageW(hwnd, AboutWindow::kUpdateDownloadDoneMessage, 0, 0);
-    }).detach();
+            }
+            {
+                std::lock_guard<std::mutex> lk(job->m);
+                job->download_status = status;
+                // 270101 W1R-SEC10: on Ok the effective (possibly rotated) leaf is
+                // already in job->download_path through opts.effective_path_out.
+                if (status != UpdateDownloadStatus::Ok || job->download_path.empty()) {
+                    job->download_path = dest;
+                }
+                job->download_done = true;
+            }
+            // 270101 W1R-F04: the terminal wake-up must never be silently dropped
+            // by a saturated posted-message queue (ERROR_NOT_ENOUGH_QUOTA).
+            update_detail::PostTerminalMessageWithRetry(
+                hwnd, AboutWindow::kUpdateDownloadDoneMessage, 0, 0);
+        }).detach();
+    } catch (const std::exception& e) {
+        // 270101 W1R-F-18: fail soft - the download thread was never created;
+        // the exception must never cross the WndProc boundary. Land in the same
+        // quiet offline retry state a mid-download failure produces (nothing
+        // was staged: DownloadUpdate never ran).
+        DIAG_F("ABOUT/StartDownload/001: download thread spawn failed (%s); quiet offline state\n",
+               e.what());
+        SetZoneState(UpdateZoneState::ErrOffline);
+        return;
+    }
     SetZoneState(UpdateZoneState::Downloading);
 }
 
